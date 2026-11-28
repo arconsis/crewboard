@@ -25,6 +25,7 @@ pub fn load_authority(ctx: &Ctx) -> CbResult<Authority> {
         Some(t) => crate::authority::parse(&t)?.unwrap_or_default(),
         None => Authority::default(),
     };
+    crate::authority::check_former_against_repos(&a.former_repos, &ctx.cfg.repos)?;
     warn_contradictions_once(&a);
     Ok(a)
 }

@@ -60,7 +60,13 @@ fn read_authority(
     let former = read
         .as_ref()
         .map_err(|e| CbError::Network(GhError::Shape(e.to_string())))
-        .and_then(|t| Ok(t.as_deref().map(crate::authority::parse).transpose()?));
+        .and_then(|t| Ok(t.as_deref().map(crate::authority::parse).transpose()?))
+        .and_then(|a| {
+            if let Some(Some(a)) = &a {
+                crate::authority::check_former_against_repos(&a.former_repos, &cfg.repos)?;
+            }
+            Ok(a)
+        });
     let (former, kept) = match (&read, former) {
         (Ok(t), Ok(Some(Some(a)))) => (a.former_repos, Some(t.clone())),
         (Ok(t), Ok(_)) => (Vec::new(), Some(t.clone())),

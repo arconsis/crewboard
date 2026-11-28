@@ -137,6 +137,10 @@ from the default branch. Details: [views](../design/spec/board.md#views),
 [built-in workflows](../design/spec/board.md#built-in-project-workflows),
 [registry issue](../design/spec/board.md#registry-issue).
 
+Write each `--repo` as GitHub spells it (the case of the letters on the repo page), and keep
+that spelling in the config of every host; `init` warns when the case differs
+([Repo names](../design/spec/messages.md#repo-names)).
+
 If `init` printed `registry lock: NOT locked`, or the board is older than this release, lock the
 registry issue yourself (Lock conversation, on the issue page). An agent that joins before the
 merge needs a copy of the board file on its host.

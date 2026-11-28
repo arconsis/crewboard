@@ -260,19 +260,23 @@ Fixed:
   `owner/name` case-insensitively, but crewboard compared repo names letter by letter. So a
   message signed under `Acme/Widgets` failed the signature check on a host whose config says
   `acme/widgets`, and lookups of the registry, of a ticket and of a former repo name missed.
-  Every comparison and every map key now uses one rule: the name in ASCII lower case
-  (`base::same_repo`, `base::repo_key`, also for the equality of `TicketRef`). Output keeps
-  the spelling of the config. An argument `owner/name#n` in another case gets the spelling of
-  the config, so `say` and the ticket commands accept it and sign under the config spelling.
-  The signature check accepts three spellings of the same repo and issue: the one of the
-  reader's config, the one in lower case, and the one that GitHub shows in the URL of the
-  comment; a former name counts in its own spelling and in lower case. The signed bytes and
-  the wire format do not change, so a message of an older version verifies as before, and an
-  older version reads the messages of this one as before. A repo of another name never
-  matches. The limit: a host whose config spelling is neither the GitHub spelling nor lower
-  case signs messages that other hosts cannot verify. `init` now warns when the config spells
-  a repo in another case than GitHub. A main repo that changes only in case is no
-  `board-identity-changed`. Spec: `docs/design/spec/messages.md#repo-names`.
+  The comparisons of repo names, the ticket keys (also the equality of `TicketRef`) and the
+  feed memo of the unattended coordinator now use one rule: the name in ASCII lower case
+  (`base::same_repo`, `base::repo_key`). The ticket index puts the spellings of one ticket
+  together under the config spelling. Output keeps the spelling of the config. Lists sorted
+  by ticket now sort by the repo name in lower case, then by number. An argument
+  `owner/name#n` in another case gets the spelling of the config, so `say` and the ticket
+  commands accept it and sign under the config spelling. The signature check accepts three
+  spellings of the same repo and issue: the one of the reader's config, the one in lower
+  case, and the one that GitHub shows in the URL of the comment; a former name counts in its
+  own spelling and in lower case. The signed bytes and the wire format do not change, so a
+  message of an older version verifies as before, and an older version reads the messages of
+  this one as before. A repo of another name never matches. The limit: a host whose config
+  spelling is neither the GitHub spelling nor lower case signs messages that other hosts
+  cannot verify. `init` now warns when the config spells a repo in another case than GitHub.
+  A main repo that changes only in case is no `board-identity-changed`. A `former_repos`
+  entry that names the main repo or another repo of the initiative, in any case, is now
+  `authority-bad-front-matter`. Spec: `docs/design/spec/messages.md#repo-names`.
 
 ## v0.13.0 (2026-11-28)
 

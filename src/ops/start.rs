@@ -51,6 +51,7 @@ pub fn check_authority(ctx: &Ctx) -> CbResult<AuthorityCheck> {
     let mut out = String::new();
     match crate::authority::parse(&text)? {
         Some(a) => {
+            crate::authority::check_former_against_repos(&a.former_repos, &ctx.cfg.repos)?;
             match a.owner.as_deref() {
                 Some(o) if o.eq_ignore_ascii_case(&ctx.cfg.owner_login) => {
                     out.push_str(&format!("{}: owner {o} matches\n", ctx.cfg.authority));
