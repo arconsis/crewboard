@@ -206,7 +206,7 @@ fn with_run_urls(facts: CiFacts, repo: &str, named: &[(&NamedRun, Value)]) -> Ci
         return facts;
     };
     for (n, _) in named {
-        if n.repo.eq_ignore_ascii_case(repo) {
+        if crate::base::same_repo(&n.repo, repo) {
             continue;
         }
         let prefix = format!("{} (", n.id);

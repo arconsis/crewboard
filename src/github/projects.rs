@@ -58,7 +58,7 @@ pub(crate) fn linked_repo_names(client: &Client, project_id: &str) -> Result<Vec
         .filter_map(|n| {
             n.get("nameWithOwner")
                 .and_then(Value::as_str)
-                .map(str::to_lowercase)
+                .map(crate::base::repo_key)
         })
         .collect())
 }

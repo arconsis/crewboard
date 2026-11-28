@@ -234,11 +234,16 @@ pub fn judge(
     // one candidate per (ticket, kind, ts); it counts as delivered again when any copy is marked
     let mut cands: BTreeMap<(String, u64, String, Option<i64>), WakeEvent> = BTreeMap::new();
     for e in events.iter().filter(|e| needs_action(e)) {
-        let repo = e.repo.clone().unwrap_or_else(|| main_repo.to_string());
+        let named = e.repo.as_deref().unwrap_or(main_repo);
         let Some(issue) = e.issue else { continue };
-        if !known_repos.contains(&repo) {
+        // the spelling of the config, so one ticket is one key in any case of the repo name
+        let Some(repo) = known_repos
+            .iter()
+            .find(|r| crate::base::same_repo(r, named))
+            .cloned()
+        else {
             continue;
-        }
+        };
         let key = (repo.clone(), issue, e.kind.clone(), e.ts);
         let mut c = e.clone();
         c.repo = Some(repo);

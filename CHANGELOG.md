@@ -256,6 +256,23 @@ Fixed:
 
 - `retro` printed the share of verify passes with checks that the tool ran with a
   doubled parenthesis, for example `3 of 4 ( (75%))`. It prints `3 of 4 (75%)`.
+- Two hosts whose configs spell the repo in another case now work together. GitHub treats
+  `owner/name` case-insensitively, but crewboard compared repo names letter by letter. So a
+  message signed under `Acme/Widgets` failed the signature check on a host whose config says
+  `acme/widgets`, and lookups of the registry, of a ticket and of a former repo name missed.
+  Every comparison and every map key now uses one rule: the name in ASCII lower case
+  (`base::same_repo`, `base::repo_key`, also for the equality of `TicketRef`). Output keeps
+  the spelling of the config. An argument `owner/name#n` in another case gets the spelling of
+  the config, so `say` and the ticket commands accept it and sign under the config spelling.
+  The signature check accepts three spellings of the same repo and issue: the one of the
+  reader's config, the one in lower case, and the one that GitHub shows in the URL of the
+  comment; a former name counts in its own spelling and in lower case. The signed bytes and
+  the wire format do not change, so a message of an older version verifies as before, and an
+  older version reads the messages of this one as before. A repo of another name never
+  matches. The limit: a host whose config spelling is neither the GitHub spelling nor lower
+  case signs messages that other hosts cannot verify. `init` now warns when the config spells
+  a repo in another case than GitHub. A main repo that changes only in case is no
+  `board-identity-changed`. Spec: `docs/design/spec/messages.md#repo-names`.
 
 ## v0.13.0 (2026-11-28)
 

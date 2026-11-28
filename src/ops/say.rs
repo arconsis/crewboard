@@ -222,8 +222,8 @@ pub fn run(ac: &AgentCtx, a: SayArgs<'_>) -> CbResult<String> {
         None => Re::None,
     };
     check_free_text(a.kind, &a.body)?;
-    let tref = parse_issue_arg(a.issue, ac.ctx.main_repo())?;
-    if !ac.ctx.cfg.repos.contains(&tref.repo) {
+    let tref = parse_issue_arg(a.issue, &ac.ctx.cfg.repos)?;
+    if ac.ctx.cfg.repo_named(&tref.repo).is_none() {
         return Err(CbError::refused(
             ids::REPO_NOT_IN_INITIATIVE,
             format!(

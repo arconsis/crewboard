@@ -67,7 +67,7 @@ pub(crate) fn choose_park<'a>(
     match (named, cur.as_slice()) {
         (Some(named), _) => cur
             .iter()
-            .find(|r| r.repo == named.repo && r.issue == named.issue)
+            .find(|r| named.is(&r.repo, r.issue))
             .copied()
             .ok_or_else(|| {
                 Refusal::new(

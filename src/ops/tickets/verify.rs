@@ -66,7 +66,7 @@ struct VerifyLoad {
 
 /// The reads of `verify` that come before any decision about the evidence.
 fn load_verify(ac: &AgentCtx, issue_arg: &str) -> CbResult<VerifyLoad> {
-    let tref = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     let Loaded { world, me, t, from } = load_signed(ac, &tref)?;
     Ok(VerifyLoad {
         n: tref.issue,
@@ -347,7 +347,7 @@ fn verify_failures(f: &VerifyFacts<'_>, prefix: &dyn Fn() -> String) -> VerifyFi
     if !f
         .linked_repos
         .iter()
-        .any(|r| r.eq_ignore_ascii_case(&pr.repo))
+        .any(|r| crate::base::same_repo(r, &pr.repo))
     {
         failures.push(VerifyFailure::PrOutsideInitiative {
             repo: pr.repo.clone(),

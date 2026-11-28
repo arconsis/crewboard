@@ -16,7 +16,7 @@ use crate::github::api::issues::{self, State};
 use crate::github::{Client, GhError};
 use crate::protocol::former::{FormerRepo, under_name, verify_with_former};
 use crate::protocol::header::Message;
-use crate::protocol::signature::verify_message;
+use crate::protocol::signature::verify_any_spelling;
 use crate::registry::{CREW_PREFIX, parse_join};
 use crate::ticket::WORK_LABEL;
 use ssh_key::PublicKey;
@@ -139,21 +139,23 @@ pub fn count_issue(
             out.orphans.push(orphan("edited after posting"));
             continue;
         }
-        if verify_message(&msg, &cur, pk).is_ok() {
+        if verify_any_spelling(&msg, &cur, c.reported_repo(), pk).is_ok() {
             out.under[0] += 1;
         }
         for (i, f) in former.iter().enumerate() {
-            if under_name(&f.name, number).is_ok_and(|r| verify_message(&msg, &r, pk).is_ok()) {
+            if under_name(&f.name, number)
+                .is_ok_and(|r| verify_any_spelling(&msg, &r, None, pk).is_ok())
+            {
                 out.under[i + 1] += 1;
             }
         }
-        if verify_with_former(&msg, &cur, former, pk).is_ok() {
+        if verify_with_former(&msg, &cur, c.reported_repo(), former, pk).is_ok() {
             out.accepted += 1;
         } else {
             let after = former.iter().any(|f| {
                 !f.covers(&msg.header.ts)
                     && under_name(&f.name, number)
-                        .is_ok_and(|r| verify_message(&msg, &r, pk).is_ok())
+                        .is_ok_and(|r| verify_any_spelling(&msg, &r, None, pk).is_ok())
             });
             out.orphans.push(orphan(if after {
                 "signed under a former name, but at or after its cutoff"
@@ -281,11 +283,7 @@ pub fn dry_run(client: &Client, cfg: &BoardConfig) -> CbResult<String> {
     let keys = join_keys(&registry);
     let count = |repo: &str, n: u64, comments: &[Comment]| {
         // former names belong to the main repo only
-        let f: &[FormerRepo] = if repo.eq_ignore_ascii_case(&main) {
-            &former
-        } else {
-            &[]
-        };
+        let f: &[FormerRepo] = if cfg.is_main_repo(repo) { &former } else { &[] };
         let mut c = count_issue(repo, n, comments, &cfg.owner_login, &keys, f);
         c.under.resize(1 + former.len(), 0);
         c

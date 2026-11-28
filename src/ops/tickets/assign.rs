@@ -321,7 +321,7 @@ pub fn assign(
         return order::reorder(ac, issue_arg, order_text);
     };
     let to_name = AgentName::parse(to)?;
-    let tref = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     check_repo(&ac.ctx.cfg, &tref.repo)?;
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;

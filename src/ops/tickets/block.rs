@@ -18,7 +18,7 @@ use crate::ticket::{Sender, VMsg, answer_after_block, blocked_by_owner_question}
 
 /// `block <issue> --why ...` (dev).
 pub fn block(ac: &AgentCtx, issue_arg: &str, reason: &str, anyway: bool) -> CbResult<String> {
-    let tref = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     if reason.trim().is_empty() {
         return Err(CbError::refused(
             ids::BLOCK_NEEDS_REASON,
@@ -119,7 +119,7 @@ pub fn unblock(
     body: Option<String>,
     anyway: bool,
 ) -> CbResult<String> {
-    let tref = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     if let Some(b) = &body {
         crate::ops::unattended::check_no_stamp_line(ac, b)?;
     }
@@ -196,7 +196,7 @@ pub fn unblock(
 /// `needs-owner`. The assignee's ticket that is In Progress also moves to Blocked, so the agent
 /// is free for its next ticket; any other status stays.
 pub fn ask(ac: &AgentCtx, issue_arg: &str, question: &str, anyway: bool) -> CbResult<String> {
-    let tref = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     if question.trim().is_empty() {
         return Err(CbError::refused(
             ids::ASK_NEEDS_TEXT,

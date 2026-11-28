@@ -160,7 +160,7 @@ pub(super) fn done_pr(ac: &AgentCtx, t: &Ticket) -> CbResult<Option<MergedPr>> {
         .cfg
         .repos
         .iter()
-        .any(|r| r.eq_ignore_ascii_case(&u.repo))
+        .any(|r| crate::base::same_repo(r, &u.repo))
     {
         return Ok(None);
     }
@@ -195,7 +195,7 @@ pub fn status_marked(ctx: &Ctx, status: Option<&str>, agent: Option<&str>, msgs:
         .cfg
         .repos
         .iter()
-        .any(|r| r.eq_ignore_ascii_case(&u.repo))
+        .any(|r| crate::base::same_repo(r, &u.repo))
     {
         return false;
     }

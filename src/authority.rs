@@ -426,7 +426,7 @@ fn check_former_repos(items: Vec<String>) -> Result<Vec<FormerRepo>, Refusal> {
     let mut out: Vec<FormerRepo> = Vec::new();
     for i in &items {
         let f = parse_former_repo(i)?;
-        if out.iter().any(|o| o.name.eq_ignore_ascii_case(&f.name)) {
+        if out.iter().any(|o| crate::base::same_repo(&o.name, &f.name)) {
             return Err(bad(format!("former_repos: '{}' is listed twice", f.name)));
         }
         out.push(f);

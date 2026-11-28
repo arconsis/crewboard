@@ -77,7 +77,7 @@ struct DoneLoad {
 /// The reads of `done` that come before any decision about the PR.
 fn load_done(ac: &AgentCtx, a: &DoneArgs<'_>) -> CbResult<DoneLoad> {
     let pr_url = parse_pr_url(a.pr)?;
-    let tref = parse_issue_arg(a.issue, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(a.issue, &ac.ctx.cfg.repos)?;
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;
     // Events for this agent that `watch` has not delivered. Before the first write.
@@ -268,7 +268,7 @@ fn read_done_ci(ac: &AgentCtx, l: &DoneLoad, pre: &DonePre, p: &DonePr) -> CbRes
         .cfg
         .repos
         .iter()
-        .any(|r| r.eq_ignore_ascii_case(&pr.repo));
+        .any(|r| crate::base::same_repo(r, &pr.repo));
     // spec/ci#local-run-ci_mode-local: a local gate does not judge the CI of the head, so it is not
     // read (a check that runs anyway, for example code scanning, is no proof of the tests).
     let ci = if in_initiative && pre.local_gate.is_none() {

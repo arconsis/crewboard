@@ -284,11 +284,11 @@ impl RepoNames {
         let name = self
             .former
             .iter()
-            .find(|(old, _)| old.eq_ignore_ascii_case(name))
+            .find(|(old, _)| crate::base::same_repo(old, name))
             .map_or(name, |(_, now)| now.as_str());
         self.repos
             .iter()
-            .find(|r| r.eq_ignore_ascii_case(name))
+            .find(|r| crate::base::same_repo(r, name))
             .map(String::as_str)
     }
 }
@@ -893,7 +893,7 @@ fn reverts(named: &Reverts, r: &MergedRef, repo: &str, names: &RepoNames) -> boo
                 && of.as_ref().is_none_or(|x| {
                     names
                         .current(x)
-                        .is_some_and(|c| c.eq_ignore_ascii_case(repo))
+                        .is_some_and(|c| crate::base::same_repo(c, repo))
                 })
         })
     });
@@ -923,7 +923,7 @@ fn windows(refs: &[&MergedRef], names: &RepoNames) -> Vec<Window> {
 /// The outcome numbers. `lists` holds what the caller read for each of [`windows`]; a window
 /// without a list counts as a failed read.
 fn outcome(facts: &[TicketFacts], names: &RepoNames, lists: &[RepoCommits]) -> Outcome {
-    let list_of = |repo: &str| lists.iter().find(|l| l.repo.eq_ignore_ascii_case(repo));
+    let list_of = |repo: &str| lists.iter().find(|l| crate::base::same_repo(&l.repo, repo));
     // the commits that revert something, by repo
     let named: Vec<(&str, Vec<(&BaseCommit, Reverts)>)> = lists
         .iter()
@@ -983,7 +983,9 @@ fn outcome(facts: &[TicketFacts], names: &RepoNames, lists: &[RepoCommits]) -> O
         let read: Vec<_> = inside
             .iter()
             .filter_map(|(r, repo)| {
-                let (_, commits) = named.iter().find(|(l, _)| l.eq_ignore_ascii_case(repo))?;
+                let (_, commits) = named
+                    .iter()
+                    .find(|(l, _)| crate::base::same_repo(l, repo))?;
                 Some((*r, *repo, commits))
             })
             .collect();

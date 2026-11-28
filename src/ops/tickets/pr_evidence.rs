@@ -63,7 +63,7 @@ pub(super) fn check_pr_in_initiative(
     repos: &[String],
     pr: &crate::rules::evidence::PrUrl,
 ) -> Result<(), Refusal> {
-    if repos.iter().any(|r| r.eq_ignore_ascii_case(&pr.repo)) {
+    if repos.iter().any(|r| crate::base::same_repo(r, &pr.repo)) {
         return Ok(());
     }
     Err(Refusal::new(

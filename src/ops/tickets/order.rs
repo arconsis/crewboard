@@ -131,7 +131,7 @@ pub(super) fn set_position(
 /// `assign <issue> --order <order>` (coordinator) without `--to`.
 pub(super) fn reorder(ac: &mut AgentCtx, issue_arg: &str, order: &str) -> CbResult<String> {
     let order = parse_order(order)?;
-    let tref = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;
     let who = work_write_ctx(&me, false);

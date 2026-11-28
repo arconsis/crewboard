@@ -297,6 +297,9 @@ fn read_repos(
             .and_then(Value::as_str)
             .ok_or_else(|| GhError::Shape(format!("repo {r} has no node_id")))?;
         repo_ids.push(id.to_string());
+        if let Some(w) = spelling_warning(r, info.body.get("full_name").and_then(Value::as_str)) {
+            rep.line(w);
+        }
         if i == 0 {
             default_branch = info
                 .body
@@ -312,6 +315,19 @@ fn read_repos(
         }
     }
     Ok((repo_ids, default_branch))
+}
+
+/// A warning when GitHub spells a repo of the config in another case (`full_name` of the repo
+/// read that `init` makes anyway). Both spellings name one repo; a reader checks a signature in
+/// its own spelling, in lower case and in the spelling of GitHub (spec/messages#repo-names), so a
+/// third spelling on another host would fail there.
+fn spelling_warning(config: &str, github: Option<&str>) -> Option<String> {
+    let g = github?;
+    (g != config && crate::base::same_repo(g, config)).then(|| {
+        format!(
+            "WARNING: GitHub spells the repo {g}, the config says {config}. Write {g} in the config of every host (docs/design/spec/messages.md#repo-names)."
+        )
+    })
 }
 
 /// Adopts the project `--project <n>` or finds or creates one.
@@ -351,7 +367,7 @@ fn link_repos(
 ) -> CbResult<()> {
     let linked_names = projects::linked_repo_names(client, &board.project_id)?;
     for (r, id) in repos.iter().zip(repo_ids) {
-        if linked_names.contains(&r.to_lowercase()) {
+        if linked_names.contains(&crate::base::repo_key(r)) {
             rep.line(format!("repo {r}: linked already"));
         } else {
             projects::link_repo(client, &board.project_id, id)?;
@@ -394,7 +410,7 @@ fn find_registry_issue(
     let remembered = std::fs::read_to_string(cd.board_config_path(a.initiative))
         .ok()
         .and_then(|t| BoardConfig::parse(&t).ok())
-        .filter(|c| c.initiative == a.initiative && c.main_repo() == main)
+        .filter(|c| c.initiative == a.initiative && c.is_main_repo(main))
         .map(|c| c.registry_issue);
     if let Some(n) = remembered
         && let Ok(i) = issues::get(client, main, n)
@@ -1257,6 +1273,17 @@ fn open_pr(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_config_spelling_that_differs_from_github_in_case_only_is_warned() {
+        let w = spelling_warning("acme/widgets", Some("Acme/Widgets")).unwrap();
+        assert!(w.contains("GitHub spells the repo Acme/Widgets"), "{w}");
+        assert!(w.contains("the config says acme/widgets"), "{w}");
+        // the same spelling, another repo (a redirect) or no name: no warning
+        assert_eq!(spelling_warning("Acme/Widgets", Some("Acme/Widgets")), None);
+        assert_eq!(spelling_warning("acme/widgets", Some("acme/gadgets")), None);
+        assert_eq!(spelling_warning("acme/widgets", None), None);
+    }
     use crate::rules::fields::FieldType;
 
     fn cfg() -> BoardConfig {

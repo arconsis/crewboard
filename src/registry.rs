@@ -279,10 +279,9 @@ pub fn join_replay(c: &Comment, former: &[FormerRepo]) -> Option<Replay> {
 /// any author; a left marker or a stopping notice only from the account of the agent; an owner
 /// command only from the owner. Every other comment is ignored.
 pub fn resolve(cfg: &BoardConfig, comments: &[Comment]) -> Registry {
-    let (main_repo, issue) = (cfg.main_repo(), cfg.registry_issue);
     let mut sorted: Vec<&Comment> = comments
         .iter()
-        .filter(|c| c.repo == main_repo && c.issue == issue)
+        .filter(|c| cfg.is_registry(&c.repo, c.issue))
         .collect();
     sorted.sort_by_key(|c| c.id);
     let mut reg = Registry::default();
@@ -551,8 +550,7 @@ fn apply_owner(reg: &mut Registry, cfg: &BoardConfig, comment_id: u64, cmd: Owne
 /// `to=owner`). Whether it is a valid join, the signature decides later. Any account may post
 /// one.
 pub fn is_join_request(c: &Comment, cfg: &BoardConfig) -> bool {
-    c.repo == cfg.main_repo()
-        && c.issue == cfg.registry_issue
+    cfg.is_registry(&c.repo, c.issue)
         && Message::parse(&c.body)
             .is_ok_and(|m| m.header.kind == Kind::Request && m.header.to == To::Owner)
 }

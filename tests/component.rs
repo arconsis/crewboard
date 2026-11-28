@@ -128,6 +128,8 @@ mod fake_reassign_stop;
 mod fake_rejoin;
 #[path = "component/fake_replay.rs"]
 mod fake_replay;
+#[path = "component/fake_repo_case.rs"]
+mod fake_repo_case;
 #[path = "component/fake_repo_transfer.rs"]
 mod fake_repo_transfer;
 #[path = "component/fake_request_budget.rs"]

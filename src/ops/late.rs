@@ -336,7 +336,7 @@ impl GhProbe<'_> {
         };
         let mine: Vec<Comment> = all
             .iter()
-            .filter(|c| c.repo == t.repo && c.issue == t.issue)
+            .filter(|c| t.is(&c.repo, c.issue))
             .cloned()
             .collect();
         Some((

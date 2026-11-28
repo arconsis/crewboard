@@ -133,7 +133,7 @@ fn plan_split(
 ) -> CbResult<SplitPlan> {
     let file_body = prepare_body(Some(body_file), None)?;
     let title = title.trim();
-    let tref = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     check_repo(&ac.ctx.cfg, &tref.repo)?;
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;

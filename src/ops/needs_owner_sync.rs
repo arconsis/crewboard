@@ -52,7 +52,7 @@ fn sync_repo(
     let list = issues::list_labelled(&ac.ctx.client, repo, crate::labels::NEEDS_OWNER, State::All)?;
     for i in list {
         let (n, closed) = (i.number, !i.open);
-        let row = rows.iter().find(|r| r.repo == repo && r.issue == n);
+        let row = rows.iter().find(|r| r.tref().is(repo, n));
         let stale = if closed {
             true
         } else {

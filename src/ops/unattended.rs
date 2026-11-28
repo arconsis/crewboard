@@ -666,7 +666,7 @@ pub(crate) fn board_need(
         needs_owner_label: false,
         verdict_floor,
     };
-    if crate::unattended::never(&board_only).is_some() || !ac.ctx.cfg.repos.contains(&t.repo) {
+    if crate::unattended::never(&board_only).is_some() || ac.ctx.cfg.repo_named(&t.repo).is_none() {
         return Ok(BoardNeed {
             need: None,
             not_returned: false,

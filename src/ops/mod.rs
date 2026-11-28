@@ -106,14 +106,22 @@ pub fn resolve_board_config(g: &Global) -> CbResult<BoardConfig> {
     )))
 }
 
-/// `12` (main repo) or `owner/repo#12`.
-pub fn parse_issue_arg(s: &str, main_repo: &str) -> CbResult<TicketRef> {
+/// `12` (main repo) or `owner/repo#12`. `repos` are the repos of the config, the main repo
+/// first. A repo of the config in another case of the name gets the spelling of the config
+/// (spec/messages#repo-names), so a command signs and looks up under one spelling. Another repo
+/// stays as written; the repo check of the command refuses it.
+pub fn parse_issue_arg(s: &str, repos: &[String]) -> CbResult<TicketRef> {
+    let main_repo = repos.first().map_or("", String::as_str);
     if let Some((repo, n)) = s.split_once('#') {
         split_repo(repo).map_err(|_| CbError::usage(format!("'{repo}' is not owner/repo")))?;
         let n: u64 = n
             .parse()
             .map_err(|_| CbError::usage(format!("bad issue number in '{s}'")))?;
-        return Ok(TicketRef::new(repo, n));
+        let spelled = repos
+            .iter()
+            .find(|r| crate::base::same_repo(r, repo))
+            .map_or(repo, String::as_str);
+        return Ok(TicketRef::new(spelled, n));
     }
     let n: u64 = s
         .parse()
@@ -127,16 +135,18 @@ mod tests {
 
     #[test]
     fn issue_args() {
-        assert_eq!(
-            parse_issue_arg("12", "a/b").unwrap(),
-            TicketRef::new("a/b", 12)
-        );
-        assert_eq!(
-            parse_issue_arg("c/d#7", "a/b").unwrap(),
-            TicketRef::new("c/d", 7)
-        );
+        let repos = ["a/b".to_string(), "Acme/Widgets".to_string()];
+        let repo_of = |s: &str| parse_issue_arg(s, &repos).unwrap().repo;
+        assert_eq!(parse_issue_arg("12", &repos).unwrap().key(), "a/b#12");
+        assert_eq!(repo_of("12"), "a/b");
+        assert_eq!(parse_issue_arg("c/d#7", &repos).unwrap().key(), "c/d#7");
+        // a repo of the config in another case gets the spelling of the config
+        assert_eq!(repo_of("acme/widgets#7"), "Acme/Widgets");
+        assert_eq!(repo_of("A/B#7"), "a/b");
+        // another repo stays as written
+        assert_eq!(repo_of("Acme/Gadgets#7"), "Acme/Gadgets");
         for bad in ["", "x", "c#7", "c/d#x", "c/d#"] {
-            assert!(parse_issue_arg(bad, "a/b").is_err(), "{bad}");
+            assert!(parse_issue_arg(bad, &repos).is_err(), "{bad}");
         }
     }
 }
