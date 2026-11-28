@@ -549,6 +549,153 @@ fn a_result_that_the_tick_saw_and_that_is_gone_holds_the_ticket_until_a_release(
     assert!(h.merged(), "{}", t.all());
 }
 
+/// An entry that holds a pass that left Review does not expire: after any time, the old pass of
+/// a ticket that is in Review again is still held.
+#[test]
+fn a_pass_that_left_review_is_held_after_any_time() {
+    let h = hub();
+    h.set_authority_extra(MERGE);
+    let p = stamped_pass(&h);
+    seen_twice(&h, p);
+    let path = state_path(&h);
+    let mut state = StateCache::load(&path);
+    {
+        let e = state.tick.review_results.get_mut(&key(TICKET)).unwrap();
+        e.left = vec![p];
+        // the tick saw the ticket in Review a year ago
+        e.at = now_epoch() - 365 * 86_400;
+    }
+    StateCache::update_locked(&path, |c| {
+        c.tick.review_results = state.tick.review_results.clone();
+        Ok(())
+    })
+    .unwrap();
+    let t = tick2(&h);
+    assert!(!h.merged(), "{}", t.all());
+    assert!(left_line(&t).contains("held: "), "{}", t.all());
+    let kept = StateCache::load(&path).tick.review_results;
+    assert_eq!(kept[&key(TICKET)].left, [p], "{kept:?}");
+    // an entry of that age that holds nothing is forgotten, and the tick notes the ticket anew
+    let plain = hub();
+    plain.set_authority_extra(MERGE);
+    let p = stamped_pass(&plain);
+    seen_twice(&plain, p);
+    let path = state_path(&plain);
+    StateCache::update_locked(&path, |c| {
+        c.tick.review_results.get_mut(&key(TICKET)).unwrap().at = now_epoch() - 365 * 86_400;
+        Ok(())
+    })
+    .unwrap();
+    let t = tick(&plain);
+    assert!(!plain.merged(), "{}", t.all());
+    assert!(left_line(&t).contains("not merged yet: "), "{}", t.all());
+}
+
+/// A pass that is more than 2 hours old when the tick first sees it never merges: a unit that
+/// was down, a new host or a lost state must not make an old pass a new one.
+#[test]
+fn a_pass_that_is_old_at_the_first_sight_never_merges() {
+    let h = hub();
+    h.set_authority_extra(MERGE);
+    let d = latest_done(&h, TICKET);
+    let stamp = format!("{}\n", unattended_line(1, 10));
+    let p = pass_ago(&h, TICKET, d, &stamp, 2 * 3600 + 120);
+    for _ in 0..3 {
+        let t = tick(&h);
+        assert!(!h.merged(), "{}", t.all());
+        let line = left_line(&t);
+        assert!(
+            line.contains(&format!("held: the tick of this config dir first saw the passing verify result of {} (comment {p}) more than 2 hours after it was posted", key(TICKET))),
+            "{line}"
+        );
+    }
+    assert_eq!(merge_calls(&h), 0);
+    refused(&h.headless_read(&["merge", "5"]), SCOPE);
+    // a new done with a new verdict merges
+    done(&h, TICKET, "round: 2\n");
+    stamped_pass(&h);
+    let t = tick2(&h);
+    assert!(h.merged(), "{}", t.all());
+    // inside the limit the pass merges
+    let ok = hub();
+    ok.set_authority_extra(MERGE);
+    let d = latest_done(&ok, TICKET);
+    pass_ago(&ok, TICKET, d, &stamp, 3600);
+    let t = tick2(&ok);
+    assert!(ok.merged(), "{}", t.all());
+}
+
+/// `verify --fail` writes the board before it posts its result. A post that fails leaves no
+/// result, the Status in Review again and a board item that changed: the older pass is held.
+#[test]
+fn a_failed_verify_whose_post_fails_still_holds_the_older_pass() {
+    let h = hub();
+    h.set_authority_extra(MERGE);
+    let p = stamped_pass(&h);
+    tick(&h);
+    let results = h
+        .board
+        .comments_of(TICKET)
+        .iter()
+        .filter(|(_, _, b)| b.contains("verify: "))
+        .count();
+    h.fail_write(&format!("/issues/{TICKET}/comments"), 500);
+    let o = h.interactive(&[
+        "verify",
+        "5",
+        "--fail",
+        "--body",
+        "[demo] the demo does not run",
+    ]);
+    h.fail_nothing();
+    assert_ne!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stderr
+            .contains("no result message was posted, and the Status is Review again"),
+        "{}",
+        o.all()
+    );
+    assert_eq!(h.status_of_ticket().as_deref(), Some("Review"));
+    let now = h
+        .board
+        .comments_of(TICKET)
+        .iter()
+        .filter(|(_, _, b)| b.contains("verify: "))
+        .count();
+    assert_eq!(now, results, "no result was posted");
+    // the signed log shows the pass, and the board item changed: no headless merge
+    let t = tick2(&h);
+    assert!(!h.merged(), "{}", t.all());
+    assert_eq!(merge_calls(&h), 0);
+    assert!(
+        left_line(&t).contains(&format!("(comment {p}): that pass gives no headless merge")),
+        "{}",
+        t.all()
+    );
+}
+
+/// A Status write that fails stops a failed verify before its post: no result exists, so none
+/// can be deleted, and the command says that it failed.
+#[test]
+fn a_failed_verify_whose_status_write_fails_posts_no_result() {
+    let h = hub();
+    h.set_authority_extra(MERGE);
+    stamped_pass(&h);
+    let before = h.board.comments_of(TICKET).len();
+    h.board.fail_select_write(Some("In Progress"));
+    let o = h.interactive(&[
+        "verify",
+        "5",
+        "--fail",
+        "--body",
+        "[demo] the demo does not run",
+    ]);
+    h.board.fail_select_write(None);
+    assert_ne!(o.code, 0, "{}", o.all());
+    assert_eq!(h.board.comments_of(TICKET).len(), before, "{}", o.all());
+    assert_eq!(h.status_of_ticket().as_deref(), Some("Review"));
+}
+
 #[test]
 fn the_tick_notes_what_it_sees_in_every_mode_that_is_not_off() {
     for (extra, notes) in [("", false), (VERIFY, true), (MERGE, true)] {
@@ -1120,7 +1267,7 @@ fn the_daily_digest_has_a_part_about_the_unattended_coordinator_with_facts_only(
     let k = key(TICKET);
     assert!(
         body.ends_with(&format!(
-            "\nUnattended coordinator (mode verify), messages of {day} (UTC):\n- verdicts: pass 1 ({k}); fail 1 ({k}); budget used 2/10\n- answers 1; assignments 0; questions to the owner 0\n- merged after a pass of the unattended coordinator: 0\nVerified by the unattended coordinator, in Review and not merged: 1 ({k})\n"
+            "\nUnattended coordinator (mode verify), messages of {day} (UTC):\n- verdicts: pass 1 ({k}); fail 1 ({k}); budget used 2/10\n- answers 1; assignments 0; questions to the owner 0\n- merged after a pass of the unattended coordinator: 0\nVerified by the unattended coordinator, in Review and not merged: 1 ({k} held)\n"
         )),
         "{body}"
     );

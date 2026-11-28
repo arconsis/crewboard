@@ -755,10 +755,20 @@ pub enum Held {
     /// changed after the tick first saw the pass: something happened to the ticket that the
     /// signed log may not show any more (a failed result that moved it and was deleted).
     LeftReview(u64),
+    /// The tick first saw this pass more than [`MAX_PASS_AGE_AT_FIRST_SIGHT_SECS`] after GitHub
+    /// created it: nobody knows what happened to the ticket in that time.
+    Old(u64),
     /// The tick of this config dir did not see this pass at two runs yet. No fault: the merge
     /// waits for the next tick.
     NotSeen(u64),
 }
+
+/// How old a pass may be when the tick of a config dir first sees it (2 hours). The tick knows
+/// what happened to a ticket only from its first sight of the pass on. An older pass never gives
+/// a headless merge: a unit that was down, a new host, a lost state, a mode that was switched on
+/// later or an entry that was forgotten must not make an old pass a new one. A person merges
+/// it, or a new `done` gets a new verdict.
+pub const MAX_PASS_AGE_AT_FIRST_SIGHT_SECS: i64 = 2 * 3600;
 
 impl Held {
     /// Is this a hold that a person must look at ([`Held::NotSeen`] ends by itself)?
@@ -777,6 +787,10 @@ impl Held {
             ),
             Held::LeftReview(id) => format!(
                 "{key} left Review, or its board item changed, after the tick saw the passing verify result (comment {id}): that pass gives no headless merge any more; a new done with a new verify result does"
+            ),
+            Held::Old(id) => format!(
+                "the tick of this config dir first saw the passing verify result of {key} (comment {id}) more than {} hours after it was posted: it does not know what happened to the ticket in that time, and that pass gives no headless merge; a new done with a new verify result does",
+                MAX_PASS_AGE_AT_FIRST_SIGHT_SECS / 3600
             ),
             Held::NotSeen(id) => format!(
                 "the tick of this config dir did not see the passing verify result of {key} (comment {id}) at two runs yet: it merges at the second tick that sees the pass, while the ticket stays in Review and its board item is unchanged"
@@ -818,12 +832,13 @@ pub struct Seen<'a> {
     /// The results that were gone at a tick: the id and the time of that tick.
     pub gone: &'a [(u64, i64)],
     /// The pass that the tick saw last: its id, the `updatedAt` of the board item at the first
-    /// sight, and whether a later tick saw it again.
-    pub pass: Option<(u64, &'a str, bool)>,
+    /// sight, whether a later tick saw it again, and the time of the first sight.
+    pub pass: Option<(u64, &'a str, bool, i64)>,
 }
 
 /// Is the headless merge of a prose Gate held? `pass` is the comment id of the stamped pass of
-/// the latest `done`, `item_updated` the `updatedAt` of the board item as the command read it.
+/// the latest `done` and `pass_created` the time that GitHub gives it; `item_updated` is the
+/// `updatedAt` of the board item as the command read it.
 /// `unverified`: [`crate::ticket::unverified_comments`] of the comments that the command read.
 /// The first reason that holds, in the order of [`Held`].
 pub fn held(
@@ -831,6 +846,7 @@ pub fn held(
     unverified: &[u64],
     seen: &Seen<'_>,
     pass: u64,
+    pass_created: i64,
     item_updated: &str,
 ) -> Option<Held> {
     if let Some(id) = unverified.first() {
@@ -853,10 +869,15 @@ pub fn held(
         return Some(Held::LeftReview(pass));
     }
     match seen.pass {
-        Some((id, updated, _)) if id == pass && updated != item_updated => {
+        Some((id, updated, _, _)) if id == pass && updated != item_updated => {
             Some(Held::LeftReview(pass))
         }
-        Some((id, _, true)) if id == pass => None,
+        Some((id, _, _, first))
+            if id == pass && first - pass_created > MAX_PASS_AGE_AT_FIRST_SIGHT_SECS =>
+        {
+            Some(Held::Old(pass))
+        }
+        Some((id, _, true, _)) if id == pass => None,
         _ => Some(Held::NotSeen(pass)),
     }
 }
@@ -1182,35 +1203,41 @@ mod tests {
         assert_eq!(result_ids(&log), [3]);
         let ready = Seen {
             ids: &[3],
-            pass: Some((3, "u1", true)),
+            pass: Some((3, "u1", true, 50)),
             ..Seen::default()
         };
         // the one state that merges: seen twice, the item unchanged, nothing gone
-        assert_eq!(held(&log, &[], &ready, 3, "u1"), None);
+        assert_eq!(held(&log, &[], &ready, 3, 0, "u1"), None);
         // no state, a first sight only, and the pass of another comment
         assert_eq!(
-            held(&log, &[], &Seen::default(), 3, "u1"),
+            held(&log, &[], &Seen::default(), 3, 0, "u1"),
             Some(Held::NotSeen(3))
         );
         let first = Seen {
-            pass: Some((3, "u1", false)),
+            pass: Some((3, "u1", false, 50)),
             ..ready
         };
-        assert_eq!(held(&log, &[], &first, 3, "u1"), Some(Held::NotSeen(3)));
-        assert_eq!(held(&log, &[], &ready, 9, "u1"), Some(Held::NotSeen(9)));
+        assert_eq!(held(&log, &[], &first, 3, 0, "u1"), Some(Held::NotSeen(3)));
+        assert_eq!(held(&log, &[], &ready, 9, 0, "u1"), Some(Held::NotSeen(9)));
         assert!(!Held::NotSeen(3).needs_a_person());
         // the board item changed since the first sight, or a tick noted that the ticket left
-        assert_eq!(held(&log, &[], &ready, 3, "u2"), Some(Held::LeftReview(3)));
+        assert_eq!(
+            held(&log, &[], &ready, 3, 0, "u2"),
+            Some(Held::LeftReview(3))
+        );
         let left = Seen {
             left: &[3],
             ..ready
         };
-        assert_eq!(held(&log, &[], &left, 3, "u1"), Some(Held::LeftReview(3)));
+        assert_eq!(
+            held(&log, &[], &left, 3, 0, "u1"),
+            Some(Held::LeftReview(3))
+        );
         // a new pass of such a ticket is judged fresh
-        assert_eq!(held(&log, &[], &left, 9, "u1"), Some(Held::NotSeen(9)));
+        assert_eq!(held(&log, &[], &left, 9, 0, "u1"), Some(Held::NotSeen(9)));
         // an unverified comment comes first
         assert_eq!(
-            held(&log, &[9, 12], &ready, 3, "u1"),
+            held(&log, &[9, 12], &ready, 3, 0, "u1"),
             Some(Held::Unverified(9))
         );
         // a result that a tick saw is gone: not noted yet, and noted
@@ -1218,21 +1245,28 @@ mod tests {
             ids: &[3, 4],
             ..ready
         };
-        assert_eq!(held(&log, &[], &saw_more, 3, "u1"), Some(Held::Gone(4)));
+        assert_eq!(held(&log, &[], &saw_more, 3, 0, "u1"), Some(Held::Gone(4)));
         let noted = Seen {
             gone: &[(4, 100)],
             ..saw_more
         };
-        assert_eq!(held(&log, &[], &noted, 3, "u1"), Some(Held::Gone(4)));
+        assert_eq!(held(&log, &[], &noted, 3, 0, "u1"), Some(Held::Gone(4)));
         // a release: an owner comment or an attended assignment after the time of the note
         let at = |m: VMsg, created: i64| VMsg { created, ..m };
         let with = |m: VMsg| -> Vec<VMsg> { log.iter().cloned().chain([m]).collect() };
         assert_eq!(
-            held(&with(at(owner(6, "go on"), 101)), &[], &noted, 3, "u1"),
+            held(&with(at(owner(6, "go on"), 101)), &[], &noted, 3, 0, "u1"),
             None
         );
         assert_eq!(
-            held(&with(at(assignment(6, PROSE), 101)), &[], &noted, 3, "u1"),
+            held(
+                &with(at(assignment(6, PROSE), 101)),
+                &[],
+                &noted,
+                3,
+                0,
+                "u1"
+            ),
             None
         );
         // not a release: the same before the note, a new stamped result, an unattended
@@ -1254,9 +1288,27 @@ mod tests {
             ),
             at(dev(6, COORD, Kind::Info, "fine"), 200),
         ] {
-            assert_eq!(held(&with(m), &[], &noted, 3, "u1"), Some(Held::Gone(4)));
+            assert_eq!(held(&with(m), &[], &noted, 3, 0, "u1"), Some(Held::Gone(4)));
         }
-        for h in [Held::Gone(4), Held::Unverified(9), Held::LeftReview(3)] {
+        // a pass that was old at the first sight never merges, also when a tick confirmed it
+        let limit = MAX_PASS_AGE_AT_FIRST_SIGHT_SECS;
+        let late = Seen {
+            pass: Some((3, "u1", true, 10 + limit + 1)),
+            ..ready
+        };
+        assert_eq!(held(&log, &[], &late, 3, 10, "u1"), Some(Held::Old(3)));
+        let in_time = Seen {
+            pass: Some((3, "u1", true, 10 + limit)),
+            ..ready
+        };
+        assert_eq!(held(&log, &[], &in_time, 3, 10, "u1"), None);
+        assert_eq!(limit, 7_200);
+        for h in [
+            Held::Old(3),
+            Held::Gone(4),
+            Held::Unverified(9),
+            Held::LeftReview(3),
+        ] {
             assert!(h.needs_a_person());
             assert!(h.clause("a/b#5").contains("a/b#5"));
         }

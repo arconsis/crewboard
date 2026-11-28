@@ -187,13 +187,30 @@ pub(crate) fn merge_hold(ac: &AgentCtx, t: &Ticket, pass: u64) -> Option<crate::
             ids: &e.ids,
             left: &e.left,
             gone: &e.gone,
-            pass: e
-                .pass
-                .as_ref()
-                .map(|p| (p.id, p.item_updated.as_str(), p.confirmed.is_some())),
+            pass: e.pass.as_ref().map(|p| {
+                (
+                    p.id,
+                    p.item_updated.as_str(),
+                    p.confirmed.is_some(),
+                    p.first,
+                )
+            }),
         }
     });
-    crate::unattended::held(&t.msgs, &unverified, &seen, pass, &t.item.updated_at)
+    // a pass that is not in the log any more has no time: it is as old as can be
+    let created = t
+        .msgs
+        .iter()
+        .find(|m| m.comment_id == pass)
+        .map_or(0, |m| m.created);
+    crate::unattended::held(
+        &t.msgs,
+        &unverified,
+        &seen,
+        pass,
+        created,
+        &t.item.updated_at,
+    )
 }
 
 /// The key (`event=` line) of the note to the owner that the verdicts of the UTC day `day` are

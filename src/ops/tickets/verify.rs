@@ -874,7 +874,23 @@ fn act_verify(
     {
         super::check_status_unchanged(ac, &t.item_id, &t.key(), from, Some(m.to))?;
     }
-    let posted = post_with(
+    // A failed verify without a stop writes the board before it posts its result. The headless
+    // merge of a prose Gate relies on it (spec/agents#the-merge-mode): the board item of a
+    // ticket that has a failed result has changed, so a result that somebody deletes later
+    // does not leave an older pass on an untouched item. A stop at the round limit keeps its
+    // order (the result, then the writes of the stop): its finish path needs the ticket in
+    // Review with the result in the log.
+    let board_first = p.round_stop.is_none();
+    if let (true, Some(m)) = (board_first, &p.fail_move) {
+        super::set_select_status(ac, &t.item_id, m.to)?;
+        if let Some(order) = m.order
+            && let Err(e) =
+                order::write_order(ac, &t.item_id, order, &work_write_ctx_of(l.me.actor, false))
+        {
+            return Err(fail_not_posted(ac, t, m.to, e));
+        }
+    }
+    let posted = match post_with(
         ac,
         t,
         clock,
@@ -885,7 +901,15 @@ fn act_verify(
             comment: p.done_comment,
         },
         &p.body,
-    )?;
+    ) {
+        Ok(posted) => posted,
+        Err(e) => {
+            return Err(match (board_first, &p.fail_move) {
+                (true, Some(m)) => fail_not_posted(ac, t, m.to, e),
+                _ => e,
+            });
+        }
+    };
     let mut out = format!(
         "{}result message {} ({})\n{}",
         p.first_line, posted.id, posted.url, p.rest
@@ -898,10 +922,6 @@ fn act_verify(
         return Ok(out);
     }
     if let Some(m) = &p.fail_move {
-        super::set_select_status(ac, &t.item_id, m.to)?;
-        if let Some(order) = m.order {
-            order::write_order(ac, &t.item_id, order, &work_write_ctx_of(l.me.actor, false))?;
-        }
         remember(ac, t, m.to, t.agent());
         out.push_str(&m.line);
         if p.clear_needs_owner {
@@ -909,6 +929,27 @@ fn act_verify(
         }
     }
     Ok(out)
+}
+
+/// A failed verify moved the Status to `to` and then could not finish (`e`: the write of the
+/// `Order`, or the post of the result). The Status goes back to Review, so the same command can
+/// run again; the board item has changed all the same. When that write fails too, the ticket
+/// stays in `to` without a result message. Standard error says which of the two holds; the
+/// error of the command is `e`, unchanged.
+fn fail_not_posted(ac: &AgentCtx, t: &Ticket, to: Status, e: CbError) -> CbError {
+    match super::set_select_status(ac, &t.item_id, Status::Review) {
+        Ok(()) => eprintln!(
+            "note: the failed verify of {} was not recorded: no result message was posted, and the Status is Review again. Run the same command again",
+            t.key()
+        ),
+        Err(back) => eprintln!(
+            "warning: the failed verify of {} was not recorded: no result message was posted, and the Status is {} without it, because the write back to Review failed too ({}). The owner moves the ticket back to Review (`crewboard move`), or the dev agent delivers again with `done`; then run the same command again",
+            t.key(),
+            to.name(),
+            back.to_string().lines().next().unwrap_or("").trim()
+        ),
+    }
+    e
 }
 
 /// Who runs `verify`.

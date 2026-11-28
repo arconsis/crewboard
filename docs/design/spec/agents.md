@@ -745,7 +745,9 @@ holds:
    notes the time when it notices a gone result. From then on the ticket is held, also for a
    new `done` with a new stamped pass: a new verify result alone releases nothing. The release
    is a comment of the owner on the ticket, or an assignment of an attended coordinator (one
-   without the line `unattended:`), that GitHub created after that time. A deleted message of
+   without the line `unattended:`), that GitHub created after that time. Any comment of the
+   owner releases the hold, also one about another matter: crewboard does not read what it
+   says. A deleted message of
    this coordinator is also reported to the owner by the note check of the tick.
 9. The tick of this config dir saw this pass at two runs, and the ticket was in Review all the
    time between them and since:
@@ -759,18 +761,35 @@ holds:
    - When the `updatedAt` of the board item differs from the noted one, the same holds: a move
      of the ticket between two ticks changes it. Any other write to the board item of a ticket
      that waits for its merge has the same effect, and the interactive coordinator then merges.
+   - A pass that GitHub created more than 2 hours before the tick first saw it never gives a
+     headless merge (`MAX_PASS_AGE_AT_FIRST_SIGHT_SECS`). The tick knows what happened to a
+     ticket only from its first sight of the pass on. So a unit that was down, a new host, a
+     lost state, a mode that was switched on after the pass and an entry that was forgotten do
+     not make an old pass a new one. A person merges it, or a new `done` gets a new verdict.
    - A new stamped pass (another comment: after a new `done`, or a new verify) is judged fresh.
 
    This is what is left of a failed verify that somebody hid: `verify --fail` moves the ticket
    out of Review in the same command, so the tick does not see the failed result in Review; it
-   sees that the ticket left.
+   sees that the ticket left. For that, a failed verify writes the board before it posts its
+   result: the Status, and the `Order` when the agent is busy, then the result message. A
+   failed result therefore exists only on a board item that changed. When the post fails, the
+   command writes the Status back to Review and says so on standard error; no result exists,
+   the same command can run again, and the board item has changed all the same, so an older
+   pass is held. When that write back fails too, the ticket is In Progress (or Ready) without
+   a result message: the owner moves it back to Review, or the dev agent delivers again. A
+   failed verify that stops the ticket at the round limit keeps the other order (the result,
+   the question, the label, then the Status), because its finish path needs the ticket in
+   Review with the result in the log; a stop whose later write failed is finished by the next
+   tick, and a stop result that somebody deletes before that tick is not detected.
 
 The tick keeps what it saw in the state cache of the config dir (`review_results`: per ticket
 the result ids, at most 20; the pass that waits; the ids that left Review; the gone results
 with the time of the note). It notes in every mode that is not `off`, so a switch from `verify`
 to `verify-and-merge` knows what happened before. With the mode `off` the tick notes nothing
 new; it still marks the noted tickets that left Review. The entry is left out of the file when
-empty, and it is forgotten 90 days after the tick last saw the ticket in Review. Every part of
+empty. An entry that holds nothing is forgotten 90 days after the tick last saw the ticket in
+Review. An entry that holds a pass that left Review or a gone result is never forgotten by its
+age: the tick drops it only when the issue is closed or the ticket left the board. Every part of
 an entry only grows, so a save of an older copy of the state takes nothing away. The tick
 prints one line for a held ticket, and makes no merge call for it: `left for the interactive
 coordinator: <key>, held: <reason>` for 7, 8 and a pass that left Review, and `... not merged
@@ -791,11 +810,15 @@ Review. The tick detects:
 
 It cannot detect one case. The pass is posted; a failed result moves the ticket out of Review;
 somebody deletes that result and sets the board back to Review; and all of this happens before
-the first tick after the pass. No tick saw the pass before, the signed log shows only the pass,
-and the board item has no earlier value to compare with. That pass merges at the second tick.
-The window is the time from the pass to the next tick of the unit: one tick interval at most,
-and the time that a model wake holds the lock in addition. The same holds for a host that lost
-the state of its config dir: it starts again with what the signed log shows.
+the first tick that sees the pass. No tick saw the pass before, the signed log shows only the
+pass, and the board item has no earlier value to compare with. That pass merges at the second
+tick. The window is the time from the pass to the first tick that sees it. With a unit that
+runs, that is one tick interval, and the time that a model wake holds the lock in addition. It
+is never more than 2 hours: a pass that is older than that at its first sight does not merge.
+Nothing makes the window longer: not a unit that was down, not a lost state, not a new host and
+not an entry that the tick forgot. One smaller case stays beside it: a failed result that
+stops the ticket at the round limit, whose later write failed and which somebody deletes before
+the next tick.
 
 So the sentences "a failed result after a pass decides" and "a stop at the round limit ends the
 pass" hold for a message that still exists; for a hidden one they hold through 7, 8 and 9,

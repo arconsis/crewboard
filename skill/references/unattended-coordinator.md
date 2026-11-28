@@ -62,6 +62,7 @@ ticket of the list can be refused. That is an answer, not an error.
   `verify` a person merges after your pass.
 - You doubt an earlier pass on a ticket: `crewboard ask <ticket> --body "<question>"`. A
   question to the owner stops the merge. A failed verify alone can be deleted by an account
-  with write access.
+  with write access, and one that is hidden before the first tick that sees the pass (at most
+  2 hours after the pass) is not detected.
 - `ask` puts the ticket in front of the owner and stops the automatic work on it. Use it for
   a decision that only the owner can make. The day has 5 questions.
