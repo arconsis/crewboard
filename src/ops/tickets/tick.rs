@@ -646,10 +646,10 @@ pub fn tick(
     let mut needs = Vec::new();
     if buckets.review.is_empty() {
         out = format!("tick: no ticket in Review\n{out}");
-        mark_left_review(ac, &[])?;
+        mark_left_review(ac, &scan, &[])?;
     } else {
         let review = review_tickets(&buckets.review, &cache, &mut out);
-        mark_left_review(ac, &review)?;
+        mark_left_review(ac, &scan, &review)?;
         handle_review(ac, &scan, review, &cache, &mut out, &mut needs)?;
     }
     let (lines, judgment) = judgment_lines(ac, &scan, &buckets, scan_failed.as_deref(), needs);
@@ -1015,7 +1015,7 @@ fn one_judged(ac: &mut AgentCtx, s: &Scan<'_>, t: &Ticket, key: &str) -> CbResul
 /// The state is written before the merge of this run, and only when it changes or when the
 /// last look is a day old. An entry of a ticket that left Review long ago is forgotten.
 fn note_results(ac: &AgentCtx, s: &Scan<'_>, t: &Ticket, pass: Option<u64>) -> CbResult<()> {
-    use crate::state::{NOTE_KEEP_SECS, SeenPass};
+    use crate::state::SeenPass;
     let key = crate::ops::unattended::floor_key(&t.tref());
     let now_ids = crate::unattended::result_ids(&t.msgs);
     let mut cache = ac.load_cache();
@@ -1056,10 +1056,6 @@ fn note_results(ac: &AgentCtx, s: &Scan<'_>, t: &Ticket, pass: Option<u64>) -> C
         e.at = s.now;
         cache.tick.review_results.insert(key, e);
     }
-    cache
-        .tick
-        .review_results
-        .retain(|_, r| s.now - r.at < NOTE_KEEP_SECS);
     if cache.tick.review_results != before {
         ac.save_cache_required(&mut cache)?;
     }
@@ -1071,8 +1067,11 @@ fn note_results(ac: &AgentCtx, s: &Scan<'_>, t: &Ticket, pass: Option<u64>) -> C
 /// among them never gives a headless merge (spec/agents#the-merge-mode). A failed verify moves
 /// a ticket out of Review; when somebody deletes that result and sets the board back to Review,
 /// the signed log shows the old pass again, and this note is what is left of the fail.
-fn mark_left_review(ac: &AgentCtx, review: &[TicketRef]) -> CbResult<()> {
-    let mut cache = ac.load_cache();
+///
+/// It also forgets the entries that are not needed any more ([`droppable`]). The file is changed
+/// under its lock, because a plain save takes back what a concurrent copy still holds.
+fn mark_left_review(ac: &AgentCtx, s: &Scan<'_>, review: &[TicketRef]) -> CbResult<()> {
+    let cache = ac.load_cache();
     if cache.tick.review_results.is_empty() {
         return Ok(());
     }
@@ -1080,21 +1079,74 @@ fn mark_left_review(ac: &AgentCtx, review: &[TicketRef]) -> CbResult<()> {
         .iter()
         .map(crate::ops::unattended::floor_key)
         .collect();
-    let mut changed = false;
-    for (key, e) in cache.tick.review_results.iter_mut() {
-        if in_review.contains(key) {
-            continue;
+    // the board item of each ticket that the index knows, by the key of the entries
+    let items: std::collections::BTreeMap<String, &str> = cache
+        .index
+        .tickets
+        .iter()
+        .filter_map(|(k, id)| {
+            Some((
+                crate::ops::unattended::floor_key(&TicketRef::parse(k)?),
+                id.as_str(),
+            ))
+        })
+        .collect();
+    let gone_for_good = |key: &str| -> bool {
+        items.get(key).is_some_and(|id| {
+            match s.items.iter().find(|it| it.id == *id) {
+                // the ticket left the board
+                None => true,
+                Some(it) => it.issue_closed(),
+            }
+        })
+    };
+    let drop: Vec<String> = cache
+        .tick
+        .review_results
+        .iter()
+        .filter(|(key, e)| droppable(e, s.now, gone_for_good(key)))
+        .map(|(key, _)| key.clone())
+        .collect();
+    let leaves = cache.tick.review_results.iter().any(|(key, e)| {
+        !in_review.contains(key) && {
+            let mut next = e.clone();
+            next.with_left(&noted_ids(e));
+            next.left != e.left
         }
-        let mut ids = e.ids.clone();
-        ids.extend(e.pass.as_ref().map(|p| p.id));
-        let before = e.left.clone();
-        e.with_left(&ids);
-        changed |= e.left != before;
+    });
+    if drop.is_empty() && !leaves {
+        return Ok(());
     }
-    if changed {
-        ac.save_cache_required(&mut cache)?;
+    crate::state::StateCache::update_locked(&ac.state_path(), |c| {
+        c.tick.review_results.retain(|key, _| !drop.contains(key));
+        for (key, e) in c.tick.review_results.iter_mut() {
+            if !in_review.contains(key) {
+                let ids = noted_ids(e);
+                e.with_left(&ids);
+            }
+        }
+        Ok(())
+    })
+}
+
+/// The result ids of an entry, with its pass.
+fn noted_ids(e: &crate::state::SeenResults) -> Vec<u64> {
+    let mut ids = e.ids.clone();
+    ids.extend(e.pass.as_ref().map(|p| p.id));
+    ids
+}
+
+/// May the tick forget the entry of a ticket? An entry that holds a pass that left Review or a
+/// gone result is kept while the issue is open and the ticket is on the board (`gone_for_good`
+/// says that one of them ended): its age never ends it, because the old pass would then be a
+/// new one. Any other entry is forgotten when the tick did not see the ticket in Review for
+/// `NOTE_KEEP_SECS`. Pure.
+fn droppable(e: &crate::state::SeenResults, now: i64, gone_for_good: bool) -> bool {
+    if e.holds() {
+        gone_for_good
+    } else {
+        !e.kept(now)
     }
-    Ok(())
 }
 
 /// The merge of a verified ticket by the tick: the lines of `merge_ticket`, or one `left` line
@@ -1298,6 +1350,36 @@ fn one_ci_only(ac: &mut AgentCtx, t: &Ticket, key: &str) -> CbResult<String> {
 #[cfg(test)]
 mod tests {
     use super::is_in_work;
+
+    #[test]
+    fn an_entry_that_holds_something_is_forgotten_only_with_its_ticket() {
+        use super::droppable;
+        use crate::state::{NOTE_KEEP_SECS, SeenResults};
+        let now = 10 * NOTE_KEEP_SECS;
+        let old = |e: SeenResults| SeenResults { at: 5, ..e };
+        let plain = old(SeenResults::default());
+        let left = old(SeenResults {
+            left: vec![3],
+            ..SeenResults::default()
+        });
+        let gone = old(SeenResults {
+            gone: vec![(3, 7)],
+            ..SeenResults::default()
+        });
+        // an entry that holds nothing goes by its age, whatever the ticket is
+        assert!(droppable(&plain, now, false));
+        let fresh = SeenResults {
+            at: now - 5,
+            ..plain.clone()
+        };
+        assert!(!droppable(&fresh, now, true));
+        // one that holds a pass that left Review, or a gone result, never goes by its age
+        for e in [&left, &gone] {
+            assert!(!droppable(e, now, false));
+            // the issue is closed, or the ticket left the board
+            assert!(droppable(e, now, true));
+        }
+    }
 
     #[test]
     fn a_ticket_in_work_is_in_progress_blocked_ready_or_the_legacy_option() {

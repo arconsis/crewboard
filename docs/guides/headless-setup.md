@@ -263,7 +263,11 @@ coordinator runs `merge` itself. A ticket with `CI: none`, a local gate or a
 
 The merge is not in the run that first sees the pass. The tick notes a new pass, and it
 merges at a later tick when the ticket was in Review all the time and its board item did not
-change. So a merge comes one tick interval after the verdict at the earliest.
+change. So a merge comes one tick interval after the verdict at the earliest. Any write to the
+board item of a ticket that waits for its merge holds it for the interactive coordinator: a
+move, a change of its `Order`, an edit of another board field. A comment on the issue does not.
+A pass that is more than 2 hours old when the tick first sees it (the unit was down, the host
+is new, you switched the mode on later) is not merged by the tick either: a person merges it.
 
 What a failed verify is worth after a pass: GitHub lets every account with write access delete
 or edit the comments of others and write the board, and the agent accounts have write access.
@@ -273,13 +277,15 @@ The tick detects this in three ways, and then prints `left for the interactive c
 
 - the ticket was not in Review at a tick, or its board item changed, after the tick first saw
   the pass. That pass never merges; a new `done` with a new verdict does;
-- a verify result that the tick saw is gone. The ticket is held until you comment on it, or
-  your interactive coordinator assigns it again; a new verdict alone does not end this;
+- a verify result that the tick saw is gone. The ticket is held until you comment on it (any
+  comment of yours releases it), or your interactive coordinator assigns it again; a new
+  verdict alone does not end this;
 - a comment of the ticket was edited, or has a crew header and does not verify. Your
   interactive coordinator reads the ticket and merges it.
 
 One case is not detected: the fail, its deletion and the move back all happen before the first
-tick after the pass (one tick interval at most, plus the time of a model wake). So when you or
+tick that sees the pass. That window is the time from the pass to that tick: one tick interval
+with a unit that runs, and never more than 2 hours. So when you or
 your interactive coordinator disagree with a pass of the model, do not only post a failed
 verify: run `crewboard ask <ticket> --body "..."` or block the ticket. A question to the owner
 stops the merge until you answer, and only you end it.

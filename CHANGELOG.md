@@ -126,8 +126,13 @@ Added:
   and is no verified message (this also holds for a valid message outside the replay window
   and for any comment that its author edited). The limit: every account with write access can
   delete a comment and write the board. A failed result that is posted, deleted and followed
-  by a move back to Review before the first tick after the pass is not detected: at most one
-  tick interval, plus the time of a model wake. Use `ask` or a block to stop a merge, not a
+  by a move back to Review before the first tick that sees the pass is not detected. That
+  window is the time from the pass to that tick: one tick interval with a unit that runs, and
+  never more than 2 hours, because a pass that is older than 2 hours at its first sight gives
+  no headless merge. An entry of the state that holds a pass that left Review or a gone result
+  does not expire by its age. Changed with it: a failed `verify` writes the Status (and the
+  `Order`) before it posts its result, and writes the Status back to Review when the post
+  fails; a failed verify that stops a ticket at the round limit keeps its order. Use `ask` or a block to stop a merge, not a
   failed verify alone. The mode widens only the check of the kind
   of Gate. Every other check of a headless merge stays: `coordinator_may_merge`, a counted CI
   run that is green for the SHA, no protected path and no guarded path (also behind another

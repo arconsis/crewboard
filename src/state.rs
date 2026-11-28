@@ -310,7 +310,8 @@ pub struct SeenResults {
     /// The comment ids of the verify results, at most [`MAX_SEEN_RESULTS`] (the newest).
     pub ids: Vec<u64>,
     /// When the tick last saw the ticket in Review (Unix seconds). An entry that is older than
-    /// [`NOTE_KEEP_SECS`] is forgotten: the ticket left Review long ago.
+    /// [`NOTE_KEEP_SECS`] is forgotten, unless it holds something ([`SeenResults::holds`]): the
+    /// ticket left Review long ago.
     pub at: i64,
     /// The stamped pass of the latest `done` that the tick saw last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -354,6 +355,19 @@ fn union_ids(a: &[u64], b: &[u64], keep: usize) -> Vec<u64> {
 }
 
 impl SeenResults {
+    /// Does the entry hold a pass that left Review, or a gone result? Such an entry does not
+    /// expire by its age: forgetting it would make the old pass a new one. The tick drops it
+    /// when the issue is closed or the ticket left the board.
+    pub fn holds(&self) -> bool {
+        !self.left.is_empty() || !self.gone.is_empty()
+    }
+
+    /// Is the entry kept at `now`: it holds something, or the tick saw the ticket in Review
+    /// less than [`NOTE_KEEP_SECS`] ago?
+    pub fn kept(&self, now: i64) -> bool {
+        self.holds() || now - self.at < NOTE_KEEP_SECS
+    }
+
     /// These ids with `more`: no id twice, in rising order, the newest [`MAX_SEEN_RESULTS`].
     pub fn with(&self, more: &[u64], at: i64) -> SeenResults {
         SeenResults {
@@ -458,8 +472,8 @@ impl TickState {
     pub(crate) fn merge_unattended(&mut self, disk: &TickState) {
         // the results that a concurrent writer noted stay: an id is never taken away by a save
         // of an older copy. An entry that is too old is not taken from the file again.
-        let keep_from = crate::clock::now_epoch() - NOTE_KEEP_SECS;
-        for (key, d) in disk.review_results.iter().filter(|(_, d)| d.at > keep_from) {
+        let now = crate::clock::now_epoch();
+        for (key, d) in disk.review_results.iter().filter(|(_, d)| d.kept(now)) {
             let merged = match self.review_results.get(key) {
                 Some(mine) => mine.merged(d),
                 None => d.clone(),
@@ -1155,6 +1169,31 @@ mod tests {
         );
         // an entry that is too old is not taken from the file again
         assert!(!got.contains_key("a/b#6"));
+        // unless it holds a pass that left Review or a gone result: that one never expires
+        for held in [
+            SeenResults {
+                left: vec![9],
+                at: now - 10 * NOTE_KEEP_SECS,
+                ..SeenResults::default()
+            },
+            SeenResults {
+                gone: vec![(9, 5)],
+                at: now - 10 * NOTE_KEEP_SECS,
+                ..SeenResults::default()
+            },
+        ] {
+            assert!(held.holds() && held.kept(now));
+            StateCache::update_locked(&p, |c| {
+                c.tick.review_results.insert("a/b#7".into(), held.clone());
+                Ok(())
+            })
+            .unwrap();
+            StateCache::load(&dir.path().join("none.json"))
+                .save(&p)
+                .unwrap();
+            assert_eq!(StateCache::load(&p).tick.review_results["a/b#7"], held);
+        }
+        assert!(!SeenResults::default().holds());
         // the newest ids stay when a ticket has many
         let many: Vec<u64> = (1..=30).collect();
         let kept = SeenResults::default().with(&many, 1);
