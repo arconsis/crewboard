@@ -67,6 +67,7 @@ agent: a retrospective looks for classes of causes, and a ranking of agents hide
 | Gates | The tickets by the kind of their signed Gate: the `gate:` line of the latest assignment, never the issue body. `ci` is the typed CI-only Gate that the [headless coordinator](agents.md#headless-coordinator) can verify and merge; every other text is "another Gate". For each kind: the tickets and the share whose first verify passed. The share of `ci` tickets says how much of the work CI alone can decide. |
 | Verify fails by class | For each class: the count and the fails (ticket and URL). The text lists the latest 5 fails of a class and then the line `... and N more (--json lists all)`. The same limit holds for every list of the text. `--json` lists all. |
 | Repeated faults | The review fails that are rework, by the tag of their note. A tag is the word in brackets at the start of the note of `verify --fail` (`[formatter] ...`: lower-case letters, digits and `-`, at most 24); a failed check of the tool has the tag `check-<name>`. The text lists each tag with 3 fails or more with its fails, then the tags below 3 with their counts, then the number of review fails without a tag. `--json` has `tags.rows` (every tag) and `tags.untagged`. The section is left out when no review fail exists. [From a repeated fault to a rule](../../guides/lessons.md) says what the owner does with it. |
+| Checks that never failed | The checks of the tool with 5 or more signed runs, no failed run and no red proof, the most runs first. Such a check may test nothing. [Checks that never failed](#checks-that-never-failed) has the definitions. |
 | Rounds | The 5 tickets with the most fails that are rework. |
 | Andon | The questions to the owner, to the coordinator and to another agent. The round-limit stops (text: `round-limit stops`, JSON: `andon.round_limit_stops`): the questions to the owner that a coordinator posted at the [round limit](tickets.md#round-limit), found by their fixed first line. Each stop is also a question to the owner. The `blocked` and the parked messages. The question to the owner that is still open, for each ticket that has not ended. |
 | Refusals mentioned | For each [refusal id](../../reference/refusals.md) that a dev agent names as a whole word in a `question`, `blocked` or `report` message: the count and the messages. A refusal of the CLI is not on the board, so this is its only trace. |
@@ -181,6 +182,56 @@ Known limits:
   as open, or its wait ends at a later comment of the owner.
 - A revert PR that was never merged, and a later ticket that repairs the work, are not counted.
 
+### Checks that never failed
+
+A check that cannot fail proves nothing
+([A check that must be red first](ci.md#a-check-that-must-be-red-first)). This section lists
+the checks of `AUTHORITY.md` that passed on every run of the tool in the period and were never
+seen red. The owner then asks for one proof with `--must-fail-at`, or repairs the check.
+
+A **run** is one signed line of the tool that names the check. Only these lines count:
+
+- the line `local-gate: tool-run ...` of a `done` of the assignee (`done --run-check`);
+- the line `coordinator-local-gate: tool-run ...` of a verify pass of a coordinator
+  (`verify --run-check`, and the headless `tick` for a Gate `checks: ...`);
+- the note of a verify fail of a coordinator that starts with
+  `the tool ran the checks of the Gate: check <name>`: the fail that `tick` writes when a check
+  failed.
+
+A verify result copies the `local-gate:` line of its `done`. The copy is the run of the `done`,
+so it does not count again. The trust filter of [What counts](#what-counts) applies: a line
+without a valid signature, or from a sender that may not do the act, counts nowhere.
+
+For each check, the report counts the runs, the **failed runs** (the fails of `tick` above) and
+the **red proofs** (the passes with the clause `; red at <sha12>` of `--must-fail-at`). A
+check is listed when it has 5 runs or more, no failed run and no red proof. Below 5 runs, a row
+of passes is what a sound check shows for careful work, so the list stays short. The limit is a
+constant of the code (`NEVER_FAILED_FROM`), like the limit 3 of the section Repeated faults.
+
+Each repo is judged on its own, as in [Outcome](#outcome): a check of the same name runs on
+other code in another repo. The repo is the repo of the PR that the message names (the ticket
+repo when it names none). A former name counts as its current repo.
+
+The text lists each such check with its runs and the URL of its latest run. A check of another
+repo than the main repo has `in <repo>` after its name. The section is left out when the period
+has no signed line of a check run, like the section Repeated faults. When it has such lines
+and no check is listed, it has one line `none` with the rule. `--json` has `checks.rows` (every
+check with a run: `repo`, `check`, `runs`, `failed`, `red`, `never_failed` and the `latest`
+event), `checks.never_failed_from` and `checks.unnamed`.
+
+Known limits:
+
+- An attended `verify --run-check` or `done --run-check` whose check fails writes nothing: the
+  refusal `check-failed` stops the command. Such a failed run is not seen. A check that failed
+  only there can be listed.
+- A failed run of `tick` names only the check that failed. The checks that ran before it in
+  the same run are not counted.
+- A line that is too long names only the count of its checks (`40 checks rc=0`). It counts for
+  no check. The text and `checks.unnamed` give the number of such lines.
+- `crewboard check` writes nothing, so its runs are not seen.
+- A review fail with a typed tag such as `[check-tests]` is the text of a coordinator, not a run
+  of the tool. It does not count here (it counts in Repeated faults).
+
 ### Classes of a verify fail
 
 `verify` writes each `failed:` line, in the signed result and in its own answer, from a fixed
@@ -240,7 +291,8 @@ For the reverts of the section [Outcome](#outcome): one request for each 100 com
 default branch of each repo of the initiative that has a merged ticket, from the start of the
 window of that repo. This read follows at most 10 pages for each repo, that is 1000 commits.
 It is the only read of commits, and `retro` reads no PR. A report without a merged ticket sends
-no such request.
+no such request. The section [Checks that never failed](#checks-that-never-failed) reads the
+signed lines in the comments above and sends no request of its own.
 
 This read is soft, and each repo is judged on its own. When the read of a repo fails, or when
 the repo has more than 1000 commits in its window, the report prints without the tickets of

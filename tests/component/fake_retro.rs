@@ -986,3 +986,106 @@ fn the_report_counts_a_drop_with_a_merged_pr_on_its_own() {
     );
     no_unhandled(&fake);
 }
+
+/// A verify pass of the coordinator with this local-run line of the tool.
+fn tool_pass_body(line: &str) -> String {
+    format!(
+        "verify: pass\npr: https://github.com/{REPO}/pull/1\nsha: abc\nhead_now: abc\nci: none\ncoordinator-local-gate: {line}\n"
+    )
+}
+
+#[test]
+fn a_check_with_five_signed_passes_and_no_red_result_is_listed_and_costs_no_request() {
+    let (fake, c, b) = crew();
+    let (t1, t2) = two_tickets(&fake, &c, &b);
+    let from = fake.requests().len();
+    let o = retro(&fake, &c.dir, &[]);
+    let plain_reads = fake.requests().len() - from;
+    // no line of the tool: no section
+    assert!(
+        !o.stdout.contains("Checks that never failed"),
+        "{}",
+        o.all()
+    );
+
+    // each run has its own time in the line: the same signed text again is a copy
+    let run = |name: &str, secs: u64| {
+        tool_pass_body(&format!(
+            "tool-run host-a: {name} rc=0 {secs}s; clean checkout of abc"
+        ))
+    };
+    for secs in 0..5 {
+        fake.signed_now(
+            &c.key,
+            &c.name,
+            &b.name,
+            Kind::Report,
+            t1,
+            &run("tests", secs),
+        );
+    }
+    // five passes of lint, one with a red proof
+    for secs in 0..4 {
+        fake.signed_now(
+            &c.key,
+            &c.name,
+            &b.name,
+            Kind::Report,
+            t2,
+            &run("lint", secs),
+        );
+    }
+    let red =
+        tool_pass_body("tool-run host-a: lint rc=0 2s; red at 0123456789ab; clean checkout of abc");
+    fake.signed_now(&c.key, &c.name, &b.name, Kind::Report, t2, &red);
+    // the same text without a valid signature, five times: it counts nowhere
+    let now = crewboard::clock::now_epoch();
+    for secs in 0..5 {
+        fake.comment_at(t1, "mallory", &run("e2e", secs), now, now);
+        fake.comment_at(t1, OWNER, &run("e2e", secs), now, now);
+    }
+    // a dev agent that signs the text of a pass: no verify result, so no run
+    for secs in 0..5 {
+        let body = run("e2e", secs);
+        fake.signed_now(&b.key, &b.name, "coordinator", Kind::Report, t1, &body);
+    }
+
+    let from = fake.requests().len();
+    let o = retro(&fake, &c.dir, &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    // the lines are in the comments that retro reads anyway
+    assert_eq!(fake.requests().len() - from, plain_reads);
+    let text = &o.stdout;
+    assert!(
+        text.contains("\nChecks that never failed (checks of the tool with 5 or more signed runs, no failed run and no red proof; --must-fail-at proves that a check can fail)\n  tests: 5 run(s) http"),
+        "{text}"
+    );
+    assert!(!text.contains("  lint") && !text.contains("e2e"), "{text}");
+
+    let r = report(&retro(&fake, &c.dir, &["--json"]));
+    let rows: Vec<(String, u64, u64, u64, bool)> = r["checks"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| {
+            (
+                x["check"].as_str().unwrap().to_string(),
+                x["runs"].as_u64().unwrap(),
+                x["failed"].as_u64().unwrap(),
+                x["red"].as_u64().unwrap(),
+                x["never_failed"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("lint".to_string(), 5, 0, 1, false),
+            ("tests".to_string(), 5, 0, 0, true),
+        ]
+    );
+    assert_eq!(r["checks"]["rows"][1]["repo"], REPO);
+    assert_eq!(r["checks"]["rows"][1]["latest"]["issue"], t1);
+    assert_eq!(r["checks"]["never_failed_from"], 5);
+    no_unhandled(&fake);
+}

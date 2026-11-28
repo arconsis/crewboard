@@ -962,6 +962,42 @@ mod tests {
     }
 
     #[test]
+    fn retro_reads_back_the_checks_and_the_red_proof_of_every_form_of_the_line() {
+        use crate::protocol::acts::{ToolRun, parse_tool_run};
+        let ran = |names: &[&str]| -> Vec<Ran> {
+            names
+                .iter()
+                .map(|n| Ran {
+                    name: n.to_string(),
+                    rc: 0,
+                    secs: 3,
+                    end: End::Exited,
+                })
+                .collect()
+        };
+        let sha = "fedcba9876543210fedcba9876543210fedcba98";
+        let red = Some("0123456789abcdef0123456789abcdef01234567");
+        let read = |names: &[&str], red: Option<&str>, logs: &str| {
+            parse_tool_run(&tool_text("host-a", sha, &ran(names), red, Path::new(logs)))
+        };
+        let want = |names: &[&str], red: bool| {
+            Some(ToolRun {
+                names: names.iter().map(|n| n.to_string()).collect(),
+                red,
+            })
+        };
+        assert_eq!(
+            read(&["tests", "lint-2"], None, "logs-dir"),
+            want(&["tests", "lint-2"], false)
+        );
+        assert_eq!(read(&["tests"], red, "a; b"), want(&["tests"], true));
+        // the short form names no check, and keeps the red proof
+        let many: Vec<String> = (0..40).map(|i| format!("check-number-{i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(read(&many, red, "logs-dir"), want(&[], true));
+    }
+
+    #[test]
     fn a_code_of_a_signal_is_not_a_red_result() {
         assert!(killed_by_signal(137) && killed_by_signal(143) && killed_by_signal(129));
         assert!(!killed_by_signal(1) && !killed_by_signal(127) && !killed_by_signal(128));

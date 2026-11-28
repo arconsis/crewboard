@@ -16,6 +16,52 @@ pub fn is_tool_run_verify(body: &str) -> bool {
     super::kv(body, "coordinator-local-gate").is_some_and(|t| t.starts_with(TOOL_RUN_PREFIX))
 }
 
+/// What a local-run line of the tool says about its checks: every check of the line exited 0.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolRun {
+    /// The names of the checks, in the order of the line. Empty: the line names only the count
+    /// of the checks (`40 checks rc=0`, the short form of a line that is too long).
+    pub names: Vec<String>,
+    /// The line has the clause `; red at <sha12>`: every check of the run failed on that commit
+    /// first (`--must-fail-at`).
+    pub red: bool,
+}
+
+/// Read a local-run line that the tool wrote: `tool-run <host>: <name> rc=0 <n>s, ...; red at
+/// <sha12>; clean checkout of <sha12>; logs <dir>`. `None`: the text is no such line. A name
+/// has the form of a check name of `AUTHORITY.md` (lower-case letters, digits and `-`).
+pub fn parse_tool_run(text: &str) -> Option<ToolRun> {
+    let (_host, rest) = text.strip_prefix(TOOL_RUN_PREFIX)?.split_once(": ")?;
+    let mut parts = rest.split("; ");
+    let results = parts.next()?;
+    let red = parts.any(|p| {
+        p.strip_prefix("red at ")
+            .is_some_and(|sha| !sha.is_empty() && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+    });
+    let name_of = |item: &str| {
+        let (name, result) = item.split_once(" rc=")?;
+        let ok = !name.is_empty()
+            && !name.starts_with('-')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        (ok && result.starts_with(|c: char| c.is_ascii_digit())).then(|| name.to_string())
+    };
+    let items: Vec<&str> = results.split(", ").collect();
+    let names: Option<Vec<String>> = items.iter().map(|i| name_of(i)).collect();
+    match names {
+        Some(names) => Some(ToolRun { names, red }),
+        // the short form: `<n> checks rc=0`
+        None => {
+            let count = results.strip_suffix(" checks rc=0")?;
+            (!count.is_empty() && count.bytes().all(|b| b.is_ascii_digit())).then_some(ToolRun {
+                names: Vec::new(),
+                red,
+            })
+        }
+    }
+}
+
 /// The evidence lines of a `done` message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvidenceMsg {
@@ -118,4 +164,58 @@ pub fn verify_body(
         s.push_str(&format!("note: {}\n", note.trim()));
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(names: &[&str], red: bool) -> Option<ToolRun> {
+        Some(ToolRun {
+            names: names.iter().map(|n| n.to_string()).collect(),
+            red,
+        })
+    }
+
+    #[test]
+    fn a_tool_run_line_names_its_checks_and_its_red_proof() {
+        let p = parse_tool_run;
+        assert_eq!(
+            p(
+                "tool-run host-a: tests rc=0 12s, lint-2 rc=0 3s; clean checkout of 0123456789ab; logs /s/x"
+            ),
+            run(&["tests", "lint-2"], false)
+        );
+        assert_eq!(
+            p(
+                "tool-run host-a: tests rc=0 12s; red at 0123456789ab; clean checkout of fedcba987654"
+            ),
+            run(&["tests"], true)
+        );
+        // the short form names the count only
+        assert_eq!(
+            p(
+                "tool-run host-a: 40 checks rc=0; red at 0123456789ab; clean checkout of fedcba987654"
+            ),
+            run(&[], true)
+        );
+        assert_eq!(
+            p("tool-run host-a: 40 checks rc=0; clean checkout of fedcba987654"),
+            run(&[], false)
+        );
+        // no line of the tool: a typed text, the stand-in, a bad name, a red clause without a sha
+        for text in [
+            "host-a: make test rc=0, log /tmp/x.log",
+            "tool-run: the checks have not run yet",
+            "tool-run host-a: Tests rc=0 1s; clean checkout of abc",
+            "tool-run host-a: make test rc=0 1s; clean checkout of abc",
+            "tool-run host-a:  checks rc=0; clean checkout of abc",
+        ] {
+            assert_eq!(p(text), None, "{text}");
+        }
+        assert_eq!(
+            p("tool-run host-a: tests rc=0 1s; red at ; clean checkout of abc"),
+            run(&["tests"], false)
+        );
+    }
 }
