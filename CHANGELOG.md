@@ -6,6 +6,14 @@ This file lists the changes of crewboard, one section for each release.
 
 Added:
 
+- `retro` has the section "Checks that never failed": the checks of the tool with 5 or more
+  signed runs in the period, no failed run and no red proof (`; red at <sha12>` of
+  `--must-fail-at`). Such a check may test nothing, so the owner asks for one proof that it can
+  fail. A run is a signed line of the tool: `local-gate: tool-run ...` of a `done`,
+  `coordinator-local-gate: tool-run ...` of a verify pass, or the note of `tick` for a failed
+  check. Each repo counts on its own. The section is left out when the period has no such
+  line. `--json` has `report.checks`. No new request: the lines are in the comments that
+  `retro` reads. Spec: `docs/design/spec/retro.md#checks-that-never-failed`.
 - Guarded paths per ticket: a ticket can name paths that its change must not touch, so an
   agent that must make a test pass cannot edit the test, a fixture, a golden file or the check
   script. The body has one line `Guard: <glob>` for each path, and `ticket new --guard <glob>`
@@ -241,6 +249,11 @@ Changed:
 - A verify pass and `merge` read an open PR again after its file lists. A head that moved or a
   base branch that changed in that time is refused with `evidence-head-moved`, and nothing is
   written. `done` refuses a base branch that changed while it read in the same way.
+
+Fixed:
+
+- `retro` printed the share of verify passes with checks that the tool ran with a
+  doubled parenthesis, for example `3 of 4 ( (75%))`. It prints `3 of 4 (75%)`.
 
 ## v0.13.0 (2026-11-28)
 

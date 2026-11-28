@@ -71,7 +71,9 @@ Spec: [Status updates](../design/spec/board.md#status-updates) and
 stopped (questions and blocks), which refusals the dev agents named, and how long the steps
 took. `retro --since 7d` takes the tickets of the last week. `--json` adds the comment URL of
 each event. A dropped ticket whose PR another account merged has its own count. The section
-"Outcome" counts the merged tickets that came back or were reverted. The report
+"Outcome" counts the merged tickets that came back or were reverted. The section "Checks that
+never failed" lists the checks of the tool with 5 or more runs and no red result: prove with
+`--must-fail-at` that such a check can fail. The report
 counts classes and ranks no agent. The owner, the coordinator or any
 other reader of the board runs it. It writes nothing.
 

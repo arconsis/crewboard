@@ -277,16 +277,9 @@ pub const TOOL_CHECK_NOTE: &str = "the tool ran the checks of the Gate: check ";
 /// letters, digits and `-`, at most 24. A failed check of the tool has the tag `check-<name>`.
 /// `None`: the fail is no review fail, or its note has no tag. `retro` counts by this word.
 pub fn review_tag(body: &str) -> Option<String> {
-    let note = failed_lines(body)
-        .into_iter()
-        .find_map(|l| l.strip_prefix(GATE_CHECK_PREFIX))?
-        .trim_start();
-    if let Some(rest) = note.strip_prefix(TOOL_CHECK_NOTE) {
-        let name: String = rest
-            .chars()
-            .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
-            .collect();
-        return (!name.is_empty()).then(|| format!("check-{name}"));
+    let note = gate_check_note(body)?;
+    if note.starts_with(TOOL_CHECK_NOTE) {
+        return tool_check_failed(body).map(|name| format!("check-{name}"));
     }
     let tag = note.strip_prefix('[')?.split_once(']')?.0;
     let ok = !tag.is_empty()
@@ -295,6 +288,28 @@ pub fn review_tag(body: &str) -> Option<String> {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     ok.then(|| tag.to_string())
+}
+
+/// The note of the first failed Gate check of a verify result, without its leading spaces.
+fn gate_check_note(body: &str) -> Option<&str> {
+    Some(
+        failed_lines(body)
+            .into_iter()
+            .find_map(|l| l.strip_prefix(GATE_CHECK_PREFIX))?
+            .trim_start(),
+    )
+}
+
+/// The name of the check of the tool that failed, when the note of the failed Gate check is the
+/// one that `tick` writes ([`TOOL_CHECK_NOTE`]). `None` for any other fail. The name is the
+/// form of a check name: lower-case letters, digits and `-`.
+pub fn tool_check_failed(body: &str) -> Option<String> {
+    let rest = gate_check_note(body)?.strip_prefix(TOOL_CHECK_NOTE)?;
+    let name: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+        .collect();
+    (!name.is_empty()).then_some(name)
 }
 
 /// The classes of a failed verify result, sorted and without duplicates. A result without a
@@ -403,6 +418,23 @@ mod tests {
         };
         let machine = verify_body(false, &e, "def", &[VerifyFailure::PrClosed], "", None, None);
         assert_eq!(review_tag(&machine), None);
+        // the name of the failed check: only from the note that `tick` writes
+        let failed = |note: &str| tool_check_failed(&body(note));
+        assert_eq!(
+            failed(
+                "the tool ran the checks of the Gate: check unit-tests ran longer than its limit"
+            )
+            .as_deref(),
+            Some("unit-tests")
+        );
+        for note in [
+            "[check-tests] the tests failed",
+            "the tool ran the checks of the Gate: check ",
+            "check tests exited 1",
+        ] {
+            assert_eq!(failed(note), None, "{note}");
+        }
+        assert_eq!(tool_check_failed(&machine), None);
     }
 
     /// The position of a variant in `samples`. No catch-all arm.
