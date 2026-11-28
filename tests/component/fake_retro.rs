@@ -1008,45 +1008,37 @@ fn a_check_with_five_signed_passes_and_no_red_result_is_listed_and_costs_no_requ
         o.all()
     );
 
-    // each run has its own time in the line: the same signed text again is a copy
-    let run = |name: &str, secs: u64| {
+    // a pass of `name` on the tested commit number `n`; each run has its own time in the line,
+    // because the same signed text again is a copy
+    let line = |name: &str, n: u64, secs: u64, red: &str| {
         tool_pass_body(&format!(
-            "tool-run host-a: {name} rc=0 {secs}s; clean checkout of abc"
+            "tool-run host-a: {name} rc=0 {secs}s{red}; clean checkout of {:012x}",
+            0xabc000 + n
         ))
     };
-    for secs in 0..5 {
-        fake.signed_now(
-            &c.key,
-            &c.name,
-            &b.name,
-            Kind::Report,
-            t1,
-            &run("tests", secs),
-        );
+    let run = |name: &str, n: u64| line(name, n, n, "");
+    let pass = |t: u64, body: &str| {
+        fake.signed_now(&c.key, &c.name, &b.name, Kind::Report, t, body);
+    };
+    for n in 0..5 {
+        pass(t1, &run("tests", n));
     }
-    // five passes of lint, one with a red proof
-    for secs in 0..4 {
-        fake.signed_now(
-            &c.key,
-            &c.name,
-            &b.name,
-            Kind::Report,
-            t2,
-            &run("lint", secs),
-        );
+    // a second run on a commit that ran already: still five commits
+    pass(t1, &line("tests", 0, 99, ""));
+    // five commits of lint, one with a red proof
+    for n in 0..4 {
+        pass(t2, &run("lint", n));
     }
-    let red =
-        tool_pass_body("tool-run host-a: lint rc=0 2s; red at 0123456789ab; clean checkout of abc");
-    fake.signed_now(&c.key, &c.name, &b.name, Kind::Report, t2, &red);
+    pass(t2, &line("lint", 4, 2, "; red at 0123456789ab"));
     // the same text without a valid signature, five times: it counts nowhere
     let now = crewboard::clock::now_epoch();
-    for secs in 0..5 {
-        fake.comment_at(t1, "mallory", &run("e2e", secs), now, now);
-        fake.comment_at(t1, OWNER, &run("e2e", secs), now, now);
+    for n in 0..5 {
+        fake.comment_at(t1, "mallory", &run("e2e", n), now, now);
+        fake.comment_at(t1, OWNER, &run("e2e", n), now, now);
     }
     // a dev agent that signs the text of a pass: no verify result, so no run
-    for secs in 0..5 {
-        let body = run("e2e", secs);
+    for n in 0..5 {
+        let body = run("e2e", n);
         fake.signed_now(&b.key, &b.name, "coordinator", Kind::Report, t1, &body);
     }
 
@@ -1057,7 +1049,7 @@ fn a_check_with_five_signed_passes_and_no_red_result_is_listed_and_costs_no_requ
     assert_eq!(fake.requests().len() - from, plain_reads);
     let text = &o.stdout;
     assert!(
-        text.contains("\nChecks that never failed (checks of the tool with 5 or more signed runs, no failed run and no red proof; --must-fail-at proves that a check can fail)\n  tests: 5 run(s) http"),
+        text.contains("\nChecks that never failed (checks of the tool with runs on 5 or more commits, no failed run and no red proof; --must-fail-at proves that a check can fail)\n  tests: 5 commit(s) http"),
         "{text}"
     );
     assert!(!text.contains("  lint") && !text.contains("e2e"), "{text}");
@@ -1070,7 +1062,7 @@ fn a_check_with_five_signed_passes_and_no_red_result_is_listed_and_costs_no_requ
         .map(|x| {
             (
                 x["check"].as_str().unwrap().to_string(),
-                x["runs"].as_u64().unwrap(),
+                x["commits"].as_u64().unwrap(),
                 x["failed"].as_u64().unwrap(),
                 x["red"].as_u64().unwrap(),
                 x["never_failed"].as_bool().unwrap(),

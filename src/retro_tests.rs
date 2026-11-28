@@ -1533,14 +1533,33 @@ fn evidence_in(repo: &str) -> EvidenceMsg {
     }
 }
 
-/// A local-run line of the tool for these checks, with or without a red proof.
-fn tool_line(names: &[&str], red: bool) -> String {
-    let each: Vec<String> = names.iter().map(|n| format!("{n} rc=0 5s")).collect();
+/// The first 12 hex digits of the tested commit number `n`.
+fn head(n: u64) -> String {
+    format!("{:012x}", 0xabc000 + n)
+}
+
+/// A local-run line of the tool for these checks on the commit `head(n)`, with or without a
+/// red proof.
+fn tool_line(names: &[&str], red: bool, n: u64) -> String {
+    let each: Vec<String> = names.iter().map(|c| format!("{c} rc=0 5s")).collect();
     let red = if red { "; red at 0123456789ab" } else { "" };
     format!(
-        "tool-run host-a: {}{red}; clean checkout of fedcba987654",
-        each.join(", ")
+        "tool-run host-a: {}{red}; clean checkout of {}",
+        each.join(", "),
+        head(n)
     )
+}
+
+/// The `done` of the assignee for a PR of a/b whose evidence is a local gate with this line of
+/// the tool (`done --run-check`).
+fn local_done(line: &str) -> (EvidenceMsg, String) {
+    let e = EvidenceMsg {
+        ci: crate::protocol::acts::LOCAL_GATE_CI.into(),
+        local_gate: Some(line.to_string()),
+        ..evidence()
+    };
+    let body = done_body(&e, "");
+    (e, body)
 }
 
 impl Log {
@@ -1550,12 +1569,10 @@ impl Log {
         self.coord(hour, Kind::Report, &body)
     }
 
-    /// The verify fail that `tick` writes when the check `name` failed, for a PR of `repo`.
-    fn check_fail(self, hour: i64, repo: &str, name: &str) -> Log {
-        let note = format!(
-            "{}{name} exited 1 on a clean checkout of abc",
-            crate::protocol::acts::TOOL_CHECK_NOTE
-        );
+    /// The verify fail that `tick` writes when a check did not pass, for a PR of `repo`.
+    /// `fact` is the first line of the refusal without `check `.
+    fn check_fail(self, hour: i64, repo: &str, fact: &str) -> Log {
+        let note = format!("{}{fact}", crate::protocol::acts::TOOL_CHECK_NOTE);
         let body = verify_body(
             false,
             &evidence_in(repo),
@@ -1567,9 +1584,23 @@ impl Log {
         );
         self.coord(hour, Kind::Report, &body)
     }
+
+    /// A verify fail of another cause (the head moved) after the checks of the tool passed.
+    fn fail_with_line(self, hour: i64, line: &str) -> Log {
+        let body = verify_body(
+            false,
+            &evidence_in("a/b"),
+            "def",
+            &[head_moved()],
+            "",
+            None,
+            Some(line),
+        );
+        self.coord(hour, Kind::Report, &body)
+    }
 }
 
-/// One ticket of a/b with a pass of the tool for each line, after its assignment and `done`.
+/// One ticket with a pass of the tool for each line, after its assignment and `done`.
 fn check_passes(issue: u64, repo: &str, lines: &[String]) -> TicketLog {
     let mut log = Log::new(issue).assign(0).done(1);
     for (i, line) in lines.iter().enumerate() {
@@ -1578,8 +1609,10 @@ fn check_passes(issue: u64, repo: &str, lines: &[String]) -> TicketLog {
     log.build()
 }
 
-/// (repo, check, runs, failed, red, never failed) of each row.
-fn check_rows(r: &Report) -> Vec<(String, String, usize, usize, usize, bool)> {
+type Row = (String, String, usize, usize, usize, bool);
+
+/// (repo, check, commits, failed, red, never failed) of each row.
+fn check_rows(r: &Report) -> Vec<Row> {
     r.checks
         .rows
         .iter()
@@ -1587,7 +1620,7 @@ fn check_rows(r: &Report) -> Vec<(String, String, usize, usize, usize, bool)> {
             (
                 x.repo.clone(),
                 x.name.clone(),
-                x.runs,
+                x.commits,
                 x.failed,
                 x.red,
                 x.never_failed(),
@@ -1596,24 +1629,21 @@ fn check_rows(r: &Report) -> Vec<(String, String, usize, usize, usize, bool)> {
         .collect()
 }
 
-fn row(
-    repo: &str,
-    name: &str,
-    runs: usize,
-    failed: usize,
-    red: usize,
-    never: bool,
-) -> (String, String, usize, usize, usize, bool) {
-    (repo.into(), name.into(), runs, failed, red, never)
+fn row(repo: &str, name: &str, commits: usize, failed: usize, red: usize, never: bool) -> Row {
+    (repo.into(), name.into(), commits, failed, red, never)
 }
 
 #[test]
-fn a_check_with_five_passes_and_no_red_result_never_failed_and_one_with_four_is_not_listed() {
-    let five = vec![tool_line(&["tests", "lint"], false); 4];
-    let mut lines = five.clone();
-    lines.push(tool_line(&["tests"], false));
+fn a_check_with_passes_on_five_commits_and_no_red_result_never_failed_and_one_with_four_is_not_listed()
+ {
+    let mut lines: Vec<String> = (1..=4)
+        .map(|n| tool_line(&["tests", "lint"], false, n))
+        .collect();
+    lines.push(tool_line(&["tests"], false, 5));
+    // a second pass of the same head is the same commit
+    lines.push(tool_line(&["tests", "lint"], false, 4));
     let r = retro(&[check_passes(1, "a/b", &lines)]);
-    // the most runs first
+    // the most commits first
     assert_eq!(
         check_rows(&r),
         [
@@ -1625,34 +1655,37 @@ fn a_check_with_five_passes_and_no_red_result_never_failed_and_one_with_four_is_
     assert_eq!(listed, ["tests"]);
     assert_eq!(r.checks.unnamed, 0);
     // the latest run is the event of the row
-    assert_eq!(r.checks.rows[0].latest.at, 6 * HOUR);
+    assert_eq!(r.checks.rows[0].latest.at, 7 * HOUR);
     // a period without a line of the tool has no row
     let plain = retro(&[Log::new(2).assign(0).done(1).pass(2).typed_pass(3).build()]);
     assert_eq!(plain.checks, CheckRuns::default());
 }
 
 #[test]
-fn a_failed_run_or_a_red_proof_takes_a_check_off_the_list() {
-    let five = vec![tool_line(&["tests"], false); 5];
+fn a_failed_run_or_a_red_proof_of_the_coordinator_takes_a_check_off_the_list() {
+    let five: Vec<String> = (1..=5).map(|n| tool_line(&["tests"], false, n)).collect();
     let logs = [
         check_passes(1, "a/b", &five),
-        // the fail that `tick` writes for the check tests
+        // the fail that `tick` writes for the check tests, on a sixth commit
         Log::new(2)
             .assign(0)
             .done(1)
-            .check_fail(2, "a/b", "tests")
+            .check_fail(
+                2,
+                "a/b",
+                &format!(
+                    "tests exited 1 on a clean checkout of {}0000 (3s). Log: x",
+                    head(6)
+                ),
+            )
             .build(),
-        // five passes of lint, one of them with a red proof
+        // five commits of lint, one of them with a red proof
         check_passes(
             3,
             "a/b",
-            &[
-                tool_line(&["lint"], false),
-                tool_line(&["lint"], false),
-                tool_line(&["lint"], true),
-                tool_line(&["lint"], false),
-                tool_line(&["lint"], false),
-            ],
+            &(1..=5)
+                .map(|n| tool_line(&["lint"], n == 3, n))
+                .collect::<Vec<_>>(),
         ),
         // a review fail with the tag of a check is a typed note, not a run of the tool
         Log::new(4)
@@ -1673,13 +1706,78 @@ fn a_failed_run_or_a_red_proof_takes_a_check_off_the_list() {
 }
 
 #[test]
-fn each_repo_counts_its_own_runs_of_a_check_and_a_former_name_is_the_current_repo() {
-    let three = vec![tool_line(&["tests"], false); 3];
+fn a_check_that_timed_out_or_that_a_signal_ended_is_no_run() {
+    let five: Vec<String> = (1..=5).map(|n| tool_line(&["tests"], false, n)).collect();
+    let stopped = |n: u64| {
+        format!(
+            "tests ran longer than its limit of 60s and was stopped on a clean checkout of {} (60s). Log: x",
+            head(n)
+        )
+    };
+    let code = |rc: i32, n: u64| {
+        format!(
+            "tests exited {rc} on a clean checkout of {} (3s). Log: x",
+            head(n)
+        )
+    };
     let logs = [
-        check_passes(1, "a/b", &three),
-        check_passes(2, "a/c", &three),
-        // the former name of a/b
-        check_passes(3, "old/b", &three[..2]),
+        check_passes(1, "a/b", &five),
+        Log::new(2)
+            .assign(0)
+            .done(1)
+            .check_fail(2, "a/b", &stopped(6))
+            .check_fail(3, "a/b", &code(137, 7))
+            .check_fail(4, "a/b", &code(143, 8))
+            .check_fail(5, "a/b", &code(127, 9))
+            .build(),
+    ];
+    assert_eq!(
+        check_rows(&retro(&logs)),
+        [row("a/b", "tests", 5, 0, 0, true)]
+    );
+}
+
+#[test]
+fn a_verify_fail_with_a_line_of_the_tool_counts_its_checks_as_passed() {
+    let four: Vec<String> = (1..=4).map(|n| tool_line(&["tests"], false, n)).collect();
+    let logs = [
+        check_passes(1, "a/b", &four),
+        // the checks passed, then the head moved: a fifth commit with a pass of tests, and the
+        // latest run
+        Log::new(2)
+            .assign(0)
+            .done(1)
+            .fail_with_line(9, &tool_line(&["tests"], false, 5))
+            .build(),
+    ];
+    let r = retro(&logs);
+    assert_eq!(check_rows(&r), [row("a/b", "tests", 5, 0, 0, true)]);
+    assert_eq!(r.checks.rows[0].latest.ticket.issue, 2);
+}
+
+#[test]
+fn each_repo_counts_its_own_commits_and_a_repo_outside_the_initiative_counts_nowhere() {
+    let lines = |from: u64, to: u64| -> Vec<String> {
+        (from..=to)
+            .map(|n| tool_line(&["tests"], false, n))
+            .collect()
+    };
+    let logs = [
+        check_passes(1, "a/b", &lines(1, 3)),
+        check_passes(2, "a/c", &lines(1, 3)),
+        // the former name of a/b, with two more commits
+        check_passes(3, "old/b", &lines(4, 5)),
+        // a repo that is none of the initiative, and a short form there
+        check_passes(4, "x/y", &lines(1, 5)),
+        Log::new(5)
+            .assign(0)
+            .done(1)
+            .check_pass(
+                2,
+                "x/y",
+                "tool-run host-a: 40 checks rc=0; clean checkout of abc",
+            )
+            .build(),
     ];
     let r = retro(&logs);
     assert_eq!(
@@ -1689,38 +1787,122 @@ fn each_repo_counts_its_own_runs_of_a_check_and_a_former_name_is_the_current_rep
             row("a/c", "tests", 3, 0, 0, false),
         ]
     );
+    assert_eq!(r.checks.unnamed, 0);
 }
 
 #[test]
-fn only_a_line_of_the_tool_from_its_writer_counts_once() {
-    let line = tool_line(&["tests"], false);
-    // a `done --run-check` of the assignee: the evidence is a local gate with the line of the
-    // tool; the pass copies that line and adds its own
-    let local = EvidenceMsg {
-        ci: crate::protocol::acts::LOCAL_GATE_CI.into(),
-        local_gate: Some(line.clone()),
-        ..evidence()
-    };
-    let done = done_body(&local, "");
-    let pass = verify_body(true, &local, "abc", &[], "", None, Some(&line));
-    let counted = Log::new(1)
+fn the_done_and_the_verify_of_one_head_are_one_commit_and_the_copied_line_is_not_a_run() {
+    // `done --run-check` runs lint on head 1; the verify of that head copies the line of the
+    // `done` and adds its own line for tests
+    let (e, done) = local_done(&tool_line(&["lint"], false, 1));
+    let pass = verify_body(
+        true,
+        &e,
+        "abc",
+        &[],
+        "",
+        None,
+        Some(&tool_line(&["tests"], false, 1)),
+    );
+    let r = retro(&[Log::new(1)
         .assign(0)
         .dev(1, "coordinator", Kind::Done, &done)
-        .coord(2, Kind::Report, &pass);
-    // a dev agent that posts the text of a pass, and a `done` of an agent that is not the
-    // assignee: no act, so no run
-    let ignored = Log::new(2)
+        .coord(2, Kind::Report, &pass)
+        .build()]);
+    assert_eq!(
+        check_rows(&r),
+        [
+            row("a/b", "lint", 1, 0, 0, false),
+            row("a/b", "tests", 1, 0, 0, false),
+        ]
+    );
+    // the run of lint is the `done`, not the verify that copies its line
+    assert_eq!(r.checks.rows[0].latest.at, HOUR);
+
+    // a verify that copies a line of the tool and has no line of its own: no run
+    let copy_only = verify_body(true, &e, "abc", &[], "", None, None);
+    let r = retro(&[Log::new(2)
         .assign(0)
+        .done(1)
+        .coord(2, Kind::Report, &copy_only)
+        .build()]);
+    assert_eq!(r.checks, CheckRuns::default());
+
+    // the `done` and the verify of one head run the same check: one commit. A second
+    // delivery of the same head: still one. A new head: two.
+    let (e1, done1) = local_done(&tool_line(&["tests"], false, 1));
+    let pass1 = verify_body(
+        true,
+        &e1,
+        "abc",
+        &[],
+        "",
+        None,
+        Some(&tool_line(&["tests"], false, 1)),
+    );
+    let (_, done2) = local_done(&tool_line(&["tests"], false, 2));
+    let log = Log::new(3)
+        .assign(0)
+        .dev(1, "coordinator", Kind::Done, &done1)
+        .coord(2, Kind::Report, &pass1);
+    assert_eq!(
+        check_rows(&retro(&[log.build()])),
+        [row("a/b", "tests", 1, 0, 0, false)]
+    );
+    let again = Log::new(3)
+        .assign(0)
+        .dev(1, "coordinator", Kind::Done, &done1)
+        .fail(2, &[review("[scope] x")])
+        .dev(3, "coordinator", Kind::Done, &done1);
+    assert_eq!(
+        check_rows(&retro(&[again.build()])),
+        [row("a/b", "tests", 1, 0, 0, false)]
+    );
+    let new_head = Log::new(3)
+        .assign(0)
+        .dev(1, "coordinator", Kind::Done, &done1)
+        .fail(2, &[review("[scope] x")])
+        .dev(3, "coordinator", Kind::Done, &done2);
+    assert_eq!(
+        check_rows(&retro(&[new_head.build()])),
+        [row("a/b", "tests", 2, 0, 0, false)]
+    );
+}
+
+#[test]
+fn only_a_line_of_the_tool_from_its_writer_counts() {
+    let line = tool_line(&["tests"], false, 1);
+    let (_, done) = local_done(&line);
+    let pass = verify_body(true, &evidence(), "abc", &[], "", None, Some(&line));
+    let ignored = Log::new(1)
+        .assign(0)
+        // a `done` of an agent that is not the assignee, and a dev agent that posts the text
+        // of a pass: no act, so no run
         .push(1, OTHER_DEV, Role::Dev, "coordinator", Kind::Done, &done)
         .dev(2, "coordinator", Kind::Report, &pass)
-        // a typed local-run line names no check; the short form of a long line counts apart
-        .typed_pass(3)
+        // a typed local-run line names no check
+        .typed_pass(3);
+    // a `done` after the ticket ended counts nowhere
+    let (_, late) = local_done(&tool_line(&["lint"], false, 9));
+    let ended =
+        Log::new(2)
+            .assign(0)
+            .done(1)
+            .pass(2)
+            .merged(3)
+            .dev(4, "coordinator", Kind::Done, &late);
+    // the red proof of a `done` is the claim of the maker: it does not count
+    let (_, red_done) = local_done(&tool_line(&["e2e"], true, 1));
+    let maker = Log::new(3)
+        .assign(0)
+        .dev(1, "coordinator", Kind::Done, &red_done)
+        // the short form of a long line names no check
         .check_pass(
-            4,
+            2,
             "a/b",
             "tool-run host-a: 40 checks rc=0; clean checkout of abc",
         );
-    let r = retro(&[counted.build(), ignored.build()]);
-    assert_eq!(check_rows(&r), [row("a/b", "tests", 2, 0, 0, false)]);
+    let r = retro(&[ignored.build(), ended.build(), maker.build()]);
+    assert_eq!(check_rows(&r), [row("a/b", "e2e", 1, 0, 0, false)]);
     assert_eq!(r.checks.unnamed, 1);
 }

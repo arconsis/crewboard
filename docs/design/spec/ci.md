@@ -454,7 +454,8 @@ A check that cannot fail proves nothing. For a fix, the proof has two parts: the
 the commit without the fix, and it passes on the commit with the fix. `--must-fail-at <rev>`
 makes the tool show both parts. `check`, `done --run-check` and `verify --run-check` take it.
 The section [Checks that never failed](retro.md#checks-that-never-failed) of `retro` shows the
-candidates for such a proof: the checks with 5 or more signed runs and no red result.
+candidates for such a proof: the checks with signed runs on 5 or more commits, no failed run
+and no red proof.
 
 The words: the *red commit* is the commit that `<rev>` names. The *tested commit* is the commit
 of the command: `--rev` (default `HEAD`) for `check`, the head of the PR for `done` and
