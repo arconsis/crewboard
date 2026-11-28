@@ -167,7 +167,7 @@ fn refuse(rule: RuleId, why: String) -> CbError {
 pub(super) fn check_adopt(ac: &AgentCtx, t: &Ticket, url: &str) -> CbResult<Adopted> {
     let u = parse_pr_url(url)?;
     check_repo(&ac.ctx.cfg, &u.repo)?;
-    if !u.repo.eq_ignore_ascii_case(&t.repo) {
+    if !crate::base::same_repo(&u.repo, &t.repo) {
         return Err(refuse(
             ids::ADOPT_PR_OTHER_REPO,
             format!(
@@ -182,7 +182,7 @@ pub(super) fn check_adopt(ac: &AgentCtx, t: &Ticket, url: &str) -> CbResult<Adop
     let recorded = named
         .as_deref()
         .and_then(|n| parse_pr_url(n).ok())
-        .is_some_and(|n| n.repo.eq_ignore_ascii_case(&u.repo) && n.number == u.number);
+        .is_some_and(|n| crate::base::same_repo(&n.repo, &u.repo) && n.number == u.number);
     if !recorded {
         return Err(refuse(
             ids::ADOPT_PR_NOT_RECORDED,

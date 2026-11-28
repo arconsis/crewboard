@@ -347,7 +347,7 @@ pub fn judge_evidence(i: &EvidenceInput<'_>) -> Result<Evidence, Refusal> {
     if !i
         .linked_repos
         .iter()
-        .any(|r| r.eq_ignore_ascii_case(&pr.repo))
+        .any(|r| crate::base::same_repo(r, &pr.repo))
     {
         return Err(Refusal::new(
             ids::EVIDENCE_PR_FOREIGN_REPO,

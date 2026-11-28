@@ -240,6 +240,31 @@ Rules (`protocol::former`, `Comment::verify`):
 verify under the current name and under each former name, and lists the messages that verify
 under no name ([Move the repository](../../guides/repo-move.md)).
 
+## Repo names
+
+GitHub treats a repo name `<owner>/<repo>` case-insensitively: `Acme/Widgets` and
+`acme/widgets` name one repo. crewboard follows this rule.
+
+1. Every comparison of repo names and every key of a ticket or a repo uses the name in ASCII
+   lower case (`base::same_repo`, `base::repo_key`, `TicketRef::key`). Two refs of one ticket
+   are equal also when the case differs. Output keeps the spelling of the config.
+2. An argument `<owner>/<repo>#<n>` that names a repo of the config in another case gets the
+   spelling of the config.
+3. A sender signs under the spelling of its own config (line 2 of the
+   [canonical form](#signature)). The bytes and the wire format `v=1` do not change.
+4. A reader checks a signature under three spellings of the same repo and issue, in this order:
+   the spelling of its own config, the same name in lower case, and the spelling that GitHub
+   shows in the `html_url` of the comment, if that names the same repo
+   (`IssueRef::spellings`, `signature::verify_any_spelling`). A former name
+   ([Repository moves](#repository-moves)) counts in its own spelling and in lower case.
+5. This does not widen the trust. Each spelling names the same repo and the same issue number,
+   and GitHub serves one repo for all of them. A repo of another name, or another issue, never
+   matches. Key, account, span, replay window and cutoff are checked as before.
+6. Limit: a reader does not know the spelling of the sender. A host whose config spelling is
+   neither the GitHub spelling nor lower case signs messages that only hosts with the same
+   spelling can verify. `init` warns when the config spells a repo in another case than GitHub
+   does. Write the GitHub spelling, or lower case, in the config of every host.
+
 ## Owner messages
 
 - A comment by the owner's account without a crewboard header is an owner message, in

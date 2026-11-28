@@ -162,7 +162,7 @@ impl TicketIndex {
         let before = self.tickets.len();
         self.tickets.retain(|key, _| {
             key.rsplit_once('#')
-                .is_some_and(|(repo, _)| repos.iter().any(|r| r.eq_ignore_ascii_case(repo)))
+                .is_some_and(|(repo, _)| repos.iter().any(|r| crate::base::same_repo(r, repo)))
         });
         if self.tickets.len() != before {
             self.tickets_scanned = false;
@@ -728,7 +728,7 @@ impl NoteState {
     pub fn drop_foreign(&mut self, repos: &[String]) {
         let ours = |key: &str| {
             key.rsplit_once('#')
-                .is_some_and(|(repo, _)| repos.iter().any(|r| r.eq_ignore_ascii_case(repo)))
+                .is_some_and(|(repo, _)| repos.iter().any(|r| crate::base::same_repo(r, repo)))
         };
         self.posted_notes.retain(|k, _| ours(k));
         self.notes_recheck.retain(|k, _| ours(k));

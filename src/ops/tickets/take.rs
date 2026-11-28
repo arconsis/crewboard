@@ -230,7 +230,7 @@ fn plan_park(
     reason: &str,
 ) -> CbResult<(Ticket, String)> {
     let named = named
-        .map(|p| parse_issue_arg(p, ac.ctx.main_repo()))
+        .map(|p| parse_issue_arg(p, &ac.ctx.cfg.repos))
         .transpose()?;
     let cur = choose_park(rows, named.as_ref())?;
     check_interrupt_rule(t, cur)?;
@@ -296,7 +296,7 @@ pub fn take(
     park: Option<&str>,
     adopt_pr: Option<&str>,
 ) -> CbResult<String> {
-    let tref = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     if interrupt.is_some_and(|r| r.trim().is_empty()) {
         return Err(CbError::refused(
             ids::INTERRUPT_NEEDS_REASON,

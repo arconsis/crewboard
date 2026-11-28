@@ -177,7 +177,7 @@ fn judge(ac: &AgentCtx, world: &World, row: &TicketRow) -> CbResult<Option<Optio
         .cfg
         .repos
         .iter()
-        .any(|r| r.eq_ignore_ascii_case(&pr_url.repo))
+        .any(|r| crate::base::same_repo(r, &pr_url.repo))
     {
         return Ok(Some(None));
     }

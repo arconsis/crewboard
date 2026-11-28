@@ -158,7 +158,7 @@ pub fn unread_for_done(
     let on_ticket: Vec<_> = feeds
         .iter()
         .flat_map(|f| f.comments.iter())
-        .filter(|c| c.repo == extra.0 && c.issue == extra.1)
+        .filter(|c| c.issue == extra.1 && crate::base::same_repo(&c.repo, extra.0))
         .cloned()
         .collect();
     let seen_upto = crate::unread::own_ack_watermark(
@@ -167,7 +167,7 @@ pub fn unread_for_done(
     );
     let mut out = Vec::new();
     for c in feeds.iter().flat_map(|f| f.comments.iter()) {
-        if c.repo == extra.0 && c.issue == extra.1 && c.id <= seen_upto {
+        if c.issue == extra.1 && crate::base::same_repo(&c.repo, extra.0) && c.id <= seen_upto {
             continue;
         }
         if !cursor.is_fresh(c.id, c.updated_epoch) {
@@ -322,7 +322,9 @@ fn mark_automation(
             .iter()
             .flat_map(|f| f.comments.iter())
             .filter(|c| {
-                c.repo == e.repo && c.issue == e.issue && cursor.is_fresh(c.id, c.updated_epoch)
+                c.issue == e.issue
+                    && crate::base::same_repo(&c.repo, &e.repo)
+                    && cursor.is_fresh(c.id, c.updated_epoch)
             })
             .cloned()
             .collect();
@@ -349,7 +351,9 @@ pub fn is_liveness_traffic(
     me_coordinator: bool,
     from_coordinator: bool,
 ) -> bool {
-    let in_registry = e.class == EventClass::Message && (e.repo.as_str(), e.issue) == registry;
+    let in_registry = e.class == EventClass::Message
+        && e.issue == registry.1
+        && crate::base::same_repo(&e.repo, registry.0);
     in_registry && ((e.kind == "ping" && from_coordinator) || (e.kind == "pong" && me_coordinator))
 }
 

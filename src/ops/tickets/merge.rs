@@ -369,7 +369,7 @@ pub fn branch_to_delete(
     head_repo: Option<&str>,
     head_ref: &str,
 ) -> Option<String> {
-    let same_repo = head_repo.is_some_and(|h| h.eq_ignore_ascii_case(repo));
+    let same_repo = head_repo.is_some_and(|h| crate::base::same_repo(h, repo));
     (same_repo
         && head_ref.starts_with(&auth.branch_prefix())
         && branch_ticket(&auth.branch_prefix(), head_ref).is_some()
@@ -393,7 +393,7 @@ struct MergeLoad {
 
 /// The reads of `merge` that come before any decision about the PR.
 fn load_merge(ac: &AgentCtx, issue_arg: &str) -> CbResult<MergeLoad> {
-    let tref = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     let Loaded { me, t, from, .. } = load_signed(ac, &tref)?;
     Ok(MergeLoad {
         repo: tref.repo.clone(),
@@ -854,7 +854,7 @@ fn plan_mergeable(
         Err(r) => return Err(r.into()),
     };
     // The issue argument of the ticket: the bare number in the main repo.
-    let ticket = if l.repo.eq_ignore_ascii_case(ac.ctx.main_repo()) {
+    let ticket = if crate::base::same_repo(&l.repo, ac.ctx.main_repo()) {
         l.n.to_string()
     } else {
         l.t.key()

@@ -121,7 +121,7 @@ pub(super) fn tick_lines(
             .cfg
             .repos
             .iter()
-            .any(|r| r.eq_ignore_ascii_case(&u.repo))
+            .any(|r| crate::base::same_repo(r, &u.repo))
         {
             continue;
         }

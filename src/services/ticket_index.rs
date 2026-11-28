@@ -215,11 +215,17 @@ pub(crate) fn read_ticket_rows(
     r: &Reader,
     tickets: &mut BTreeMap<String, String>,
 ) -> CbResult<Vec<TicketRow>> {
-    // keys of a former repo name (after a transfer or rename) are no tickets of this board
-    tickets.retain(|key, _| {
-        key.rsplit_once('#')
-            .is_some_and(|(repo, _)| r.cfg.repos.iter().any(|x| x.eq_ignore_ascii_case(repo)))
-    });
+    // keys of a former repo name (after a transfer or rename) are no tickets of this board; the
+    // others get the spelling of the config, so a ticket has one key also after the config
+    // changed the case of a repo name (spec/messages#repo-names)
+    for (key, id) in std::mem::take(tickets) {
+        let Some((repo, n)) = key.rsplit_once('#') else {
+            continue;
+        };
+        if let Some(spelled) = r.cfg.repo_named(repo) {
+            tickets.entry(format!("{spelled}#{n}")).or_insert(id);
+        }
+    }
     let ids: Vec<String> = tickets.values().cloned().collect();
     let read = read_items_retrying(r, &ids, |gone| tickets.retain(|_, id| !gone.contains(id)))?;
     let items = match read {

@@ -89,9 +89,9 @@ pub(crate) fn fetch_issue(client: &Client, repo: &str, n: u64) -> CbResult<Issue
     Ok(parse_issue(&r.body)?)
 }
 
-/// A ticket lives in a repo of the initiative.
+/// A ticket lives in a repo of the initiative (in any case of the repo name).
 pub(crate) fn check_repo(cfg: &BoardConfig, repo: &str) -> CbResult<()> {
-    if !cfg.repos.contains(&repo.to_string()) {
+    if cfg.repo_named(repo).is_none() {
         return Err(CbError::refused(
             ids::REPO_NOT_IN_INITIATIVE,
             format!("{repo} is not a repo of initiative {}", cfg.initiative),

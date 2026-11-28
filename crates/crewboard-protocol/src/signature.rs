@@ -120,6 +120,30 @@ pub fn verify_message(
     verify(public, data.as_bytes(), &msg.header.sig)
 }
 
+/// Verify under each spelling of the repo name ([`IssueRef::spellings`]): the one of `issue`,
+/// ASCII lower case, and `reported` (as GitHub names the repo of the comment) when it is the same
+/// repo. A sender signs under the spelling of its own config, and GitHub repo names are
+/// case-insensitive, so a reader with another spelling must still accept it
+/// (spec/messages#repo-names). Every spelling names the same repo and issue, so the signature
+/// still binds one issue. The error is the one of the exact spelling.
+pub fn verify_any_spelling(
+    msg: &Message,
+    issue: &IssueRef,
+    reported: Option<&str>,
+    public: &PublicKey,
+) -> Result<(), ProtocolError> {
+    let mut first = None;
+    for s in issue.spellings(reported) {
+        match verify_message(msg, &s, public) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                first.get_or_insert(e);
+            }
+        }
+    }
+    Err(first.unwrap_or_else(|| bad_sig("no spelling of the issue")))
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -211,6 +235,53 @@ pub(super) mod tests {
         let msg = make(&key, "x");
         let other = IssueRef::new("example-org", "app", 13);
         assert!(verify_message(&msg, &other, key.public_key()).is_err());
+    }
+
+    #[test]
+    fn a_signature_verifies_under_another_case_of_the_repo_only() {
+        let key = generate_key().unwrap();
+        let sign_under = |i: &IssueRef| sign_message(&key, i, outgoing(), "x").unwrap();
+        let upper = IssueRef::new("Acme", "Widgets", 7);
+        let lower = IssueRef::new("acme", "widgets", 7);
+        let pk = key.public_key();
+        // signed by a host with `Acme/Widgets`, read by a host with `acme/widgets`
+        let a = sign_under(&upper);
+        assert!(
+            verify_message(&a, &lower, pk).is_err(),
+            "control: exact fails"
+        );
+        assert!(
+            verify_any_spelling(&a, &lower, None, pk).is_err(),
+            "not without the name"
+        );
+        assert!(verify_any_spelling(&a, &lower, Some("Acme/Widgets"), pk).is_ok());
+        // signed by a host with `acme/widgets`, read by a host with `Acme/Widgets`
+        let b = sign_under(&lower);
+        assert!(
+            verify_message(&b, &upper, pk).is_err(),
+            "control: exact fails"
+        );
+        assert!(verify_any_spelling(&b, &upper, None, pk).is_ok());
+        // the exact spelling, as before
+        assert!(verify_any_spelling(&a, &upper, None, pk).is_ok());
+        // another repo, another issue number or another key never matches
+        let other = IssueRef::new("acme", "gadgets", 7);
+        assert!(verify_any_spelling(&a, &other, Some("Acme/Widgets"), pk).is_err());
+        assert!(verify_any_spelling(&b, &other, None, pk).is_err());
+        let eight = IssueRef::new("acme", "widgets", 8);
+        assert!(verify_any_spelling(&b, &eight, Some("Acme/Widgets"), pk).is_err());
+        let k2 = generate_key().unwrap();
+        assert!(verify_any_spelling(&b, &upper, None, k2.public_key()).is_err());
+    }
+
+    fn outgoing() -> Outgoing {
+        Outgoing {
+            from: AgentName::parse("hermes@host-b").unwrap(),
+            to: To::parse("claude@host-a").unwrap(),
+            kind: Kind::Report,
+            re: Re::None,
+            ts: Timestamp::parse("2026-10-15T14:05:00Z").unwrap(),
+        }
     }
 
     #[test]

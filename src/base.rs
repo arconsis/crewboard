@@ -14,6 +14,8 @@ mod branch;
 mod ticket_ref;
 
 pub use branch::is_ticket_branch;
+/// The one rule for repo names: ASCII lower case (spec/messages#repo-names).
+pub use crewboard_protocol::canonical::{repo_key, same_repo};
 pub use ticket_ref::TicketRef;
 
 use std::fmt;

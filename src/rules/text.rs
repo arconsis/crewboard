@@ -130,7 +130,7 @@ pub(crate) fn names_ticket(
         c.get(first + i)
             .and_then(|m| m.as_str().parse::<u64>().ok())
     };
-    let repo_is = |r: &str| r.eq_ignore_ascii_case(ticket_repo);
+    let repo_is = |r: &str| crate::base::same_repo(r, ticket_repo);
     if let (Some(r), Some(n)) = (c.get(first), num(1)) {
         return n == issue && repo_is(r.as_str());
     }

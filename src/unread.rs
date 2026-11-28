@@ -136,7 +136,7 @@ pub fn unread_for_sender(
 ) -> Vec<Event> {
     let mut out: Vec<Event> = comments
         .iter()
-        .filter(|c| c.repo == t.repo && c.issue == t.issue)
+        .filter(|c| t.is(&c.repo, c.issue))
         .filter(|c| c.id > seen_upto)
         .filter(|c| cursor.is_fresh(c.id, c.updated_epoch))
         .filter_map(|c| match classify(c, env) {

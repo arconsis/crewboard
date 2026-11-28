@@ -159,7 +159,9 @@ impl Comment {
 
     /// Verify a message that this comment carries. The signature is checked under the current
     /// repo name; only if that fails, under each former name that AUTHORITY.md lists and whose
-    /// cutoff is after the signed `ts` (spec/messages#repository-moves).
+    /// cutoff is after the signed `ts` (spec/messages#repository-moves). Each name counts in any
+    /// case: as written, in lower case, and (the current name only) as GitHub spells it in the
+    /// URL of the comment (spec/messages#repo-names).
     ///
     /// `former` is the list for this comment's repo (`BoardConfig::former_for`); the check reads
     /// nothing else.
@@ -169,7 +171,29 @@ impl Comment {
         key: &ssh_key::PublicKey,
         former: &[crate::protocol::former::FormerRepo],
     ) -> Result<(), crate::protocol::ProtocolError> {
-        crate::protocol::former::verify_with_former(msg, &self.issue_ref(), former, key)
+        crate::protocol::former::verify_with_former(
+            msg,
+            &self.issue_ref(),
+            self.reported_repo(),
+            former,
+            key,
+        )
+    }
+
+    /// The `owner/name` of the repo as GitHub spells it in the `html_url` of the comment
+    /// (`https://github.com/<owner>/<name>/issues/...`). `None` when the URL has no such path.
+    /// GitHub names repos case-insensitively, so this can differ from [`Comment::repo`] (the
+    /// spelling of the config) in case only; the signature check uses it as one more spelling
+    /// of the same repo (spec/messages#repo-names).
+    pub fn reported_repo(&self) -> Option<&str> {
+        let rest = self.url.split_once("://")?.1;
+        let path = &rest[rest.find('/')? + 1..];
+        let mut parts = path.splitn(3, '/');
+        let (owner, name) = (parts.next()?, parts.next()?);
+        if owner.is_empty() || name.is_empty() || parts.next().is_none() {
+            return None;
+        }
+        Some(&path[..owner.len() + 1 + name.len()])
     }
 
     pub fn by(&self, login: &str) -> bool {
@@ -309,5 +333,71 @@ pub(crate) mod tests {
         // control: with no list the main repo refuses it too
         c.repo = "moved-org/moved-repo".into();
         assert!(c.verify(&msg, key.public_key(), &[]).is_err());
+    }
+
+    #[test]
+    fn the_reported_repo_is_the_owner_and_name_of_the_url() {
+        let mut c = comment(1, "a", "x");
+        c.url = "https://github.com/Acme/Widgets/issues/2#issuecomment-1".into();
+        assert_eq!(c.reported_repo(), Some("Acme/Widgets"));
+        c.url = "https://github.com/Acme/Widgets/pull/9#issuecomment-1".into();
+        assert_eq!(c.reported_repo(), Some("Acme/Widgets"));
+        for bad in [
+            "",
+            "https://github.com/",
+            "https://github.com/Acme",
+            "github.com/a/b/issues/1",
+        ] {
+            c.url = bad.into();
+            assert_eq!(c.reported_repo(), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_comment_verifies_when_the_signer_wrote_the_repo_in_another_case() {
+        use crate::protocol::canonical::IssueRef;
+        use crate::protocol::names::{AgentName, Kind, Re, Timestamp, To};
+        use crate::protocol::signature::{Outgoing, generate_key, sign_message};
+        let key = generate_key().unwrap();
+        let sign_as = |owner: &str, name: &str| {
+            sign_message(
+                &key,
+                &IssueRef::new(owner, name, 2),
+                Outgoing {
+                    from: AgentName::parse("claude@host-a").unwrap(),
+                    to: To::Owner,
+                    kind: Kind::Info,
+                    re: Re::None,
+                    ts: Timestamp::parse("2026-10-15T14:00:00Z").unwrap(),
+                },
+                "hi",
+            )
+            .unwrap()
+        };
+        let mut c = comment(1, "a", "x");
+        c.url = "https://github.com/Acme/Widgets/issues/2#issuecomment-1".into();
+        // the reader's config says `acme/widgets`, the signer's said `Acme/Widgets`
+        c.repo = "acme/widgets".into();
+        assert!(
+            c.verify(&sign_as("Acme", "Widgets"), key.public_key(), &[])
+                .is_ok()
+        );
+        // the reader's config says `Acme/Widgets`, the signer's said `acme/widgets`
+        c.repo = "Acme/Widgets".into();
+        assert!(
+            c.verify(&sign_as("acme", "widgets"), key.public_key(), &[])
+                .is_ok()
+        );
+        // a repo of another name never verifies, whatever the URL says
+        c.repo = "acme/gadgets".into();
+        assert!(
+            c.verify(&sign_as("Acme", "Widgets"), key.public_key(), &[])
+                .is_err()
+        );
+        c.url = "https://github.com/acme/gadgets/issues/2#issuecomment-1".into();
+        assert!(
+            c.verify(&sign_as("acme", "widgets"), key.public_key(), &[])
+                .is_err()
+        );
     }
 }

@@ -54,7 +54,7 @@ pub fn reassign(
         reason: stated.as_deref(),
     };
     crate::capabilities::check_override_args(ov.flag, ov.reason)?;
-    let tref = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;
     let new_agent = to.map(AgentName::parse).transpose()?;

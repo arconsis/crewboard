@@ -409,7 +409,9 @@ fn mark_ticket_proof(
         };
         let own: Vec<Comment> = comments
             .iter()
-            .filter(|c| c.repo == repo && n.parse::<u64>().ok() == Some(c.issue))
+            .filter(|c| {
+                n.parse::<u64>().ok() == Some(c.issue) && crate::base::same_repo(&c.repo, repo)
+            })
             .cloned()
             .collect();
         let msgs = crate::ticket::verified_messages(&own, &ctx.cfg, &world.trust);

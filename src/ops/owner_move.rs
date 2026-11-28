@@ -88,7 +88,7 @@ pub fn run(g: &Global, issue: &str, status: &str, why: Option<&str>) -> CbResult
     require_owner(&client, &cfg, "moves a ticket by hand")?;
     let ctx = Ctx::load(client, cfg, g.dir()?)?;
     let world = load_world(&ctx, &[], &mut StateCache::default())?;
-    let tref = parse_issue_arg(issue, ctx.main_repo())?;
+    let tref = parse_issue_arg(issue, &ctx.cfg.repos)?;
     let t = load_ticket(&ctx.reader(), &world.trust, &tref)?;
     let key = t.key();
     let raw = t.item.get(Field::Status);

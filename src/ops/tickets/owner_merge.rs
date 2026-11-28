@@ -151,7 +151,7 @@ fn judge_pr_with(
     closing: Option<(&str, u64)>,
     owner: &str,
 ) -> Result<(), String> {
-    if !repos.iter().any(|r| r.eq_ignore_ascii_case(&pr.repo)) {
+    if !repos.iter().any(|r| crate::base::same_repo(r, &pr.repo)) {
         return Err(format!(
             "PR {}#{} is not in a repo of the initiative ({})",
             pr.repo,
@@ -212,7 +212,7 @@ pub fn timeline_prs(timeline: &[Value]) -> Vec<(String, u64)> {
         };
         if !out
             .iter()
-            .any(|(r, m)| r.eq_ignore_ascii_case(&repo) && *m == n)
+            .any(|(r, m)| crate::base::same_repo(r, &repo) && *m == n)
         {
             out.push((repo, n));
         }
@@ -294,12 +294,12 @@ fn find_merged_pr(
             if tried.len() >= MAX_CANDIDATES
                 || tried
                     .iter()
-                    .any(|(r, m)| r.eq_ignore_ascii_case(&repo) && *m == number)
+                    .any(|(r, m)| crate::base::same_repo(r, &repo) && *m == number)
             {
                 continue;
             }
             tried.push((repo.clone(), number));
-            if !repos.iter().any(|r| r.eq_ignore_ascii_case(&repo)) {
+            if !repos.iter().any(|r| crate::base::same_repo(r, &repo)) {
                 why.push(format!(
                     "PR {repo}#{number} is not in a repo of the initiative ({})",
                     repos.join(", ")
@@ -359,7 +359,7 @@ fn find_owner_route_merge(
             "the PR of the owner-route done is no PR URL ({pr_url})"
         )));
     };
-    if !repos.iter().any(|r| r.eq_ignore_ascii_case(&u.repo)) {
+    if !repos.iter().any(|r| crate::base::same_repo(r, &u.repo)) {
         return Ok(Err(format!(
             "PR {}#{} is not in a repo of the initiative ({})",
             u.repo,
@@ -395,7 +395,7 @@ fn find_owner_route_merge(
 
 /// `close <issue> [--why <text>]` (coordinator).
 pub fn close_ticket(ac: &AgentCtx, issue_arg: &str, reason: Option<&str>) -> CbResult<String> {
-    let tref = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;
     require_writer(&me)?;

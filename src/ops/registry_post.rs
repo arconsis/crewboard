@@ -70,7 +70,7 @@ pub(super) fn state_event_key(agent: &str, state: &str) -> String {
 pub(super) fn is_late_report(ac: &AgentCtx, s: &SecurityEvent, late: &[VMsg]) -> bool {
     let cfg = &ac.ctx.cfg;
     s.reason == Reason::Replayed
-        && s.repo.eq_ignore_ascii_case(cfg.main_repo())
+        && crate::base::same_repo(&s.repo, cfg.main_repo())
         && s.issue == cfg.registry_issue
         && late
             .iter()

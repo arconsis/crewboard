@@ -142,7 +142,7 @@ pub struct BoardView {
 pub fn event_key(repo: &str, issue: u64, comment_id: u64, reason: &str) -> String {
     format!(
         "{}#{issue}/c-{comment_id}:{reason}",
-        repo.to_ascii_lowercase()
+        crate::base::repo_key(repo)
     )
 }
 
@@ -151,7 +151,7 @@ pub fn event_key(repo: &str, issue: u64, comment_id: u64, reason: &str) -> Strin
 /// state) stays as it is.
 fn normalized_key(k: &str) -> String {
     match k.split_once('#') {
-        Some((repo, rest)) => format!("{}#{rest}", repo.to_ascii_lowercase()),
+        Some((repo, rest)) => format!("{}#{rest}", crate::base::repo_key(repo)),
         None => k.to_string(),
     }
 }
@@ -231,7 +231,7 @@ fn judge(c: &Comment, cfg: &BoardConfig, reg: &Registry, seen: &mut Seen) -> Jud
             ),
         );
     }
-    let in_registry = c.repo == cfg.main_repo() && c.issue == cfg.registry_issue;
+    let in_registry = cfg.is_registry(&c.repo, c.issue);
     if in_registry
         && msg.header.kind == Kind::Request
         && msg.header.to == crate::protocol::names::To::Owner
@@ -337,7 +337,7 @@ fn wrong_writers(valid: &[Valid], cfg: &BoardConfig) -> Vec<Finding> {
     let mut per_issue: BTreeMap<TicketRef, Vec<&Valid>> = BTreeMap::new();
     for v in valid {
         // The registry issue carries joins, approvals, old pings and pongs and lifecycle notices.
-        if v.repo == cfg.main_repo() && v.issue == cfg.registry_issue {
+        if cfg.is_registry(&v.repo, v.issue) {
             continue;
         }
         per_issue
@@ -444,12 +444,12 @@ fn mismatch(repo: &str, issue: u64, url: String, detail: String) -> Finding {
 fn ticket_msgs(valid: &[Valid], owner: &[&Comment], repo: &str, issue: u64) -> Vec<VMsg> {
     let mut msgs: Vec<&Valid> = valid
         .iter()
-        .filter(|v| v.repo == repo && v.issue == issue)
+        .filter(|v| v.issue == issue && crate::base::same_repo(&v.repo, repo))
         .collect();
     msgs.sort_by_key(|v| v.id);
     let owner_msgs = owner
         .iter()
-        .filter(|c| c.repo == repo && c.issue == issue)
+        .filter(|c| c.issue == issue && crate::base::same_repo(&c.repo, repo))
         .map(|c| VMsg {
             ts: String::new(),
             comment_id: c.id,

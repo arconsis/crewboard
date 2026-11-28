@@ -391,11 +391,30 @@ impl BoardConfig {
         &self.repos[0]
     }
 
+    /// Is `repo` the main repo, in any case of the name ([`crate::base::same_repo`])?
+    pub fn is_main_repo(&self, repo: &str) -> bool {
+        crate::base::same_repo(self.main_repo(), repo)
+    }
+
+    /// Is `(repo, issue)` the registry issue, in any case of the repo name?
+    pub fn is_registry(&self, repo: &str, issue: u64) -> bool {
+        issue == self.registry_issue && self.is_main_repo(repo)
+    }
+
+    /// The repo of the initiative that `repo` names, in the spelling of `repos` (the case of the
+    /// name does not matter). `None`: no repo of the initiative.
+    pub fn repo_named(&self, repo: &str) -> Option<&str> {
+        self.repos
+            .iter()
+            .find(|r| crate::base::same_repo(r, repo))
+            .map(String::as_str)
+    }
+
     /// The former names that apply to an issue of `repo`: those of the main repo, and only for
     /// it. A former name never applies to another repo of the initiative, so a message cannot be
     /// replayed from one repo to another with the same issue number.
     pub fn former_for(&self, repo: &str) -> &[crate::protocol::former::FormerRepo] {
-        if self.main_repo().eq_ignore_ascii_case(repo) {
+        if self.is_main_repo(repo) {
             &self.former_repos
         } else {
             &[]
@@ -431,7 +450,13 @@ impl BoardConfig {
             .into_iter()
             .filter(|k| IDENTITY_KEYS.contains(&k.as_str()))
             .collect();
-        if self.repos.first() != new.repos.first() {
+        // a main repo in another case of the name is the same repo (GitHub names are
+        // case-insensitive), so it is no identity change
+        let same_main = match (self.repos.first(), new.repos.first()) {
+            (Some(a), Some(b)) => crate::base::same_repo(a, b),
+            (a, b) => a == b,
+        };
+        if !same_main {
             v.push("repos (main repo)".into());
         }
         v
@@ -695,6 +720,28 @@ registry_issue = 2
             vec!["insecure_one_account".to_string()]
         );
         assert!(a.identity_changes(&a).is_empty());
+    }
+
+    #[test]
+    fn repo_names_match_in_any_case_and_keep_the_spelling_of_the_config() {
+        let a = BoardConfig::parse(GOOD).unwrap();
+        assert!(a.is_main_repo("Example-Org/App"));
+        assert!(!a.is_main_repo("example-org/other"));
+        assert!(a.is_registry("EXAMPLE-ORG/app", 2));
+        assert!(!a.is_registry("example-org/app", 3));
+        assert!(!a.is_registry("example-org/other", 2));
+        assert_eq!(a.repo_named("Example-Org/Other"), Some("example-org/other"));
+        assert_eq!(a.repo_named("example-org/apps"), None);
+        // the main repo in another case is no identity change; another main repo is one
+        let upper = GOOD.replace("\"example-org/app\"", "\"Example-Org/App\"");
+        let b = BoardConfig::parse(&upper).unwrap();
+        assert!(a.identity_changes(&b).is_empty());
+        let other = GOOD.replace("\"example-org/app\"", "\"example-org/apps\"");
+        let c = BoardConfig::parse(&other).unwrap();
+        assert_eq!(
+            a.identity_changes(&c),
+            vec!["repos (main repo)".to_string()]
+        );
     }
 
     #[test]

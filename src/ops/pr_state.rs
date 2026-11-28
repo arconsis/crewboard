@@ -111,7 +111,7 @@ pub fn done_pr(
 ) -> Option<(String, u64)> {
     let mine: Vec<Comment> = comments
         .iter()
-        .filter(|c| c.repo == repo && c.issue == issue)
+        .filter(|c| c.issue == issue && crate::base::same_repo(&c.repo, repo))
         .cloned()
         .collect();
     let msgs = verified_messages(&mine, cfg, trust);

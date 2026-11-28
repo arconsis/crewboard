@@ -451,7 +451,7 @@ impl Digest {
 /// `mine <n>`: the digest of one own ticket. Reads what the trust check needs (the registry and
 /// the agent items, as every agent command) and the comment list of the ticket. Writes nothing.
 pub fn run(ac: &AgentCtx, issue_arg: &str) -> CbResult<Digest> {
-    let t = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let t = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     check_repo(&ac.ctx.cfg, &t.repo)?;
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;

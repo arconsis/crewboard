@@ -203,10 +203,8 @@ pub fn copy_map(
             continue;
         };
         let h = &msg.header;
-        let join = c.repo == cfg.main_repo()
-            && c.issue == cfg.registry_issue
-            && h.kind == Kind::Request
-            && h.to == To::Owner;
+        let join =
+            cfg.is_registry(&c.repo, c.issue) && h.kind == Kind::Request && h.to == To::Owner;
         let valid = if join {
             verify_join(c, cfg.former_for(&c.repo)).is_some()
         } else {
@@ -386,7 +384,7 @@ pub fn is_selftest_forgery(
     let matched = pings.iter().any(|p| {
         p.nonce == nonce
             && p.from == claimed
-            && p.repo == c.repo
+            && crate::base::same_repo(&p.repo, &c.repo)
             && p.issue == c.issue
             && p.comment_id != c.id
             && c.created_epoch >= p.created_epoch
@@ -512,7 +510,7 @@ pub fn classify(c: &Comment, env: &FilterEnv<'_>) -> Classified {
         }
         return Classified::Foreign;
     }
-    let in_registry = c.repo == env.cfg.main_repo() && c.issue == env.cfg.registry_issue;
+    let in_registry = env.cfg.is_registry(&c.repo, c.issue);
     if c.body.starts_with(CREW_PREFIX) {
         classify_message(c, env, in_registry)
     } else {

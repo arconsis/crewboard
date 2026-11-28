@@ -96,7 +96,7 @@ pub(super) fn record(ac: &AgentCtx, t: &TicketRef, kind: Kind, body: &str, id: u
     let Some(k) = note_kind(kind, body) else {
         return;
     };
-    if t.repo == ac.ctx.main_repo() && t.issue == ac.ctx.cfg.registry_issue {
+    if ac.ctx.cfg.is_registry(&t.repo, t.issue) {
         return;
     }
     let now = now_epoch();

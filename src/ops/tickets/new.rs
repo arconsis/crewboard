@@ -202,7 +202,8 @@ fn returned_with_pr(
     let named = crate::ticket::earlier_work(&parent.msgs)
         .and_then(|e| e.pr)
         .and_then(|u| parse_pr_url(&u).ok());
-    back && named.is_some_and(|n| n.repo.eq_ignore_ascii_case(&pr.repo) && n.number == pr.number)
+    back && named
+        .is_some_and(|n| crate::base::same_repo(&n.repo, &pr.repo) && n.number == pr.number)
 }
 
 /// The body template that `crewboard ticket new --template` prints. The same text is in
@@ -417,7 +418,7 @@ pub fn ticket_adopt(
     issue_arg: &str,
     assign_to: Option<&str>,
 ) -> CbResult<String> {
-    let tref = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     check_repo(&ac.ctx.cfg, &tref.repo)?;
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;

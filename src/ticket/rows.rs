@@ -17,7 +17,7 @@ pub fn adopted_branch(msgs: &[VMsg], repo: &str, number: u64) -> Option<String> 
     let of = |url: &str, branch: &str| {
         let pr = crate::rules::evidence::parse_pr_url(url.trim()).ok()?;
         let branch = branch.trim();
-        (pr.repo.eq_ignore_ascii_case(repo) && pr.number == number && !branch.is_empty())
+        (crate::base::same_repo(&pr.repo, repo) && pr.number == number && !branch.is_empty())
             .then(|| branch.to_string())
     };
     msgs.iter()

@@ -97,7 +97,7 @@ fn check_verified_head(key: &str, pr: &PrFacts, verified: Option<&str>) -> Resul
 /// `close <issue> --verified` (coordinator): Review -> Done after a passed verify, for a PR that
 /// is merged at the verified head.
 fn close_verified(ac: &AgentCtx, issue_arg: &str) -> CbResult<String> {
-    let tref = parse_issue_arg(issue_arg, ac.ctx.main_repo())?;
+    let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;
     let t = load_ticket(&ac.ctx.reader(), &world.trust, &tref)?;

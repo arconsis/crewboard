@@ -9,6 +9,18 @@ use super::header::Header;
 use sha2::{Digest, Sha256};
 use std::fmt;
 
+/// The form of a repo name (`owner/name`) for every comparison and every map key: ASCII lower
+/// case. GitHub treats repo names case-insensitively (`Acme/Widgets` and `acme/widgets` are one
+/// repo), and its names are ASCII. Output keeps the spelling of the config.
+pub fn repo_key(repo: &str) -> String {
+    repo.to_ascii_lowercase()
+}
+
+/// Do two repo names (`owner/name`) name the same repo? Compares the [`repo_key`] of both.
+pub fn same_repo(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
 /// `<owner>/<repo>#<issue>`: binds a signature to one issue, so a message cannot be
 /// replayed on another issue.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +50,33 @@ impl IssueRef {
             return Err(err());
         }
         Ok(IssueRef::new(owner, repo, number))
+    }
+
+    /// `owner/repo`, without the issue number.
+    pub fn repo_name(&self) -> String {
+        format!("{}/{}", self.owner, self.repo)
+    }
+
+    /// The spellings of this issue that a signature may bind (spec/messages#repo-names): this
+    /// one, the one in ASCII lower case, and `reported` (the `owner/name` that GitHub reports for
+    /// the comment) when it names the same repo. Without duplicates, this spelling first. Every
+    /// item names the same repo ([`same_repo`]) and the same issue number.
+    pub fn spellings(&self, reported: Option<&str>) -> Vec<IssueRef> {
+        let lower = IssueRef::new(
+            &self.owner.to_ascii_lowercase(),
+            &self.repo.to_ascii_lowercase(),
+            self.number,
+        );
+        let mut out = vec![self.clone()];
+        let reported = reported
+            .and_then(|r| IssueRef::parse(&format!("{r}#{}", self.number)).ok())
+            .filter(|r| same_repo(&r.repo_name(), &self.repo_name()));
+        for r in std::iter::once(lower).chain(reported) {
+            if !out.contains(&r) {
+                out.push(r);
+            }
+        }
+        out
     }
 }
 
@@ -110,6 +149,48 @@ mod tests {
             canonical(&IssueRef::new("example-org", "app", 13), &h, "x")
         );
         assert_ne!(a, canonical(&issue, &h, "y"));
+    }
+
+    #[test]
+    fn repo_key_and_same_repo_ignore_ascii_case_only() {
+        assert_eq!(repo_key("Acme/Widgets"), "acme/widgets");
+        assert_eq!(repo_key("acme/widgets"), "acme/widgets");
+        assert!(same_repo("Acme/Widgets", "acme/WIDGETS"));
+        assert!(!same_repo("acme/widgets", "acme/widget"));
+        assert!(!same_repo("acme/widgets", "acme-x/widgets"));
+        assert!(!same_repo("acme/widgets", ""));
+    }
+
+    #[test]
+    fn spellings_are_exact_lower_and_the_reported_name_of_the_same_repo() {
+        let i = IssueRef::new("Acme", "Widgets", 7);
+        let names = |r: Option<&str>| -> Vec<String> {
+            i.spellings(r).iter().map(ToString::to_string).collect()
+        };
+        assert_eq!(names(None), ["Acme/Widgets#7", "acme/widgets#7"]);
+        assert_eq!(
+            names(Some("ACME/widgets")),
+            ["Acme/Widgets#7", "acme/widgets#7", "ACME/widgets#7"]
+        );
+        // a reported name that is one of the others adds nothing
+        assert_eq!(
+            names(Some("acme/widgets")),
+            ["Acme/Widgets#7", "acme/widgets#7"]
+        );
+        // a reported name of another repo, or a malformed one, is never a spelling
+        assert_eq!(
+            names(Some("acme/gadgets")),
+            ["Acme/Widgets#7", "acme/widgets#7"]
+        );
+        assert_eq!(names(Some("acme")), ["Acme/Widgets#7", "acme/widgets#7"]);
+        // a lower-case ref has one spelling of its own
+        let low = IssueRef::new("acme", "widgets", 7);
+        assert_eq!(low.spellings(None), vec![low.clone()]);
+        assert!(
+            i.spellings(Some("ACME/WIDGETS"))
+                .iter()
+                .all(|s| s.number == 7)
+        );
     }
 
     #[test]

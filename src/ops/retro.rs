@@ -237,7 +237,7 @@ pub struct View<'a> {
 
 impl View<'_> {
     fn ticket(&self, t: &TicketRef) -> String {
-        if t.repo.eq_ignore_ascii_case(self.main_repo) {
+        if crate::base::same_repo(&t.repo, self.main_repo) {
             format!("#{}", t.issue)
         } else {
             t.to_string()

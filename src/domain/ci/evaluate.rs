@@ -85,7 +85,7 @@ pub fn parse_run_ref(arg: &str, pr_repo: &str, initiative: &[String]) -> Result<
         .parse::<u64>()
         .map_err(|_| bad())?;
     let repo = format!("{}/{}", parts[0], parts[1]);
-    if !initiative.iter().any(|r| r.eq_ignore_ascii_case(&repo)) {
+    if !initiative.iter().any(|r| crate::base::same_repo(r, &repo)) {
         return Err(Refusal::new(
             ids::EVIDENCE_RUN_FOREIGN_REPO,
             format!(
@@ -704,7 +704,7 @@ impl CiRuns {
         self.evidence
             .iter()
             .chain(&self.extra)
-            .any(|x| x.id == r.id && x.repo.eq_ignore_ascii_case(&r.repo))
+            .any(|x| x.id == r.id && crate::base::same_repo(&x.repo, &r.repo))
     }
 }
 
@@ -719,7 +719,7 @@ pub fn named_in_ci_runs(ci_runs: &str, pr_repo: &str, initiative: &[String]) -> 
         if let Ok(r) = parse_run_ref(token, pr_repo, initiative)
             && !out
                 .iter()
-                .any(|x| x.id == r.id && x.repo.eq_ignore_ascii_case(&r.repo))
+                .any(|x| x.id == r.id && crate::base::same_repo(&x.repo, &r.repo))
         {
             out.push(r);
         }
