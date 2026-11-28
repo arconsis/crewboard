@@ -2,7 +2,26 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.14.0 (2026-11-29)
+
+Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.
+Nothing changes on the board. The new parts are off until the owner sets a key
+(`unattended_coordinator`) or someone uses a new flag (`ticket new --guard`). Behaviour that
+changes for existing setups:
+
+- In a headless config dir, a `verify` of a ticket whose signed Gate is not `ci` is refused
+  unless the owner sets `unattended_coordinator`. `--override-unread`, a `--body-file` path,
+  and a note on a `ci`-only verify are refused there too.
+- `wake` refuses to run inside a wake (`wake-inside-wake`), in every config dir.
+- A PR whose base is not the default branch is also judged against the default branch. A
+  long-lived base branch (for example `develop`) that differs in 300 files or more, or that
+  holds a protected change, sends each PR onto it to the owner.
+- A failed `verify` writes the board before its result.
+- Quoted message text in the output has the prefix `| ` on each line.
+- A person's text with a line `unattended:` or `verified-by:` is refused.
+- Write each repo as GitHub spells it in the config of every host: `init` warns otherwise.
+- Use `--guard` only after every coordinator host runs this version: an older version drops
+  the guard when it moves or reassigns a ticket.
 
 Added:
 
