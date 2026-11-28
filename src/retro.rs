@@ -128,41 +128,45 @@ pub struct Tags {
     pub untagged: usize,
 }
 
-/// A check needs this many runs, with no failed run and no red proof, to be listed as a check
-/// that never failed. Below it, a row of passes is what a sound check shows for careful work;
-/// from five passes on and not one red result, the owner asks for one proof that it can fail
-/// (`--must-fail-at`). It is a constant like [`REPEATED_FROM`]: a threshold for a look, not a
-/// statistical test.
+/// A check needs runs on this many commits, with no failed run and no red proof, to be listed
+/// as a check that never failed. Below it, a row of passes is what a sound check shows for
+/// careful work; from five commits on and not one red result, the owner asks for one proof that
+/// it can fail (`--must-fail-at`). It is a constant like [`REPEATED_FROM`]: a threshold for a
+/// look, not a statistical test.
 pub const NEVER_FAILED_FROM: usize = 5;
 
-/// The signed runs of one named check of `AUTHORITY.md` in one repo.
+/// The signed runs of one named check of `AUTHORITY.md` in one repo, by tested commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckRow {
     /// The repo of the PR that the check ran on, by its current name.
     pub repo: String,
     pub name: String,
-    /// The signed lines that name this check: the passes and the failed runs.
-    pub runs: usize,
-    /// The failed runs: a failed verify of `tick` whose note names this check.
+    /// The tested commits with a run that passed or failed. Each signed line without a commit
+    /// counts as a commit of its own.
+    pub commits: usize,
+    /// The commits with a failed run: a failed verify of `tick` whose note says that this check
+    /// exited with a code that shows a failure.
     pub failed: usize,
-    /// The passes with the clause `; red at <sha12>`: the check failed on that commit first.
+    /// The commits with a red proof: a line of a coordinator with the clause `; red at
+    /// <sha12>`. The check failed on that commit first.
     pub red: usize,
     /// The latest message with a run of this check.
     pub latest: Event,
 }
 
 impl CheckRow {
-    /// [`NEVER_FAILED_FROM`] runs or more, no failed run and no red proof: the check may test
-    /// nothing.
+    /// [`NEVER_FAILED_FROM`] commits or more, no failed run and no red proof: the check may
+    /// test nothing.
     pub fn never_failed(&self) -> bool {
-        self.runs >= NEVER_FAILED_FROM && self.failed == 0 && self.red == 0
+        self.commits >= NEVER_FAILED_FROM && self.failed == 0 && self.red == 0
     }
 }
 
 /// The runs of the checks of the tool, by repo and check name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckRuns {
-    /// Every check with a run, the most runs first; then by repo and name.
+    /// Every check with a run in a repo of the initiative, the most commits first; then by
+    /// repo and name.
     pub rows: Vec<CheckRow>,
     /// The lines of the tool that name only the count of their checks (the short form of a
     /// line that is too long): they count for no check.
@@ -533,42 +537,73 @@ struct CheckRun {
     repo: String,
     /// The checks of the line. Empty: the line names only their count.
     names: Vec<String>,
+    /// The tested commit: its first 12 hex digits, in lower case. `None`: the line names none.
+    sha: Option<String>,
     /// A failed run (the note of `tick`); else every check of the line passed.
     failed: bool,
-    /// The pass has the clause `; red at <sha12>`.
+    /// A red proof that counts: the clause `; red at <sha12>` in a line of a coordinator.
     red: bool,
     event: Event,
 }
 
-/// The run of the checks that a signed message carries, if any: the line `local-gate:` of a
-/// `done` of the assignee (`done --run-check`), and the line `coordinator-local-gate:` of a
-/// verify pass or the note of a failed check of `tick` in a verify fail of a coordinator. The
-/// line `local-gate:` that a verify result copies from the `done` is the run of the `done`, so
-/// it does not count again.
-fn check_run_of(
+/// The repo of the PR that a message names; the repo of the ticket when it names none.
+fn pr_repo(log: &TicketLog, m: &VMsg) -> String {
+    kv(&m.body, "pr")
+        .and_then(|u| pr_of(&u))
+        .map_or_else(|| log.ticket.repo.to_string(), |(repo, _)| repo)
+}
+
+/// The first 12 hex digits of a commit, in lower case: the form of the line of the tool.
+fn sha12(sha: &str) -> String {
+    sha.chars()
+        .take(12)
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+/// The runs of the checks that a signed message carries: the local-run line of the tool
+/// (`line`) and the note of `tick` for a check that did not pass (`fail_note`, only in a
+/// verify fail). The caller passes the line `local-gate:` of a `done` of the assignee
+/// (`done --run-check`), and the line `coordinator-local-gate:` of a verify result of a
+/// coordinator, a pass or a fail. The line `local-gate:` that a verify result copies from the
+/// `done` is the run of the `done`, so the caller never passes it. `red_counts`: the line is one
+/// of a coordinator, whose red proof counts.
+///
+/// A note of a check that the time limit or a signal stopped, or whose code is the one of a
+/// program that a shell could not run or find, shows nothing about the commit: it is no run.
+fn check_runs_of(
     log: &TicketLog,
     m: &VMsg,
     line: Option<String>,
-    failed: Option<String>,
-) -> Option<CheckRun> {
-    let (names, red, failed) = match (line, failed) {
-        (_, Some(name)) => (vec![name], false, true),
-        (Some(text), None) => {
-            let run = crate::protocol::acts::parse_tool_run(&text)?;
-            (run.names, run.red, false)
-        }
-        (None, None) => return None,
-    };
-    let repo = kv(&m.body, "pr")
-        .and_then(|u| pr_of(&u))
-        .map_or_else(|| log.ticket.repo.to_string(), |(repo, _)| repo);
-    Some(CheckRun {
-        repo,
-        names,
-        failed,
-        red,
-        event: event_of(log, m),
-    })
+    fail_note: bool,
+    red_counts: bool,
+) -> Vec<CheckRun> {
+    let mut out = Vec::new();
+    if let Some(run) = line.and_then(|t| crate::protocol::acts::parse_tool_run(&t)) {
+        out.push(CheckRun {
+            repo: pr_repo(log, m),
+            names: run.names,
+            sha: run.sha.as_deref().map(sha12),
+            failed: false,
+            red: red_counts && run.red,
+            event: event_of(log, m),
+        });
+    }
+    if let Some(f) = fail_note
+        .then(|| crate::protocol::acts::tool_check_failed(&m.body))
+        .flatten()
+        .filter(|f| f.failed())
+    {
+        out.push(CheckRun {
+            repo: pr_repo(log, m),
+            names: vec![f.name],
+            sha: f.sha.as_deref().map(sha12),
+            failed: true,
+            red: false,
+            event: event_of(log, m),
+        });
+    }
+    out
 }
 
 /// One step of a ticket that the artifact rule reads, in comment order. A `done` is no step:
@@ -676,12 +711,10 @@ fn facts_of(log: &TicketLog) -> TicketFacts {
                     tool_run: pass && crate::protocol::acts::is_tool_run_verify(&m.body),
                     event: ev(),
                 });
-                let (line, failed) = if pass {
-                    (kv(&m.body, "coordinator-local-gate"), None)
-                } else {
-                    (None, crate::protocol::acts::tool_check_failed(&m.body))
-                };
-                f.check_runs.extend(check_run_of(log, m, line, failed));
+                // a fail can carry the passed checks of the tool too (CI red, head moved)
+                let line = kv(&m.body, "coordinator-local-gate");
+                f.check_runs
+                    .extend(check_runs_of(log, m, line, !pass, true));
             }
             (_, Act::Closed(k)) if coordinator => {
                 steps.push(Step::Close(k));
@@ -706,8 +739,10 @@ fn facts_of(log: &TicketLog) -> TicketFacts {
             (_, Act::Late { .. }) if m.to == "owner" => f.late.push(ev()),
             (Some(Kind::Done), _) if by_assignee && parse_evidence(&m.body).is_some() => {
                 f.dones.push(m.created);
+                // the red proof of a dev is the maker's own claim: only a coordinator line's counts
+                let line = kv(&m.body, "local-gate");
                 f.check_runs
-                    .extend(check_run_of(log, m, kv(&m.body, "local-gate"), None));
+                    .extend(check_runs_of(log, m, line, false, false));
                 last_done = Some(Delivery {
                     at: m.created,
                     pr: parse_evidence(&m.body).and_then(|e| pr_of(&e.pr)),
@@ -1102,41 +1137,61 @@ fn gate_stats(facts: &[TicketFacts]) -> GateStats {
     s
 }
 
-/// The runs of the checks of the tool, by repo and check name. A repo of the initiative counts
-/// under its current name; each repo is judged on its own, because a check of the same name
-/// runs on other code there.
+/// The runs of the checks of the tool, by repo, check name and tested commit. A repo of the
+/// initiative counts under its current name; each repo is judged on its own, because a check of
+/// the same name runs on other code there. A run in a repo outside the initiative counts
+/// nowhere, as in [`Outcome`]. All runs of one check on one commit are one commit: the `done`
+/// and the verify of the same head, and a second delivery of that head. A line without a commit
+/// is a commit of its own.
 fn check_runs(facts: &[TicketFacts], names: &RepoNames) -> CheckRuns {
+    /// What the runs of one check on one commit showed.
+    #[derive(Default)]
+    struct OnCommit {
+        failed: bool,
+        red: bool,
+    }
     let mut out = CheckRuns::default();
-    // (repo, name) -> row
-    let mut by: BTreeMap<(String, String), CheckRow> = BTreeMap::new();
-    for run in facts.iter().flat_map(|f| &f.check_runs) {
+    // (repo, name) -> (the runs by commit, the latest event)
+    type Commits = BTreeMap<(Option<String>, usize), OnCommit>;
+    let mut by: BTreeMap<(String, String), (Commits, Event)> = BTreeMap::new();
+    for (i, run) in facts.iter().flat_map(|f| &f.check_runs).enumerate() {
+        let Some(repo) = names.current(&run.repo) else {
+            continue;
+        };
         if run.names.is_empty() {
             out.unnamed += 1;
             continue;
         }
-        let repo = names.current(&run.repo).unwrap_or(&run.repo).to_string();
+        // a line without a commit: its own key
+        let commit = match &run.sha {
+            Some(sha) => (Some(sha.clone()), 0),
+            None => (None, i),
+        };
         for name in &run.names {
-            let row = by
-                .entry((repo.clone(), name.clone()))
-                .or_insert_with(|| CheckRow {
-                    repo: repo.clone(),
-                    name: name.clone(),
-                    runs: 0,
-                    failed: 0,
-                    red: 0,
-                    latest: run.event.clone(),
-                });
-            row.runs += 1;
-            row.failed += usize::from(run.failed);
-            row.red += usize::from(run.red);
-            if (run.event.at, run.event.comment_id) >= (row.latest.at, row.latest.comment_id) {
-                row.latest = run.event.clone();
+            let (commits, latest) = by
+                .entry((repo.to_string(), name.clone()))
+                .or_insert_with(|| (Commits::new(), run.event.clone()));
+            let c = commits.entry(commit.clone()).or_default();
+            c.failed |= run.failed;
+            c.red |= run.red;
+            if (run.event.at, run.event.comment_id) >= (latest.at, latest.comment_id) {
+                *latest = run.event.clone();
             }
         }
     }
-    out.rows = by.into_values().collect();
+    out.rows = by
+        .into_iter()
+        .map(|((repo, name), (commits, latest))| CheckRow {
+            repo,
+            name,
+            commits: commits.len(),
+            failed: commits.values().filter(|c| c.failed).count(),
+            red: commits.values().filter(|c| c.red).count(),
+            latest,
+        })
+        .collect();
     // stable: rows with the same count stay in the order of repo and name
-    out.rows.sort_by_key(|r| std::cmp::Reverse(r.runs));
+    out.rows.sort_by_key(|r| std::cmp::Reverse(r.commits));
     out
 }
 

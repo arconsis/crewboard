@@ -6,14 +6,16 @@ This file lists the changes of crewboard, one section for each release.
 
 Added:
 
-- `retro` has the section "Checks that never failed": the checks of the tool with 5 or more
-  signed runs in the period, no failed run and no red proof (`; red at <sha12>` of
-  `--must-fail-at`). Such a check may test nothing, so the owner asks for one proof that it can
-  fail. A run is a signed line of the tool: `local-gate: tool-run ...` of a `done`,
-  `coordinator-local-gate: tool-run ...` of a verify pass, or the note of `tick` for a failed
-  check. Each repo counts on its own. The section is left out when the period has no such
-  line. `--json` has `report.checks`. No new request: the lines are in the comments that
-  `retro` reads. Spec: `docs/design/spec/retro.md#checks-that-never-failed`.
+- `retro` has the section "Checks that never failed": the checks of the tool with signed runs
+  on 5 or more commits in the period, no failed run and no red proof of a coordinator
+  (`; red at <sha12>` of `--must-fail-at`). Such a check may test nothing, so the owner asks
+  for one proof that it can fail. A run is a signed line of the tool: `local-gate: tool-run ...`
+  of a `done`, `coordinator-local-gate: tool-run ...` of a verify result, or the note of `tick`
+  for a check that exited with a failure code. A stop at the time limit, a signal and the codes
+  126 and 127 are no run. The runs of one check on one commit count once. Each repo of the
+  initiative counts on its own; another repo counts nowhere. The section is left out when the
+  period has no such line. `--json` has `report.checks`. No new request: the lines are in the
+  comments that `retro` reads. Spec: `docs/design/spec/retro.md#checks-that-never-failed`.
 - Guarded paths per ticket: a ticket can name paths that its change must not touch, so an
   agent that must make a test pass cannot edit the test, a fixture, a golden file or the check
   script. The body has one line `Guard: <glob>` for each path, and `ticket new --guard <glob>`

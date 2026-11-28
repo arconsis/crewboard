@@ -456,10 +456,11 @@ fn render_tags(r: &Report, v: &View, s: &mut String) {
     }
 }
 
-/// The section "Checks that never failed": the checks of the tool with
-/// [`crate::retro::NEVER_FAILED_FROM`] runs or more and not one red result. Like "Repeated
-/// faults", it is left out when it has nothing to count (no signed line of a check run); with
-/// runs but no such check it says `none` with the rule, as the other sections do.
+/// The section "Checks that never failed": the checks of the tool with runs on
+/// [`crate::retro::NEVER_FAILED_FROM`] commits or more and not one red result. Like "Repeated
+/// faults", it is left out when it has nothing to count (no signed line of a check run). With
+/// runs but no such check it says `none`, as the sections Rounds and Refusals do, and gives the
+/// reason in brackets: no line named a check, or no check met the rule.
 fn render_never_failed(r: &Report, v: &View, s: &mut String) {
     let c = &r.checks;
     if c.rows.is_empty() && c.unnamed == 0 {
@@ -467,7 +468,7 @@ fn render_never_failed(r: &Report, v: &View, s: &mut String) {
     }
     let from = crate::retro::NEVER_FAILED_FROM;
     s.push_str(&format!(
-        "\nChecks that never failed (checks of the tool with {from} or more signed runs, no failed run and no red proof; --must-fail-at proves that a check can fail)\n"
+        "\nChecks that never failed (checks of the tool with runs on {from} or more commits, no failed run and no red proof; --must-fail-at proves that a check can fail)\n"
     ));
     let mut any = false;
     for x in c.never_failed() {
@@ -478,13 +479,15 @@ fn render_never_failed(r: &Report, v: &View, s: &mut String) {
             format!(" in {}", x.repo)
         };
         s.push_str(&format!(
-            "  {}{repo}: {} run(s) {}\n",
-            x.name, x.runs, x.latest.url
+            "  {}{repo}: {} commit(s) {}\n",
+            x.name, x.commits, x.latest.url
         ));
     }
-    if !any {
+    if !any && c.rows.is_empty() {
+        s.push_str("  none (no line of the tool named a check)\n");
+    } else if !any {
         s.push_str(&format!(
-            "  none (every check failed at least once, has a red proof, or has fewer than {from} runs)\n"
+            "  none (every check failed at least once, has a red proof, or ran on fewer than {from} commits)\n"
         ));
     }
     if c.unnamed > 0 {
@@ -754,15 +757,16 @@ pub fn render_json(v: &View, r: &Report) -> Value {
     })
 }
 
-/// `report.checks` of the JSON: every check of the tool with a run, each with its counts and
-/// the latest message with a run (`latest`). `never_failed` marks the rows of the section.
+/// `report.checks` of the JSON: every check of the tool with a run in a repo of the
+/// initiative, each with its counts of commits and the latest message with a run (`latest`).
+/// `never_failed` marks the rows of the section.
 fn checks_json(r: &Report) -> Value {
     let c = &r.checks;
     json!({
         "never_failed_from": crate::retro::NEVER_FAILED_FROM,
         "unnamed": c.unnamed,
         "rows": c.rows.iter().map(|x| json!({
-            "repo": x.repo, "check": x.name, "runs": x.runs, "failed": x.failed,
+            "repo": x.repo, "check": x.name, "commits": x.commits, "failed": x.failed,
             "red": x.red, "never_failed": x.never_failed(),
             "latest": event_json(&x.latest)})).collect::<Vec<_>>(),
     })
@@ -882,20 +886,20 @@ mod tests {
         }
     }
 
-    fn check_row(repo: &str, name: &str, runs: usize, failed: usize, red: usize) -> CheckRow {
+    fn check_row(repo: &str, name: &str, commits: usize, failed: usize, red: usize) -> CheckRow {
         CheckRow {
             repo: repo.into(),
             name: name.into(),
-            runs,
+            commits,
             failed,
             red,
-            latest: event(repo, 5, runs as u64),
+            latest: event(repo, 5, commits as u64),
         }
     }
 
     #[test]
-    fn the_checks_that_never_failed_are_listed_with_their_runs_and_the_section_hides_without_a_run()
-    {
+    fn the_checks_that_never_failed_are_listed_with_their_commits_and_the_section_hides_without_a_run()
+     {
         // no signed line of a check run: no section
         let t = render(&VIEW, &report());
         assert!(!t.contains("Checks that never failed"), "{t}");
@@ -918,13 +922,13 @@ mod tests {
         };
         let t = render(&VIEW, &with);
         assert!(
-            t.contains("\nChecks that never failed (checks of the tool with 5 or more signed runs, no failed run and no red proof; --must-fail-at proves that a check can fail)\n  tests: 7 run(s) https://github.com/a/b/issues/5#issuecomment-7\n  lint in a/c: 5 run(s) https://github.com/a/c/issues/5#issuecomment-5\n  lines of the tool that name only the count of their checks: 2 (they count for no check)\n\nRounds"),
+            t.contains("\nChecks that never failed (checks of the tool with runs on 5 or more commits, no failed run and no red proof; --must-fail-at proves that a check can fail)\n  tests: 7 commit(s) https://github.com/a/b/issues/5#issuecomment-7\n  lint in a/c: 5 commit(s) https://github.com/a/c/issues/5#issuecomment-5\n  lines of the tool that name only the count of their checks: 2 (they count for no check)\n\nRounds"),
             "{t}"
         );
         let rows = &render_json(&VIEW, &with)["report"]["checks"]["rows"];
         assert_eq!(rows.as_array().unwrap().len(), 4);
         assert_eq!(
-            (&rows[0]["repo"], &rows[0]["check"], &rows[0]["runs"]),
+            (&rows[0]["repo"], &rows[0]["check"], &rows[0]["commits"]),
             (&json!("a/b"), &json!("tests"), &json!(7))
         );
         assert_eq!(rows[0]["never_failed"], true);
@@ -943,7 +947,18 @@ mod tests {
             ..report()
         };
         assert!(
-            render(&VIEW, &none).contains("proves that a check can fail)\n  none (every check failed at least once, has a red proof, or has fewer than 5 runs)\n\nRounds"),
+            render(&VIEW, &none).contains("proves that a check can fail)\n  none (every check failed at least once, has a red proof, or ran on fewer than 5 commits)\n\nRounds"),
+        );
+        // only lines that name no check: the line says that, not the rule
+        let unnamed = Report {
+            checks: CheckRuns {
+                rows: vec![],
+                unnamed: 3,
+            },
+            ..report()
+        };
+        assert!(
+            render(&VIEW, &unnamed).contains("proves that a check can fail)\n  none (no line of the tool named a check)\n  lines of the tool that name only the count of their checks: 3 (they count for no check)\n\nRounds"),
         );
     }
 

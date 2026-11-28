@@ -25,19 +25,27 @@ pub struct ToolRun {
     /// The line has the clause `; red at <sha12>`: every check of the run failed on that commit
     /// first (`--must-fail-at`).
     pub red: bool,
+    /// The tested commit (`clean checkout of <sha12>`), in lower case. `None`: the line has no
+    /// such clause.
+    pub sha: Option<String>,
 }
 
 /// Read a local-run line that the tool wrote: `tool-run <host>: <name> rc=0 <n>s, ...; red at
 /// <sha12>; clean checkout of <sha12>; logs <dir>`. `None`: the text is no such line. A name
-/// has the form of a check name of `AUTHORITY.md` (lower-case letters, digits and `-`).
+/// has the form of a check name of `AUTHORITY.md` (lower-case letters, digits and `-`). A line
+/// with a name of another form is no such line: the tool never writes one.
 pub fn parse_tool_run(text: &str) -> Option<ToolRun> {
     let (_host, rest) = text.strip_prefix(TOOL_RUN_PREFIX)?.split_once(": ")?;
     let mut parts = rest.split("; ");
     let results = parts.next()?;
-    let red = parts.any(|p| {
-        p.strip_prefix("red at ")
-            .is_some_and(|sha| !sha.is_empty() && sha.bytes().all(|b| b.is_ascii_hexdigit()))
-    });
+    let hex = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let (mut red, mut sha) = (false, None);
+    for p in parts {
+        red |= p.strip_prefix("red at ").is_some_and(hex);
+        if let Some(s) = p.strip_prefix("clean checkout of ").filter(|s| hex(s)) {
+            sha.get_or_insert_with(|| s.to_ascii_lowercase());
+        }
+    }
     let name_of = |item: &str| {
         let (name, result) = item.split_once(" rc=")?;
         let ok = !name.is_empty()
@@ -50,13 +58,14 @@ pub fn parse_tool_run(text: &str) -> Option<ToolRun> {
     let items: Vec<&str> = results.split(", ").collect();
     let names: Option<Vec<String>> = items.iter().map(|i| name_of(i)).collect();
     match names {
-        Some(names) => Some(ToolRun { names, red }),
+        Some(names) => Some(ToolRun { names, red, sha }),
         // the short form: `<n> checks rc=0`
         None => {
             let count = results.strip_suffix(" checks rc=0")?;
             (!count.is_empty() && count.bytes().all(|b| b.is_ascii_digit())).then_some(ToolRun {
                 names: Vec::new(),
                 red,
+                sha,
             })
         }
     }
@@ -170,52 +179,61 @@ pub fn verify_body(
 mod tests {
     use super::*;
 
-    fn run(names: &[&str], red: bool) -> Option<ToolRun> {
+    fn run(names: &[&str], red: bool, sha: Option<&str>) -> Option<ToolRun> {
         Some(ToolRun {
             names: names.iter().map(|n| n.to_string()).collect(),
             red,
+            sha: sha.map(str::to_string),
         })
     }
 
     #[test]
-    fn a_tool_run_line_names_its_checks_and_its_red_proof() {
+    fn a_tool_run_line_names_its_checks_its_red_proof_and_its_commit() {
         let p = parse_tool_run;
+        let sha = Some("fedcba987654");
         assert_eq!(
             p(
-                "tool-run host-a: tests rc=0 12s, lint-2 rc=0 3s; clean checkout of 0123456789ab; logs /s/x"
+                "tool-run host-a: tests rc=0 12s, lint-2 rc=0 3s; clean checkout of FEDCBA987654; logs /s/x"
             ),
-            run(&["tests", "lint-2"], false)
+            run(&["tests", "lint-2"], false, sha)
         );
         assert_eq!(
             p(
                 "tool-run host-a: tests rc=0 12s; red at 0123456789ab; clean checkout of fedcba987654"
             ),
-            run(&["tests"], true)
+            run(&["tests"], true, sha)
         );
         // the short form names the count only
         assert_eq!(
             p(
                 "tool-run host-a: 40 checks rc=0; red at 0123456789ab; clean checkout of fedcba987654"
             ),
-            run(&[], true)
+            run(&[], true, sha)
         );
         assert_eq!(
             p("tool-run host-a: 40 checks rc=0; clean checkout of fedcba987654"),
-            run(&[], false)
+            run(&[], false, sha)
         );
-        // no line of the tool: a typed text, the stand-in, a bad name, a red clause without a sha
+        // no clause of the commit
+        assert_eq!(
+            p("tool-run host-a: tests rc=0 1s"),
+            run(&["tests"], false, None)
+        );
+        // no line of the tool: a typed text, the stand-in, a bad name
         for text in [
             "host-a: make test rc=0, log /tmp/x.log",
             "tool-run: the checks have not run yet",
             "tool-run host-a: Tests rc=0 1s; clean checkout of abc",
             "tool-run host-a: make test rc=0 1s; clean checkout of abc",
+            "tool-run host-a: tests rc=0 1s, Lint rc=0 1s; clean checkout of abc",
             "tool-run host-a:  checks rc=0; clean checkout of abc",
         ] {
             assert_eq!(p(text), None, "{text}");
         }
+        // a red clause without a sha is no red proof
         assert_eq!(
             p("tool-run host-a: tests rc=0 1s; red at ; clean checkout of abc"),
-            run(&["tests"], false)
+            run(&["tests"], false, Some("abc"))
         );
     }
 }

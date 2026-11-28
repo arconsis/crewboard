@@ -825,15 +825,15 @@ fn red_end(job: &Job<'_>, r: &Ran, sha: &str, log: &Path) -> CbResult<()> {
     .into())
 }
 
-/// Is the code the one of a child that a signal ended (128 + the number of the signal, as the
-/// runner reports it)? A check that exits with such a code by itself reads the same.
+/// Is the code the one of a child that a signal ended? The rule is shared with `retro`, which
+/// reads such a code in a failed run as no result.
 fn killed_by_signal(rc: i32) -> bool {
-    (129..=192).contains(&rc)
+    crate::protocol::acts::exit_by_signal(rc)
 }
 
 /// Is the code the one of a shell that could not run (126) or find (127) a program?
 fn not_started_code(rc: i32) -> bool {
-    rc == 126 || rc == 127
+    crate::protocol::acts::exit_not_started(rc)
 }
 
 /// The last lines of a log, for the refusal text (the log may hold text of the PR: it is shown
@@ -962,7 +962,7 @@ mod tests {
     }
 
     #[test]
-    fn retro_reads_back_the_checks_and_the_red_proof_of_every_form_of_the_line() {
+    fn retro_reads_back_the_checks_the_red_proof_and_the_commit_of_every_form_of_the_line() {
         use crate::protocol::acts::{ToolRun, parse_tool_run};
         let ran = |names: &[&str]| -> Vec<Ran> {
             names
@@ -984,6 +984,8 @@ mod tests {
             Some(ToolRun {
                 names: names.iter().map(|n| n.to_string()).collect(),
                 red,
+                // the tested commit, as the line names it
+                sha: Some("fedcba987654".to_string()),
             })
         };
         assert_eq!(
@@ -995,6 +997,72 @@ mod tests {
         let many: Vec<String> = (0..40).map(|i| format!("check-number-{i}")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         assert_eq!(read(&many, red, "logs-dir"), want(&[], true));
+    }
+
+    #[test]
+    fn retro_reads_the_name_the_end_and_the_commit_of_a_failed_check_from_the_note_of_tick() {
+        use crate::protocol::acts::{
+            CheckEnd, EvidenceMsg, TOOL_CHECK_NOTE, VerifyFailure, tool_check_failed, verify_body,
+        };
+        let sha = "fedcba9876543210fedcba9876543210fedcba98";
+        let job = Job {
+            key: "a/b#1",
+            sha,
+            authority: "AUTHORITY.md",
+            protected_paths: &[],
+            guard: &[],
+            env: &[],
+            timeout: 60,
+            unattended: true,
+            fetch_pr: None,
+            after_fail: "",
+            must_fail_at: None,
+        };
+        // the note as `verify` makes it from the refusal of a failed check in an unattended run
+        let note_of = |rc: i32, end: End| {
+            let r = Ran {
+                name: "unit-tests".into(),
+                rc,
+                secs: 3,
+                end,
+            };
+            let Err(CbError::Refused(refusal)) = green_end(&job, &r, Path::new("no-log")) else {
+                panic!("no refusal");
+            };
+            let fact = refusal.message.lines().next().unwrap().to_string();
+            let note = format!("{TOOL_CHECK_NOTE}{}", fact.strip_prefix("check ").unwrap());
+            let e = EvidenceMsg {
+                pr: "https://github.com/a/b/pull/1".into(),
+                sha: sha.into(),
+                ci: "none".into(),
+                ci_sources: None,
+                ci_runs: None,
+                local_gate: None,
+            };
+            let body = verify_body(
+                false,
+                &e,
+                sha,
+                &[VerifyFailure::GateCheck { note }],
+                "",
+                None,
+                None,
+            );
+            tool_check_failed(&body).unwrap()
+        };
+        let exited = note_of(1, End::Exited);
+        assert_eq!(
+            (exited.name.as_str(), exited.end, exited.sha.as_deref()),
+            ("unit-tests", CheckEnd::Exited(1), Some(sha))
+        );
+        assert!(exited.failed());
+        let stopped = note_of(137, End::TimedOut);
+        assert_eq!(
+            (stopped.end, stopped.sha.as_deref()),
+            (CheckEnd::Stopped, Some(sha))
+        );
+        assert!(!stopped.failed());
+        assert!(!note_of(143, End::Exited).failed());
     }
 
     #[test]

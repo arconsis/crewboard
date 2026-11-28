@@ -279,7 +279,7 @@ pub const TOOL_CHECK_NOTE: &str = "the tool ran the checks of the Gate: check ";
 pub fn review_tag(body: &str) -> Option<String> {
     let note = gate_check_note(body)?;
     if note.starts_with(TOOL_CHECK_NOTE) {
-        return tool_check_failed(body).map(|name| format!("check-{name}"));
+        return tool_check_failed(body).map(|f| format!("check-{}", f.name));
     }
     let tag = note.strip_prefix('[')?.split_once(']')?.0;
     let ok = !tag.is_empty()
@@ -300,16 +300,78 @@ fn gate_check_note(body: &str) -> Option<&str> {
     )
 }
 
-/// The name of the check of the tool that failed, when the note of the failed Gate check is the
-/// one that `tick` writes ([`TOOL_CHECK_NOTE`]). `None` for any other fail. The name is the
-/// form of a check name: lower-case letters, digits and `-`.
-pub fn tool_check_failed(body: &str) -> Option<String> {
+/// How a check of the tool ended on the tested commit, as the note of `tick` says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckEnd {
+    /// `exited <rc>`.
+    Exited(i32),
+    /// Any other text: the time limit stopped the check (`ran longer than its limit ...`).
+    Stopped,
+}
+
+/// A check of the tool that did not pass, from the note that `tick` writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCheckFail {
+    /// The name of the check: lower-case letters, digits and `-`.
+    pub name: String,
+    pub end: CheckEnd,
+    /// The tested commit (`on a clean checkout of <sha>`), in lower case. `None`: the note has
+    /// no such words.
+    pub sha: Option<String>,
+}
+
+impl ToolCheckFail {
+    /// The check failed on the commit: it exited by itself with a code that is not 0 and not
+    /// the code of a signal or of a program that a shell could not run or find
+    /// ([`exit_by_signal`], [`exit_not_started`]). A stop at the time limit, a signal and such a
+    /// code show nothing about the commit.
+    pub fn failed(&self) -> bool {
+        matches!(self.end, CheckEnd::Exited(rc)
+            if rc != 0 && !exit_by_signal(rc) && !exit_not_started(rc))
+    }
+}
+
+/// Is the exit code the one of a child that a signal ended (128 + the number of the signal, as
+/// the runner of the checks reports it)? A check that exits with such a code by itself reads the
+/// same.
+pub fn exit_by_signal(rc: i32) -> bool {
+    (129..=192).contains(&rc)
+}
+
+/// Is the exit code the one of a shell that could not run (126) or find (127) a program?
+pub fn exit_not_started(rc: i32) -> bool {
+    rc == 126 || rc == 127
+}
+
+/// The check of the tool that did not pass, when the note of the failed Gate check is the one
+/// that `tick` writes ([`TOOL_CHECK_NOTE`]). `None` for any other fail.
+pub fn tool_check_failed(body: &str) -> Option<ToolCheckFail> {
     let rest = gate_check_note(body)?.strip_prefix(TOOL_CHECK_NOTE)?;
     let name: String = rest
         .chars()
         .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
         .collect();
-    (!name.is_empty()).then_some(name)
+    if name.is_empty() {
+        return None;
+    }
+    let after = &rest[name.len()..];
+    let end = after
+        .strip_prefix(" exited ")
+        .and_then(|t| {
+            let code: String = t
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '-')
+                .collect();
+            code.parse().ok()
+        })
+        .map_or(CheckEnd::Stopped, CheckEnd::Exited);
+    let sha = after
+        .split_once(" on a clean checkout of ")
+        .and_then(|(_, t)| {
+            let sha: String = t.chars().take_while(char::is_ascii_hexdigit).collect();
+            (!sha.is_empty()).then(|| sha.to_ascii_lowercase())
+        });
+    Some(ToolCheckFail { name, end, sha })
 }
 
 /// The classes of a failed verify result, sorted and without duplicates. A result without a
@@ -420,13 +482,49 @@ mod tests {
         assert_eq!(review_tag(&machine), None);
         // the name of the failed check: only from the note that `tick` writes
         let failed = |note: &str| tool_check_failed(&body(note));
+        let exited = failed(
+            "the tool ran the checks of the Gate: check unit-tests exited 1 on a clean checkout of 0123456789ABCDEF (3s). Log: x",
+        )
+        .unwrap();
         assert_eq!(
-            failed(
-                "the tool ran the checks of the Gate: check unit-tests ran longer than its limit"
-            )
-            .as_deref(),
-            Some("unit-tests")
+            exited,
+            ToolCheckFail {
+                name: "unit-tests".into(),
+                end: CheckEnd::Exited(1),
+                sha: Some("0123456789abcdef".into()),
+            }
         );
+        assert!(exited.failed());
+        let stopped = failed(
+            "the tool ran the checks of the Gate: check unit-tests ran longer than its limit of 60s and was stopped on a clean checkout of abc (60s)",
+        )
+        .unwrap();
+        assert_eq!(
+            (stopped.end, stopped.sha.as_deref()),
+            (CheckEnd::Stopped, Some("abc"))
+        );
+        assert!(!stopped.failed());
+        // a signal and a program that a shell could not run or find show nothing about the commit
+        for (rc, fails) in [
+            (2, true),
+            (125, true),
+            (126, false),
+            (127, false),
+            (128, true),
+        ]
+        .into_iter()
+        .chain([
+            (129, false),
+            (137, false),
+            (143, false),
+            (192, false),
+            (193, true),
+        ]) {
+            let note = format!(
+                "the tool ran the checks of the Gate: check t exited {rc} on a clean checkout of abc"
+            );
+            assert_eq!(failed(&note).unwrap().failed(), fails, "{rc}");
+        }
         for note in [
             "[check-tests] the tests failed",
             "the tool ran the checks of the Gate: check ",
