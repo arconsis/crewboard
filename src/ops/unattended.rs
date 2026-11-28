@@ -96,7 +96,7 @@ fn load_day(ac: &AgentCtx, world: &World, now: i64, cache: &mut StateCache) -> C
         let seen = cache
             .tick
             .unattended_feed
-            .get(repo)
+            .get(&crate::base::repo_key(repo))
             .filter(|s| s.day == today)
             .cloned();
         let seen_count = seen.as_ref().map_or(DayCount::default(), |s| DayCount {
@@ -120,7 +120,7 @@ fn load_day(ac: &AgentCtx, world: &World, now: i64, cache: &mut StateCache) -> C
                 }
                 let count = read.at_least(seen_count);
                 cache.tick.unattended_feed.insert(
-                    repo.clone(),
+                    crate::base::repo_key(repo),
                     UnattendedFeed {
                         day: today.to_string(),
                         etag: feed.etag,

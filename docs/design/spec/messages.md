@@ -264,6 +264,12 @@ GitHub treats a repo name `<owner>/<repo>` case-insensitively: `Acme/Widgets` an
    neither the GitHub spelling nor lower case signs messages that only hosts with the same
    spelling can verify. `init` warns when the config spells a repo in another case than GitHub
    does. Write the GitHub spelling, or lower case, in the config of every host.
+7. A `former_repos` entry may not name the main repo or another repo of the initiative, in any
+   case (`authority-bad-front-matter`). A case change needs no entry (rule 4).
+8. Plan for a later release, not built: signers bind the lower-case spelling, which removes the
+   limit of rule 6. Ship it only after every host runs a version with rule 4. A host of an
+   older version whose config spells the repo with capitals checks only its own spelling, so it
+   would report every new message as `bad-signature`.
 
 ## Owner messages
 

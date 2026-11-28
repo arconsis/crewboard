@@ -434,6 +434,27 @@ fn check_former_repos(items: Vec<String>) -> Result<Vec<FormerRepo>, Refusal> {
     Ok(out)
 }
 
+/// A former name must name no repo of the initiative (`repos`, the main repo first), in any
+/// case of the name (spec/messages#repo-names). Such an entry would let a message of one repo
+/// of the crew count on another one, and the current name needs no entry. The refusal is
+/// `authority-bad-front-matter`.
+pub fn check_former_against_repos(former: &[FormerRepo], repos: &[String]) -> Result<(), Refusal> {
+    for f in former {
+        if let Some(r) = repos.iter().find(|r| crate::base::same_repo(r, &f.name)) {
+            let what = if repos.first() == Some(r) {
+                "the current main repo"
+            } else {
+                "a repo of the initiative"
+            };
+            return Err(bad(format!(
+                "former_repos: '{}' names {what} ({r}); list only names that the main repo had before a transfer or rename",
+                f.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Does `ci_ignore` list this job name? An entry matches exactly, or as a prefix when it ends
 /// with `*`. Nothing else (no regex, no glob inside the name).
 pub fn ci_ignored(list: &[String], name: &str) -> bool {
@@ -1245,5 +1266,31 @@ needs_owner: [release, credentials, delete, new-scope, new-repo]\n\
         assert!(parse(twice).is_err());
         let flow = "---\nformer_repos: [{ name: a/b, until: 2026-11-01T12:00:00Z }]\n---\n";
         assert!(parse(flow).is_err());
+    }
+
+    #[test]
+    fn a_former_name_of_a_repo_of_the_initiative_is_refused_in_any_case() {
+        let t =
+            "---\nformer_repos:\n  - { name: Acme/Widgets, until: 2026-11-01T12:00:00Z }\n---\n";
+        let former = parse(t).unwrap().unwrap().former_repos;
+        let repos = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        let e = check_former_against_repos(&former, &repos(&["acme/widgets", "acme/gadgets"]))
+            .unwrap_err();
+        assert_eq!(e.rule, "authority-bad-front-matter");
+        assert!(
+            e.message.contains("the current main repo (acme/widgets)"),
+            "{}",
+            e.message
+        );
+        let e =
+            check_former_against_repos(&former, &repos(&["acme/new", "ACME/WIDGETS"])).unwrap_err();
+        assert!(
+            e.message
+                .contains("a repo of the initiative (ACME/WIDGETS)"),
+            "{}",
+            e.message
+        );
+        // control: a name that no repo of the initiative has
+        assert!(check_former_against_repos(&former, &repos(&["acme/new", "acme/gadgets"])).is_ok());
     }
 }

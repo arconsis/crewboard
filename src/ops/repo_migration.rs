@@ -312,3 +312,62 @@ pub fn dry_run(client: &Client, cfg: &BoardConfig) -> CbResult<String> {
     ];
     Ok(render(&main, &former, &sections))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::canonical::IssueRef;
+    use crate::protocol::names::{AgentName, Kind, Re, Timestamp, To};
+    use crate::protocol::signature::{Outgoing, generate_key, sign_message};
+
+    #[test]
+    fn count_issue_accepts_a_message_signed_in_another_case_of_the_repo() {
+        let key = generate_key().unwrap();
+        let mut keys = HashMap::new();
+        keys.insert(
+            "claude@host-a".to_string(),
+            vec![(key.public_key().clone(), "agent-a".to_string())],
+        );
+        let comment_for = |id: u64, owner: &str, name: &str, url_repo: &str| {
+            let msg = sign_message(
+                &key,
+                &IssueRef::new(owner, name, 2),
+                Outgoing {
+                    from: AgentName::parse("claude@host-a").unwrap(),
+                    to: To::Owner,
+                    kind: Kind::Info,
+                    re: Re::None,
+                    ts: Timestamp::parse("2026-10-15T14:00:00Z").unwrap(),
+                },
+                "hi",
+            )
+            .unwrap();
+            let mut c = crate::comments::tests::comment(id, "agent-a", &msg.to_comment());
+            c.repo = "acme/widgets".into();
+            c.url = format!("https://github.com/{url_repo}/issues/2#issuecomment-{id}");
+            c
+        };
+        let comments = vec![
+            // lower case: the reader's own spelling
+            comment_for(1, "acme", "widgets", "Acme/Widgets"),
+            // the GitHub spelling of the URL
+            comment_for(2, "Acme", "Widgets", "Acme/Widgets"),
+            // a third spelling: the stated limit
+            comment_for(3, "ACME", "Widgets", "Acme/Widgets"),
+            // another repo never counts
+            comment_for(4, "acme", "gadgets", "Acme/Widgets"),
+        ];
+        let c = count_issue("acme/widgets", 2, &comments, "owner-login", &keys, &[]);
+        assert_eq!(c.messages, 4);
+        assert_eq!((c.under[0], c.accepted), (2, 2), "{c:?}");
+        let orphans: Vec<u64> = c.orphans.iter().map(|o| o.comment_id).collect();
+        assert_eq!(orphans, [3, 4]);
+        // the reader with the GitHub spelling accepts the lower-case one too
+        let mut upper = comments.clone();
+        upper
+            .iter_mut()
+            .for_each(|c| c.repo = "Acme/Widgets".into());
+        let c = count_issue("Acme/Widgets", 2, &upper, "owner-login", &keys, &[]);
+        assert_eq!((c.under[0], c.accepted), (2, 2), "{c:?}");
+    }
+}

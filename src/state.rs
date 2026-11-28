@@ -278,8 +278,8 @@ pub struct TickState {
     /// The tick scans again only when an item that is not in this list appears.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unattended_unknown: Vec<String>,
-    /// Repo -> what the tick last read from the comment feed of the UTC day for the verdict
-    /// count. An unchanged feed then costs a conditional request, and a comment that is deleted
+    /// Repo ([`crate::base::repo_key`]: lower case) -> what the tick last read from the comment
+    /// feed of the UTC day for the verdict count. An unchanged feed then costs a conditional request, and a comment that is deleted
     /// or edited after a read does not lower the count of this host.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unattended_feed: BTreeMap<String, UnattendedFeed>,
@@ -500,20 +500,44 @@ impl TickState {
             }
         }
         for (repo, d) in &disk.unattended_feed {
-            match self.unattended_feed.get_mut(repo) {
-                None => {
-                    self.unattended_feed.insert(repo.clone(), d.clone());
-                }
-                Some(m) if m.day == d.day => {
-                    m.verdicts = m.verdicts.max(d.verdicts);
-                    m.highest = m.highest.max(d.highest);
-                    m.messages = m.messages.max(d.messages);
-                    m.asks = m.asks.max(d.asks);
-                }
-                Some(m) if m.day < d.day => *m = d.clone(),
-                Some(_) => {}
-            }
+            merge_feed(&mut self.unattended_feed, crate::base::repo_key(repo), d);
         }
+    }
+
+    /// Key the feed memos by [`crate::base::repo_key`]. A file of an older build, or of a config
+    /// that spelled the repo in another case, can hold one repo under two spellings: they become
+    /// one entry (the later day, the higher counts of one day), so a change of the case keeps
+    /// the ETag and the floor.
+    pub(crate) fn normalize_feed_keys(&mut self) {
+        if self
+            .unattended_feed
+            .keys()
+            .all(|k| crate::base::repo_key(k) == *k)
+        {
+            return;
+        }
+        for (repo, d) in std::mem::take(&mut self.unattended_feed) {
+            merge_feed(&mut self.unattended_feed, crate::base::repo_key(&repo), &d);
+        }
+    }
+}
+
+/// Merge the feed memo `d` into the entry `key`: the later day, and the higher counts of one
+/// day. The ETag of the entry stays (the counts are floors, so an unchanged feed under the kept
+/// ETag cannot lower them).
+fn merge_feed(map: &mut BTreeMap<String, UnattendedFeed>, key: String, d: &UnattendedFeed) {
+    match map.get_mut(&key) {
+        None => {
+            map.insert(key, d.clone());
+        }
+        Some(m) if m.day == d.day => {
+            m.verdicts = m.verdicts.max(d.verdicts);
+            m.highest = m.highest.max(d.highest);
+            m.messages = m.messages.max(d.messages);
+            m.asks = m.asks.max(d.asks);
+        }
+        Some(m) if m.day < d.day => *m = d.clone(),
+        Some(_) => {}
     }
 }
 
@@ -908,6 +932,7 @@ impl StateCache {
                     Ok(mut s) => {
                         s.liveness.deferred_loaded = s.liveness.deferred.clone();
                         s.notes.loaded();
+                        s.tick.normalize_feed_keys();
                         return s;
                     }
                     Err(e) => {
@@ -1210,6 +1235,54 @@ mod tests {
         assert_eq!(pass(5).merged(&pass(8)).pass.unwrap().id, 8);
         assert_eq!(pass(8).merged(&pass(5)).pass.unwrap().id, 8);
         assert_eq!(pass(8).merged(&SeenResults::default()).pass.unwrap().id, 8);
+    }
+
+    #[test]
+    fn the_feed_memo_has_one_key_per_repo_in_any_case_of_the_name() {
+        // a file of a config that said `Acme/Widgets`: the ETag and the counts stay
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        let mut old = StateCache::default();
+        old.tick
+            .unattended_feed
+            .insert("Acme/Widgets".into(), feed("2026-11-28", 4, 6));
+        std::fs::write(&p, serde_json::to_string(&old).unwrap()).unwrap();
+        let now = StateCache::load(&p);
+        assert_eq!(
+            now.tick.unattended_feed.keys().collect::<Vec<_>>(),
+            ["acme/widgets"]
+        );
+        assert_eq!(
+            now.tick.unattended_feed["acme/widgets"],
+            feed("2026-11-28", 4, 6)
+        );
+        // two spellings of one repo: the higher counts of one day, one ETag
+        let mut t = TickState::default();
+        t.unattended_feed
+            .insert("Acme/Widgets".into(), feed("2026-11-28", 4, 2));
+        t.unattended_feed
+            .insert("acme/widgets".into(), feed("2026-11-28", 1, 9));
+        t.unattended_feed
+            .insert("ACME/Gadgets".into(), feed("2026-11-27", 7, 7));
+        t.unattended_feed
+            .insert("acme/gadgets".into(), feed("2026-11-28", 1, 1));
+        t.normalize_feed_keys();
+        assert_eq!(t.unattended_feed.len(), 2, "{:?}", t.unattended_feed);
+        let w = &t.unattended_feed["acme/widgets"];
+        assert_eq!((w.verdicts, w.highest, w.messages), (4, 4, 9));
+        assert!(w.etag.is_some());
+        assert_eq!(
+            t.unattended_feed["acme/gadgets"],
+            feed("2026-11-28", 1, 1),
+            "the later day"
+        );
+        // the merge with a file of another spelling keeps one key too
+        let mut disk = TickState::default();
+        disk.unattended_feed
+            .insert("ACME/WIDGETS".into(), feed("2026-11-28", 5, 0));
+        t.merge_unattended(&disk);
+        assert_eq!(t.unattended_feed.len(), 2);
+        assert_eq!(t.unattended_feed["acme/widgets"].verdicts, 5);
     }
 
     #[test]

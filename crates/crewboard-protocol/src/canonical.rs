@@ -162,6 +162,23 @@ mod tests {
     }
 
     #[test]
+    fn a_non_ascii_lookalike_is_another_repo() {
+        // Cyrillic i, Turkish dotted I, Kelvin sign: Unicode case folding would match some of
+        // them; the ASCII rule never does
+        for look in [
+            "acme/w\u{0456}dgets",
+            "ACME/W\u{0130}DGETS",
+            "\u{212A}cme/widgets",
+        ] {
+            assert!(!same_repo("acme/widgets", look), "{look}");
+            assert_ne!(repo_key(look), "acme/widgets", "{look}");
+        }
+        let i = IssueRef::new("acme", "widgets", 7);
+        assert_eq!(i.spellings(Some("acme/w\u{0456}dgets")), vec![i.clone()]);
+        assert_eq!(i.spellings(Some("\u{212A}cme/widgets")), vec![i]);
+    }
+
+    #[test]
     fn spellings_are_exact_lower_and_the_reported_name_of_the_same_repo() {
         let i = IssueRef::new("Acme", "Widgets", 7);
         let names = |r: Option<&str>| -> Vec<String> {

@@ -1373,13 +1373,10 @@ fn a_state_that_cannot_be_saved_refuses_the_post() {
 fn a_repo_name_in_another_letter_case_keeps_the_count_of_a_ticket() {
     settle_day();
     let h = hub();
-    // the repo got upper-case letters in its name; the messages under the old name count
+    // the repo got upper-case letters in its name; the messages signed under the lower-case
+    // spelling count without a `former_repos` entry (spec/messages#repo-names)
     let mixed = h.repo_in_mixed_case();
-    h.set_authority_extra(&format!(
-        "{VERIFY}former_repos:\n  - {{ name: {}, until: {} }}\n",
-        mixed.to_lowercase(),
-        crewboard::clock::format_ts(crewboard::clock::now_epoch() + 3600)
-    ));
+    h.set_authority_extra(VERIFY);
     let fail = ["verify", "5", "--fail", "--body", "the demo does not run"];
     for n in 1..=2 {
         let o = h.headless_read(&fail);

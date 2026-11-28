@@ -336,6 +336,38 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_issue_number_comes_from_the_issue_url_never_from_the_html_url() {
+        use crate::protocol::canonical::IssueRef;
+        use crate::protocol::names::{AgentName, Kind, Re, Timestamp, To};
+        use crate::protocol::signature::{Outgoing, generate_key, sign_message};
+        let key = generate_key().unwrap();
+        let sign_for = |n: u64| {
+            sign_message(
+                &key,
+                &IssueRef::new("Acme", "Widgets", n),
+                Outgoing {
+                    from: AgentName::parse("claude@host-a").unwrap(),
+                    to: To::Owner,
+                    kind: Kind::Info,
+                    re: Re::None,
+                    ts: Timestamp::parse("2026-10-15T14:00:00Z").unwrap(),
+                },
+                "hi",
+            )
+            .unwrap()
+        };
+        // `issue_url` says 2, the `html_url` says 9
+        let mut j = json_comment();
+        j["issue_url"] = json!("https://api.github.com/repos/acme/widgets/issues/2");
+        j["html_url"] = json!("https://github.com/Acme/Widgets/issues/9#issuecomment-1");
+        let c = Comment::from_json(&j, "acme/widgets").unwrap();
+        assert_eq!(c.issue, 2);
+        assert_eq!(c.reported_repo(), Some("Acme/Widgets"));
+        assert!(c.verify(&sign_for(2), key.public_key(), &[]).is_ok());
+        assert!(c.verify(&sign_for(9), key.public_key(), &[]).is_err());
+    }
+
+    #[test]
     fn the_reported_repo_is_the_owner_and_name_of_the_url() {
         let mut c = comment(1, "a", "x");
         c.url = "https://github.com/Acme/Widgets/issues/2#issuecomment-1".into();

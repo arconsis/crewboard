@@ -274,6 +274,25 @@ pub(super) mod tests {
         assert!(verify_any_spelling(&b, &upper, None, k2.public_key()).is_err());
     }
 
+    #[test]
+    fn the_limit_a_third_spelling_does_not_verify_on_another_host() {
+        // GitHub spells `acme/widgets`; the signer's config says `Acme/Widgets` (neither the
+        // GitHub spelling nor lower case); the reader's config says `ACME/widgets`. The reader
+        // tries its own, the lower-case and the GitHub spelling: none is the signer's. This is
+        // the stated limit (spec/messages#repo-names); a later release that signs in lower case
+        // removes it.
+        let key = generate_key().unwrap();
+        let signed =
+            sign_message(&key, &IssueRef::new("Acme", "Widgets", 7), outgoing(), "x").unwrap();
+        let reader = IssueRef::new("ACME", "widgets", 7);
+        let pk = key.public_key();
+        assert!(verify_any_spelling(&signed, &reader, Some("acme/widgets"), pk).is_err());
+        // control: the reader that has the signer's spelling, or GitHub that shows it
+        assert!(verify_any_spelling(&signed, &reader, Some("Acme/Widgets"), pk).is_ok());
+        let same = IssueRef::new("Acme", "Widgets", 7);
+        assert!(verify_any_spelling(&signed, &same, Some("acme/widgets"), pk).is_ok());
+    }
+
     fn outgoing() -> Outgoing {
         Outgoing {
             from: AgentName::parse("hermes@host-b").unwrap(),

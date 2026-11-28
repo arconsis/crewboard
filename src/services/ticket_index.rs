@@ -203,6 +203,30 @@ fn read_items_retrying(
     Ok(Read::Exhausted { ids })
 }
 
+/// Keys of a former repo name (after a transfer or rename) are no tickets of this board: they
+/// go. The others get the spelling of the config (`repos`), so a ticket has one key also after
+/// the config changed the case of a repo name (spec/messages#repo-names). When two spellings
+/// of one ticket meet, the item id of the key in the config spelling wins; without such a key,
+/// the id of the key that comes last in the order of the index (byte order of the key) wins.
+pub(crate) fn fold_spellings(tickets: &mut BTreeMap<String, String>, repos: &[String]) {
+    let mut exact: BTreeSet<String> = BTreeSet::new();
+    for (key, id) in std::mem::take(tickets) {
+        let Some((repo, n)) = key.rsplit_once('#') else {
+            continue;
+        };
+        let Some(spelled) = repos.iter().find(|r| crate::base::same_repo(r, repo)) else {
+            continue;
+        };
+        let to = format!("{spelled}#{n}");
+        if spelled == repo {
+            exact.insert(to.clone());
+        } else if exact.contains(&to) {
+            continue;
+        }
+        tickets.insert(to, id);
+    }
+}
+
 /// Whether an item belongs to the project of the board (an item without a number does).
 fn of_project(it: &ItemSnapshot, cfg: &BoardConfig) -> bool {
     it.project_number.is_none_or(|n| n == cfg.project_number)
@@ -215,17 +239,7 @@ pub(crate) fn read_ticket_rows(
     r: &Reader,
     tickets: &mut BTreeMap<String, String>,
 ) -> CbResult<Vec<TicketRow>> {
-    // keys of a former repo name (after a transfer or rename) are no tickets of this board; the
-    // others get the spelling of the config, so a ticket has one key also after the config
-    // changed the case of a repo name (spec/messages#repo-names)
-    for (key, id) in std::mem::take(tickets) {
-        let Some((repo, n)) = key.rsplit_once('#') else {
-            continue;
-        };
-        if let Some(spelled) = r.cfg.repo_named(repo) {
-            tickets.entry(format!("{spelled}#{n}")).or_insert(id);
-        }
-    }
+    fold_spellings(tickets, &r.cfg.repos);
     let ids: Vec<String> = tickets.values().cloned().collect();
     let read = read_items_retrying(r, &ids, |gone| tickets.retain(|_, id| !gone.contains(id)))?;
     let items = match read {
@@ -266,6 +280,42 @@ pub(crate) fn read_items_tolerant(r: &Reader, ids: &[String]) -> CbResult<Vec<It
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spellings_of_one_ticket_fold_to_the_config_spelling_deterministically() {
+        let repos = vec!["Acme/Widgets".to_string(), "acme/gadgets".to_string()];
+        let map = |v: &[(&str, &str)]| -> BTreeMap<String, String> {
+            v.iter()
+                .map(|(k, i)| ((*k).to_string(), (*i).to_string()))
+                .collect()
+        };
+        // the key in the config spelling wins, in either byte order
+        let mut t = map(&[
+            ("acme/widgets#7", "PVTI_low"),
+            ("Acme/Widgets#7", "PVTI_cfg"),
+            ("ACME/WIDGETS#7", "PVTI_up"),
+        ]);
+        fold_spellings(&mut t, &repos);
+        assert_eq!(t, map(&[("Acme/Widgets#7", "PVTI_cfg")]));
+        // without it, the key that comes last in byte order wins
+        let mut t = map(&[
+            ("acme/widgets#7", "PVTI_low"),
+            ("ACME/WIDGETS#7", "PVTI_up"),
+        ]);
+        fold_spellings(&mut t, &repos);
+        assert_eq!(t, map(&[("Acme/Widgets#7", "PVTI_low")]));
+        // another repo goes, another ticket stays apart
+        let mut t = map(&[
+            ("ACME/Gadgets#7", "PVTI_g"),
+            ("acme/other#7", "PVTI_o"),
+            ("Acme/Widgets#8", "PVTI_8"),
+        ]);
+        fold_spellings(&mut t, &repos);
+        assert_eq!(
+            t,
+            map(&[("Acme/Widgets#8", "PVTI_8"), ("acme/gadgets#7", "PVTI_g")])
+        );
+    }
 
     #[test]
     fn the_ids_of_a_node_error_are_read_from_its_message() {

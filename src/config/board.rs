@@ -401,6 +401,12 @@ impl BoardConfig {
         issue == self.registry_issue && self.is_main_repo(repo)
     }
 
+    /// `t` in the spelling of the config, for output: a map keyed by [`crate::base::TicketRef`]
+    /// keeps the spelling of the first key of a ticket. A repo that is not in `repos` stays.
+    pub fn spelled(&self, t: &crate::base::TicketRef) -> crate::base::TicketRef {
+        crate::base::TicketRef::new(self.repo_named(&t.repo).unwrap_or(&t.repo), t.issue)
+    }
+
     /// The repo of the initiative that `repo` names, in the spelling of `repos` (the case of the
     /// name does not matter). `None`: no repo of the initiative.
     pub fn repo_named(&self, repo: &str) -> Option<&str> {
@@ -732,6 +738,10 @@ registry_issue = 2
         assert!(!a.is_registry("example-org/other", 2));
         assert_eq!(a.repo_named("Example-Org/Other"), Some("example-org/other"));
         assert_eq!(a.repo_named("example-org/apps"), None);
+        let t = crate::base::TicketRef::new("EXAMPLE-ORG/App", 7);
+        assert_eq!(a.spelled(&t).to_string(), "example-org/app#7");
+        let o = crate::base::TicketRef::new("Else/Where", 7);
+        assert_eq!(a.spelled(&o).to_string(), "Else/Where#7");
         // the main repo in another case is no identity change; another main repo is one
         let upper = GOOD.replace("\"example-org/app\"", "\"Example-Org/App\"");
         let b = BoardConfig::parse(&upper).unwrap();
