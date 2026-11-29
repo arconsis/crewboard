@@ -9,6 +9,7 @@ use crewboard::rules::Role;
 
 struct Case {
     fake: FakeBoard,
+    coord: Agent,
     dev: Agent,
     headless: tempfile::TempDir,
 }
@@ -31,6 +32,7 @@ fn case(extra: &str) -> Case {
     crate::support::headless::copy_headless(&c, headless.path());
     Case {
         fake,
+        coord: c,
         dev,
         headless,
     }
@@ -113,9 +115,21 @@ fn an_approved_agent_that_never_started_counts_as_expected_and_silent() {
         "{}",
         ups[0].2
     );
-    // control: a deliberate stop is not expected
+    // `requested` contradicts the signed approval: no sign of life too
     let k = case("daily_digest: true\n");
-    k.fake.set_item(&k.dev.item_id, "State", "left");
+    k.fake.set_item(&k.dev.item_id, "State", "requested");
+    let o = tick(&k);
+    assert!(o.stdout.contains("digest: posted (AT_RISK)"), "{}", o.all());
+    assert!(
+        k.fake.status_updates()[0]
+            .2
+            .contains("no sign of life 1 (hermes@fake-b)\n"),
+        "{}",
+        k.fake.status_updates()[0].2
+    );
+    // the coordinator of the tick runs now: its State `approved` is no silence
+    let k = case("daily_digest: true\n");
+    k.fake.set_item(&k.coord.item_id, "State", "approved");
     let o = tick(&k);
     assert!(
         o.stdout.contains("digest: posted (ON_TRACK)"),
@@ -124,10 +138,51 @@ fn an_approved_agent_that_never_started_counts_as_expected_and_silent() {
     );
     assert!(
         k.fake.status_updates()[0].2.contains(
-            "Agents: 1 expected; heartbeat in time 1; late 0; dead 0; no sign of life 0\n"
+            "Agents: 2 expected; heartbeat in time 2; late 0; dead 0; no sign of life 0\n"
         ),
         "{}",
         k.fake.status_updates()[0].2
+    );
+}
+
+#[test]
+fn an_agent_left_on_the_board_only_is_named_and_a_logged_stop_is_not_expected() {
+    // `left` without a stop in the log (a field write, or the coordinator's stop --force):
+    // not expected, but named, and no health rule reads it
+    let k = case("daily_digest: true\n");
+    k.fake.set_item(&k.dev.item_id, "State", "left");
+    let o = tick(&k);
+    assert!(
+        o.stdout.contains("digest: posted (ON_TRACK)"),
+        "{}",
+        o.all()
+    );
+    let body = &k.fake.status_updates()[0].2;
+    assert!(
+        body.contains(
+            "Agents: 1 expected; heartbeat in time 1; late 0; dead 0; no sign of life 0; left on the board only (no stop in the log) 1 (hermes@fake-b)\n"
+        ),
+        "{body}"
+    );
+    // control: the owner's /crew stop is in the log, so `left` is a deliberate stop
+    let k = case("daily_digest: true\n");
+    k.fake.set_item(&k.dev.item_id, "State", "left");
+    k.fake.owner_comment(
+        crate::support::board::REGISTRY,
+        &format!("/crew stop {}", k.dev.name),
+    );
+    let o = tick(&k);
+    assert!(
+        o.stdout.contains("digest: posted (ON_TRACK)"),
+        "{}",
+        o.all()
+    );
+    let body = &k.fake.status_updates()[0].2;
+    assert!(
+        body.contains(
+            "Agents: 1 expected; heartbeat in time 1; late 0; dead 0; no sign of life 0\n"
+        ),
+        "{body}"
     );
 }
 

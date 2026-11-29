@@ -391,17 +391,24 @@ the tickets that need a judgment, when `AUTHORITY.md` allows it
    tick left for a person, each with the reason of its line (at most 15 lines, each cut at 140
    characters). The line of the agents counts what was expected against what was heard, so a
    silent agent is not hidden: `Agents: <n> expected; heartbeat in time <n>; late <n>; dead
-   <n>; no sign of life <n>`, each count after the first with up to 15 names. An agent is
-   expected when the registry log approved it and did not end it (no `lifecycle: left` marker,
-   no `/crew reject`), and its `State` is not a deliberate stop (`requested`, `left`). An
-   expected agent in a running State is judged by its heartbeat (in time, late, dead). An
-   expected agent in the State `approved`, with no State or with a value that is no State has
-   no sign of life: it never started. Its health value follows a fixed rule: `OFF_TRACK` when
+   <n>; no sign of life <n>`. The counts of late, dead and no sign of life each have up to 15
+   names. An agent is expected when the registry log approved it and did not end it (no
+   `lifecycle: left` marker, no `/crew reject`), and its `State` is not `left`. An expected
+   agent in a running State is judged by its heartbeat (in time, late, dead). An expected agent
+   in the State `approved` or `requested`, with no State or with a value that is no State has
+   no sign of life: it never started (`requested` contradicts the signed approval). The
+   coordinator that runs the tick runs now, so it never has no sign of life. An agent in the
+   State `left` is not expected when the log stops it (the owner's `/crew stop`, its own
+   notice). Without such an entry (a field write, or a coordinator's `stop --force`) the line
+   ends with `; left on the board only (no stop in the log) <n>` and the names: an unsigned
+   field write does not hide an agent. Its health value follows a fixed rule: `OFF_TRACK` when
    an agent is dead; `AT_RISK` when an agent is late, an expected agent has no sign of life, or
-   a ticket waits for a person; else `ON_TRACK`. The tick notes the day in its state cache before the post: it looks
-   at the key once per day, so a change of the key takes effect on the next day, and a post
-   that fails is one line of the log ("digest: not posted today: ...") and is not tried again
-   that day. A status update that a coordinator types is still outside the headless scope: its
+   a ticket waits for a person; else `ON_TRACK`. An agent that is only left on the board
+   changes no health value. A write of the State `approved` on the item of a running agent
+   makes the digest `AT_RISK` falsely: such a write fails loud, it hides nothing. The tick
+   notes the day in its state cache before the post: it looks at the key once per day, so a
+   change of the key takes effect on the next day, and a post that fails is one line of the
+   log ("digest: not posted today: ...") and is not tried again that day. A status update that a coordinator types is still outside the headless scope: its
    health value is a judgment. With the unattended coordinator on, the text has one more part
    ([What the owner sees](#what-the-owner-sees)); with the key off and no stamped message in
    the state of the day before, the text is byte for byte the one without the key.

@@ -412,9 +412,10 @@ pub struct ExpectedReceived {
     /// verify result is not expected. A waiting ticket waits since its latest `done`.
     pub verify: ExpectRow,
     /// Tickets whose latest verify result is a pass (a fail that is
-    /// [`ACCEPTED_AFTER_HEAD_MOVED`] left out, as in "Review modes"), and those with a close
-    /// after that pass that says the PR is merged, or a drop that records a merged PR. A waiting
-    /// ticket waits since that pass.
+    /// [`ACCEPTED_AFTER_HEAD_MOVED`] left out, as in "Review modes") and comes after the latest
+    /// `done`, and those with a close after that pass that says the PR is merged, or a drop that
+    /// records a merged PR. A pass before the latest `done` is for an earlier head: no merge is
+    /// expected. A waiting ticket waits since that pass.
     pub merge: ExpectRow,
 }
 
@@ -1764,6 +1765,12 @@ fn expected_received(tickets: &[&TicketLog], facts: &[TicketFacts]) -> ExpectedR
             .rev()
             .find(|v| !v.accepted)
             .filter(|v| v.pass)
+            // a pass of an earlier head: the latest `done` waits for its own verify result
+            .filter(|v| {
+                f.dones
+                    .last()
+                    .is_none_or(|d| v.event.comment_id > d.comment_id)
+            })
         {
             let merged = f.closes.iter().any(|(k, ev)| {
                 ev.comment_id > pass.event.comment_id

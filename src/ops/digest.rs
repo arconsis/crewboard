@@ -13,14 +13,18 @@ pub struct Facts {
     pub by_status: BTreeMap<String, usize>,
     /// The Review tickets that the tick left for a person, each with the reason of its line.
     pub left: Vec<(String, String)>,
-    /// The agents that are expected to run ([`heard`] is `Some`): approved, not rejected, not
-    /// ended by the registry log, and not in a State of a deliberate stop.
+    /// The agents that are expected to run ([`Heard::expected`]): approved, not rejected, not
+    /// ended by the registry log, and not in the State `left`.
     pub expected: usize,
     /// Of `expected`: the agents that are late, those that are dead, and those with no sign of
     /// life (names). The rest wrote a heartbeat in time.
     pub late: Vec<String>,
     pub dead: Vec<String>,
     pub silent: Vec<String>,
+    /// Not expected: the agents in the State `left` without a stop in the registry log
+    /// ([`Heard::LeftOnBoard`], names). The text names them when there is one; no health rule
+    /// reads them.
+    pub left_board: Vec<String>,
     /// The part about the unattended coordinator (spec/agents#unattended-coordinator). `None`:
     /// the text has no such part, and is the text without the key.
     pub unattended: Option<Unattended>,
@@ -47,30 +51,50 @@ pub struct Unattended {
     pub waiting: Vec<String>,
 }
 
-/// What the digest heard of one expected agent.
+/// What the digest heard of one agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Heard {
     /// A running State and a heartbeat in time.
     InTime,
     Late,
     Dead,
-    /// The agent never started: State `approved` (the step after the approval is `start`), no
-    /// State, or a value that is no State. It wrote no heartbeat, so liveness does not judge it.
+    /// The agent never started: State `approved` (the step after the approval is `start`),
+    /// `requested` (a State that the signed approval contradicts), no State, or a value that is
+    /// no State. It wrote no heartbeat, so liveness does not judge it.
     NoSign,
+    /// State `left`, but the registry log has no stop of the agent: the board says that it
+    /// stopped, and no signed entry does. A coordinator's `stop --force` writes this State. It is
+    /// not expected, but the digest names it: an unsigned field write must not hide an agent.
+    LeftOnBoard,
+}
+
+impl Heard {
+    /// The agent counts among the expected agents.
+    pub fn expected(self) -> bool {
+        self != Heard::LeftOnBoard
+    }
 }
 
 /// What the digest heard of an agent that the registry log approved and did not end. `state` is
-/// its `State` field, `live` its liveness. `None`: the agent is not expected to run, because its
-/// State is a deliberate stop: `requested` (no full join yet) or `left` (a stop that the log or
-/// the coordinator recorded). Pure.
-pub fn heard(state: Option<&str>, live: &crate::late::liveness::Liveness) -> Option<Heard> {
+/// its `State` field, `live` its liveness, `logged_stop` whether the registry log stops it (the
+/// owner's `/crew stop`, the agent's own notice). `me`: the agent is the coordinator that runs
+/// this tick, so it runs now; it never has [`Heard::NoSign`]. `None`: the agent is not expected
+/// and not named, because its State `left` mirrors a stop in the log. Pure.
+pub fn heard(
+    state: Option<&str>,
+    live: &crate::late::liveness::Liveness,
+    logged_stop: bool,
+    me: bool,
+) -> Option<Heard> {
     use crate::late::liveness::Liveness;
     match live {
         Liveness::Alive { .. } => Some(Heard::InTime),
         Liveness::Late { .. } => Some(Heard::Late),
         Liveness::Dead { .. } => Some(Heard::Dead),
         Liveness::NotRunning => match state {
-            Some("requested" | "left") => None,
+            Some("left") if logged_stop => None,
+            Some("left") => Some(Heard::LeftOnBoard),
+            _ if me => Some(Heard::InTime),
             _ => Some(Heard::NoSign),
         },
     }
@@ -191,8 +215,17 @@ pub fn text(f: &Facts, day: &str) -> String {
     let in_time = f
         .expected
         .saturating_sub(f.late.len() + f.dead.len() + f.silent.len());
+    // an unusual class: in the line only when it has an agent
+    let left_board = if f.left_board.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; left on the board only (no stop in the log) {}",
+            count_and_keys(&f.left_board)
+        )
+    };
     s.push_str(&format!(
-        "Agents: {} expected; heartbeat in time {in_time}; late {}; dead {}; no sign of life {}\n",
+        "Agents: {} expected; heartbeat in time {in_time}; late {}; dead {}; no sign of life {}{left_board}\n",
         f.expected,
         count_and_keys(&f.late),
         count_and_keys(&f.dead),
@@ -256,6 +289,7 @@ mod tests {
             late: vec![],
             dead: vec![],
             silent: vec![],
+            left_board: vec![],
             unattended: None,
         }
     }
@@ -345,28 +379,47 @@ mod tests {
     }
 
     #[test]
-    fn an_approved_agent_that_never_started_is_expected_and_a_deliberate_stop_is_not() {
+    fn an_approved_agent_that_never_started_is_expected_and_a_logged_stop_is_not() {
         use crate::late::liveness::Liveness;
         let not = Liveness::NotRunning;
-        // never started: the State after the approval, no State, a value that is no State
-        for st in [Some("approved"), None, Some(""), Some("odd")] {
-            assert_eq!(heard(st, &not), Some(Heard::NoSign), "{st:?}");
+        // never started: the State after the approval, `requested` (the signed approval
+        // contradicts it), no State, a value that is no State; with or without a logged stop
+        for st in [
+            Some("approved"),
+            Some("requested"),
+            None,
+            Some(""),
+            Some("odd"),
+        ] {
+            for logged in [false, true] {
+                assert_eq!(
+                    heard(st, &not, logged, false),
+                    Some(Heard::NoSign),
+                    "{st:?}"
+                );
+            }
         }
-        // a deliberate stop: not expected
-        for st in ["requested", "left"] {
-            assert_eq!(heard(Some(st), &not), None, "{st}");
+        // `left` with a stop in the log: not expected and not named
+        assert_eq!(heard(Some("left"), &not, true, false), None);
+        // `left` on the board only: named, not expected
+        let board = heard(Some("left"), &not, false, false);
+        assert_eq!(board, Some(Heard::LeftOnBoard));
+        assert!(!Heard::LeftOnBoard.expected() && Heard::NoSign.expected());
+        // the coordinator that runs this tick runs now: never without a sign of life
+        for st in [Some("approved"), None] {
+            assert_eq!(heard(st, &not, false, true), Some(Heard::InTime), "{st:?}");
         }
-        // a running State: the liveness decides
+        // a running State: the liveness decides, also for the coordinator of the tick
         assert_eq!(
-            heard(Some("active"), &Liveness::Alive { age: 1 }),
+            heard(Some("active"), &Liveness::Alive { age: 1 }, false, false),
             Some(Heard::InTime)
         );
         assert_eq!(
-            heard(Some("paused"), &Liveness::Late { age: None }),
+            heard(Some("paused"), &Liveness::Late { age: None }, false, true),
             Some(Heard::Late)
         );
         assert_eq!(
-            heard(Some("draining"), &Liveness::Dead { age: 9 }),
+            heard(Some("draining"), &Liveness::Dead { age: 9 }, true, false),
             Some(Heard::Dead)
         );
     }
@@ -384,6 +437,18 @@ mod tests {
             t.contains("\nAgents: 4 expected; heartbeat in time 2; late 1 (dev@host-a); dead 0; no sign of life 1 (dev@host-b)\n"),
             "{t}"
         );
+        // an agent in the State `left` without a stop in the log is named apart, and only then
+        let named = Facts {
+            left_board: vec!["dev@host-c".into()],
+            ..f.clone()
+        };
+        let t = text(&named, "d");
+        assert!(
+            t.contains("no sign of life 1 (dev@host-b); left on the board only (no stop in the log) 1 (dev@host-c)\n"),
+            "{t}"
+        );
+        // it changes no health
+        assert_eq!(health(&named), health(&f));
         // no agent at all: every count is 0, nothing is hidden
         let t = text(&Facts::default(), "d");
         assert!(

@@ -114,15 +114,18 @@ names no agent.
 
 - **done** (JSON: `expected_received.done`): the tickets with an assignment are expected; a
   ticket with at least one `done` of its assignee is received. The same numbers as Volume. A
-  waiting ticket is listed with its latest assignment.
+  `done` before a reassignment counts as received too, also when the new assignee has not
+  delivered yet. A waiting ticket is listed with its latest assignment.
 - **verify result** (JSON: `expected_received.verify`): each `done` is expected; it is received
   when a verify result of a coordinator follows it before the next `done` of the ticket. A
   `done` that the next `done` replaced before any verify result is not expected: the new head
   is what the coordinator verifies. A waiting ticket is listed with its latest `done`.
-- **merge** (JSON: `expected_received.merge`): a ticket whose latest verify result is a pass is
-  expected; a fail that is `accepted-after-head-moved` is skipped, as in
-  [Review modes](#review-modes). It is received when, after that pass, a close says the PR is
-  merged or a drop records a merged PR. A waiting ticket is listed with the pass.
+- **merge** (JSON: `expected_received.merge`): a ticket whose latest verify result is a pass,
+  and that pass comes after the latest `done`, is expected; a fail that is
+  `accepted-after-head-moved` is skipped, as in [Review modes](#review-modes). A pass before
+  the latest `done` is for an earlier head: no merge is expected until a verify result answers
+  the new `done` (the verify row shows that gap). It is received when, after that pass, a
+  close says the PR is merged or a drop records a merged PR. A waiting ticket is listed with the pass.
 
 The gap of a step is `expected - received`. Its part on tickets that have not ended (the
 log does not end them in Done or Dropped) still waits: the text lists it with the URL of the

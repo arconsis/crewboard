@@ -2571,4 +2571,11 @@ fn expected_and_received_counts_each_step_against_the_step_before_it() {
         expect_counts(&retro(&[moved]).expected.done),
         (1, 0, vec![10])
     );
+    // a new done after a pass: the pass is for an earlier head, so no merge is expected; the
+    // new done waits for its verify result
+    let redone = Log::new(11).assign(1).done(2).pass(3).done(4).build();
+    let x = retro(&[redone]).expected;
+    assert_eq!(expect_counts(&x.merge), (0, 0, vec![]));
+    assert_eq!(expect_counts(&x.verify), (2, 1, vec![11]));
+    assert_eq!(x.verify.waiting[0].url, url(1103));
 }
