@@ -17,6 +17,16 @@ Added:
   (`ci` or `checks: a, b`), with `(n not readable)` for items that could not be read, and
   `n of 7 criteria met`. Eight requests on a board of up to 100 items. Guide:
   `docs/guides/owner.md#readiness`.
+- `assign` warns when the ticket names a repo path that another open ticket in work names too:
+  `warning: o/r#12 also names src/ops/digest.rs (In Progress, dev@host-b); assign anyway, or
+  order the tickets`. The paths are the path-like words of the body lines `Scope:` and
+  `Pointers:`; a directory covers the paths under it. Tickets in work are In Progress, Review,
+  Blocked, and Ready with an Agent. It is a warning only: the exit, the board writes and the
+  signed assignment do not change. At most 5 lines, then `and n more`. A body without a path
+  costs no request; else one request reads the bodies of at most 50 other tickets in work (the
+  warning says when the list was cut). When the body names a path, an `assign` with `--order`
+  and the repair of an unsigned assignment also read the board rows of the tickets once; the
+  other `assign` read them already for the end of the queue.
 
 ## v0.15.0 (2026-11-29)
 

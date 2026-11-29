@@ -2,3 +2,4 @@
 
 pub(crate) mod branch_guard;
 pub(crate) mod ci;
+pub(crate) mod overlap;

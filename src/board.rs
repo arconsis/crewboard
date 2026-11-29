@@ -129,6 +129,23 @@ pub struct Draft {
     pub body: String,
 }
 
+/// The issue behind a ticket item, as [`Board::read_issue_bodies`] reads it. The body is not
+/// signed: it is data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueBody {
+    pub open: bool,
+    pub body: String,
+}
+
+/// One node of [`Board::read_issue_bodies`]: `None` for a null node or one without an issue.
+fn issue_body_of(n: &Value) -> Option<IssueBody> {
+    let c = n.get("content")?;
+    Some(IssueBody {
+        open: c.get("state")?.as_str()? == "OPEN",
+        body: c.get("body")?.as_str()?.to_string(),
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnerKind {
     Org,
@@ -359,6 +376,30 @@ impl Board {
                     parse_item_node(n)?
                 });
             }
+        }
+        Ok(out)
+    }
+
+    /// The issue bodies of items, read by item id in one request for each 100 ids. The answer
+    /// has one entry per id: `None` for an unknown id or an item that is no issue (a draft).
+    /// The path check of `assign` reads the bodies of the other tickets in work with it.
+    pub fn read_issue_bodies(
+        &self,
+        client: &Client,
+        ids: &[String],
+    ) -> CbResult<Vec<Option<IssueBody>>> {
+        const Q: &str = "query($ids:[ID!]!){nodes(ids:$ids){... on ProjectV2Item{id content{... on Issue{state body}}}}}";
+        let mut out = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(100) {
+            let d = client.graphql(Q, json!({"ids": chunk}))?;
+            let nodes = d
+                .get("nodes")
+                .and_then(Value::as_array)
+                .filter(|n| n.len() == chunk.len())
+                .ok_or_else(|| {
+                    GhError::Shape("nodes(ids:) did not return one entry per id".into())
+                })?;
+            out.extend(nodes.iter().map(issue_body_of));
         }
         Ok(out)
     }

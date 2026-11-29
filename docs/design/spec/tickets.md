@@ -332,6 +332,30 @@ signed assignment (`gate:`, `ci:`, `guard:`, `order:`) and sets `Agent`, `Order`
 must be an active dev agent. A busy agent gets the ticket in its queue. A late or dead agent is `status-agent-not-alive`. Missing
 capabilities are `capability-mismatch`; `--override-capabilities` with a reason passes.
 
+`assign` warns when the ticket names a repo path that another open ticket in work names too.
+Parallel tickets that share a file collide on a rebase, or one agent overwrites the other.
+
+- The paths of a ticket are the path-like words of its body lines `Scope:` and `Pointers:`.
+  A path-like word is a backticked word, or a word with a `/` or a file extension. URLs, issue
+  references (`#12`, `o/r#12`), agent names and backticked text with a space are no paths.
+  `Guard:` lines do not count: they name paths that the change must not touch.
+- A directory covers the paths under it: `src/ops/` and `src/ops` cover `src/ops/digest.rs`.
+  A prefix counts only at a `/`: `a/b` does not cover `a/bc`.
+- The tickets in work are the open tickets of the board in In Progress, Review or Blocked, and
+  in Ready with an Agent. The ticket itself does not count.
+- One line for each other ticket, with the first shared path:
+  `warning: o/r#12 also names src/ops/digest.rs (In Progress, dev@host-b); assign anyway, or
+  order the tickets`. At most 5 lines, then `warning: and n more tickets name the same paths`.
+  The text from the bodies is cut and printable: the bodies are not signed.
+- It is a warning only. The exit, the board writes and the signed assignment stay as they are.
+  No refusal id, no config key.
+- A body without a path costs no request. Else `assign` reads the board rows of the tickets
+  once (the end of the queue needs them too) and the bodies of at most 50 other tickets
+  in work in one request, the newest change first. A longer list is cut, and a warning line
+  says so. A failed read is a warning line, not a failure.
+- A move of a queued ticket (`assign <n> --order N`, `assign <n> --to <other agent>`) does not
+  check: the paths did not change.
+
 `status` warns about a Ready ticket without an Agent (`ready_warnings`) and about a paused agent
 with Ready tickets. The coordinator cycle reports the second as `agent-paused-ready`.
 

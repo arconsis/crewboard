@@ -285,6 +285,16 @@ pub(crate) fn my_rows(ac: &AgentCtx, world: &World) -> CbResult<Vec<TicketRow>> 
 /// The tickets of the agent `agent`, read by id. The coordinator reads those of a dev agent
 /// with it; `my_rows` is the case `agent` = the caller.
 pub(crate) fn rows_of(ac: &AgentCtx, world: &World, agent: &str) -> CbResult<Vec<TicketRow>> {
+    Ok(ticket_rows(ac, world)?
+        .into_iter()
+        .filter(|r| r.is_agent(agent))
+        .collect())
+}
+
+/// Every ticket of the board that the local index knows, read by id: the rows of [`rows_of`]
+/// before the filter by agent. `assign` reads them once for the end of the queue and for its
+/// path check.
+pub(crate) fn ticket_rows(ac: &AgentCtx, world: &World) -> CbResult<Vec<TicketRow>> {
     let mut cache = ac.load_cache();
     cache.index.drop_foreign(&ac.ctx.cfg.repos);
     if !cache.index.tickets_scanned {
@@ -317,7 +327,7 @@ pub(crate) fn rows_of(ac: &AgentCtx, world: &World, agent: &str) -> CbResult<Vec
     }
     let rows = read_ticket_rows(&ac.ctx.reader(), &mut cache.index.tickets)?;
     ac.save_cache(&mut cache);
-    Ok(rows.into_iter().filter(|r| r.is_agent(agent)).collect())
+    Ok(rows)
 }
 
 /// The command line `crewboard pause|resume|stop` of an agent.

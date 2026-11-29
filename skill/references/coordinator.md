@@ -44,6 +44,9 @@ Events, Leaving, Extensions.
 - Choose an alive dev agent with `crewboard status`. Then
   `crewboard assign <n> --to <agent>`: the ticket goes to the end of the queue of that agent.
   No agent fits: tell the owner.
+- `assign` warns when another ticket in work names the same path in its `Scope:` or `Pointers:`
+  line (`warning: <ticket> also names <path> ...`). Then order the two tickets for one agent, or
+  narrow the scope. Keep both only when the shared file is safe to change twice.
 - Change a queue with `assign` too (`status --queue` shows the numbers, lowest first).
   `assign <n> --order <number>` sets the position of a queued ticket. `assign <n> --to <other
   agent> [--order <number>]` moves it to the queue of another agent.
