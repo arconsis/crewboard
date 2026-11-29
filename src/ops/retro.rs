@@ -204,6 +204,16 @@ fn day_start(day: &str) -> Option<i64> {
     parse_ts(&format!("{day}T00:00:00Z"))
 }
 
+/// Has the front matter of `text` a line `rules:`? Only the lines between the first `---` and
+/// the next one count: the free text below may name the key.
+fn front_matter_has_rules(text: &str) -> bool {
+    let mut lines = text.lines();
+    lines.next().map(str::trim) == Some("---")
+        && lines
+            .take_while(|l| l.trim() != "---")
+            .any(|l| l.starts_with("rules:"))
+}
+
 /// `rules:` of the AUTHORITY.md text that the context read when it loaded: no new request.
 /// The section without its rows, and the entries.
 fn rule_defs(ctx: &Ctx) -> (Rules, Vec<RuleDef>) {
@@ -228,7 +238,7 @@ fn rule_defs(ctx: &Ctx) -> (Rules, Vec<RuleDef>) {
         Ok(a) => a.map(|a| a.rules).unwrap_or_default(),
         Err(r) => {
             // the refusal text quotes the file: name only the rule id
-            let has_rules = text.lines().any(|l| l.starts_with("rules:"));
+            let has_rules = front_matter_has_rules(&text);
             return unread(
                 format!(
                     "the front matter of {file} is refused ({}); `crewboard start` names the cause",
@@ -1454,6 +1464,21 @@ mod tests {
                 .unwrap()
                 .contains("refused")
         );
+    }
+
+    #[test]
+    fn only_a_rules_line_of_the_front_matter_counts() {
+        assert!(front_matter_has_rules(
+            "---\nowner: o\nrules:\n  - tag: x\n---\ntext\n"
+        ));
+        // the free text below the front matter names the key: not counted
+        assert!(!front_matter_has_rules(
+            "---\nowner: o\n---\nrules: see the guide\n"
+        ));
+        // no front matter at all
+        assert!(!front_matter_has_rules("rules:\n"));
+        // an indented or commented line is no key
+        assert!(!front_matter_has_rules("---\n# rules:\n  rules:\n---\n"));
     }
 
     #[test]

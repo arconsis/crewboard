@@ -19,8 +19,12 @@ Added:
   fault. Each entry has `tag` (the review-fail tag that the rule answers), `since` and
   `review` (UTC days), `evidence`, `retire_when` and `rule` (short texts). At most 50 entries,
   one per tag; a bad entry is `authority-bad-front-matter`. The key is information only:
-  crewboard enforces nothing from it. A rule may add a check, never a permission. `start`
-  lists `rules` with the keys that crewboard reads. Spec: `docs/design/spec/board.md#authority`.
+  crewboard enforces nothing from it. A rule may add a check, never a permission. The tag is a
+  review tag or `check-<name>` for a check of the tool. `start` lists `rules` apart, as
+  `read, information only`. Spec: `docs/design/spec/board.md#authority`.
+  Update every host before you add `rules:`: an older crewboard refuses the whole front matter
+  with `authority-bad-front-matter`, so every command that reads `AUTHORITY.md` stops on that
+  host, and it reads no `former_repos` and no `unattended_coordinator`.
 - `retro` has the section "Rules". For each entry of `rules:` it shows the review fails of the
   tag before and after the day of the rule, in two windows of the same length, each with the
   tickets with a verify result, and `review due` from the review day on. The owner text prints

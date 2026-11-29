@@ -1338,6 +1338,25 @@ mod tests {
     }
 
     #[test]
+    fn the_rules_example_of_the_template_parses_when_the_owner_uncomments_it() {
+        let t = authority_md("sandbox", "owner-login");
+        let example: String = t
+            .lines()
+            .skip_while(|l| !l.starts_with("# rules:"))
+            .take_while(|l| !l.starts_with("# ADVICE:"))
+            .map(|l| format!("{}\n", l.strip_prefix("# ").unwrap()))
+            .collect();
+        assert_eq!(example.lines().count(), 7, "{example}");
+        let a = crate::authority::parse(&format!("---\n{example}---\n"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(a.rules.len(), 1);
+        assert_eq!(a.rules[0].tag, "formatter");
+        assert_eq!(a.rules[0].evidence, "tickets 41, 44 and 47");
+        assert!(a.unknown_keys.is_empty());
+    }
+
+    #[test]
     fn the_initiative_file_parses_back_and_holds_no_secret_shaped_text() {
         let c = cfg();
         let f = initiative_file(&c);
