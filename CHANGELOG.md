@@ -19,14 +19,18 @@ Added:
   `docs/guides/owner.md#readiness`.
 - `assign` warns when the ticket names a repo path that another open ticket in work names too:
   `warning: o/r#12 also names src/ops/digest.rs (In Progress, dev@host-b); assign anyway, or
-  order the tickets`. The paths are the path-like words of the body lines `Scope:` and
-  `Pointers:`; a directory covers the paths under it. Tickets in work are In Progress, Review,
+  order the tickets`. The paths come from the body lines `Scope:` and `Pointers:` (and the list
+  items under an empty one): backticked words, Markdown link targets, github.com file links,
+  and plain words that end in a file name or in `/`. Line numbers and anchors are cut off; a
+  directory covers the paths under it. Tickets in work are open issues in In Progress, Review,
   Blocked, and Ready with an Agent. It is a warning only: the exit, the board writes and the
-  signed assignment do not change. At most 5 lines, then `and n more`. A body without a path
-  costs no request; else one request reads the bodies of at most 50 other tickets in work (the
-  warning says when the list was cut). When the body names a path, an `assign` with `--order`
-  and the repair of an unsigned assignment also read the board rows of the tickets once; the
-  other `assign` read them already for the end of the queue.
+  signed assignment do not change. At most 5 lines, then `and n more`; at most 200 paths of a
+  body and 50 other tickets are compared, and a line says when either was cut. A body without
+  a path costs no request; else one request reads the other bodies. When the body names a
+  path, an `assign` with `--order` and the repair of an unsigned assignment also read the board
+  rows of the tickets once; the other `assign` read them already for the end of the queue.
+- Text from issue bodies and board fields in refusals and warnings shows zero-width and
+  bidirectional format characters as `?`, like control characters.
 
 ## v0.15.0 (2026-11-29)
 

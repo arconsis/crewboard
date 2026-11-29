@@ -194,6 +194,9 @@ struct State {
     /// The GraphQL error of the board query (`projectV2(number)`), if set.
     board_error: Option<String>,
     item_error: Option<String>,
+    /// The GraphQL error of a read of issue bodies by item id (`content{... on Issue{state
+    /// body}}`), if set.
+    body_read_error: Option<String>,
     unresolvable_items: bool,
     board_errors: Option<Value>,
     /// A single-select write of this value fails with a GraphQL error, if set.
@@ -326,6 +329,7 @@ fn new_state(base: &str) -> State {
         push: true,
         board_error: None,
         item_error: None,
+        body_read_error: None,
         unresolvable_items: true,
         board_errors: None,
         fail_select_value: None,
@@ -591,6 +595,22 @@ impl FakeBoard {
 
     pub fn item_read_error(&self, message: &str) {
         self.st.lock().unwrap().item_error = Some(message.to_string());
+    }
+
+    /// Every read of issue bodies by item id fails with this GraphQL error.
+    pub fn body_read_error(&self, message: &str) {
+        self.st.lock().unwrap().body_read_error = Some(message.to_string());
+    }
+
+    /// Make the board item `id` a pull request item: its content is no issue.
+    pub fn make_pull_request_item(&self, id: &str) {
+        self.st
+            .lock()
+            .unwrap()
+            .items
+            .get_mut(id)
+            .expect("item")
+            .kind = "PULL_REQUEST";
     }
 
     /// Mark an item as changed just now, as a board edit does.
@@ -1763,7 +1783,12 @@ fn graphql(st: &mut State, r: &Req) -> Resp {
                 "Could not resolve to a node with the global id of '{id}'."
             ));
         }
-        gql_items_by_id(st, vars)
+        if q.contains("body}")
+            && let Some(message) = &st.body_read_error
+        {
+            return graphql_error(message);
+        }
+        gql_items_by_id(st, vars, q.contains("body"))
     } else if q.contains("updateProjectV2ItemFieldValue") {
         match gql_set_field(st, vars, q.contains("singleSelectOptionId")) {
             Ok(d) => d,
@@ -1847,7 +1872,7 @@ fn gql_board_load(st: &State) -> Value {
     }}})
 }
 
-fn item_json(st: &State, it: &Item) -> Value {
+fn item_json(st: &State, it: &Item, with_body: bool) -> Value {
     let values: Vec<Value> = it
         .fields
         .iter()
@@ -1865,17 +1890,22 @@ fn item_json(st: &State, it: &Item) -> Value {
             })
         })
         .collect();
-    // The issue behind a ticket item (`PVTI_issue_<n>`) gives its state and body as
-    // `content.state` and `content.body`.
+    // The issue behind a ticket item (`PVTI_issue_<n>`) gives its state as `content.state`,
+    // and its body as `content.body` when the query asks for it. A pull request item answers
+    // `... on Issue` with an empty content.
     let content = it
         .id
         .strip_prefix("PVTI_issue_")
+        .filter(|_| it.kind != "PULL_REQUEST")
         .and_then(|n| n.parse::<u64>().ok())
         .and_then(|n| st.issues.iter().find(|i| i.number == n))
-        .map_or(
-            json!({}),
-            |i| json!({"state": i.state.to_uppercase(), "body": i.body}),
-        );
+        .map_or(json!({}), |i| {
+            let mut c = json!({"state": i.state.to_uppercase()});
+            if with_body {
+                c["body"] = json!(i.body);
+            }
+            c
+        });
     json!({
         "id": it.id, "updatedAt": format_ts(it.updated), "type": it.kind,
         "isArchived": false, "project": {"number": PROJECT}, "content": content,
@@ -1884,7 +1914,7 @@ fn item_json(st: &State, it: &Item) -> Value {
 }
 
 /// The successful `nodes(ids:)` data. Deleted ids normally cause an error in `graphql`.
-fn gql_items_by_id(st: &mut State, vars: &Value) -> Value {
+fn gql_items_by_id(st: &mut State, vars: &Value, with_body: bool) -> Value {
     let ids: Vec<String> = vars["ids"]
         .as_array()
         .map(|a| {
@@ -1916,7 +1946,7 @@ fn gql_items_by_id(st: &mut State, vars: &Value) -> Value {
         .map(|id| {
             id.as_str()
                 .and_then(|id| st.items.get(id))
-                .map_or(Value::Null, |it| item_json(st, it))
+                .map_or(Value::Null, |it| item_json(st, it, with_body))
         })
         .collect();
     json!({"nodes": nodes})

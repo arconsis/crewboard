@@ -135,11 +135,25 @@ fn covers_nothing(glob: &str) -> Option<&'static str> {
     None
 }
 
-/// A file name or a glob for a refusal text: a control character reads as `?`.
+/// A file name or a glob for a refusal text: a control character reads as `?`, and so does a
+/// Unicode format character that hides or reorders text on a terminal (zero-width marks,
+/// bidirectional overrides and isolates, the byte order mark).
 pub(crate) fn printable(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
+        .map(|c| {
+            if c.is_control() || is_hiding_format(c) {
+                '?'
+            } else {
+                c
+            }
+        })
         .collect()
+}
+
+/// A format character that can hide or reorder text: U+200B to U+200F, U+202A to U+202E,
+/// U+2066 to U+2069, U+FEFF.
+fn is_hiding_format(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
 /// The files among `files` that a glob of `guard` covers, each once and in the order of
@@ -211,6 +225,19 @@ pub fn check_untouched(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn printable_text_has_no_control_or_hiding_format_character() {
+        assert_eq!(printable("src/a.rs"), "src/a.rs");
+        assert_eq!(printable("a\u{1b}[31mb\n"), "a?[31mb?");
+        for c in [
+            '\u{200B}', '\u{200F}', '\u{202A}', '\u{202E}', '\u{2066}', '\u{2069}', '\u{FEFF}',
+        ] {
+            assert_eq!(printable(&format!("a{c}b")), "a?b", "{:?}", c);
+        }
+        // other characters outside ASCII stay (control: the filter does not eat every letter)
+        assert_eq!(printable("dätei/\u{2010}x.rs"), "dätei/\u{2010}x.rs");
+    }
 
     fn v(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
