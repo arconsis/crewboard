@@ -2,16 +2,23 @@
 //! parallel can share a file; their agents then collide on a rebase or overwrite each other.
 //! `assign` warns about it. Pure: the caller reads the bodies and the board rows.
 //!
-//! The paths of a ticket are the path-like words of its body lines `Scope:` and `Pointers:`.
-//! `Guard:` lines are not paths of the work (they name paths that the change must not touch).
-//! The bodies are not signed, so the text that this module returns is cut and printable. The
-//! judgement is a warning: a false hit costs a line, never a refusal.
+//! The paths of a ticket are the path-like words of its body lines `Scope:` and `Pointers:`,
+//! and of the list items under such a line when it has no text of its own. `Guard:` lines are
+//! not paths of the work (they name paths that the change must not touch). The bodies are not
+//! signed, so the text that this module returns is cut and printable, and the work is linear
+//! in the size of a body, with at most [`MAX_PATHS`] paths of one body. The judgement is a
+//! warning: a false hit costs a line, never a refusal.
 
 use crate::rules::guard::printable;
-use crate::rules::text::body_fields;
+use crate::rules::text::{body_fields, body_glob_lines};
+use std::collections::HashSet;
 
 /// The body lines whose path-like words are the paths of a ticket.
 const PATH_LINES: [&str; 2] = ["Scope", "Pointers"];
+
+/// The most paths of one body that the check compares; a body with more is cut, and the
+/// warning says so.
+pub const MAX_PATHS: usize = 200;
 
 /// The most lines of hits in a warning; the rest is one `and n more` line.
 pub const MAX_LINES: usize = 5;
@@ -22,26 +29,102 @@ const MAX_PATH_CHARS: usize = 120;
 /// The words that look like a file with an extension but are none.
 const NOT_FILES: [&str; 3] = ["e.g", "i.e", "etc"];
 
-/// The repo paths that a ticket body names, each once, in the order of the body. A directory
-/// keeps its final `/`. See [`path_of_word`] for what counts as a path.
-pub fn paths_of_body(body: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for name in PATH_LINES {
-        for line in body_fields(body, name) {
-            for p in words_of_line(&line).iter().filter_map(|w| path_of_word(w)) {
-                if !out.contains(&p) {
-                    out.push(p);
-                }
+/// The paths of one body: each once, in the order of the body, at most [`MAX_PATHS`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Paths {
+    pub list: Vec<String>,
+    /// The body named more paths than [`MAX_PATHS`]; the rest is not in `list`.
+    pub cut: bool,
+}
+
+/// The repo paths that a ticket body names. A directory keeps its final `/`. See
+/// [`path_of_word`] for what counts as a path.
+pub fn paths_of_body(body: &str) -> Paths {
+    let mut out = Paths::default();
+    let mut seen: HashSet<String> = HashSet::new();
+    for line in path_lines(body) {
+        for (w, strong) in words_of_line(&line) {
+            let Some(p) = path_of_word(&w, strong) else {
+                continue;
+            };
+            if seen.contains(&p) {
+                continue;
+            }
+            if out.list.len() >= MAX_PATHS {
+                out.cut = true;
+                return out;
+            }
+            seen.insert(p.clone());
+            out.list.push(p);
+        }
+    }
+    out
+}
+
+/// The texts of the body that hold paths: the value of each `Scope:` and `Pointers:` line, and
+/// for such a line without a value, the list items right under it (up to a blank line, a line
+/// that is no list item, or an item that is a field line like `- Gate: ...`).
+fn path_lines(body: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_list = false;
+    for line in body.lines() {
+        if in_list {
+            if let Some(item) = list_item(line).filter(|i| !is_field_line(i)) {
+                out.push(item.to_string());
+                continue;
+            }
+            in_list = false;
+        }
+        for name in PATH_LINES {
+            if body_glob_lines(line, name)
+                .first()
+                .is_some_and(String::is_empty)
+            {
+                in_list = true;
+            } else {
+                out.extend(body_fields(line, name));
             }
         }
     }
     out
 }
 
-/// The words of one line: each backticked span as one word, then the words of the rest of the
-/// line, split at white space and at `,` and `;`. A backticked span with a space (a command,
-/// a sentence) is left out whole.
-fn words_of_line(line: &str) -> Vec<String> {
+/// The text of a list item (`- x`, `* x`, `+ x`, `1. x`, `1) x`), or `None` for another line.
+fn list_item(line: &str) -> Option<&str> {
+    let t = line.trim_start();
+    for marker in ["- ", "* ", "+ "] {
+        if let Some(rest) = t.strip_prefix(marker) {
+            return Some(rest.trim());
+        }
+    }
+    let digits = t.len() - t.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let rest = &t[digits..];
+    (digits > 0)
+        .then(|| rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")))
+        .flatten()
+        .map(str::trim)
+}
+
+/// Does the text start like a field line (`Gate: x`, `**Needs:** y`): a name of letters,
+/// spaces and `-`, then `:`?
+fn is_field_line(text: &str) -> bool {
+    let Some((head, _)) = text.trim_start_matches('*').split_once(':') else {
+        return false;
+    };
+    let head = head.trim_end_matches('*');
+    !head.is_empty()
+        && head.len() <= 30
+        && head.starts_with(|c: char| c.is_ascii_alphabetic())
+        && head
+            .chars()
+            .all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '-')
+}
+
+/// The words of one text, each with `strong`: a backticked span or the target of a Markdown
+/// link (`[text](target)`) is a strong word; the rest of the text is split at white space and
+/// at `,` and `;` into plain words. A backticked span with a space (a command, a sentence) is
+/// left out whole.
+fn words_of_line(line: &str) -> Vec<(String, bool)> {
     let mut words = Vec::new();
     let mut rest = String::new();
     let mut parts = line.split('`');
@@ -55,8 +138,9 @@ fn words_of_line(line: &str) -> Vec<String> {
         let inside = i % 2 == 0;
         let closed = i + 1 < parts.len();
         if inside && closed {
-            if !p.trim().is_empty() && !p.trim().contains(char::is_whitespace) {
-                words.push(p.trim().to_string());
+            let p = p.trim();
+            if !p.is_empty() && !p.contains(char::is_whitespace) {
+                words.push((p.to_string(), true));
             }
             rest.push(' ');
         } else {
@@ -64,21 +148,71 @@ fn words_of_line(line: &str) -> Vec<String> {
             rest.push_str(p);
         }
     }
+    let rest = link_targets(&rest, &mut words);
     words.extend(
         rest.split(|c: char| c.is_whitespace() || c == ',' || c == ';')
             .filter(|w| !w.is_empty())
-            .map(str::to_string),
+            .map(|w| (w.to_string(), false)),
     );
     words
 }
 
-/// The repo path of one word, or `None` when the word is no path. A path contains `/` or ends
-/// in a file extension (`.md`, `.rs`; at least one letter, and a name before the dot).
-/// Punctuation around the word goes, and so do bold stars, a leading `./` or `/`. A URL, an issue
-/// reference (`#12`, `o/r#12`), an agent name (`a@host`) and a word with a space are no path. A
-/// glob keeps the directory before its first wildcard (`src/ops/**` is `src/ops/`); a glob
-/// without a directory is no path.
-pub fn path_of_word(word: &str) -> Option<String> {
+/// The text without the targets of its Markdown links (`](target)`); each target without a
+/// space goes to `words` as a strong word. The link text stays plain text.
+fn link_targets(text: &str, words: &mut Vec<(String, bool)>) -> String {
+    let mut rest = String::new();
+    let mut s = text;
+    while let Some(i) = s.find("](") {
+        let after = &s[i + 2..];
+        let Some(j) = after.find(')') else {
+            break;
+        };
+        let target = after[..j].trim();
+        if !target.is_empty() && !target.contains(char::is_whitespace) {
+            words.push((target.to_string(), true));
+        }
+        rest.push_str(&s[..i]);
+        rest.push(' ');
+        s = &after[j + 1..];
+    }
+    rest.push_str(s);
+    rest
+}
+
+/// The path part of a link to a file or a directory on github.com
+/// (`https://github.com/<owner>/<repo>/blob/<ref>/<path>`, `.../tree/<ref>/<dir>`), any owner
+/// and repo. A directory gets a final `/`. `None` for any other text.
+fn github_path(w: &str) -> Option<String> {
+    let rest = w
+        .strip_prefix("https://github.com/")
+        .or_else(|| w.strip_prefix("http://github.com/"))?;
+    let rest = rest.split(['?', '#']).next()?;
+    let mut parts = rest.splitn(5, '/');
+    let (_owner, _repo, kind, _ref) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let path = parts.next().filter(|p| !p.is_empty())?;
+    match kind {
+        "blob" => Some(path.to_string()),
+        "tree" if path.ends_with('/') => Some(path.to_string()),
+        "tree" => Some(format!("{path}/")),
+        _ => None,
+    }
+}
+
+/// The repo path of one word, or `None` when the word is no path.
+///
+/// A strong word (backticked, a link target, a github.com file link) is a path when it
+/// contains `/` or names a file with an extension. A plain word is a path only when it ends
+/// in a file name with an extension or in `/`: `and/or`, `CI/CD` and `2026/11/29` are none. A
+/// file with an extension has 1 to 10 letters or digits with at least one letter after the
+/// dot, and before it a name of at least 2 characters when the word has no `/` (`x.rs`,
+/// `e.g` are none) or a dot file (`.gitignore`).
+///
+/// Punctuation around the word goes, and so do bold stars, a leading `./` or `/`, a line
+/// anchor (`src/a.rs#L42`) and a line number (`src/a.rs:42`, `src/a.rs:42-50`). A `\` reads
+/// as `/`. A URL, an issue reference (`#12`, `o/r#12`), an agent name (`a@host`) and a word
+/// with a space are no path. A glob keeps the directory before its first wildcard
+/// (`src/ops/**` is `src/ops/`); a glob without a directory is no path.
+pub fn path_of_word(word: &str, strong: bool) -> Option<String> {
     let w = word
         .trim_start_matches(['(', '[', '{', '<', '"', '\''])
         .trim_end_matches([')', ']', '}', '>', ',', ';', ':', '.', '!', '?', '"', '\'']);
@@ -87,15 +221,32 @@ pub fn path_of_word(word: &str) -> Option<String> {
         Some(inner) if !inner.is_empty() => inner,
         _ => w,
     };
+    let (w, strong) = match github_path(w) {
+        Some(p) => (p, true),
+        None => (w.to_string(), strong),
+    };
+    if w.contains("://") || w.starts_with("www.") {
+        return None;
+    }
+    // a line anchor of a file link: `src/a.rs#L42`
+    let w = match w.find("#L") {
+        Some(i) if w[i + 2..].starts_with(|c: char| c.is_ascii_digit()) => w[..i].to_string(),
+        _ => w,
+    };
     if w.is_empty()
         || w.contains(char::is_whitespace)
-        || w.contains("://")
-        || w.starts_with("www.")
         || w.contains(['#', '@', '`'])
         || w.chars().any(char::is_control)
     {
         return None;
     }
+    let w = w.replace('\\', "/");
+    // a line number after a file: `src/a.rs:42`; any other `:` is no path
+    let w = match w.find(':') {
+        Some(i) if is_file(&w[..i]) => &w[..i],
+        Some(_) => return None,
+        None => w.as_str(),
+    };
     let w = w.trim_start_matches("./").trim_start_matches('/');
     let w = match w.find(['*', '?', '[']) {
         // a glob: the directory before the first wildcard
@@ -105,25 +256,34 @@ pub fn path_of_word(word: &str) -> Option<String> {
     if w.is_empty() || w.split('/').any(|s| s == "..") {
         return None;
     }
-    (w.contains('/') || has_extension(w)).then(|| w.to_string())
+    let ok = if strong {
+        w.contains('/') || is_file(w)
+    } else {
+        w.ends_with('/') || is_file(w)
+    };
+    ok.then(|| w.to_string())
 }
 
-/// Does the last part of `w` end in a file extension: a name before the dot (or a dot file),
-/// then 1 to 10 letters or digits with at least one letter?
-fn has_extension(w: &str) -> bool {
-    let Some((stem, ext)) = w.rsplit_once('.') else {
+/// Does the path end in a file name with an extension (see [`path_of_word`])?
+fn is_file(w: &str) -> bool {
+    let (in_dir, name) = match w.rsplit_once('/') {
+        Some((_, name)) => (true, name),
+        None => (false, w),
+    };
+    let Some((stem, ext)) = name.rsplit_once('.') else {
         return false;
     };
-    !NOT_FILES.contains(&w.to_ascii_lowercase().as_str())
+    !NOT_FILES.contains(&name.to_ascii_lowercase().as_str())
         && (1..=10).contains(&ext.len())
         && ext.chars().all(|c| c.is_ascii_alphanumeric())
         && ext.chars().any(|c| c.is_ascii_alphabetic())
-        && (stem.len() >= 2 || stem.is_empty())
+        && (stem.is_empty() || in_dir || stem.len() >= 2)
 }
 
 /// Do two paths name the same file, or is one a directory that holds the other? A prefix
-/// counts only at a `/`: `a/b` holds `a/b/c` and `a/b/`, never `a/bc`.
+/// counts only at a `/`: `a/b` holds `a/b/c` and `a/b/`, never `a/bc`. A `\` reads as `/`.
 pub fn overlap(a: &str, b: &str) -> bool {
+    let (a, b) = (a.replace('\\', "/"), b.replace('\\', "/"));
     let (a, b) = (a.trim_end_matches('/'), b.trim_end_matches('/'));
     if a.is_empty() || b.is_empty() {
         return false;
@@ -160,10 +320,11 @@ pub fn hits(me: &str, mine: &[String], others: &[Other]) -> Vec<Hit> {
     let mut out = Vec::new();
     for o in others.iter().filter(|o| !same_key(&o.key, me)) {
         let mut shared: Vec<&str> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
         for m in mine {
             for p in o.paths.iter().filter(|p| overlap(m, p)) {
                 let longer = if p.len() > m.len() { p } else { m };
-                if !shared.contains(&longer.as_str()) {
+                if seen.insert(longer.as_str()) {
                     shared.push(longer);
                 }
             }
@@ -200,10 +361,20 @@ pub fn cut(s: &str, max: usize) -> String {
     }
 }
 
+/// What the check left out: the tickets that it did not read, and the paths of bodies that
+/// named more than [`MAX_PATHS`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Left {
+    /// `Some((read, of))` when only `read` of the `of` tickets in work were read.
+    pub tickets: Option<(usize, usize)>,
+    /// A body (of the ticket or of another one) named more than [`MAX_PATHS`] paths.
+    pub paths: bool,
+}
+
 /// The warning lines of `hits`, each with its final newline: at most [`MAX_LINES`], then one
-/// `and n more` line. `cut_at`: `Some((read, of))` when only `read` of the `of` tickets in work
-/// were read; a line says so, also without a hit. Empty when there is nothing to say.
-pub fn warning(hits: &[Hit], cut_at: Option<(usize, usize)>) -> String {
+/// `and n more` line. One line for each part that `left` names, also without a hit. Empty
+/// when there is nothing to say.
+pub fn warning(hits: &[Hit], left: Left) -> String {
     let mut out = String::new();
     for h in hits.iter().take(MAX_LINES) {
         let more = match h.more {
@@ -227,9 +398,14 @@ pub fn warning(hits: &[Hit], cut_at: Option<(usize, usize)>) -> String {
             hits.len() - MAX_LINES
         ));
     }
-    if let Some((read, of)) = cut_at {
+    if let Some((read, of)) = left.tickets {
         out.push_str(&format!(
             "warning: the path check read {read} of {of} tickets in work; the others were not checked\n"
+        ));
+    }
+    if left.paths {
+        out.push_str(&format!(
+            "warning: a ticket body names more than {MAX_PATHS} paths; not all paths were checked\n"
         ));
     }
     out
@@ -243,6 +419,18 @@ mod tests {
         v.iter().map(|x| (*x).to_string()).collect()
     }
 
+    fn list(body: &str) -> Vec<String> {
+        paths_of_body(body).list
+    }
+
+    fn plain(w: &str) -> Option<String> {
+        path_of_word(w, false)
+    }
+
+    fn strong(w: &str) -> Option<String> {
+        path_of_word(w, true)
+    }
+
     #[test]
     fn the_paths_come_from_the_scope_and_pointers_lines_only() {
         let body = "Goal: fix src/goal.rs\nGate: ci\n\
@@ -250,20 +438,33 @@ mod tests {
                     - **Pointers:** README.md, see #12 and o/r#13, https://example.com/a/b.rs\n\
                     Guard: tests/**\n";
         assert_eq!(
-            paths_of_body(body),
+            list(body),
             s(&["src/ops/digest.rs", "src/ops/tickets/", "README.md"])
         );
         // no Scope or Pointers line: no path (control: the same words elsewhere count for nothing)
-        assert!(paths_of_body("Goal: src/a.rs\nGate: ci\nGuard: src/**\n").is_empty());
+        assert!(list("Goal: src/a.rs\nGate: ci\nGuard: src/**\n").is_empty());
         // a path that two lines name is there once
-        assert_eq!(
-            paths_of_body("Scope: a/b.rs\nPointers: `a/b.rs`\n"),
-            s(&["a/b.rs"])
-        );
+        assert_eq!(list("Scope: a/b.rs\nPointers: `a/b.rs`\n"), s(&["a/b.rs"]));
     }
 
     #[test]
-    fn a_word_is_a_path_when_it_has_a_slash_or_an_extension() {
+    fn an_empty_field_line_takes_the_list_items_under_it() {
+        let body = "Goal: g\nScope:\n- src/a.rs\n* `src/b/`\n2. docs/c.md\n\nPointers: d/e.rs\n- not/this.rs\n";
+        assert_eq!(
+            list(body),
+            s(&["src/a.rs", "src/b/", "docs/c.md", "d/e.rs"])
+        );
+        // a bold empty line too; the list ends at a field line in list form and at plain text
+        let body = "**Pointers:**\n  - src/a.rs\n- **Gate:** src/gate.rs\n- src/late.rs\n";
+        assert_eq!(list(body), s(&["src/a.rs"]));
+        let body = "Scope:\nsome text src/x.rs\n- src/y.rs\n";
+        assert!(list(body).is_empty(), "{:?}", list(body));
+        // list items under another line are no paths (control)
+        assert!(list("Goal:\n- src/a.rs\n").is_empty());
+    }
+
+    #[test]
+    fn a_plain_word_needs_a_file_name_or_a_final_slash() {
         for (word, path) in [
             ("src/ops/digest.rs", "src/ops/digest.rs"),
             ("(src/ops/digest.rs),", "src/ops/digest.rs"),
@@ -276,8 +477,9 @@ mod tests {
             ("src/ops/**", "src/ops/"),
             ("src/ops/*.rs", "src/ops/"),
             ("**src/a.rs**", "src/a.rs"),
+            ("src\\ops\\a.rs", "src/ops/a.rs"),
         ] {
-            assert_eq!(path_of_word(word).as_deref(), Some(path), "{word}");
+            assert_eq!(plain(word).as_deref(), Some(path), "{word}");
         }
         for word in [
             "",
@@ -291,8 +493,8 @@ mod tests {
             "x.rs",
             "#12",
             "o/r#12",
-            "https://github.com/o/r/blob/main/src/a.rs",
             "http://x/y",
+            "https://example.com/a/b.rs",
             "www.example.com",
             "dev@host.example",
             "a b/c",
@@ -301,21 +503,113 @@ mod tests {
             "**/digest.rs",
             "../outside/a.rs",
             "a.\u{7}rs",
+            "std::fs",
+            // words with a slash that name no file
+            "and/or",
+            "read/write",
+            "CI/CD",
+            "2026/11/29",
+            "src/ops",
         ] {
-            assert_eq!(path_of_word(word), None, "{word:?}");
+            assert_eq!(plain(word), None, "{word:?}");
         }
     }
 
     #[test]
+    fn a_strong_word_needs_a_slash_or_a_file_name() {
+        assert_eq!(strong("src/ops").as_deref(), Some("src/ops"));
+        assert_eq!(strong("and/or").as_deref(), Some("and/or"));
+        assert_eq!(strong("Cargo.toml").as_deref(), Some("Cargo.toml"));
+        for word in ["word", "x.rs", "#12", "o/r#12", "e.g"] {
+            assert_eq!(strong(word), None, "{word:?}");
+        }
+    }
+
+    #[test]
+    fn line_numbers_anchors_links_and_github_urls_give_the_path() {
+        for (word, path) in [
+            ("src/a.rs:42", "src/a.rs"),
+            ("src/a.rs:42-50,", "src/a.rs"),
+            ("src/a.rs#L42", "src/a.rs"),
+            ("src/a.rs#L42-L50", "src/a.rs"),
+            ("https://github.com/o/r/blob/main/src/a.rs#L3", "src/a.rs"),
+            (
+                "https://github.com/o/r/blob/abc123/src/a.rs?plain=1",
+                "src/a.rs",
+            ),
+            ("https://github.com/o/r/tree/main/src/ops", "src/ops/"),
+            ("https://github.com/o/r/tree/main/src/ops/", "src/ops/"),
+        ] {
+            assert_eq!(plain(word).as_deref(), Some(path), "{word}");
+        }
+        for word in [
+            "https://github.com/o/r",
+            "https://github.com/o/r/tree/main",
+            "https://github.com/o/r/issues/12",
+            "https://github.com/o/r/pull/3/files",
+            "src/a.rs#readme",
+            "src/a:b/c.rs",
+        ] {
+            assert_eq!(plain(word), None, "{word:?}");
+        }
+        // a Markdown link: the target counts, and so does a link text that is a path
+        assert_eq!(
+            list(
+                "Pointers: [the parser](src/text.rs), [docs](https://github.com/o/r/blob/main/docs/a.md)\n"
+            ),
+            s(&["src/text.rs", "docs/a.md"])
+        );
+        assert_eq!(list("Scope: [src/a.rs](src/a.rs)\n"), s(&["src/a.rs"]));
+        // a link to another site is no path
+        assert!(list("Scope: [x](https://example.com/a/b.rs)\n").is_empty());
+    }
+
+    #[test]
     fn a_backticked_span_is_one_word_and_a_span_with_a_space_is_none() {
-        assert_eq!(words_of_line("`a/b.rs`, `x y/z` c"), s(&["a/b.rs", "c"]));
+        assert_eq!(
+            words_of_line("`a/b.rs`, `x y/z` c"),
+            vec![("a/b.rs".to_string(), true), ("c".to_string(), false)]
+        );
         // the span with a space is no word, and its parts are none either
         assert_eq!(
-            paths_of_body("Scope: `a/b.rs`, `cargo test --all`\n"),
+            list("Scope: `a/b.rs`, `cargo test --all`\n"),
             s(&["a/b.rs"])
         );
         // an open backtick is plain text
-        assert_eq!(paths_of_body("Scope: `src/a.rs\n"), s(&["src/a.rs"]));
+        assert_eq!(list("Scope: `src/a.rs\n"), s(&["src/a.rs"]));
+    }
+
+    #[test]
+    fn a_big_body_is_cut_at_the_path_cap_in_linear_time() {
+        let mut body = String::from("Scope:\n");
+        for i in 0..20_000 {
+            body.push_str(&format!("- src/f{i}.rs src/f{i}.rs\n"));
+        }
+        let start = std::time::Instant::now();
+        let p = paths_of_body(&body);
+        assert_eq!(p.list.len(), MAX_PATHS);
+        assert!(p.cut);
+        assert_eq!(p.list[0], "src/f0.rs");
+        // a body at the cap is not cut (control)
+        let mut small = String::from("Scope:\n");
+        for i in 0..MAX_PATHS {
+            small.push_str(&format!("- src/f{i}.rs\n"));
+        }
+        let q = paths_of_body(&small);
+        assert_eq!((q.list.len(), q.cut), (MAX_PATHS, false));
+        // the comparison of two full bodies stays fast too
+        let others = [Other {
+            key: "o/r#2".into(),
+            status: "Review".into(),
+            agent: None,
+            paths: p.list.clone(),
+        }];
+        assert_eq!(hits("o/r#1", &p.list, &others).len(), 1);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     #[test]
@@ -326,6 +620,7 @@ mod tests {
         assert!(overlap("src/ops/digest.rs", "src/ops/"));
         assert!(overlap("src/ops", "src/ops/tickets/assign.rs"));
         assert!(overlap("a/b", "a/b/"));
+        assert!(overlap("src\\ops\\", "src/ops/a.rs"));
         // no overlap: a name that only starts with the other, siblings, an empty path
         assert!(!overlap("a/b", "a/bc"));
         assert!(!overlap("a/b/", "a/bc/d.rs"));
@@ -382,7 +677,7 @@ mod tests {
     }
 
     #[test]
-    fn the_warning_has_at_most_five_lines_of_hits_and_says_when_the_list_was_cut() {
+    fn the_warning_has_at_most_five_lines_of_hits_and_says_what_was_left_out() {
         let h = |n: u64| Hit {
             key: format!("o/r#{n}"),
             status: "Review".into(),
@@ -390,29 +685,37 @@ mod tests {
             path: "src/a.rs".into(),
             more: 0,
         };
-        let one = warning(&[h(1)], None);
+        let one = warning(&[h(1)], Left::default());
         assert_eq!(
             one,
             "warning: o/r#1 also names src/a.rs (Review); assign anyway, or order the tickets\n"
         );
         let many: Vec<Hit> = (1..=7).map(h).collect();
-        let w = warning(&many, Some((50, 61)));
+        let left = Left {
+            tickets: Some((50, 61)),
+            paths: true,
+        };
+        let w = warning(&many, left);
         let lines: Vec<&str> = w.lines().collect();
-        assert_eq!(lines.len(), 7, "{w}");
+        assert_eq!(lines.len(), 8, "{w}");
         assert_eq!(lines[5], "warning: and 2 more tickets name the same paths");
         assert_eq!(
             lines[6],
             "warning: the path check read 50 of 61 tickets in work; the others were not checked"
         );
+        assert_eq!(
+            lines[7],
+            "warning: a ticket body names more than 200 paths; not all paths were checked"
+        );
         // nothing to say
-        assert_eq!(warning(&[], None), "");
+        assert_eq!(warning(&[], Left::default()), "");
         // text from a body is printable and cut
         let mut long = h(9);
         long.path = format!("a/{}\u{1b}", "x".repeat(200));
-        long.agent = Some("b@h".into());
+        long.agent = Some("b@h\u{202E}".into());
         long.more = 1;
-        let w = warning(&[long], None);
-        assert!(!w.contains('\u{1b}'), "{w:?}");
-        assert!(w.contains("... and 1 more path (Review, b@h)"), "{w}");
+        let w = warning(&[long], Left::default());
+        assert!(!w.contains('\u{1b}') && !w.contains('\u{202E}'), "{w:?}");
+        assert!(w.contains("... and 1 more path (Review, b@h?)"), "{w}");
     }
 }

@@ -335,26 +335,50 @@ capabilities are `capability-mismatch`; `--override-capabilities` with a reason 
 `assign` warns when the ticket names a repo path that another open ticket in work names too.
 Parallel tickets that share a file collide on a rebase, or one agent overwrites the other.
 
-- The paths of a ticket are the path-like words of its body lines `Scope:` and `Pointers:`.
-  A path-like word is a backticked word, or a word with a `/` or a file extension. URLs, issue
-  references (`#12`, `o/r#12`), agent names and backticked text with a space are no paths.
-  `Guard:` lines do not count: they name paths that the change must not touch.
-- A directory covers the paths under it: `src/ops/` and `src/ops` cover `src/ops/digest.rs`.
-  A prefix counts only at a `/`: `a/b` does not cover `a/bc`.
-- The tickets in work are the open tickets of the board in In Progress, Review or Blocked, and
-  in Ready with an Agent. The ticket itself does not count.
+- The paths of a ticket come from its body lines `Scope:` and `Pointers:`. A line without
+  text takes the list items right under it (`- src/a.rs`), up to a blank line, a line that is
+  no list item, or an item that is a field line (`- Gate: ...`). `Guard:` lines do not count:
+  they name paths that the change must not touch.
+- A backticked word or the target of a Markdown link is a path when it has a `/` or a file
+  extension. A plain word is a path only when it ends in a file name with an extension or in
+  `/`, so `and/or`, `CI/CD` and `2026/11/29` are none. An extension is 1 to 10 letters or
+  digits with at least one letter. Without a `/`, the name before the dot needs at least 2
+  characters (`x.rs` and `e.g` are none); a dot file (`.gitignore`) counts.
+- A line number (`src/a.rs:42`, `src/a.rs:42-50`) and a line anchor (`src/a.rs#L42`) are cut
+  off. A github.com link to a file or a directory (`.../blob/<ref>/<path>`,
+  `.../tree/<ref>/<dir>`, any repo) gives its path. A glob keeps the directory before its first
+  wildcard (`src/ops/**` is `src/ops/`); a glob without a directory is none. A `\` reads as
+  `/`. Other URLs, issue references (`#12`, `o/r#12`), agent names and backticked text with a
+  space are no paths.
+- A directory covers the paths under it: `src/ops/` covers `src/ops/digest.rs`, and so does a
+  backticked `src/ops`. A prefix counts only at a `/`: `a/b` does not cover `a/bc`.
+- The check compares at most 200 paths of one body. A body with more is cut, and a warning
+  line says that not all paths were checked.
+- The tickets in work are the open issues of the board in In Progress, Review or Blocked, and
+  in Ready with an Agent. The ticket itself does not count, and neither does an item that is no
+  issue (a draft or a pull request).
 - One line for each other ticket, with the first shared path:
   `warning: o/r#12 also names src/ops/digest.rs (In Progress, dev@host-b); assign anyway, or
   order the tickets`. At most 5 lines, then `warning: and n more tickets name the same paths`.
   The text from the bodies is cut and printable: the bodies are not signed.
 - It is a warning only. The exit, the board writes and the signed assignment stay as they are.
   No refusal id, no config key.
-- A body without a path costs no request. Else `assign` reads the board rows of the tickets
-  once (the end of the queue needs them too) and the bodies of at most 50 other tickets
-  in work in one request, the newest change first. A longer list is cut, and a warning line
-  says so. A failed read is a warning line, not a failure.
-- A move of a queued ticket (`assign <n> --order N`, `assign <n> --to <other agent>`) does not
-  check: the paths did not change.
+- The check runs on every `assign` that posts an assignment message: the first assignment, the
+  repair of an unsigned assignment, and an assignment that copies the signed lines (after a
+  `reassign`). A move of a queued ticket (`assign <n> --order N`, `assign <n> --to <other
+  agent>`) does not check: the paths did not change.
+- Requests. A body without a path costs none. Else the check needs the board rows of the
+  tickets: an `assign` without `--order` reads them anyway for the end of the queue. An
+  `assign --order N`, and the repair of an unsigned assignment (it keeps its `Order`), read
+  them for the check only: the feed since the cursor of each repo, one item read for each 100
+  known tickets, and a scan of the open `crew:work` issues when the local index has none yet.
+  Then one request reads the bodies of at most 50 other tickets in work, the newest change
+  first; a longer list is cut, and a warning line says so. No other ticket in work: no body
+  read. An item that was deleted after the row read is dropped, and the body read is repeated
+  once without it. Any other failed read is a warning line, not a failure.
+- The body read waits out a rate limit like every other GraphQL read: at most 3 waits of at
+  most 61 seconds each, so a rate-limited `assign` can take about 3 minutes longer before it
+  writes.
 
 `status` warns about a Ready ticket without an Agent (`ready_warnings`) and about a paused agent
 with Ready tickets. The coordinator cycle reports the second as `agent-paused-ready`.

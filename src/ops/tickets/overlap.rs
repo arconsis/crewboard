@@ -2,9 +2,13 @@
 //! names a repo path that another open ticket in work names too. It never refuses, signs
 //! nothing and changes no exit code. The pure part is [`crate::domain::overlap`].
 
+use crate::board::IssueBody;
 use crate::ctx::AgentCtx;
 use crate::domain::overlap::{self, Other};
+use crate::error::{CbError, CbResult};
+use crate::github::GhError;
 use crate::rules::status::Status;
+use crate::services::ticket_index::unresolvable_ids;
 use crate::ticket::TicketRow;
 
 /// The most other tickets whose bodies the check reads (one request). A longer list is cut,
@@ -35,7 +39,32 @@ fn others_in_work<'a>(rows: &'a [TicketRow], item_id: &str) -> (Vec<&'a TicketRo
 
 /// Does the body name a path that the check compares? Without one, the check reads nothing.
 pub(super) fn names_paths(body: &str) -> bool {
-    !overlap::paths_of_body(body).is_empty()
+    !overlap::paths_of_body(body).list.is_empty()
+}
+
+/// The issue bodies of the items `ids`, one entry per id. An id that GitHub cannot resolve (an
+/// item deleted after the rows were read) answers the whole read with an error: such ids are
+/// dropped, and the read is repeated once without them.
+fn read_bodies(ac: &AgentCtx, ids: &[String]) -> CbResult<Vec<Option<IssueBody>>> {
+    let (board, client) = (&ac.ctx.board, &ac.ctx.client);
+    match board.read_issue_bodies(client, ids) {
+        Err(CbError::Network(GhError::GraphQl(m))) if !unresolvable_ids(&m).is_empty() => {
+            let gone = unresolvable_ids(&m);
+            let kept: Vec<String> = ids.iter().filter(|i| !gone.contains(i)).cloned().collect();
+            let mut read = board.read_issue_bodies(client, &kept)?.into_iter();
+            Ok(ids
+                .iter()
+                .map(|i| {
+                    if gone.contains(i) {
+                        None
+                    } else {
+                        read.next().flatten()
+                    }
+                })
+                .collect())
+        }
+        r => r,
+    }
 }
 
 /// The warning line of a check that could not read what it needs.
@@ -57,7 +86,7 @@ pub(super) fn warning(
     rows: Result<&[TicketRow], &str>,
 ) -> String {
     let mine = overlap::paths_of_body(body);
-    if mine.is_empty() {
+    if mine.list.is_empty() {
         return String::new();
     }
     let rows = match rows {
@@ -69,25 +98,33 @@ pub(super) fn warning(
         return String::new();
     }
     let ids: Vec<String> = work.iter().map(|r| r.item_id.clone()).collect();
-    let bodies = match ac.ctx.board.read_issue_bodies(&ac.ctx.client, &ids) {
+    let bodies = match read_bodies(ac, &ids) {
         Ok(b) => b,
         Err(e) => return not_checked(&e.to_string()),
     };
+    let mut paths_cut = mine.cut;
     let others: Vec<Other> = work
         .iter()
         .zip(bodies)
         .filter_map(|(r, b)| {
+            // a closed issue, a draft or a pull request on the board: no ticket in work
             let b = b.filter(|b| b.open)?;
+            let p = overlap::paths_of_body(&b.body);
+            paths_cut |= p.cut;
             Some(Other {
                 key: format!("{}#{}", r.repo, r.issue),
                 status: r.status_str().unwrap_or("-").to_string(),
                 agent: r.agent.clone(),
-                paths: overlap::paths_of_body(&b.body),
+                paths: p.list,
             })
         })
         .collect();
-    let hits = overlap::hits(key, &mine, &others);
-    overlap::warning(&hits, (all > work.len()).then_some((work.len(), all)))
+    let hits = overlap::hits(key, &mine.list, &others);
+    let left = overlap::Left {
+        tickets: (all > work.len()).then_some((work.len(), all)),
+        paths: paths_cut,
+    };
+    overlap::warning(&hits, left)
 }
 
 #[cfg(test)]
