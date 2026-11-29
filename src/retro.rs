@@ -227,11 +227,21 @@ pub fn review_mode(msg: &VMsg) -> ReviewMode {
         || crate::protocol::acts::tool_check_failed(body).is_some()
     {
         ReviewMode::Tool
-    } else if kv(body, "note").as_deref() == Some(crate::headless::TICK_CI_NOTE) {
+    } else if is_tick_ci_note(body) {
         ReviewMode::Ci
     } else {
         ReviewMode::Attended
     }
+}
+
+/// Is the note of `body` the note of `tick` for a Gate `ci`, and nothing more? The last line of
+/// the body (blank lines at the end left out) is `note: <TICK_CI_NOTE>`, and the body has no
+/// other line with the key `note`. A note of more lines does not match.
+fn is_tick_ci_note(body: &str) -> bool {
+    let is_note = |l: &str| l.split_once(':').is_some_and(|(k, _)| k.trim() == "note");
+    let want = format!("note: {}", crate::headless::TICK_CI_NOTE);
+    body.trim_end().lines().last() == Some(want.as_str())
+        && body.lines().filter(|l| is_note(l)).count() == 1
 }
 
 /// The numbers of one review mode.
@@ -263,6 +273,10 @@ pub struct ReviewModes {
     /// Of those, the tickets that came back and the tickets that a commit reverts.
     pub without_pass_came_back: usize,
     pub without_pass_reverted: usize,
+    /// Reverted tickets ([`Reverted::reverts`]) whose reverted merge is not their first merge.
+    /// The mode of a ticket is the mode of the pass of its first merge, so such a revert counts
+    /// under no mode. With it, the rows add up to the numbers of [`Outcome`].
+    pub reverted_later_merge: usize,
 }
 
 /// The fails of one class.
@@ -610,8 +624,9 @@ struct TicketFacts {
     merge_refs: Vec<MergedRef>,
     /// The first message that opened the ticket again after such a close.
     came_back: Option<Event>,
-    /// How many verify results came before the first such close: the merge relied on them.
-    merge_after: Option<usize>,
+    /// The first such close: how many verify results came before it (the merge relied on
+    /// them), and its comment id.
+    first_merge: Option<(usize, u64)>,
     /// The headerless comments of the owner from the first assignment on.
     owner_comments: usize,
     /// For each answered question to the owner: the seconds to the message that closed it.
@@ -703,7 +718,9 @@ enum Step {
     /// The index of the verify result in `TicketFacts::verifies`.
     Fail(usize),
     Pass,
-    Close(CloseKind),
+    /// A close; `true` when it says the PR is merged, or is a drop whose note records a merged
+    /// PR.
+    Close(bool),
 }
 
 fn event_of(log: &TicketLog, m: &VMsg) -> Event {
@@ -808,15 +825,16 @@ fn facts_of(log: &TicketLog) -> TicketFacts {
                     .extend(check_runs_of(log, m, line, !pass, true));
             }
             (_, Act::Closed(k)) if coordinator => {
-                steps.push(Step::Close(k));
                 f.closes.push((k, ev()));
                 let drop_with_pr = k == CloseKind::Dropped && dropped_merged_pr(&m.body).is_some();
+                steps.push(Step::Close(is_merge_close(k) || drop_with_pr));
                 if drop_with_pr {
                     f.drops_with_pr.push(m.comment_id);
                 }
                 if is_merge_close(k) || drop_with_pr {
                     f.merged = true;
-                    f.merge_after.get_or_insert(f.verifies.len());
+                    f.first_merge
+                        .get_or_insert((f.verifies.len(), m.comment_id));
                     f.merge_refs.extend(merged_ref(
                         log,
                         ev(),
@@ -1122,7 +1140,8 @@ fn ended_drop_with_pr<'a>(log: &TicketLog, f: &'a TicketFacts) -> Option<&'a Eve
 }
 
 /// The artifact rule: a fail whose only class is `PR head moved` is accepted when the next
-/// verify result or close after it is a pass or a close that says the PR is merged. A fail with
+/// verify result or close after it is a pass, a close that says the PR is merged, or a drop
+/// whose note records a merged PR. A fail with
 /// a second class (a review text, another machine class) stays rework, and so does a fail that
 /// another fail follows, or whose ticket is dropped or still open.
 fn mark_accepted(verifies: &mut [Verified], steps: &[Step]) {
@@ -1136,7 +1155,7 @@ fn mark_accepted(verifies: &mut [Verified], steps: &[Step]) {
         }
         verifies[i].accepted = match steps.get(at + 1) {
             Some(Step::Pass) => true,
-            Some(Step::Close(k)) => is_merge_close(*k),
+            Some(Step::Close(merged)) => *merged,
             Some(Step::Fail(_)) | None => false,
         };
     }
@@ -1462,7 +1481,7 @@ impl Folded<'_> {
 /// artifact of the flow: the pass before it counts. `None`: the ticket has no merge, or its
 /// merge relied on no pass.
 fn merging_mode(f: &TicketFacts) -> Option<ReviewMode> {
-    f.verifies[..f.merge_after?]
+    f.verifies[..f.first_merge?.0]
         .iter()
         .rev()
         .find(|v| !v.accepted)
@@ -1477,27 +1496,31 @@ fn review_modes(tickets: &[&TicketLog], facts: &[TicketFacts], outcome: &Outcome
     if facts.iter().all(|f| f.verifies.is_empty()) {
         return out;
     }
-    let by_ticket: BTreeMap<&TicketRef, Option<ReviewMode>> = tickets
+    // a merged ticket: the mode of its first merge, and the comment id of that close
+    let by_ticket: BTreeMap<&TicketRef, (Option<ReviewMode>, Option<u64>)> = tickets
         .iter()
         .zip(facts)
         .filter(|(_, f)| f.merged)
-        .map(|(log, f)| (&log.ticket, merging_mode(f)))
+        .map(|(log, f)| (&log.ticket, (merging_mode(f), f.first_merge.map(|x| x.1))))
         .collect();
+    // "came back" is about the first merge in Outcome too
     let came_back: Vec<Option<ReviewMode>> = outcome
         .came_back
         .iter()
-        .filter_map(|e| by_ticket.get(&e.ticket).copied())
+        .filter_map(|e| Some(by_ticket.get(&e.ticket)?.0))
         .collect();
-    let reverted: Vec<Option<ReviewMode>> = outcome
+    // a revert of a later merge has no mode
+    let (reverted, later): (Vec<_>, Vec<_>) = outcome
         .reverted
         .reverts
         .iter()
-        .filter_map(|r| by_ticket.get(&r.close.ticket).copied())
-        .collect();
+        .filter_map(|r| by_ticket.get(&r.close.ticket).map(|x| (r, x)))
+        .partition(|(r, (_, first))| *first == Some(r.close.comment_id));
+    let reverted: Vec<Option<ReviewMode>> = reverted.iter().map(|(_, x)| x.0).collect();
     let count = |list: &[Option<ReviewMode>], m: Option<ReviewMode>| {
         list.iter().filter(|x| **x == m).count()
     };
-    let merged: Vec<Option<ReviewMode>> = by_ticket.values().copied().collect();
+    let merged: Vec<Option<ReviewMode>> = by_ticket.values().map(|x| x.0).collect();
     let verifies = || facts.iter().flat_map(|f| &f.verifies);
     out.rows = ReviewMode::ALL
         .iter()
@@ -1513,6 +1536,7 @@ fn review_modes(tickets: &[&TicketLog], facts: &[TicketFacts], outcome: &Outcome
     out.merged_without_pass = count(&merged, None);
     out.without_pass_came_back = count(&came_back, None);
     out.without_pass_reverted = count(&reverted, None);
+    out.reverted_later_merge = later.len();
     out
 }
 

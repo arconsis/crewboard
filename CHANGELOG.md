@@ -16,6 +16,15 @@ Added:
   comes from the lines that a verify result already carries. `--json` has
   `report.review_modes`. Spec: `docs/design/spec/retro.md#review-modes`.
 
+Changed:
+
+- A typed text (`--body`, `--local-run`, the text of `say` and the other free texts) is
+  refused with `text-reads-as-act`, in every config dir, when a line starts with
+  `the tool ran the checks of the Gate: check` or when the whole text is the note of the tick
+  for a Gate `ci`. Only the tool writes these notes, and `retro` reads them as a review mode.
+- `retro`: a `head-moved` fail before a drop whose note records a merged PR is
+  `accepted-after-head-moved`, as before a merge close.
+
 ## v0.14.0 (2026-11-29)
 
 Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.

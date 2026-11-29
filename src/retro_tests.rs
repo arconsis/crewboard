@@ -2135,3 +2135,210 @@ fn only_verify_results_of_a_coordinator_have_a_mode_and_no_verify_result_gives_n
     assert_eq!(mode_row(&r, ReviewMode::Model), (0, 0, 0, 0, 0));
     assert_eq!(mode_row(&r, ReviewMode::Attended), (1, 0, 1, 0, 0));
 }
+
+#[test]
+fn the_notes_that_retro_reads_as_a_mode_never_change() {
+    // retro reads old messages: a new text would put them under another mode
+    assert_eq!(
+        crate::headless::TICK_CI_NOTE,
+        "tick: Gate is CI only; evidence and CI checked by verify"
+    );
+    assert_eq!(
+        crate::protocol::acts::TOOL_CHECK_NOTE,
+        "the tool ran the checks of the Gate: check "
+    );
+}
+
+#[test]
+fn the_mode_ci_needs_the_whole_note_of_the_tick() {
+    let ev = evidence();
+    let ci = crate::headless::TICK_CI_NOTE;
+    // blank lines at the end do not matter
+    let body = verify_body(true, &ev, "abc", &[], ci, None, None) + "\n\n";
+    assert_eq!(mode_of(&body), ReviewMode::Ci);
+    // a note of more lines, before or after, is no note of the tick
+    for note in [format!("{ci}\nmore"), format!("more\n{ci}")] {
+        let body = verify_body(true, &ev, "abc", &[], &note, None, None);
+        assert_eq!(mode_of(&body), ReviewMode::Attended, "{note:?}");
+    }
+    // a second note line elsewhere in the body
+    let body = format!(
+        "note: x\n{}",
+        verify_body(true, &ev, "abc", &[], ci, None, None)
+    );
+    assert_eq!(mode_of(&body), ReviewMode::Attended);
+}
+
+#[test]
+fn a_head_moved_fail_before_a_drop_with_a_merged_pr_counts_under_the_pass_before_it() {
+    let log = Log::new(1)
+        .assign(0)
+        .done(1)
+        .verify_in(2, ReviewMode::Tool, true)
+        .fail(3, &[head_moved()])
+        .coord(4, Kind::Info, DROP_WITH_PR);
+    let r = retro(&[log.build()]);
+    // the fail is an artifact, as before a merge close
+    assert_eq!(issues(&class(&r, ACCEPTED_AFTER_HEAD_MOVED)), [1]);
+    assert!(class(&r, "head-moved").is_empty());
+    assert_eq!(mode_row(&r, ReviewMode::Tool), (1, 0, 1, 0, 0));
+    assert_eq!(r.review_modes.merged_without_pass, 0);
+    // a plain drop is no merge: the fail stays rework
+    let plain = Log::new(2)
+        .assign(0)
+        .done(1)
+        .verify_in(2, ReviewMode::Tool, true)
+        .fail(3, &[head_moved()])
+        .coord(4, Kind::Info, "dropped: not needed\n");
+    let r = retro(&[plain.build()]);
+    assert_eq!(issues(&class(&r, "head-moved")), [2]);
+}
+
+#[test]
+fn a_close_verified_and_a_drop_with_a_merged_pr_are_merges_of_the_pass_before_them() {
+    let verified = Log::new(1)
+        .assign(0)
+        .done(1)
+        .verify_in(2, ReviewMode::Ci, true)
+        .coord(
+            3,
+            Kind::Info,
+            &crate::protocol::acts::closed_verified_body(),
+        );
+    let dropped = Log::new(2)
+        .assign(0)
+        .done(1)
+        .verify_in(2, ReviewMode::Model, true)
+        .coord(3, Kind::Info, DROP_WITH_PR)
+        .owner(4, "/crew move Ready");
+    let r = retro(&[verified.build(), dropped.build()]);
+    assert_eq!(r.outcome.merged, 2);
+    assert_eq!(mode_row(&r, ReviewMode::Ci), (1, 0, 1, 0, 0));
+    assert_eq!(mode_row(&r, ReviewMode::Model), (1, 0, 1, 1, 0));
+}
+
+/// A merge notice of PR `pr` of a/b with the merge commit `sha`.
+fn merge_note_sha(pr: u64, sha: &str) -> String {
+    crate::protocol::acts::merged_body(
+        &format!("https://github.com/a/b/pull/{pr}"),
+        "abc",
+        "squash",
+        sha,
+        "crew/x",
+        None,
+    )
+}
+
+#[test]
+fn a_revert_of_a_later_merge_counts_under_no_mode() {
+    // merged after a model pass, came back, merged again after a tool pass; a commit reverts
+    // only the second merge
+    let log = Log::new(1)
+        .assign(0)
+        .done(1)
+        .verify_in(2, ReviewMode::Model, true)
+        .coord(3, Kind::Info, &merge_note(7))
+        .owner(4, "/crew move Ready")
+        .done(5)
+        .verify_in(6, ReviewMode::Tool, true)
+        .coord(7, Kind::Info, &merge_note_sha(8, &"f".repeat(40)))
+        .build();
+    let reverted = |message: &str| {
+        retro_with(
+            std::slice::from_ref(&log),
+            &[list("a/b", vec![commit(9, message)])],
+        )
+    };
+    let r = reverted("Reverts #8");
+    assert_eq!(r.outcome.reverted.reverts.len(), 1);
+    assert_eq!(r.outcome.came_back.len(), 1);
+    // the row of the first merge: came back, but its merge was not reverted
+    assert_eq!(mode_row(&r, ReviewMode::Model), (1, 0, 1, 1, 0));
+    assert_eq!(mode_row(&r, ReviewMode::Tool), (1, 0, 0, 0, 0));
+    assert_eq!(r.review_modes.reverted_later_merge, 1);
+    // a revert of the first merge counts under its mode
+    let r = reverted("Reverts #7");
+    assert_eq!(mode_row(&r, ReviewMode::Model), (1, 0, 1, 1, 1));
+    assert_eq!(r.review_modes.reverted_later_merge, 0);
+}
+
+#[test]
+fn the_rows_and_the_merges_without_a_pass_add_up_to_the_outcome() {
+    let first_sha = MERGE_SHA;
+    let second_sha = "f".repeat(40);
+    let logs = [
+        // a merge of each mode, one of them came back
+        Log::new(1)
+            .assign(0)
+            .done(1)
+            .verify_in(2, ReviewMode::Tool, true)
+            .merged(3)
+            .owner(4, "/crew move Ready"),
+        Log::new(2)
+            .assign(0)
+            .done(1)
+            .verify_in(2, ReviewMode::Ci, true)
+            .coord(
+                3,
+                Kind::Info,
+                &crate::protocol::acts::closed_verified_body(),
+            ),
+        Log::new(3)
+            .assign(0)
+            .done(1)
+            .verify_in(2, ReviewMode::Model, true)
+            .coord(3, Kind::Info, &merge_note_sha(7, first_sha)),
+        Log::new(4)
+            .assign(0)
+            .done(1)
+            .verify_in(2, ReviewMode::Attended, true)
+            .coord(3, Kind::Info, DROP_WITH_PR),
+        // merged without a pass, came back
+        Log::new(5)
+            .assign(0)
+            .done(1)
+            .verify_in(2, ReviewMode::Attended, false)
+            .merged(3)
+            .owner(4, "/crew move Ready"),
+        // a second merge that a commit reverts
+        Log::new(6)
+            .assign(0)
+            .done(1)
+            .verify_in(2, ReviewMode::Tool, true)
+            .merged(3)
+            .owner(4, "/crew move Ready")
+            .done(5)
+            .verify_in(6, ReviewMode::Model, true)
+            .coord(7, Kind::Info, &merge_note_sha(9, &second_sha)),
+        // not merged
+        Log::new(7)
+            .assign(0)
+            .done(1)
+            .verify_in(2, ReviewMode::Ci, false),
+    ];
+    let logs: Vec<TicketLog> = logs.into_iter().map(Log::build).collect();
+    let commits = vec![
+        commit(9, &format!("This reverts commit {first_sha}")),
+        commit(10, "Reverts #9"),
+    ];
+    let r = retro_with(&logs, &[list("a/b", commits)]);
+    let m = &r.review_modes;
+    let sum = |f: fn(&ModeRow) -> usize| m.rows.iter().map(f).sum::<usize>();
+    assert_eq!(r.outcome.merged, 6);
+    assert_eq!(sum(|x| x.merged) + m.merged_without_pass, r.outcome.merged);
+    assert_eq!(
+        sum(|x| x.came_back) + m.without_pass_came_back,
+        r.outcome.came_back.len()
+    );
+    assert_eq!(r.outcome.reverted.reverts.len(), 2);
+    assert_eq!(
+        sum(|x| x.reverted) + m.without_pass_reverted + m.reverted_later_merge,
+        r.outcome.reverted.reverts.len()
+    );
+    assert_eq!((m.merged_without_pass, m.reverted_later_merge), (1, 1));
+    // the verify results of the period, by mode
+    assert_eq!(
+        sum(|x| x.passes) + sum(|x| x.fails),
+        r.verify.passes + r.verify.fails
+    );
+}

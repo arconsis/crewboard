@@ -237,6 +237,17 @@ mod tests {
         ] {
             assert!(check_local_gate_text(t).is_ok(), "{t}");
         }
+        // a note that only the tool writes into a verify result (spec/retro#review-modes)
+        for t in [
+            format!("{}tests exited 1", crate::protocol::acts::TOOL_CHECK_NOTE),
+            crate::headless::TICK_CI_NOTE.to_string(),
+        ] {
+            assert_eq!(
+                rule_of(check_local_gate_text(&t)),
+                "text-reads-as-act",
+                "{t:?}"
+            );
+        }
     }
 
     #[test]

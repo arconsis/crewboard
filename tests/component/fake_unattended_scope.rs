@@ -929,6 +929,17 @@ fn the_tick_does_not_stamp_and_does_not_count_its_own_verify() {
     assert_eq!(state.tick.unattended_floor, None);
     assert_eq!(state.tick.unattended_messages_floor, None);
     assert!(state.tick.unattended_tickets.is_empty());
+    // `retro` reads the verify of the tick as the review mode `ci` (spec/retro#review-modes)
+    let o = h.interactive(&["retro", "--initiative", "fake", "--json"]);
+    let r: serde_json::Value =
+        serde_json::from_str(o.stdout.trim()).unwrap_or_else(|e| panic!("{e}: {}", o.all()));
+    let ci = &r["report"]["review_modes"]["rows"][1];
+    assert_eq!(ci["mode"], "ci", "{r}");
+    assert_eq!(
+        (&ci["passes"], &ci["merged"]),
+        (&1.into(), &1.into()),
+        "{r}"
+    );
     // the command `verify` of a `ci` Gate is no judgment either
     let h = Hub::new(Scenario {
         body: CI_ONLY,

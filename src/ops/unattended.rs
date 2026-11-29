@@ -427,7 +427,21 @@ pub(crate) fn check_ticket(ac: &AgentCtx, act: UAct, t: &Ticket, to: Option<&str
 /// lines (the counts of the day, the digest) take them from verified messages of coordinators,
 /// so a coordinator that types one would be counted. Refused with `text-reads-as-act` in every
 /// config dir, before any request. A text that crewboard builds does not pass here.
+///
+/// The same holds for the two notes that only the tool writes into a verify result, because
+/// `retro` reads them as the review mode (spec/retro#review-modes): a line that starts with the
+/// note of a check that the tool ran ([`crate::protocol::acts::TOOL_CHECK_NOTE`]), and a text
+/// that is the note of `tick` for a Gate `ci` ([`crate::headless::TICK_CI_NOTE`]).
 pub(crate) fn check_person_lines(text: &str) -> CbResult<()> {
+    if let Some(note) = tool_note_of(text) {
+        return Err(Refusal::new(
+            ids::TEXT_READS_AS_ACT,
+            format!(
+                "the text reads as a note that only the tool writes (`{note}`): `retro` would count it as a judgment of the tool. Write the text in other words; nothing was written"
+            ),
+        )
+        .into());
+    }
     let Some(key) = written_by_crewboard_only(text) else {
         return Ok(());
     };
@@ -444,6 +458,20 @@ pub(crate) fn check_person_lines(text: &str) -> CbResult<()> {
 /// the check before; this call is for a caller that did not pass one of them.
 pub(crate) fn check_no_stamp_line(_ac: &AgentCtx, text: &str) -> CbResult<()> {
     check_person_lines(text)
+}
+
+/// The note of the tool that `text` reads as: a line that starts with `TOOL_CHECK_NOTE` (blank
+/// space before it does not hide it), or a whole text that is `TICK_CI_NOTE`. Case counts.
+fn tool_note_of(text: &str) -> Option<&'static str> {
+    use crate::headless::TICK_CI_NOTE;
+    use crate::protocol::acts::TOOL_CHECK_NOTE;
+    if text
+        .lines()
+        .any(|l| l.trim_start().starts_with(TOOL_CHECK_NOTE.trim_end()))
+    {
+        return Some(TOOL_CHECK_NOTE.trim_end());
+    }
+    (text.trim() == TICK_CI_NOTE).then_some(TICK_CI_NOTE)
 }
 
 /// The key of a line of `text` that only crewboard writes: `unattended` (the stamp) or
@@ -721,6 +749,33 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(written_by_crewboard_only(text), key, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_typed_text_that_reads_as_a_note_of_the_tool_is_refused() {
+        let ci = crate::headless::TICK_CI_NOTE;
+        let check = crate::protocol::acts::TOOL_CHECK_NOTE;
+        for text in [
+            format!("{check}tests exited 1"),
+            format!("fine\n  {check}x exited 1"),
+            check.trim_end().to_string(),
+            ci.to_string(),
+            format!("  {ci}\n"),
+        ] {
+            assert!(tool_note_of(&text).is_some(), "{text:?}");
+            let e = check_person_lines(&text).unwrap_err();
+            assert!(e.to_string().contains("only the tool writes"), "{e}");
+        }
+        for text in [
+            format!("{ci} and more"),
+            format!("{ci}\nmore"),
+            "the tool ran the checks, and they passed".to_string(),
+            "The tool ran the checks of the Gate: check x".to_string(),
+            String::new(),
+        ] {
+            assert_eq!(tool_note_of(&text), None, "{text:?}");
+            assert!(check_person_lines(&text).is_ok(), "{text:?}");
         }
     }
 
