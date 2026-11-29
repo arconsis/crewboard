@@ -1906,3 +1906,232 @@ fn only_a_line_of_the_tool_from_its_writer_counts() {
     assert_eq!(check_rows(&r), [row("a/b", "e2e", 1, 0, 0, false)]);
     assert_eq!(r.checks.unnamed, 1);
 }
+
+// ---- review modes ---------------------------------------------------------------------------
+
+/// The stamp of the unattended coordinator, as the last line of a body.
+const STAMP: &str = "unattended: 1/10\n";
+
+/// The body of a verify result of `mode`: a pass, or a fail of the kind that this mode writes.
+fn mode_body(mode: ReviewMode, pass: bool) -> String {
+    let ev = evidence();
+    let tool = "tool-run host-a: tests rc=0 5s; clean checkout of abc";
+    let check_failed = format!(
+        "{}tests exited 1 on a clean checkout of abc (3s). Log: x",
+        crate::protocol::acts::TOOL_CHECK_NOTE
+    );
+    let ci_note = crate::headless::TICK_CI_NOTE;
+    match (mode, pass) {
+        (ReviewMode::Tool, true) => verify_body(true, &ev, "abc", &[], "", None, Some(tool)),
+        (ReviewMode::Tool, false) => {
+            verify_body(false, &ev, "abc", &[review(&check_failed)], "", None, None)
+        }
+        (ReviewMode::Ci, true) => verify_body(true, &ev, "abc", &[], ci_note, None, None),
+        (ReviewMode::Ci, false) => verify_body(false, &ev, "abc", &[red()], ci_note, None, None),
+        (ReviewMode::Model, true) => {
+            verify_body(true, &ev, "abc", &[], "read the diff", None, None) + STAMP
+        }
+        (ReviewMode::Model, false) => {
+            verify_body(false, &ev, "abc", &[review("[x] wrong")], "", None, None) + STAMP
+        }
+        (ReviewMode::Attended, true) => verify_body(true, &ev, "abc", &[], "", None, None),
+        (ReviewMode::Attended, false) => {
+            verify_body(false, &ev, "abc", &[review("[x] wrong")], "", None, None)
+        }
+    }
+}
+
+/// The mode of a verify result of a coordinator with this body.
+fn mode_of(body: &str) -> ReviewMode {
+    let m = crate::testkit::msg(
+        1,
+        agent(COORD, Role::Coordinator),
+        DEV,
+        Some(Kind::Report),
+        body,
+    );
+    review_mode(&m)
+}
+
+impl Log {
+    fn verify_in(self, hour: i64, mode: ReviewMode, pass: bool) -> Log {
+        self.coord(hour, Kind::Report, &mode_body(mode, pass))
+    }
+}
+
+#[test]
+fn each_review_mode_comes_from_the_lines_that_the_verify_result_carries() {
+    for mode in ReviewMode::ALL {
+        for pass in [true, false] {
+            assert_eq!(
+                mode_of(&mode_body(mode, pass)),
+                mode,
+                "{mode:?} pass {pass}"
+            );
+        }
+    }
+    let ev = evidence();
+    // a typed local-run line is no line of the tool
+    let typed = "host-a: make test rc=0, log x";
+    let body = verify_body(true, &ev, "abc", &[], "", None, Some(typed));
+    assert_eq!(mode_of(&body), ReviewMode::Attended);
+    // a fail after the checks of the tool passed (the head moved): the tool ran them
+    let tool = "tool-run host-a: tests rc=0 5s; clean checkout of abc";
+    let body = verify_body(false, &ev, "def", &[head_moved()], "", None, Some(tool));
+    assert_eq!(mode_of(&body), ReviewMode::Tool);
+    // only the exact note of the tick is the mode ci
+    let longer = format!("{} and more", crate::headless::TICK_CI_NOTE);
+    let body = verify_body(true, &ev, "abc", &[], &longer, None, None);
+    assert_eq!(mode_of(&body), ReviewMode::Attended);
+    // a stamp that is not valid is no stamp
+    for bad in ["unattended: 11/10\n", "unattended: many\n"] {
+        let body = mode_body(ReviewMode::Attended, true) + bad;
+        assert_eq!(mode_of(&body), ReviewMode::Attended, "{bad}");
+    }
+}
+
+#[test]
+fn a_stamp_comes_before_the_tool_and_the_tool_before_the_note_of_the_tick() {
+    let ev = evidence();
+    let tool = "tool-run host-a: tests rc=0 5s; clean checkout of abc";
+    let ci_note = crate::headless::TICK_CI_NOTE;
+    // the unattended coordinator ran the checks as a part of its judgment
+    let body = verify_body(true, &ev, "abc", &[], "judged", None, Some(tool)) + STAMP;
+    assert_eq!(mode_of(&body), ReviewMode::Model);
+    let body = verify_body(true, &ev, "abc", &[], ci_note, None, None) + STAMP;
+    assert_eq!(mode_of(&body), ReviewMode::Model);
+    let body = verify_body(true, &ev, "abc", &[], ci_note, None, Some(tool));
+    assert_eq!(mode_of(&body), ReviewMode::Tool);
+}
+
+/// The row of `mode`: (passes, fails, merged, came back, reverted).
+fn mode_row(r: &Report, mode: ReviewMode) -> (usize, usize, usize, usize, usize) {
+    let x = r.review_modes.rows.iter().find(|x| x.mode == mode).unwrap();
+    (x.passes, x.fails, x.merged, x.came_back, x.reverted)
+}
+
+#[test]
+fn each_mode_counts_its_passes_its_fails_and_its_merged_tickets_that_came_back() {
+    // one ticket per mode: a fail, a new done, a pass, the merge, and the owner moves it back
+    let logs: Vec<TicketLog> = ReviewMode::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, &mode)| {
+            Log::new(i as u64 + 1)
+                .assign(0)
+                .done(1)
+                .verify_in(2, mode, false)
+                .done(3)
+                .verify_in(4, mode, true)
+                .merged(5)
+                .owner(6, "/crew move Ready")
+                .build()
+        })
+        .collect();
+    let r = retro(&logs);
+    for mode in ReviewMode::ALL {
+        assert_eq!(mode_row(&r, mode), (1, 1, 1, 1, 0), "{mode:?}");
+    }
+    let order: Vec<ReviewMode> = r.review_modes.rows.iter().map(|x| x.mode).collect();
+    assert_eq!(order, ReviewMode::ALL);
+    assert_eq!(r.review_modes.merged_without_pass, 0);
+    // the merged numbers are the numbers of the outcome, by mode
+    assert_eq!((r.outcome.merged, r.outcome.came_back.len()), (4, 4));
+
+    // a ticket that stays merged: merged, not came back
+    let stays = Log::new(9)
+        .assign(0)
+        .done(1)
+        .verify_in(2, ReviewMode::Model, true)
+        .merged(3);
+    let r = retro(&[stays.build()]);
+    assert_eq!(mode_row(&r, ReviewMode::Model), (1, 0, 1, 0, 0));
+    assert_eq!(mode_row(&r, ReviewMode::Tool), (0, 0, 0, 0, 0));
+}
+
+#[test]
+fn the_merge_relies_on_the_latest_pass_and_a_rework_fail_after_it_leaves_no_pass() {
+    // a fail after the pass that is an artifact (the head moved, then the merge): the pass
+    // counts
+    let accepted = Log::new(1)
+        .assign(0)
+        .done(1)
+        .verify_in(2, ReviewMode::Tool, true)
+        .fail(3, &[head_moved()])
+        .merged(4);
+    // a pass of one mode, then a pass of another: the latest decides
+    let two = Log::new(2)
+        .assign(0)
+        .done(1)
+        .verify_in(2, ReviewMode::Attended, true)
+        .verify_in(3, ReviewMode::Ci, true)
+        .merged(4);
+    // a rework fail after the pass, then the merge: no pass
+    let rework = Log::new(3)
+        .assign(0)
+        .done(1)
+        .verify_in(2, ReviewMode::Model, true)
+        .verify_in(3, ReviewMode::Attended, false)
+        .merged(4)
+        .owner(5, "/crew move Ready");
+    // merged without any verify, and a pass after the first merge does not count for it
+    let none = Log::new(4)
+        .assign(0)
+        .done(1)
+        .merged(2)
+        .verify_in(3, ReviewMode::Tool, true);
+    let r = retro(&[accepted.build(), two.build(), rework.build(), none.build()]);
+    assert_eq!(r.outcome.merged, 4, "{:?}", r.flow.closes);
+    assert_eq!(mode_row(&r, ReviewMode::Tool), (2, 0, 1, 0, 0));
+    assert_eq!(mode_row(&r, ReviewMode::Ci), (1, 0, 1, 0, 0));
+    // the head-moved fail of ticket 1 and the rework fail of ticket 3
+    assert_eq!(mode_row(&r, ReviewMode::Attended), (1, 2, 0, 0, 0));
+    assert_eq!(mode_row(&r, ReviewMode::Model), (1, 0, 0, 0, 0));
+    let m = &r.review_modes;
+    assert_eq!(
+        (
+            m.merged_without_pass,
+            m.without_pass_came_back,
+            m.without_pass_reverted
+        ),
+        (2, 1, 0)
+    );
+}
+
+#[test]
+fn a_reverted_merge_counts_under_the_mode_of_its_pass() {
+    let log = Log::new(1)
+        .assign(0)
+        .done(1)
+        .verify_in(2, ReviewMode::Model, true)
+        .coord(3, Kind::Info, &merge_note(7))
+        .build();
+    let by_sha = format!("Revert \"t\"\n\nThis reverts commit {MERGE_SHA}.\n");
+    let r = retro_with(&[log], &[list("a/b", vec![commit(9, &by_sha)])]);
+    assert_eq!(r.outcome.reverted.reverts.len(), 1);
+    assert_eq!(mode_row(&r, ReviewMode::Model), (1, 0, 1, 0, 1));
+}
+
+#[test]
+fn only_verify_results_of_a_coordinator_have_a_mode_and_no_verify_result_gives_no_section() {
+    // a dev agent that posts the text of a stamped pass: no verify result
+    let body = mode_body(ReviewMode::Model, true);
+    let log = Log::new(1)
+        .assign(0)
+        .done(1)
+        .dev(2, "coordinator", Kind::Report, &body)
+        .merged(3);
+    let r = retro(&[log.build()]);
+    assert_eq!(r.outcome.merged, 1);
+    assert_eq!(r.review_modes, ReviewModes::default());
+    // with a verify result of the coordinator, the dev message still counts nowhere
+    let log = Log::new(1)
+        .assign(0)
+        .done(1)
+        .dev(2, "coordinator", Kind::Report, &body)
+        .pass(3)
+        .merged(4);
+    let r = retro(&[log.build()]);
+    assert_eq!(mode_row(&r, ReviewMode::Model), (0, 0, 0, 0, 0));
+    assert_eq!(mode_row(&r, ReviewMode::Attended), (1, 0, 1, 0, 0));
+}

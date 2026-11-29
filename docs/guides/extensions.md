@@ -74,7 +74,10 @@ each event. A dropped ticket whose PR another account merged has its own count. 
 "Outcome" counts the merged tickets that came back or were reverted. The section "Checks that
 never failed" lists the checks of the tool that passed on 5 or more commits, with no failed
 run and no red proof: prove with
-`--must-fail-at` that such a check can fail. The report
+`--must-fail-at` that such a check can fail. The section "Review modes" counts the verify
+results by how they were judged (the tool ran the checks, CI alone, the unattended
+coordinator, or an attended coordinator), and for each mode how many merged tickets came back
+or were reverted. The report
 counts classes and ranks no agent. The owner, the coordinator or any
 other reader of the board runs it. It writes nothing.
 

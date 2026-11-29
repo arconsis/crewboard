@@ -1327,12 +1327,7 @@ fn one_ci_only(ac: &mut AgentCtx, t: &Ticket, key: &str) -> CbResult<String> {
         Some(true) => {}
         Some(false) => return Ok(left(key, "the verify of the latest done failed")),
         None => {
-            let v = match verify_by_tick(
-                ac,
-                key,
-                "tick: Gate is CI only; evidence and CI checked by verify",
-                None,
-            ) {
+            let v = match verify_by_tick(ac, key, crate::headless::TICK_CI_NOTE, None) {
                 Ok(v) => v,
                 Err(CbError::Refused(r)) => return Ok(left(key, &format!("verify refused: {r}"))),
                 Err(e) => return Err(e),

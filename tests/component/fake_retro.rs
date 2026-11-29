@@ -528,11 +528,12 @@ fn the_outcome_counts_a_reverted_merge_and_a_ticket_that_came_back() {
     let (t1, t2) = two_tickets(&fake, &c, &b);
     let now = crewboard::clock::now_epoch();
 
-    // control: no revert, nothing came back, no owner comment
+    // control: no revert, nothing came back, no owner comment; the section "Review modes"
+    // follows
     let o = retro(&fake, &c.dir, &[]);
     assert_eq!(o.code, 0, "{}", o.all());
     assert!(
-        o.stdout.ends_with("\nOutcome\n  merged tickets: 2\n  came back after the merge: 0 of 2 (0%)\n  reverted on the default branch: 0 of 2 (0%) (the merged tickets with a known PR or merge commit)\n  tickets with an owner comment: 0 of 2 (0%)\n  wait for the answer to a question to the owner: no answered question\n"),
+        o.stdout.contains("\nOutcome\n  merged tickets: 2\n  came back after the merge: 0 of 2 (0%)\n  reverted on the default branch: 0 of 2 (0%) (the merged tickets with a known PR or merge commit)\n  tickets with an owner comment: 0 of 2 (0%)\n  wait for the answer to a question to the owner: no answered question\n\nReview modes ("),
         "{}",
         o.all()
     );
@@ -1079,5 +1080,98 @@ fn a_check_with_five_signed_passes_and_no_red_result_is_listed_and_costs_no_requ
     assert_eq!(r["checks"]["rows"][1]["repo"], REPO);
     assert_eq!(r["checks"]["rows"][1]["latest"]["issue"], t1);
     assert_eq!(r["checks"]["never_failed_from"], 5);
+    no_unhandled(&fake);
+}
+
+/// A verify pass of the coordinator for `pr`, with these lines after the evidence.
+fn pass_body(pr: &crate::support::board::Pull, tail: &str) -> String {
+    format!(
+        "verify: pass\npr: {}\nsha: {}\nhead_now: {}\nci: none\n{tail}",
+        pr.url, pr.head, pr.head
+    )
+}
+
+/// Tickets 1 and 2 as in [`two_tickets`]: an attended fail and pass, then a head-moved fail and
+/// an owner merge. Ticket 3 has a pass with the stamp of the unattended coordinator, ticket 4 a
+/// pass with the line of the tool; the owner merges both, and moves ticket 4 back.
+#[test]
+fn the_review_modes_count_a_stamped_pass_and_a_tool_pass_and_cost_no_request() {
+    let (fake, c, b) = crew();
+    let (_t1, _t2) = two_tickets(&fake, &c, &b);
+    let from = fake.requests().len();
+    let o = retro(&fake, &c.dir, &[]);
+    let plain_reads = fake.requests().len() - from;
+    assert!(o.stdout.contains("\nReview modes ("), "{}", o.all());
+
+    let owner_merges = |t: u64, pr: &crate::support::board::Pull| {
+        fake.merge_pr(pr.number);
+        fake.close_issue(t);
+        run_ok(&fake, &c, &["close", &t.to_string()]);
+    };
+    let (t3, pr3) = delivered(&fake, &c, &b, "IT retro stamped pass");
+    let stamped = pass_body(
+        &pr3,
+        "note: read the diff and the tests\nunattended: 1/10\n",
+    );
+    fake.signed_now(&c.key, &c.name, &b.name, Kind::Report, t3, &stamped);
+    owner_merges(t3, &pr3);
+    let (t4, pr4) = delivered(&fake, &c, &b, "IT retro tool pass");
+    let tool = pass_body(
+        &pr4,
+        "coordinator-local-gate: tool-run host-a: tests rc=0 5s; clean checkout of abc000000001\n",
+    );
+    fake.signed_now(&c.key, &c.name, &b.name, Kind::Report, t4, &tool);
+    owner_merges(t4, &pr4);
+    let now = crewboard::clock::now_epoch();
+    fake.comment_at(t4, OWNER, "/crew move Ready", now, now);
+    // the same stamped text from a dev agent is no verify result
+    let copy = pass_body(&pr4, "note: a copy\nunattended: 2/10\n");
+    fake.signed_now(&b.key, &b.name, "coordinator", Kind::Report, t4, &copy);
+
+    let from = fake.requests().len();
+    let o = retro(&fake, &c.dir, &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    // the verify results are in the comments that retro reads anyway
+    assert_eq!(fake.requests().len() - from, plain_reads);
+    let text = &o.stdout;
+    assert!(
+        text.contains("\nReview modes (how each verify result was judged; a merged ticket counts under the mode of the pass that its merge relied on)\n  tool (the tool ran the checks): 1 pass(es), 0 fail(s); merged 1, came back 1 of 1 (100%), reverted 0\n  ci (the tick, Gate `ci`: CI alone decided): 0 pass(es), 0 fail(s); merged 0, came back 0 of 0, reverted 0\n  model (the unattended coordinator, stamped): 1 pass(es), 0 fail(s); merged 1, came back 0 of 1 (0%), reverted 0\n  attended (an attended coordinator: a person or an interactive model session): 1 pass(es), 2 fail(s); merged 1, came back 0 of 1 (0%), reverted 0\n  merged without a pass: merged 1, came back 0 of 1 (0%), reverted 0\n"),
+        "{text}"
+    );
+    assert!(!text.contains(&b.name) && !text.contains(&c.name), "{text}");
+
+    let r = report(&retro(&fake, &c.dir, &["--json"]));
+    let m = &r["review_modes"];
+    let rows: Vec<(&str, u64, u64, u64, u64)> = m["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| {
+            let n = |k: &str| x[k].as_u64().unwrap();
+            (
+                x["mode"].as_str().unwrap(),
+                n("passes"),
+                n("fails"),
+                n("merged"),
+                n("came_back"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("tool", 1, 0, 1, 1),
+            ("ci", 0, 0, 0, 0),
+            ("model", 1, 0, 1, 0),
+            ("attended", 1, 2, 1, 0),
+        ]
+    );
+    assert_eq!(
+        m["without_pass"],
+        serde_json::json!({"merged": 1, "came_back": 0, "reverted": 0})
+    );
+    // the merged numbers are those of the outcome
+    assert_eq!(r["outcome"]["merged"], 4);
+    assert_eq!(r["outcome"]["came_back"]["count"], 1);
     no_unhandled(&fake);
 }
