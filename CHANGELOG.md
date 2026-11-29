@@ -2,7 +2,16 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.15.0 (2026-11-29)
+
+Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.
+Nothing changes on the board. Behaviour that changes for existing setups:
+
+- Update every host before you add `rules:` to `AUTHORITY.md`: an older crewboard refuses the
+  whole front matter when it sees the key.
+- The daily digest is `AT_RISK` when an approved agent has no sign of life, for example an
+  agent that never ran `start`. Remove an agent that will not run with `/crew reject <name>`.
+- A typed text that copies a note of the tool is refused with `text-reads-as-act`.
 
 Added:
 
@@ -34,7 +43,7 @@ Added:
 - `retro` has the section "Expected and received". It counts each step against the step that
   made it due: a `done` for each assigned ticket, a verify result for each `done` (a `done`
   that the next `done` replaced first is not expected), and a merge for each ticket whose
-  latest verify result is a pass. The gap on a ticket that has not ended is listed with the
+  latest verify result is a pass after its latest `done`. The gap on a ticket that has not ended is listed with the
   message that waits; the gap on an ended ticket is counted. A silent agent no longer makes
   the work look complete. No new request. `--json` has `report.expected_received`. Spec:
   `docs/design/spec/retro.md#expected-and-received`.
@@ -52,7 +61,6 @@ Changed:
   (`left on the board only (no stop in the log)`) and changes no health. The line
   of the model wakes names the limit of a day: `model wakes: <n> of 6 (the limit of a day)`. No
   new request. Spec: `docs/design/spec/agents.md#headless-coordinator`.
-
 - A typed text (`--body`, `--local-run`, the text of `say` and the other free texts) is
   refused with `text-reads-as-act`, in every config dir, when a line starts with
   `the tool ran the checks of the Gate: check` or when the whole text is the note of the tick
