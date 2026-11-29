@@ -41,23 +41,59 @@ sentence in a prompt costs attention in every wake and still fails sometimes.
 | The ticket was too large or unclear | A rule for the coordinator | the free text of `AUTHORITY.md` |
 | A fact about the repo that agents do not know | One line for the agents | the agent instructions of the repo |
 
+**A rule may add a check, never a permission.** A rule against a fault makes the line
+stricter: one more check, one more protected path, one more sentence for the coordinator. It
+never lets an agent do more. When a fault seems to need a new permission, that is a decision of
+its own, not a rule against the fault.
+
 ## 4. Make it a PR that you merge
 
 A rule changes what agents may do, so it goes the way of every such change: a PR on
-`AUTHORITY.md` or on a protected file, merged by you. Write three things into the PR:
+`AUTHORITY.md` or on a protected file, merged by you. In the same PR, write the rule into the
+key `rules:` of `AUTHORITY.md`:
 
-- the tag and the tickets from `retro` (the evidence);
-- the rule, in one sentence;
-- a date to look again.
+```yaml
+rules:
+  - tag: formatter                  # the tag of the review fails that the rule answers
+    since: 2026-11-20               # the UTC day the rule takes effect: the day of the merge
+    review: 2026-12-20              # the day to look again
+    evidence: "#41, #44, #47"       # the tickets from retro, short (at most 200 bytes)
+    retire_when: "no formatter fail in 30 days"   # when you remove the rule
+    rule: "checks: fmt in every Gate"             # the rule in one sentence (at most 200 bytes)
+```
+
+Each entry has all six keys. `tag` has the syntax of a review tag; `since` and `review` are
+days `YYYY-MM-DD`, and `review` is not before `since`. A text with `#` goes in quotes. The list
+has at most 50 entries and one entry per tag. A bad entry makes the whole front matter
+`authority-bad-front-matter`, as every bad key does.
+
+The key is information only. crewboard enforces nothing from it, and it grants nothing: the
+rule itself is the check, the path or the sentence that the PR adds. `rules:` records why the
+rule exists, from when, and when you look again.
 
 An agent may draft the text. An agent does not merge it, and the agent whose work failed does
 not write its own rule.
 
 ## 5. Look again
 
-Run `crewboard retro` for the time after the merge. The tag should fall under three. If it
-does not, the rule does not bind: make it stricter or remove it. A rule that no fault needs any
-more is removed too: each rule costs attention.
+`crewboard retro` has the section "Rules" when `rules:` has entries. For each rule it shows:
+
+- the review fails of the tag that are rework, before and after the day of the rule, each with
+  the number of tickets with a verify result in that time, so you see a rate and not only a
+  count;
+- `review due` from the review day on;
+- the rule, the end and the evidence, as quoted text.
+
+The time after is from the start of the day `since` to now. The time before has the same
+length and ends at the start of `since`. With `--since`, `retro` reads only from that time,
+and a window that would start earlier starts there; the line then says
+`cut at the start of the read (--since)`. Run `retro` without `--since`, or with an earlier
+one, to see the whole time before.
+
+The tag should fall under three. If it does not, the rule does not bind: make it stricter or
+remove it. A rule whose tag has no fail before and no fail after still shows: that is the sign
+to remove it, because each rule costs attention. When you change or remove a rule, change its
+entry in `rules:` in the same PR.
 
 ## Read the section "Outcome" too
 
@@ -73,3 +109,5 @@ question waited for you; a long wait is a cost of the line, not of an agent.
   answer would be a guess.
 - It does not prove that a rule caused a change. One repo and a few weeks give small numbers.
 - It does not write, propose or merge a rule.
+- It does not enforce `rules:`, and it does not check that the rule of an entry exists in the
+  files.

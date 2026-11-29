@@ -19,6 +19,11 @@ fn is_break_or_control(c: char) -> bool {
         || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
+/// Has `text` no character of [`is_break_or_control`]? Such a text prints on one line as it is.
+pub fn is_plain(text: &str) -> bool {
+    !text.chars().any(is_break_or_control)
+}
+
 /// `line` with a space for each character of [`is_break_or_control`].
 pub fn plain(line: &str) -> String {
     line.chars()

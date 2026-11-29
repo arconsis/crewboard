@@ -128,6 +128,98 @@ pub struct Tags {
     pub untagged: usize,
 }
 
+/// One entry of `rules:` of AUTHORITY.md, as the caller passes it: plain data. crewboard
+/// enforces nothing from it; the section "Rules" shows the review fails of `tag` before and
+/// after `since`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleDef {
+    /// The review-fail tag that the rule answers.
+    pub tag: String,
+    /// The start of the UTC day the rule took effect, Unix seconds.
+    pub since: i64,
+    /// The start of the UTC day to look again, Unix seconds.
+    pub review: i64,
+    /// Owner text: the evidence.
+    pub evidence: String,
+    /// Owner text: when the rule is removed.
+    pub retire_when: String,
+    /// Owner text: the rule in one sentence.
+    pub rule: String,
+}
+
+/// One window of a rule: the review fails of its tag that are rework, and the tickets with a
+/// verify result, in the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleWindow {
+    /// The first second of the window, Unix seconds.
+    pub from: i64,
+    /// The end of the window: the first second after it for the window before the rule; the
+    /// time of the report for the window after it, which also counts a later comment (a clock
+    /// of GitHub that is ahead).
+    pub to: i64,
+    /// The start of the read cut the window: without the cut it would start earlier.
+    pub cut: bool,
+    /// The review fails of the tag that are rework, in the window.
+    pub fails: Vec<Event>,
+    /// The tickets with at least one verify result (a pass or a fail of any kind) in the window.
+    pub verified: usize,
+}
+
+impl RuleWindow {
+    /// The window holds no second: the rule is not in effect yet, or the read starts after it.
+    pub fn is_empty(&self) -> bool {
+        self.from >= self.to
+    }
+}
+
+/// A rule of `rules:` with its two windows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleRow {
+    pub def: RuleDef,
+    /// The time of the report is on or after the day of `review`.
+    pub review_due: bool,
+    /// The time of the report is on or after the day of `since`: the rule is in effect.
+    pub started: bool,
+    pub before: RuleWindow,
+    pub after: RuleWindow,
+}
+
+/// The section "Rules".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rules {
+    /// Why `rules:` was not read: the read of AUTHORITY.md failed, or its front matter is
+    /// refused. `None`: it was read (it may have no entry).
+    pub unread: Option<String>,
+    /// Print the reason of `unread` in the text: the file has a line `rules:`.
+    pub unread_shown: bool,
+    /// One row per entry, in the order of the file.
+    pub rows: Vec<RuleRow>,
+}
+
+/// The two windows of a rule that started at `since` (spec/retro#rules). `now` is the time of
+/// the report, `read_from` the start of the read (`--since`; `None`: every comment was read).
+///
+/// - The window after is from `since` to `now`. Its length is `len = now - since` (0 when
+///   `since` is after `now`).
+/// - The window before has the same length and ends where the window after starts: from
+///   `since - len` to `since`, without `since` itself. A fail at exactly `since` is after.
+/// - Neither window starts before `read_from`: a window that would start earlier starts at
+///   `read_from` and is marked `cut`. The report counts only what was read.
+///
+/// Returns `(before, after)` as `(from, to, cut)`.
+pub fn rule_spans(
+    since: i64,
+    read_from: Option<i64>,
+    now: i64,
+) -> ((i64, i64, bool), (i64, i64, bool)) {
+    let len = (now - since).max(0);
+    let floor = read_from.unwrap_or(i64::MIN);
+    let start = since - len;
+    let before = (start.max(floor), since, floor > start);
+    let after = (since.max(floor), now.max(since), floor > since);
+    (before, after)
+}
+
 /// A check needs runs on this many commits, with no failed run and no red proof, to be listed
 /// as a check that never failed. Below it, a row of passes is what a sound check shows for
 /// careful work; from five commits on and not one red result, the owner asks for one proof that
@@ -521,6 +613,9 @@ pub struct Report {
     pub checks: CheckRuns,
     /// The verify results and the merged tickets by review mode: the section "Review modes".
     pub review_modes: ReviewModes,
+    /// The rules of AUTHORITY.md with their tag before and after: the section "Rules". The
+    /// caller fills it with [`Folded::rules`].
+    pub rules: Rules,
 }
 
 /// The word of a close kind in the report.
@@ -1189,12 +1284,18 @@ fn class_rows(facts: &[TicketFacts]) -> Vec<ClassRow> {
     rows
 }
 
+/// A review fail that is rework: the fails that the sections "Repeated faults" and "Rules"
+/// count.
+fn is_review_rework(v: &Verified) -> bool {
+    !v.pass && !v.accepted && v.classes.contains(&FailClass::Review)
+}
+
 /// The review fails that are rework, by tag.
 fn tag_rows(facts: &[TicketFacts]) -> Tags {
     let mut by: BTreeMap<String, Vec<Event>> = BTreeMap::new();
     let mut untagged = 0;
     for v in facts.iter().flat_map(|f| &f.verifies) {
-        if v.pass || v.accepted || !v.classes.contains(&FailClass::Review) {
+        if !is_review_rework(v) {
             continue;
         }
         match &v.tag {
@@ -1472,7 +1573,52 @@ impl Folded<'_> {
             // it reads the outcome: "came back" and "reverted" are computed one time
             review_modes: review_modes(tickets, facts, &outcome),
             outcome,
+            rules: Rules::default(),
         }
+    }
+
+    /// The rows of the section "Rules": for each rule, the review fails of its tag that are
+    /// rework, and the tickets with a verify result, in the two windows of [`rule_spans`].
+    /// `read_from` is the start of the read (`--since`), `now` the time of the report.
+    pub fn rules(&self, defs: &[RuleDef], read_from: Option<i64>, now: i64) -> Vec<RuleRow> {
+        let window = |(from, to, cut): (i64, i64, bool), open_end: bool, tag: &str| {
+            let inside = |at: i64| at >= from && (open_end || at < to);
+            let mut fails = Vec::new();
+            let mut verified = 0;
+            for f in &self.facts {
+                verified += usize::from(f.verifies.iter().any(|v| inside(v.event.at)));
+                fails.extend(
+                    f.verifies
+                        .iter()
+                        .filter(|v| is_review_rework(v) && v.tag.as_deref() == Some(tag))
+                        .filter(|v| inside(v.event.at))
+                        .map(|v| v.event.clone()),
+                );
+            }
+            // an empty window counts nothing, also a comment of a clock that is ahead
+            if from >= to {
+                (fails, verified) = (Vec::new(), 0);
+            }
+            RuleWindow {
+                from,
+                to,
+                cut,
+                fails,
+                verified,
+            }
+        };
+        defs.iter()
+            .map(|d| {
+                let (before, after) = rule_spans(d.since, read_from, now);
+                RuleRow {
+                    review_due: now >= d.review,
+                    started: now >= d.since,
+                    before: window(before, false, &d.tag),
+                    after: window(after, true, &d.tag),
+                    def: d.clone(),
+                }
+            })
+            .collect()
     }
 }
 

@@ -155,6 +155,13 @@ protected: [main]\n\
 # unattended_budget: 10             # the verdicts per UTC day (1 to 50) of the unattended coordinator\n\
 # former_repos:                     # after a repo transfer or rename: the old name and an exclusive cutoff\n\
 #   - {{ name: old-owner/old-repo, until: 2026-11-01T12:00:00Z }}\n\
+# rules:                            # information only, no permission: a rule against a repeated fault; retro shows its tag before and after\n\
+#   - tag: formatter                # the review-fail tag that the rule answers\n\
+#     since: 2026-11-20             # the UTC day the rule took effect\n\
+#     review: 2026-12-20            # the day to look again\n\
+#     evidence: \"tickets 41, 44 and 47\"\n\
+#     retire_when: \"no formatter fail in 30 days\"\n\
+#     rule: \"checks: fmt in every Gate\"\n\
 # ADVICE: crewboard does not read these keys; the models read them as the owner's rules\n\
 needs_owner: [release, credentials, delete, new-scope, new-repo]\n\
 ---\n\n\

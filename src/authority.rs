@@ -35,6 +35,11 @@
 //!   that fails under the current name also verifies under such a name if its signed `ts` is
 //!   before the cutoff (spec/messages#repository-moves). A block list of
 //!   `{ name: old-owner/old-repo, until: 2026-11-01T12:00:00Z }` items.
+//! - `rules`: the rules of the owner against a repeated fault, each with the review-fail tag
+//!   that it answers, the day it took effect, a day to look again, the evidence, when to retire
+//!   it and the rule in one sentence. Information only: crewboard enforces nothing from it, and
+//!   it grants nothing. `retro` reads it and shows the tag before and after the rule
+//!   ([`RuleEntry`], spec/retro#rules).
 //!
 //! Whatever the keys say, the owner alone merges a PR that changes a protected path
 //! ([`crate::rules::protected`]).
@@ -45,7 +50,7 @@ use crate::protocol::former::FormerRepo;
 use crate::rules::{Refusal, Verdict};
 
 /// The keys that crewboard reads and enforces (spec/board#authority).
-pub const ENFORCED_KEYS: [&str; 19] = [
+pub const ENFORCED_KEYS: [&str; 20] = [
     "initiative",
     "owner",
     "coordinator_may_create_tickets",
@@ -65,6 +70,7 @@ pub const ENFORCED_KEYS: [&str; 19] = [
     "unattended_coordinator",
     "unattended_budget",
     "former_repos",
+    "rules",
 ];
 
 /// The keys that crewboard does not read: the models read them as the owner's rules. (`needs_owner`
@@ -110,6 +116,8 @@ pub struct Authority {
     pub unattended_budget: u32,
     /// Earlier names of the main repo with a cutoff (a transfer or a rename).
     pub former_repos: Vec<FormerRepo>,
+    /// The rules of the owner against a repeated fault: information for `retro`, no permission.
+    pub rules: Vec<RuleEntry>,
     /// Keys that this version does not know (shown, never obeyed).
     pub unknown_keys: Vec<String>,
 }
@@ -219,10 +227,39 @@ impl Default for Authority {
             unattended_coordinator: CoordMode::Off,
             unattended_budget: DEFAULT_UNATTENDED_BUDGET,
             former_repos: Vec::new(),
+            rules: Vec::new(),
             unknown_keys: Vec::new(),
         }
     }
 }
+
+/// One entry of `rules:` (spec/board#authority): a rule of the owner against a repeated fault.
+/// crewboard enforces nothing from it; `retro` shows the review fails of `tag` before and after
+/// `since`. A rule may add a check, never a permission: a permission is a key of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleEntry {
+    /// The review-fail tag that the rule answers ([`crate::protocol::acts::is_review_tag`]).
+    pub tag: String,
+    /// The UTC day the rule took effect: `YYYY-MM-DD`.
+    pub since: String,
+    /// The UTC day to look again: `YYYY-MM-DD`, not before `since`.
+    pub review: String,
+    /// The evidence: free text of one line, at most [`MAX_RULE_TEXT`] bytes.
+    pub evidence: String,
+    /// When the rule is removed: free text of one line, at most [`MAX_RULE_TEXT`] bytes.
+    pub retire_when: String,
+    /// The rule in one sentence: free text of one line, at most [`MAX_RULE_TEXT`] bytes.
+    pub rule: String,
+}
+
+/// The most entries of `rules:`.
+pub const MAX_RULES: usize = 50;
+
+/// The longest free text of a `rules:` entry, in bytes.
+pub const MAX_RULE_TEXT: usize = 200;
+
+/// The keys of a `rules:` entry, in the order of the docs. Each one is required.
+const RULE_KEYS: [&str; 6] = ["tag", "since", "review", "evidence", "retire_when", "rule"];
 
 fn bad(m: impl Into<String>) -> Refusal {
     Refusal::new(ids::AUTHORITY_BAD_FRONT_MATTER, m)
@@ -455,6 +492,135 @@ pub fn check_former_against_repos(former: &[FormerRepo], repos: &[String]) -> Re
     Ok(())
 }
 
+/// Is `v` a day of the calendar in the form `YYYY-MM-DD`?
+fn is_day(v: &str) -> bool {
+    v.len() == 10 && crate::protocol::names::Timestamp::parse(&format!("{v}T00:00:00Z")).is_ok()
+}
+
+/// The value of one `key: value` line of a `rules:` entry. A text in double or single quotes
+/// keeps a `#` as text; after the closing quote only a comment may follow. A plain text ends at
+/// the first `#`, as every value of the front matter does.
+fn rule_value(v: &str) -> Result<String, &'static str> {
+    let v = v.trim();
+    for q in ['"', '\''] {
+        if let Some(rest) = v.strip_prefix(q) {
+            let (text, after) = rest.split_once(q).ok_or("a quote is not closed")?;
+            let after = after.trim_start();
+            if !(after.is_empty() || after.starts_with('#')) {
+                return Err("only a comment may follow the closing quote");
+            }
+            return Ok(text.to_string());
+        }
+    }
+    Ok(v.split('#').next().unwrap_or("").trim().to_string())
+}
+
+/// One `rules:` entry: its lines (the first one after `- `), joined with a line break. `n` is
+/// the place of the entry in the list, from 1, for the refusal.
+fn parse_rule(item: &str, n: usize) -> Result<RuleEntry, Refusal> {
+    let err = |m: String| bad(format!("rules: entry {n}: {m}"));
+    let mut got: Vec<(&str, String)> = Vec::new();
+    for l in item.lines() {
+        let (k, v) = l.split_once(':').ok_or_else(|| {
+            err(format!(
+                "'{}' is not key: value",
+                crate::base::quoted::plain(l.trim())
+            ))
+        })?;
+        let k = k.trim();
+        let Some(key) = RULE_KEYS.iter().find(|x| **x == k) else {
+            return Err(err(format!(
+                "unknown key '{}' (the keys are {})",
+                crate::base::quoted::plain(k),
+                RULE_KEYS.join(", ")
+            )));
+        };
+        let v = rule_value(v).map_err(|m| err(format!("{k}: {m}")))?;
+        if got.iter().any(|(g, _)| g == key) {
+            return Err(err(format!("{k} is given twice")));
+        }
+        got.push((key, v));
+    }
+    let mut take = |k: &str| -> Result<String, Refusal> {
+        let at = got.iter().position(|(g, _)| *g == k).ok_or_else(|| {
+            err(format!(
+                "{k} is missing (each entry has {})",
+                RULE_KEYS.join(", ")
+            ))
+        })?;
+        Ok(got.remove(at).1)
+    };
+    let tag = take("tag")?;
+    if !crate::protocol::acts::is_review_tag(&tag) {
+        return Err(err(format!(
+            "tag: '{}' is not a tag (lower-case letters, digits and -, at most {})",
+            crate::base::quoted::plain(&tag),
+            crate::protocol::acts::MAX_REVIEW_TAG
+        )));
+    }
+    let err = |m: String| bad(format!("rules: entry {n} ({tag}): {m}"));
+    let day = |k: &str, v: String| {
+        if is_day(&v) {
+            Ok(v)
+        } else {
+            Err(err(format!(
+                "{k}: '{}' is not a day like 2026-11-20",
+                crate::base::quoted::plain(&v)
+            )))
+        }
+    };
+    let since = day("since", take("since")?)?;
+    let review = day("review", take("review")?)?;
+    // both have the fixed form: the text order is the order of the days
+    if review < since {
+        return Err(err(format!("review {review} is before since {since}")));
+    }
+    let text = |k: &str, v: String| {
+        if v.trim().is_empty() {
+            Err(err(format!("{k} is empty")))
+        } else if !crate::base::quoted::is_plain(&v) {
+            Err(err(format!("{k} has a control character")))
+        } else if v.len() > MAX_RULE_TEXT {
+            Err(err(format!(
+                "{k} has {} bytes; at most {MAX_RULE_TEXT}",
+                v.len()
+            )))
+        } else {
+            Ok(v)
+        }
+    };
+    Ok(RuleEntry {
+        evidence: text("evidence", take("evidence")?)?,
+        retire_when: text("retire_when", take("retire_when")?)?,
+        rule: text("rule", take("rule")?)?,
+        tag,
+        since,
+        review,
+    })
+}
+
+/// The `rules:` entries: at most [`MAX_RULES`], one per tag.
+fn check_rules(items: Vec<String>) -> Result<Vec<RuleEntry>, Refusal> {
+    if items.len() > MAX_RULES {
+        return Err(bad(format!(
+            "rules: {} entries; at most {MAX_RULES}",
+            items.len()
+        )));
+    }
+    let mut out: Vec<RuleEntry> = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        let r = parse_rule(item, i + 1)?;
+        if out.iter().any(|o| o.tag == r.tag) {
+            return Err(bad(format!(
+                "rules: the tag '{}' has two entries; write one rule per tag",
+                r.tag
+            )));
+        }
+        out.push(r);
+    }
+    Ok(out)
+}
+
 /// Does `ci_ignore` list this job name? An entry matches exactly, or as a prefix when it ends
 /// with `*`. Nothing else (no regex, no glob inside the name).
 pub fn ci_ignored(list: &[String], name: &str) -> bool {
@@ -462,6 +628,49 @@ pub fn ci_ignored(list: &[String], name: &str) -> bool {
         Some(prefix) => name.starts_with(prefix),
         None => e == name,
     })
+}
+
+/// The keys whose value may be a block list (`- a` lines after `key:`).
+const BLOCK_KEYS: [&str; 8] = [
+    "protected",
+    "protected_paths",
+    "needs_owner",
+    "ci_ignore",
+    "former_repos",
+    "checks",
+    "check_env",
+    "rules",
+];
+
+/// One line of the front matter while the block list of `rules:` is open. An entry is a line
+/// `- key: value`, then indented `key: value` lines of the same entry; they join `items` (one
+/// item per entry, its lines joined with a line break), and the answer is `true`. The value
+/// parser of an entry reads a `#` in quotes as text ([`rule_value`]), so the line is taken
+/// before its comment is cut. Any other line (a key at column 0, a blank line, a comment) is
+/// not taken: `false`.
+fn rules_line(raw: &str, items: &mut Vec<String>) -> Result<bool, Refusal> {
+    let t = raw.trim();
+    let first = raw.trim_start().strip_prefix("- ");
+    if !(first.is_some() || raw.starts_with(char::is_whitespace))
+        || t.is_empty()
+        || t.starts_with('#')
+    {
+        return Ok(false);
+    }
+    match (first, items.last_mut()) {
+        (Some(f), _) => items.push(f.to_string()),
+        (None, Some(last)) => {
+            last.push('\n');
+            last.push_str(t);
+        }
+        (None, None) => {
+            return Err(bad(format!(
+                "rules: '{}' comes before the first `- tag: ...` line",
+                crate::base::quoted::plain(t)
+            )));
+        }
+    }
+    Ok(true)
 }
 
 /// Parse the front matter. `Ok(None)`: the text has no front matter (no `---` first line).
@@ -484,6 +693,7 @@ pub fn parse(text: &str) -> Result<Option<Authority>, Refusal> {
                 "check_env" => a.check_env = check_check_env(items)?,
                 "former_repos" => a.former_repos = check_former_repos(items)?,
                 "checks" => a.checks = check_checks(items)?,
+                "rules" => a.rules = check_rules(items)?,
                 other => return Err(bad(format!("{other}: a list is not allowed here"))),
             }
         }
@@ -494,6 +704,12 @@ pub fn parse(text: &str) -> Result<Option<Authority>, Refusal> {
         if raw.trim() == "---" {
             closed = true;
             break;
+        }
+        if let Some((k, items)) = block.as_mut()
+            && k.as_str() == "rules"
+            && rules_line(raw, items)?
+        {
+            continue;
         }
         if line.trim().is_empty() {
             continue;
@@ -517,16 +733,7 @@ pub fn parse(text: &str) -> Result<Option<Authority>, Refusal> {
             .ok_or_else(|| bad(format!("'{}' is not key: value", line.trim())))?;
         let (k, v) = (k.trim(), v.trim());
         if v.is_empty() {
-            if matches!(
-                k,
-                "protected"
-                    | "protected_paths"
-                    | "needs_owner"
-                    | "ci_ignore"
-                    | "former_repos"
-                    | "checks"
-                    | "check_env"
-            ) {
+            if BLOCK_KEYS.contains(&k) {
                 block = Some((k.to_string(), Vec::new()));
                 continue;
             }
@@ -582,6 +789,12 @@ pub fn parse(text: &str) -> Result<Option<Authority>, Refusal> {
             }
             "unattended_coordinator" => a.unattended_coordinator = parse_coord_mode(v)?,
             "unattended_budget" => a.unattended_budget = parse_unattended_budget(v)?,
+            "rules" if v == "[]" => a.rules = Vec::new(),
+            "rules" => {
+                return Err(bad(
+                    "rules: write one `- tag: <tag>` line per rule, then its keys on indented lines",
+                ));
+            }
             "checks" if v == "[]" => a.checks = Vec::new(),
             "checks" => {
                 return Err(bad(
@@ -1171,7 +1384,7 @@ needs_owner: [release, credentials, delete, new-scope, new-repo]\n\
                 | "dev_may_open_prs"
                 | "daily_digest" => "true",
                 "protected" | "ci_ignore" | "protected_paths" | "check_env" => "[a]",
-                "former_repos" | "checks" => "[]",
+                "former_repos" | "checks" | "rules" => "[]",
                 "ci_mode" => "ci",
                 "check_timeout" => "30m",
                 "max_rounds" => "3",
@@ -1192,6 +1405,204 @@ needs_owner: [release, credentials, delete, new-scope, new-repo]\n\
         assert_eq!(
             parsed("---\nmade_up: 1\n---\n").unknown_keys,
             vec!["made_up".to_string()]
+        );
+    }
+
+    /// One `rules:` entry with the keys of `keys` (`key: value` lines, the first one after `- `).
+    fn rule_item(keys: &[(&str, &str)]) -> String {
+        keys.iter()
+            .enumerate()
+            .map(|(i, (k, v))| {
+                let lead = if i == 0 { "  - " } else { "    " };
+                format!("{lead}{k}: {v}\n")
+            })
+            .collect()
+    }
+
+    /// The six keys of a valid entry for `tag`.
+    fn rule_keys(tag: &str) -> Vec<(&str, &str)> {
+        vec![
+            ("tag", tag),
+            ("since", "2026-11-20"),
+            ("review", "2026-12-20"),
+            ("evidence", "\"#41, #44, #47\"  # the tickets"),
+            ("retire_when", "no fail in 30 days"),
+            ("rule", "'checks: fmt in every Gate'"),
+        ]
+    }
+
+    fn rules_text(items: &[String]) -> String {
+        format!(
+            "---\nowner: o\nrules:\n{}needs_owner: []\n---\n",
+            items.concat()
+        )
+    }
+
+    #[test]
+    fn rules_is_a_block_list_of_entries_with_six_keys_and_empty_by_default() {
+        assert!(parsed(INIT_TEMPLATE).rules.is_empty());
+        assert!(Authority::default().rules.is_empty());
+        assert!(parsed("---\nrules: []\n---\n").rules.is_empty());
+        let mut second = rule_keys("gate-part");
+        second.reverse();
+        let t = rules_text(&[
+            rule_item(&rule_keys("formatter")),
+            // a comment line and a blank line inside the list
+            "    # a comment of the owner\n\n".to_string(),
+            rule_item(&second),
+        ]);
+        let a = parsed(&t);
+        assert_eq!(a.rules.len(), 2);
+        assert_eq!(
+            a.rules[0],
+            RuleEntry {
+                tag: "formatter".into(),
+                since: "2026-11-20".into(),
+                review: "2026-12-20".into(),
+                // a `#` inside quotes is text; the comment after the quote is not
+                evidence: "#41, #44, #47".into(),
+                retire_when: "no fail in 30 days".into(),
+                rule: "checks: fmt in every Gate".into(),
+            }
+        );
+        // the order of the keys of an entry does not matter
+        assert_eq!(a.rules[1].tag, "gate-part");
+        assert_eq!(a.rules[1].rule, a.rules[0].rule);
+        // the key after the list is read as before
+        assert!(a.needs_owner.is_empty() && a.unknown_keys.is_empty());
+        // an item at column 0, a plain text that ends at a comment, review on the day of since
+        let t = "---\nrules:\n- tag: check-tests\n  since: 2026-11-20\n  review: 2026-11-20\n  evidence: tickets 4 and 5 # where\n  retire_when: never\n  rule: one more check\n---\n";
+        let r = &parsed(t).rules[0];
+        assert_eq!(
+            (r.tag.as_str(), r.evidence.as_str()),
+            ("check-tests", "tickets 4 and 5")
+        );
+        assert_eq!(r.review, r.since);
+    }
+
+    #[test]
+    fn a_bad_rules_entry_is_refused_with_its_cause() {
+        let with = |k: &str, v: &str| {
+            let keys: Vec<(&str, &str)> = rule_keys("formatter")
+                .into_iter()
+                .map(|(kk, vv)| if kk == k { (kk, v) } else { (kk, vv) })
+                .collect();
+            rules_text(&[rule_item(&keys)])
+        };
+        let without = |k: &str| {
+            let keys: Vec<(&str, &str)> = rule_keys("formatter")
+                .into_iter()
+                .filter(|(kk, _)| *kk != k)
+                .collect();
+            rules_text(&[rule_item(&keys)])
+        };
+        let long = "x".repeat(MAX_RULE_TEXT + 1);
+        let at_limit = "x".repeat(MAX_RULE_TEXT);
+        let tag_25 = "a".repeat(25);
+        for (text, part) in [
+            (with("tag", "Formatter"), "is not a tag"),
+            (with("tag", &tag_25), "is not a tag"),
+            (with("tag", "fmt_x"), "is not a tag"),
+            (with("tag", "\"\""), "is not a tag"),
+            (
+                with("since", "2026-02-30"),
+                "since: '2026-02-30' is not a day",
+            ),
+            (with("since", "2026-11-2"), "is not a day"),
+            (
+                with("review", "2026/12/20"),
+                "review: '2026/12/20' is not a day",
+            ),
+            (with("review", "2026-12-20T00:00:00Z"), "is not a day"),
+            (
+                with("review", "2026-11-19"),
+                "review 2026-11-19 is before since 2026-11-20",
+            ),
+            (with("rule", &long), "rule has 201 bytes; at most 200"),
+            (with("evidence", "\"\""), "evidence is empty"),
+            (
+                with("retire_when", "\"a\u{7}b\""),
+                "retire_when has a control character",
+            ),
+            (
+                with("rule", "\"a\u{2028}b\""),
+                "rule has a control character",
+            ),
+            (with("rule", "\"open"), "rule: a quote is not closed"),
+            (with("rule", "\"a\" b"), "only a comment may follow"),
+            (without("review"), "review is missing"),
+            (without("tag"), "tag is missing"),
+            (
+                rules_text(&[format!(
+                    "{}    tag: other\n",
+                    rule_item(&rule_keys("formatter"))
+                )]),
+                "tag is given twice",
+            ),
+            (
+                rules_text(&[format!(
+                    "{}    owner: x\n",
+                    rule_item(&rule_keys("formatter"))
+                )]),
+                "unknown key 'owner'",
+            ),
+            (
+                rules_text(&[format!(
+                    "{}    no colon\n",
+                    rule_item(&rule_keys("formatter"))
+                )]),
+                "is not key: value",
+            ),
+            (
+                rules_text(&[
+                    rule_item(&rule_keys("formatter")),
+                    rule_item(&rule_keys("formatter")),
+                ]),
+                "the tag 'formatter' has two entries",
+            ),
+            (
+                "---\nrules:\n    tag: formatter\n---\n".to_string(),
+                "comes before the first",
+            ),
+            (
+                "---\nrules: [formatter]\n---\n".to_string(),
+                "one `- tag: <tag>` line per rule",
+            ),
+            (
+                "---\nrules: formatter\n---\n".to_string(),
+                "one `- tag: <tag>` line per rule",
+            ),
+            (
+                "---\nrules:\n  - { tag: formatter }\n---\n".to_string(),
+                "unknown key",
+            ),
+        ] {
+            let r = parse(&text).expect_err(&text);
+            assert_eq!(r.rule, "authority-bad-front-matter", "{text}");
+            assert!(r.message.contains(part), "{part:?} not in {:?}", r.message);
+            assert!(r.message.starts_with("rules: "), "{}", r.message);
+            // a refusal never prints a control character of the file
+            assert!(crate::base::quoted::is_plain(&r.message), "{:?}", r.message);
+        }
+        // the limits themselves pass
+        assert_eq!(parsed(&with("rule", &at_limit)).rules[0].rule, at_limit);
+        assert_eq!(parsed(&with("tag", &"a".repeat(24))).rules[0].tag.len(), 24);
+    }
+
+    #[test]
+    fn rules_has_at_most_fifty_entries() {
+        let items = |n: usize| -> Vec<String> {
+            (0..n)
+                .map(|i| rule_item(&rule_keys(&format!("tag-{i}"))))
+                .collect()
+        };
+        assert_eq!(parsed(&rules_text(&items(MAX_RULES))).rules.len(), 50);
+        let r = parse(&rules_text(&items(MAX_RULES + 1))).unwrap_err();
+        assert_eq!(r.rule, "authority-bad-front-matter");
+        assert!(
+            r.message.contains("rules: 51 entries; at most 50"),
+            "{}",
+            r.message
         );
     }
 

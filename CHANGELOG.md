@@ -15,6 +15,18 @@ Added:
   also ran the checks counts as `model`. No new line in a message and no new request: the mode
   comes from the lines that a verify result already carries. `--json` has
   `report.review_modes`. Spec: `docs/design/spec/retro.md#review-modes`.
+- `AUTHORITY.md` has the optional key `rules:`: the rules of the owner against a repeated
+  fault. Each entry has `tag` (the review-fail tag that the rule answers), `since` and
+  `review` (UTC days), `evidence`, `retire_when` and `rule` (short texts). At most 50 entries,
+  one per tag; a bad entry is `authority-bad-front-matter`. The key is information only:
+  crewboard enforces nothing from it. A rule may add a check, never a permission. `start`
+  lists `rules` with the keys that crewboard reads. Spec: `docs/design/spec/board.md#authority`.
+- `retro` has the section "Rules". For each entry of `rules:` it shows the review fails of the
+  tag before and after the day of the rule, in two windows of the same length, each with the
+  tickets with a verify result, and `review due` from the review day on. The owner text prints
+  as quoted data. With `--since`, a window starts no earlier than the read and is marked
+  `cut`. No new request. `--json` has `report.rules`. Spec:
+  `docs/design/spec/retro.md#rules`; guide: `docs/guides/lessons.md`.
 
 Changed:
 

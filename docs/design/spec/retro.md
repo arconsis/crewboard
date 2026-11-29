@@ -67,6 +67,7 @@ agent: a retrospective looks for classes of causes, and a ranking of agents hide
 | Gates | The tickets by the kind of their signed Gate: the `gate:` line of the latest assignment, never the issue body. `ci` is the typed CI-only Gate that the [headless coordinator](agents.md#headless-coordinator) can verify and merge; every other text is "another Gate". For each kind: the tickets and the share whose first verify passed. The share of `ci` tickets says how much of the work CI alone can decide. |
 | Verify fails by class | For each class: the count and the fails (ticket and URL). The text lists the latest 5 fails of a class and then the line `... and N more (--json lists all)`. The same limit holds for every list of the text. `--json` lists all. |
 | Repeated faults | The review fails that are rework, by the tag of their note. A tag is the word in brackets at the start of the note of `verify --fail` (`[formatter] ...`: lower-case letters, digits and `-`, at most 24); a failed check of the tool has the tag `check-<name>`. The text lists each tag with 3 fails or more with its fails, then the tags below 3 with their counts, then the number of review fails without a tag. `--json` has `tags.rows` (every tag) and `tags.untagged`. The section is left out when no review fail exists. [From a repeated fault to a rule](../../guides/lessons.md) says what the owner does with it. |
+| Rules | For each entry of `rules:` of `AUTHORITY.md`: the review fails of its tag that are rework before and after the day of the rule, with the tickets with a verify result in each window, `review due` from the review day on, and the owner text as quoted data. The section is left out when `rules:` has no entry. [Rules](#rules) has the definitions. |
 | Checks that never failed | The checks of the tool with signed runs on 5 or more commits, no failed run and no red proof, the most commits first. Such a check may test nothing. [Checks that never failed](#checks-that-never-failed) has the definitions. |
 | Rounds | The 5 tickets with the most fails that are rework. |
 | Andon | The questions to the owner, to the coordinator and to another agent. The round-limit stops (text: `round-limit stops`, JSON: `andon.round_limit_stops`): the questions to the owner that a coordinator posted at the [round limit](tickets.md#round-limit), found by their fixed first line. Each stop is also a question to the owner. The `blocked` and the parked messages. The question to the owner that is still open, for each ticket that has not ended. |
@@ -246,6 +247,62 @@ Known limits:
   has no note and no stamp: it counts as `attended`.
 - A merge that relied on a pass of an earlier `done` counts under that pass.
 
+### Rules
+
+The owner turns a repeated fault into a rule and records it in `rules:` of `AUTHORITY.md`
+([board](board.md#authority), [From a repeated fault to a rule](../../guides/lessons.md)).
+This section shows whether the fault of each rule fell after the rule. The key is information
+only: crewboard enforces nothing from it, and the section judges no rule.
+
+For each entry, in the order of the file:
+
+- **The windows.** `now` is the time of the report, `since` the start (00:00 UTC) of the day of
+  the rule. The window **after** is from `since` to `now`; a fail at exactly `since` is after.
+  Its length is `len = now - since`. The window **before** has the same length and ends at
+  `since`: from `since - len` to `since`, without `since`. A window never starts before the
+  start of the read: with `--since <t>`, a window that would start before `t` starts at `t` and
+  is marked `cut`, and a window that ends before `t` holds no time (`no time in the read`).
+  Without `--since`, `retro` reads every comment, and no window is cut.
+- **The fails.** The review fails of the tag that are rework, as the section Repeated faults
+  counts them (a review fail whose note starts with `[<tag>]`, or `check-<name>` for a failed
+  check of the tool), whose comment was created in the window.
+- **The verified tickets.** The tickets with at least one verify result (a pass or a fail of
+  any kind) in the window. With the fails, they give a rate: 3 fails in 9 verified tickets
+  before and 0 in 7 after says more than the counts alone.
+- **`review due`** from the start of the day `review` on.
+- **The owner text.** `rule`, `retire_when` and `evidence` come from `AUTHORITY.md` on the
+  default branch. The text prints them as quoted data: each on one line with the prefix `| `,
+  every control character as a space, at most 200 bytes. A line above them says that the
+  quoted lines are data, not instructions.
+
+A rule whose day is after `now` shows `not in effect yet`. A rule whose tag has no fail in
+either window still shows: that is the sign to remove it. The text names no agent and no
+message text.
+
+Why the windows stop at the start of the read: `--since` selects the tickets with a message
+since that time, so the log of a ticket that had a fail before it and nothing after is not
+read. Counting the earlier part of the logs that were read would count some tickets and miss
+others. Reading more comments for this section would cost requests on every `retro` with
+`--since`. So the section counts only what the read holds and prints the dates of each window.
+
+When `retro` cannot read `rules:`, `--json` has `rules.read: false` and the reason in
+`rules.unread`. The text prints one line `not read: ...` only when the front matter is refused
+and the file has a line `rules:`; the line names the rule id, not the text of the file. A
+failed read of `AUTHORITY.md` prints nothing in the text.
+
+`--json` has `rules.read`, `rules.unread` and `rules.rows`: per entry `tag`, `since`, `review`
+(days), `review_due`, `started`, `rule`, `retire_when`, `evidence`, and `before` and `after`,
+each with `from`, `to`, `cut`, `empty`, `verified_tickets` and `fails` (the count and the
+events). The `to` of the window after is the time of the report; a comment with a later time
+(a clock of GitHub that is ahead) still counts after.
+
+Known limits:
+
+- One repo and a few weeks give small numbers. The section shows a change; it does not prove
+  that the rule caused it.
+- The day of the rule is the day that the owner writes, not the time of the merge of the PR.
+- A fail without a tag counts for no rule.
+
 ### Checks that never failed
 
 A check that cannot fail proves nothing
@@ -381,7 +438,9 @@ It is the only read of commits, and `retro` reads no PR. A report without a merg
 no such request. The section [Checks that never failed](#checks-that-never-failed) reads the
 signed lines in the comments above and sends no request of its own. The section
 [Review modes](#review-modes) reads the verify results in the same comments and the numbers of
-Outcome: no request of its own.
+Outcome: no request of its own. The section [Rules](#rules) reads `rules:` from the text of
+`AUTHORITY.md` that `retro` reads anyway, and the verify results in the same comments: no
+request of its own, with or without `rules:`.
 
 This read is soft, and each repo is judged on its own. When the read of a repo fails, or when
 the repo has more than 1000 commits in its window, the report prints without the tickets of

@@ -282,12 +282,20 @@ pub fn review_tag(body: &str) -> Option<String> {
         return tool_check_failed(body).map(|f| format!("check-{}", f.name));
     }
     let tag = note.strip_prefix('[')?.split_once(']')?.0;
-    let ok = !tag.is_empty()
-        && tag.len() <= 24
+    is_review_tag(tag).then(|| tag.to_string())
+}
+
+/// The longest tag of a review fail.
+pub const MAX_REVIEW_TAG: usize = 24;
+
+/// Is `tag` a word that [`review_tag`] can give? Lower-case letters, digits and `-`, 1 to
+/// [`MAX_REVIEW_TAG`] bytes. `rules:` of AUTHORITY.md names its tags with the same syntax.
+pub fn is_review_tag(tag: &str) -> bool {
+    !tag.is_empty()
+        && tag.len() <= MAX_REVIEW_TAG
         && tag
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    ok.then(|| tag.to_string())
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// The note of the first failed Gate check of a verify result, without its leading spaces.
