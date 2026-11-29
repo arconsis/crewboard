@@ -61,7 +61,12 @@ fn the_tick_posts_one_digest_per_day_with_the_counts_and_the_health() {
         "{body}"
     );
     assert!(body.contains("Tickets: In Progress 1"), "{body}");
-    assert!(body.contains("Agents: dead none; late none"), "{body}");
+    assert!(
+        body.contains(
+            "Agents: 2 expected; heartbeat in time 2; late 0; dead 0; no sign of life 0\n"
+        ),
+        "{body}"
+    );
     assert!(
         body.contains("In Review and waiting for a person: 0"),
         "{body}"
@@ -86,9 +91,43 @@ fn a_dead_agent_makes_the_digest_off_track_and_names_it() {
     let ups = k.fake.status_updates();
     assert_eq!(ups[0].1, "OFF_TRACK");
     assert!(
-        ups[0].2.contains("Agents: dead hermes@fake-b; late none"),
+        ups[0].2.contains(
+            "Agents: 2 expected; heartbeat in time 1; late 0; dead 1 (hermes@fake-b); no sign of life 0\n"
+        ),
         "{}",
         ups[0].2
+    );
+}
+
+#[test]
+fn an_approved_agent_that_never_started_counts_as_expected_and_silent() {
+    let k = case("daily_digest: true\n");
+    k.fake.set_item(&k.dev.item_id, "State", "approved");
+    let o = tick(&k);
+    assert!(o.stdout.contains("digest: posted (AT_RISK)"), "{}", o.all());
+    let ups = k.fake.status_updates();
+    assert!(
+        ups[0].2.contains(
+            "Agents: 2 expected; heartbeat in time 1; late 0; dead 0; no sign of life 1 (hermes@fake-b)\n"
+        ),
+        "{}",
+        ups[0].2
+    );
+    // control: a deliberate stop is not expected
+    let k = case("daily_digest: true\n");
+    k.fake.set_item(&k.dev.item_id, "State", "left");
+    let o = tick(&k);
+    assert!(
+        o.stdout.contains("digest: posted (ON_TRACK)"),
+        "{}",
+        o.all()
+    );
+    assert!(
+        k.fake.status_updates()[0].2.contains(
+            "Agents: 1 expected; heartbeat in time 1; late 0; dead 0; no sign of life 0\n"
+        ),
+        "{}",
+        k.fake.status_updates()[0].2
     );
 }
 

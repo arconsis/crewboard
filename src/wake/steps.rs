@@ -283,6 +283,7 @@ impl Steps for InProcess {
         self.model_wakes = Some(ops::tickets::ModelWakes {
             day: day.to_string(),
             count,
+            limit: super::policy::MAX_COORD_WAKES_PER_DAY,
         });
     }
 

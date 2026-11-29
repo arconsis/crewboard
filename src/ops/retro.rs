@@ -21,6 +21,9 @@
 //! The section "Review modes" reads the verify results in the comments above and the numbers
 //! of "Outcome": no request of its own.
 //!
+//! The section "Expected and received" reads the assignments, the `done` messages, the verify
+//! results and the closes in the comments above: no request of its own.
+//!
 //! The section "Rules" reads `rules:` of the AUTHORITY.md text that the context read when it
 //! loaded, and the verify results in the comments above: no request of its own. It counts only
 //! what the read holds: with `--since`, a window that would start earlier starts at that time.
@@ -414,6 +417,7 @@ pub fn render(v: &View, r: &Report) -> String {
         r.delivered,
         merged_unassigned_line(r)
     ));
+    render_expected(v, r, &mut s);
     let y = &r.verify;
     // the second figure only when an accepted fail exists
     let first_accepted = if y.fails == y.rework_fails {
@@ -488,6 +492,33 @@ pub fn render(v: &View, r: &Report) -> String {
     render_outcome(v, r, &mut s);
     render_review_modes(r, &mut s);
     s
+}
+
+/// The section "Expected and received": each step against the step before it. A gap on a
+/// ticket that has not ended is listed with the message that waits; a gap on a ticket that
+/// ended is only counted.
+fn render_expected(v: &View, r: &Report, s: &mut String) {
+    let x = &r.expected;
+    s.push_str("\nExpected and received (each step against the step before it; a gap on an open ticket is listed with the message that waits)\n");
+    for (name, of, row) in [
+        ("done", "assigned ticket(s)", &x.done),
+        ("verify result", "done(s)", &x.verify),
+        (
+            "merge",
+            "ticket(s) whose latest verify result is a pass",
+            &x.merge,
+        ),
+    ] {
+        s.push_str(&format!(
+            "  {name}: {} of {} {of}{}; missing {}, on an open ticket {}\n",
+            row.received,
+            row.expected,
+            percent(row.received, row.expected),
+            row.missing(),
+            row.waiting.len()
+        ));
+        s.push_str(&event_lines(v, &row.waiting));
+    }
 }
 
 /// What a review mode means, for the text.
@@ -931,6 +962,7 @@ pub fn render_json(v: &View, r: &Report) -> Value {
                        "messages": r.messages, "outside_window": r.outside_window},
             "tickets": r.tickets,
             "delivered": r.delivered,
+            "expected_received": expected_json(r),
             "merged_unassigned": events_json(&r.merged_unassigned),
             "verify": {"verified": y.verified, "first_pass": y.first_pass,
                        "first_pass_or_accepted": y.first_pass_or_accepted,
@@ -974,6 +1006,18 @@ pub fn render_json(v: &View, r: &Report) -> Value {
             "rules": rules_json(r),
         },
     })
+}
+
+/// `report.expected_received` of the JSON: for each step (`done`, `verify`, `merge`) the
+/// expected and the received count, the gap (`missing`) and its part on open tickets with
+/// every waiting message (`waiting`).
+fn expected_json(r: &Report) -> Value {
+    let x = &r.expected;
+    let row = |row: &crate::retro::ExpectRow| {
+        json!({"expected": row.expected, "received": row.received, "missing": row.missing(),
+               "waiting": events_json(&row.waiting)})
+    };
+    json!({"done": row(&x.done), "verify": row(&x.verify), "merge": row(&x.merge)})
 }
 
 /// `report.review_modes` of the JSON: one row per mode, in the order of the text. Empty rows:
@@ -1036,8 +1080,8 @@ fn checks_json(r: &Report) -> Value {
 mod tests {
     use super::*;
     use crate::retro::{
-        Andon, CheckRow, CheckRuns, ClassRow, Flow, Outcome, RefusalRow, Revert, Reverted, Round,
-        Unread, VerifyStats,
+        Andon, CheckRow, CheckRuns, ClassRow, ExpectRow, ExpectedReceived, Flow, Outcome,
+        RefusalRow, Revert, Reverted, Round, Unread, VerifyStats,
     };
 
     const VIEW: View = View {
@@ -1061,6 +1105,23 @@ mod tests {
         Report {
             tickets: 4,
             delivered: 3,
+            expected: ExpectedReceived {
+                done: ExpectRow {
+                    expected: 4,
+                    received: 3,
+                    waiting: vec![event("a/b", 10, 101)],
+                },
+                verify: ExpectRow {
+                    expected: 4,
+                    received: 3,
+                    waiting: vec![],
+                },
+                merge: ExpectRow {
+                    expected: 3,
+                    received: 3,
+                    waiting: vec![],
+                },
+            },
             messages: 40,
             outside_window: 0,
             first: Some(0),
@@ -1495,7 +1556,7 @@ mod tests {
         let t = render(&VIEW, &report());
         for want in [
             "retro of initiative t: 4 ticket(s), 40 signed message(s), 1970-01-01T00:00:00Z to 1970-01-02T00:00:00Z\n",
-            "  tickets with an assignment: 4\n  delivered tickets (at least one done): 3\n  merged work without an assignment (a drop note with a merged PR): 2\n\nVerify\n",
+            "  tickets with an assignment: 4\n  delivered tickets (at least one done): 3\n  merged work without an assignment (a drop note with a merged PR): 2\n\nExpected and received (each step against the step before it; a gap on an open ticket is listed with the message that waits)\n  done: 3 of 4 assigned ticket(s) (75%); missing 1, on an open ticket 1\n    #10 https://github.com/a/b/issues/10#issuecomment-101\n  verify result: 3 of 4 done(s) (75%); missing 1, on an open ticket 0\n  merge: 3 of 3 ticket(s) whose latest verify result is a pass (100%); missing 0, on an open ticket 0\n\nVerify\n",
             "  first verify passed: 2 of 3 (67%); 3 of 3 (100%) when a fail that is accepted-after-head-moved counts as a pass\n",
             "  tickets with a verify fail: 2 (1 without accepted-after-head-moved)\n",
             "  verify fails: 3 (2 without accepted-after-head-moved)\n",
@@ -1523,6 +1584,14 @@ mod tests {
             "{t}"
         );
         assert!(!t.contains("outside the replay window"), "{t}");
+        // the JSON has the same numbers of "Expected and received"
+        let j = &render_json(&VIEW, &report())["report"]["expected_received"];
+        assert_eq!(
+            (&j["done"]["expected"], &j["done"]["missing"]),
+            (&json!(4), &json!(1))
+        );
+        assert_eq!(j["done"]["waiting"]["events"][0]["issue"], 10);
+        assert_eq!(j["merge"]["received"], 3);
         let late = Report {
             outside_window: 2,
             ..report()
@@ -1598,7 +1667,12 @@ mod tests {
         };
         let t = render(&VIEW, &five);
         assert!(!t.contains("more (--json lists all)"), "{t}");
-        assert_eq!(t.matches("#issuecomment-").count(), 5 + 1 + 1 + 2, "{t}");
+        // and the one waiting ticket of "Expected and received"
+        assert_eq!(
+            t.matches("#issuecomment-").count(),
+            5 + 1 + 1 + 2 + 1,
+            "{t}"
+        );
         // the JSON keeps every event
         let j = render_json(&VIEW, &many);
         assert_eq!(j["report"]["classes"][0]["count"], 7);

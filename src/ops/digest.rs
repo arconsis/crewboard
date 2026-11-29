@@ -13,9 +13,14 @@ pub struct Facts {
     pub by_status: BTreeMap<String, usize>,
     /// The Review tickets that the tick left for a person, each with the reason of its line.
     pub left: Vec<(String, String)>,
-    /// The agents that are late and those that are dead (names).
+    /// The agents that are expected to run ([`heard`] is `Some`): approved, not rejected, not
+    /// ended by the registry log, and not in a State of a deliberate stop.
+    pub expected: usize,
+    /// Of `expected`: the agents that are late, those that are dead, and those with no sign of
+    /// life (names). The rest wrote a heartbeat in time.
     pub late: Vec<String>,
     pub dead: Vec<String>,
+    pub silent: Vec<String>,
     /// The part about the unattended coordinator (spec/agents#unattended-coordinator). `None`:
     /// the text has no such part, and is the text without the key.
     pub unattended: Option<Unattended>,
@@ -34,14 +39,45 @@ pub struct Unattended {
     pub budget: u32,
     /// The stamped messages of `day`, or why they could not be read (one line).
     pub report: Result<crate::unattended::DayReport, String>,
-    /// The model wakes of `day`, when the tick runs in a unit that starts a model.
-    pub wakes: Option<u32>,
+    /// The model wakes of `day` and the limit of a day, when the tick runs in a unit that
+    /// starts a model.
+    pub wakes: Option<(u32, u32)>,
     /// The Review tickets whose latest `done` has a passing verify result of the unattended
     /// coordinator and that are not merged.
     pub waiting: Vec<String>,
 }
 
-/// `<n>` and up to [`MAX_LEFT_LINES`] ticket keys: `2 (o/r#5, o/r#7)`; `0` without a key.
+/// What the digest heard of one expected agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Heard {
+    /// A running State and a heartbeat in time.
+    InTime,
+    Late,
+    Dead,
+    /// The agent never started: State `approved` (the step after the approval is `start`), no
+    /// State, or a value that is no State. It wrote no heartbeat, so liveness does not judge it.
+    NoSign,
+}
+
+/// What the digest heard of an agent that the registry log approved and did not end. `state` is
+/// its `State` field, `live` its liveness. `None`: the agent is not expected to run, because its
+/// State is a deliberate stop: `requested` (no full join yet) or `left` (a stop that the log or
+/// the coordinator recorded). Pure.
+pub fn heard(state: Option<&str>, live: &crate::late::liveness::Liveness) -> Option<Heard> {
+    use crate::late::liveness::Liveness;
+    match live {
+        Liveness::Alive { .. } => Some(Heard::InTime),
+        Liveness::Late { .. } => Some(Heard::Late),
+        Liveness::Dead { .. } => Some(Heard::Dead),
+        Liveness::NotRunning => match state {
+            Some("requested" | "left") => None,
+            _ => Some(Heard::NoSign),
+        },
+    }
+}
+
+/// `<n>` and up to [`MAX_LEFT_LINES`] ticket keys or agent names: `2 (o/r#5, o/r#7)`; `0`
+/// without one.
 fn count_and_keys(keys: &[String]) -> String {
     if keys.is_empty() {
         return "0".to_string();
@@ -93,8 +129,10 @@ fn unattended_text(u: &Unattended) -> String {
             s.push_str(&format!("- the messages could not be read: {why}\n"));
         }
     }
-    if let Some(n) = u.wakes {
-        s.push_str(&format!("- model wakes: {n}\n"));
+    if let Some((n, limit)) = u.wakes {
+        s.push_str(&format!(
+            "- model wakes: {n} of {limit} (the limit of a day)\n"
+        ));
     }
     s.push_str(&format!(
         "Verified by the unattended coordinator, in Review and not merged: {}\n",
@@ -104,11 +142,13 @@ fn unattended_text(u: &Unattended) -> String {
 }
 
 /// The health of the update. `OFF_TRACK`: an agent is dead, so work stands still. `AT_RISK`:
-/// an agent is late, or a ticket waits for a person. Else `ON_TRACK`. Pure.
+/// an agent is late, an expected agent gave no sign of life, or a ticket waits for a person.
+/// Else `ON_TRACK`. An agent with no sign of life is like a running agent that never wrote a
+/// heartbeat, which liveness calls late. Pure.
 pub fn health(f: &Facts) -> &'static str {
     if !f.dead.is_empty() {
         "OFF_TRACK"
-    } else if !f.late.is_empty() || !f.left.is_empty() {
+    } else if !f.late.is_empty() || !f.silent.is_empty() || !f.left.is_empty() {
         "AT_RISK"
     } else {
         "ON_TRACK"
@@ -148,17 +188,15 @@ pub fn text(f: &Facts, day: &str) -> String {
             counts.join(", ")
         }
     ));
-    let names = |v: &[String]| {
-        if v.is_empty() {
-            "none".to_string()
-        } else {
-            v.join(", ")
-        }
-    };
+    let in_time = f
+        .expected
+        .saturating_sub(f.late.len() + f.dead.len() + f.silent.len());
     s.push_str(&format!(
-        "Agents: dead {}; late {}\n",
-        names(&f.dead),
-        names(&f.late)
+        "Agents: {} expected; heartbeat in time {in_time}; late {}; dead {}; no sign of life {}\n",
+        f.expected,
+        count_and_keys(&f.late),
+        count_and_keys(&f.dead),
+        count_and_keys(&f.silent)
     ));
     s.push_str(&format!(
         "In Review and waiting for a person: {}\n",
@@ -214,8 +252,10 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), v))
                 .collect(),
             left: vec![("o/r#7".into(), "the Gate is not CI only".into())],
+            expected: 2,
             late: vec![],
             dead: vec![],
+            silent: vec![],
             unattended: None,
         }
     }
@@ -245,7 +285,7 @@ mod tests {
             day: "2026-11-27".into(),
             budget: 10,
             report: Ok(report.clone()),
-            wakes: Some(2),
+            wakes: Some((2, 6)),
             waiting: keys(&["o/r#12"]),
         });
         let t = text(&f, "2026-11-28");
@@ -253,7 +293,7 @@ mod tests {
         assert_eq!(
             t,
             format!(
-                "{plain}\nUnattended coordinator (mode verify-and-merge), messages of 2026-11-27 (UTC):\n- verdicts: pass 2 (o/r#5, o/r#9); fail 1 (o/r#7); budget used 3/4\n- answers 1; assignments 2; questions to the owner 0\n- merged after a pass of the unattended coordinator: 1 (o/r#5)\n- model wakes: 2\nVerified by the unattended coordinator, in Review and not merged: 1 (o/r#12)\n"
+                "{plain}\nUnattended coordinator (mode verify-and-merge), messages of 2026-11-27 (UTC):\n- verdicts: pass 2 (o/r#5, o/r#9); fail 1 (o/r#7); budget used 3/4\n- answers 1; assignments 2; questions to the owner 0\n- merged after a pass of the unattended coordinator: 1 (o/r#5)\n- model wakes: 2 of 6 (the limit of a day)\nVerified by the unattended coordinator, in Review and not merged: 1 (o/r#12)\n"
             )
         );
         // the part changes no health
@@ -295,6 +335,63 @@ mod tests {
         assert_eq!(health(&f), "AT_RISK");
         f.dead.push("dev@host-b".into());
         assert_eq!(health(&f), "OFF_TRACK");
+        // an expected agent that never gave a sign of life is a risk, as a late one is
+        let f = Facts {
+            expected: 1,
+            silent: vec!["dev@host-c".into()],
+            ..Facts::default()
+        };
+        assert_eq!(health(&f), "AT_RISK");
+    }
+
+    #[test]
+    fn an_approved_agent_that_never_started_is_expected_and_a_deliberate_stop_is_not() {
+        use crate::late::liveness::Liveness;
+        let not = Liveness::NotRunning;
+        // never started: the State after the approval, no State, a value that is no State
+        for st in [Some("approved"), None, Some(""), Some("odd")] {
+            assert_eq!(heard(st, &not), Some(Heard::NoSign), "{st:?}");
+        }
+        // a deliberate stop: not expected
+        for st in ["requested", "left"] {
+            assert_eq!(heard(Some(st), &not), None, "{st}");
+        }
+        // a running State: the liveness decides
+        assert_eq!(
+            heard(Some("active"), &Liveness::Alive { age: 1 }),
+            Some(Heard::InTime)
+        );
+        assert_eq!(
+            heard(Some("paused"), &Liveness::Late { age: None }),
+            Some(Heard::Late)
+        );
+        assert_eq!(
+            heard(Some("draining"), &Liveness::Dead { age: 9 }),
+            Some(Heard::Dead)
+        );
+    }
+
+    #[test]
+    fn the_agents_line_counts_the_expected_agents_against_those_heard_in_time() {
+        let f = Facts {
+            expected: 4,
+            late: vec!["dev@host-a".into()],
+            silent: vec!["dev@host-b".into()],
+            ..Facts::default()
+        };
+        let t = text(&f, "d");
+        assert!(
+            t.contains("\nAgents: 4 expected; heartbeat in time 2; late 1 (dev@host-a); dead 0; no sign of life 1 (dev@host-b)\n"),
+            "{t}"
+        );
+        // no agent at all: every count is 0, nothing is hidden
+        let t = text(&Facts::default(), "d");
+        assert!(
+            t.contains(
+                "\nAgents: 0 expected; heartbeat in time 0; late 0; dead 0; no sign of life 0\n"
+            ),
+            "{t}"
+        );
     }
 
     #[test]
@@ -305,7 +402,12 @@ mod tests {
             t.contains("Tickets: In Progress 2, Review 3, Done 40, Odd 1\n"),
             "{t}"
         );
-        assert!(t.contains("Agents: dead none; late none\n"), "{t}");
+        assert!(
+            t.contains(
+                "Agents: 2 expected; heartbeat in time 2; late 0; dead 0; no sign of life 0\n"
+            ),
+            "{t}"
+        );
         assert!(
             t.contains("In Review and waiting for a person: 1\n- o/r#7: the Gate is not CI only\n"),
             "{t}"

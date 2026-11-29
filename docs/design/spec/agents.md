@@ -387,11 +387,18 @@ the tickets that need a judgment, when `AUTHORITY.md` allows it
    8a. **The daily digest.** With `daily_digest: true` in `AUTHORITY.md` (default: off), the
    first tick of a UTC day posts one project status update
    ([Status updates](board.md#status-updates)). No model writes it. Its text has the facts that
-   the tick read anyway: the tickets by Status, the agents that are late and those that are
-   dead, and the Review tickets that this tick left for a person, each with the reason of its
-   line (at most 15 lines, each cut at 140 characters). Its health value follows a fixed rule:
-   `OFF_TRACK` when an agent is dead; `AT_RISK` when an agent is late or a ticket waits for a
-   person; else `ON_TRACK`. The tick notes the day in its state cache before the post: it looks
+   the tick read anyway: the tickets by Status, the agents, and the Review tickets that this
+   tick left for a person, each with the reason of its line (at most 15 lines, each cut at 140
+   characters). The line of the agents counts what was expected against what was heard, so a
+   silent agent is not hidden: `Agents: <n> expected; heartbeat in time <n>; late <n>; dead
+   <n>; no sign of life <n>`, each count after the first with up to 15 names. An agent is
+   expected when the registry log approved it and did not end it (no `lifecycle: left` marker,
+   no `/crew reject`), and its `State` is not a deliberate stop (`requested`, `left`). An
+   expected agent in a running State is judged by its heartbeat (in time, late, dead). An
+   expected agent in the State `approved`, with no State or with a value that is no State has
+   no sign of life: it never started. Its health value follows a fixed rule: `OFF_TRACK` when
+   an agent is dead; `AT_RISK` when an agent is late, an expected agent has no sign of life, or
+   a ticket waits for a person; else `ON_TRACK`. The tick notes the day in its state cache before the post: it looks
    at the key once per day, so a change of the key takes effect on the next day, and a post
    that fails is one line of the log ("digest: not posted today: ...") and is not tried again
    that day. A status update that a coordinator types is still outside the headless scope: its
@@ -886,9 +893,12 @@ of a model.
   of that day).
 - The stamped answers, assignments and questions to the owner of that day (counts).
 - The tickets that a coordinator merged on that day with the line `verified-by: unattended`.
-- The model wakes of that day, when the tick runs in a `wake --tick --runtime` unit. The count
-  is a file of that unit; a `tick` by hand and a `--tick` unit without a model do not know it
-  and print no such line.
+- The model wakes of that day against the limit of a day (6), when the tick runs in a
+  `wake --tick --runtime` unit: `model wakes: <n> of 6 (the limit of a day)`. The count is a
+  file of that unit; a `tick` by hand and a `--tick` unit without a model do not know it and
+  print no such line. The verdicts stand against the budget. The digest has no count of the
+  tickets that needed a judgment that day: the tick knows only the judgment list of its own
+  run, so it prints no such count.
 - The Review tickets of this tick whose latest `done` has a passing verify result of the
   unattended coordinator and that are not merged: in the mode `verify` they wait for a person,
   and in the mode `verify-and-merge` a check of the merge refused them or the tick saw the pass
