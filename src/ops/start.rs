@@ -131,12 +131,19 @@ pub fn unattended_summary(a: &Authority) -> String {
     )
 }
 
-/// The line of `start` that names the enforced keys of the authority file, the advice keys and
+/// The line of `start` that names the enforced keys of the authority file, the keys that it
+/// reads as information only, the advice keys and
 /// what only the owner merges (spec/board#authority).
 pub fn authority_keys_line(file: &str) -> String {
     format!(
-        "{file}: enforced keys: {}; advice only: {}; always owner-only: a PR that changes {file}, .crewboard.toml, .github/workflows/**, .github/actions/**, .github/CODEOWNERS, CODEOWNERS or docs/CODEOWNERS\n",
-        crate::authority::ENFORCED_KEYS.join(", "),
+        "{file}: enforced keys: {}; read, information only: {}; advice only: {}; always owner-only: a PR that changes {file}, .crewboard.toml, .github/workflows/**, .github/actions/**, .github/CODEOWNERS, CODEOWNERS or docs/CODEOWNERS\n",
+        crate::authority::ENFORCED_KEYS
+            .iter()
+            .filter(|k| !crate::authority::INFORMATION_KEYS.contains(k))
+            .copied()
+            .collect::<Vec<_>>()
+            .join(", "),
+        crate::authority::INFORMATION_KEYS.join(", "),
         crate::authority::ADVICE_KEYS.join(", ")
     )
 }
@@ -413,6 +420,26 @@ mod tests {
         assert!(
             l.contains("advice only: needs_owner; always owner-only: a PR that changes AUTHORITY.md, .crewboard.toml, .github/workflows/**"),
             "{l}"
+        );
+        // a key that is information only is named apart, not among the enforced ones
+        let enforced = l
+            .split("enforced keys: ")
+            .nth(1)
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        assert!(
+            l.contains("; read, information only: rules; advice only:"),
+            "{l}"
+        );
+        for k in crate::authority::INFORMATION_KEYS {
+            assert!(crate::authority::ENFORCED_KEYS.contains(&k), "{k}");
+            assert!(!enforced.split(", ").any(|e| e == k), "{k} in {enforced}");
+        }
+        assert!(
+            enforced.split(", ").any(|e| e == "former_repos"),
+            "{enforced}"
         );
         // a key of the advice list is not among the enforced ones
         assert!(

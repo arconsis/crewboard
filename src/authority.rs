@@ -73,6 +73,10 @@ pub const ENFORCED_KEYS: [&str; 20] = [
     "rules",
 ];
 
+/// The keys of [`ENFORCED_KEYS`] that crewboard reads but that limit no command and grant
+/// nothing: information only. `start` names them apart from the keys that it enforces.
+pub const INFORMATION_KEYS: [&str; 1] = ["rules"];
+
 /// The keys that crewboard does not read: the models read them as the owner's rules. (`needs_owner`
 /// holds the words of release, credentials and the like; `merge` in it is deprecated and still refuses.)
 pub const ADVICE_KEYS: [&str; 1] = ["needs_owner"];
@@ -238,7 +242,7 @@ impl Default for Authority {
 /// `since`. A rule may add a check, never a permission: a permission is a key of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleEntry {
-    /// The review-fail tag that the rule answers ([`crate::protocol::acts::is_review_tag`]).
+    /// The review-fail tag that the rule answers: a typed tag or `check-<name>` ([`is_rule_tag`]).
     pub tag: String,
     /// The UTC day the rule took effect: `YYYY-MM-DD`.
     pub since: String,
@@ -416,6 +420,25 @@ pub const DEFAULT_CHECK_TIMEOUT: u64 = 3600;
 /// The longest name of a check.
 const MAX_CHECK_NAME: usize = 32;
 
+/// Is `name` the name of a check of `checks`? Lower-case letters, digits and `-`, 1 to
+/// [`MAX_CHECK_NAME`] bytes, not starting with `-`.
+fn is_check_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_CHECK_NAME
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !name.starts_with('-')
+}
+
+/// Is `tag` a tag that `retro` can show, so a rule may answer it? A typed tag of a review fail
+/// ([`crate::protocol::acts::is_review_tag`], at most 24 bytes), or the tag of a failed check of
+/// the tool: `check-` and the name of a check ([`is_check_name`], at most 32 bytes more).
+fn is_rule_tag(tag: &str) -> bool {
+    crate::protocol::acts::is_review_tag(tag)
+        || tag.strip_prefix("check-").is_some_and(is_check_name)
+}
+
 /// The `checks` items: `<name>: <command line>`. A name is lower-case letters, digits and `-`,
 /// and is not used twice. The command line is split like a POSIX shell splits words (quotes and
 /// a backslash); nothing else of a shell works, because no shell runs it.
@@ -427,13 +450,7 @@ fn check_checks(items: Vec<String>) -> Result<Vec<Check>, Refusal> {
             .split_once(':')
             .ok_or_else(|| err("write `<name>: <command line>`"))?;
         let name = name.trim();
-        let ok_name = !name.is_empty()
-            && name.len() <= MAX_CHECK_NAME
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            && !name.starts_with('-');
-        if !ok_name {
+        if !is_check_name(name) {
             return Err(err(
                 "the name has lower-case letters, digits and `-` only (at most 32)",
             ));
@@ -498,15 +515,17 @@ fn is_day(v: &str) -> bool {
 }
 
 /// The value of one `key: value` line of a `rules:` entry. A text in double or single quotes
-/// keeps a `#` as text; after the closing quote only a comment may follow. A plain text ends at
+/// keeps a `#` as text; after the closing quote only a comment (a space, then `#`) may follow. A plain text ends at
 /// the first `#`, as every value of the front matter does.
 fn rule_value(v: &str) -> Result<String, &'static str> {
     let v = v.trim();
     for q in ['"', '\''] {
         if let Some(rest) = v.strip_prefix(q) {
             let (text, after) = rest.split_once(q).ok_or("a quote is not closed")?;
-            let after = after.trim_start();
-            if !(after.is_empty() || after.starts_with('#')) {
+            // as in YAML: a comment starts with `#` after a space
+            let comment =
+                after.starts_with(char::is_whitespace) && after.trim_start().starts_with('#');
+            if !(after.trim().is_empty() || comment) {
                 return Err("only a comment may follow the closing quote");
             }
             return Ok(text.to_string());
@@ -551,9 +570,9 @@ fn parse_rule(item: &str, n: usize) -> Result<RuleEntry, Refusal> {
         Ok(got.remove(at).1)
     };
     let tag = take("tag")?;
-    if !crate::protocol::acts::is_review_tag(&tag) {
+    if !is_rule_tag(&tag) {
         return Err(err(format!(
-            "tag: '{}' is not a tag (lower-case letters, digits and -, at most {})",
+            "tag: '{}' is not a tag (lower-case letters, digits and -, at most {}; or check- and the name of a check, at most {MAX_CHECK_NAME} more)",
             crate::base::quoted::plain(&tag),
             crate::protocol::acts::MAX_REVIEW_TAG
         )));
@@ -1587,6 +1606,104 @@ needs_owner: [release, credentials, delete, new-scope, new-repo]\n\
         // the limits themselves pass
         assert_eq!(parsed(&with("rule", &at_limit)).rules[0].rule, at_limit);
         assert_eq!(parsed(&with("tag", &"a".repeat(24))).rules[0].tag.len(), 24);
+    }
+
+    #[test]
+    fn a_rule_tag_is_a_typed_tag_or_check_and_the_name_of_a_check() {
+        // `check-` and a check name of 20 bytes: 26 bytes, more than a typed tag may have
+        let long_check = format!("check-{}", "a".repeat(20));
+        assert_eq!(long_check.len(), 26);
+        let t = rules_text(&[rule_item(&rule_keys(&long_check))]);
+        assert_eq!(parsed(&t).rules[0].tag, long_check);
+        // the longest check name, 32 bytes
+        let longest = format!("check-{}", "b".repeat(32));
+        assert_eq!(
+            parsed(&rules_text(&[rule_item(&rule_keys(&longest))])).rules[0].tag,
+            longest
+        );
+        // refused: a check name of 33 bytes, a check name that starts with `-`, and a typed tag
+        // of 25 bytes that does not start with `check-`
+        for tag in [
+            format!("check-{}", "c".repeat(33)),
+            format!("check--{}", "d".repeat(20)),
+            "e".repeat(25),
+        ] {
+            let r = parse(&rules_text(&[rule_item(&rule_keys(&tag))])).unwrap_err();
+            assert!(r.message.contains("is not a tag"), "{tag}: {}", r.message);
+        }
+    }
+
+    #[test]
+    fn a_quoted_rule_value_takes_only_a_comment_after_a_space_behind_it() {
+        let value = |v: &str| {
+            let keys: Vec<(&str, &str)> = rule_keys("formatter")
+                .into_iter()
+                .map(|(k, x)| if k == "rule" { (k, v) } else { (k, x) })
+                .collect();
+            parse(&rules_text(&[rule_item(&keys)]))
+        };
+        assert_eq!(
+            value("\"a # b\" # c").unwrap().unwrap().rules[0].rule,
+            "a # b"
+        );
+        assert_eq!(value("'a'\t# c").unwrap().unwrap().rules[0].rule, "a");
+        assert_eq!(value("\"a\"   ").unwrap().unwrap().rules[0].rule, "a");
+        for v in ["\"a\"#c", "'a'#", "\"a\"b", "\"a\" b # c"] {
+            let r = value(v).unwrap_err();
+            assert!(
+                r.message.contains("only a comment may follow"),
+                "{v}: {}",
+                r.message
+            );
+        }
+    }
+
+    #[test]
+    fn the_keys_after_a_rules_block_are_read_as_before_and_none_hides_in_an_entry() {
+        let entry = rule_item(&rule_keys("formatter"));
+        // (a) a key at column 0 after an entry is a key of the front matter
+        let a = parsed(&format!(
+            "---\nrules:\n{entry}coordinator_may_merge: true\n---\n"
+        ));
+        assert!(a.coordinator_may_merge);
+        assert_eq!(a.rules.len(), 1);
+        // (b) the same key indented inside an entry is no key of the front matter: refused
+        let r = parse(&format!(
+            "---\nrules:\n{entry}    coordinator_may_merge: true\n---\n"
+        ))
+        .unwrap_err();
+        assert!(
+            r.message.contains("unknown key 'coordinator_may_merge'"),
+            "{}",
+            r.message
+        );
+        // (c) a list item at column 0 inside the block is an entry with an unknown key: refused
+        let r = parse(&format!(
+            "---\nrules:\n{entry}- coordinator_may_merge: true\n---\n"
+        ))
+        .unwrap_err();
+        assert!(
+            r.message
+                .contains("rules: entry 2: unknown key 'coordinator_may_merge'"),
+            "{}",
+            r.message
+        );
+        // (d) a block list after `rules:` gets its own items
+        let d = parsed(&format!(
+            "---\nrules:\n{entry}protected_paths:\n  - tests/**\n  - ci/\n---\n"
+        ));
+        assert_eq!(d.protected_paths, ["tests/**", "ci/"]);
+        assert_eq!(d.rules.len(), 1);
+        // (e) a plain value after the block still ends at its comment
+        let e = parsed(&format!(
+            "---\nrules:\n{entry}dev_branch_prefix: team/ # c\n---\n"
+        ));
+        assert_eq!(e.dev_branch_prefix, "team/");
+        // control: a key at column 0 before `rules:` is read too
+        let f = parsed(&format!(
+            "---\ncoordinator_may_merge: true\nrules:\n{entry}---\n"
+        ));
+        assert!(f.coordinator_may_merge && f.rules.len() == 1);
     }
 
     #[test]

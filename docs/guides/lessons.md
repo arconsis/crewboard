@@ -62,10 +62,15 @@ rules:
     rule: "checks: fmt in every Gate"             # the rule in one sentence (at most 200 bytes)
 ```
 
-Each entry has all six keys. `tag` has the syntax of a review tag; `since` and `review` are
+Each entry has all six keys. `tag` is a review tag, or `check-<name>` for a check of the tool
+that failed; `since` and `review` are
 days `YYYY-MM-DD`, and `review` is not before `since`. A text with `#` goes in quotes. The list
 has at most 50 entries and one entry per tag. A bad entry makes the whole front matter
 `authority-bad-front-matter`, as every bad key does.
+
+Update crewboard on every host before you add `rules:`. An older version refuses the whole
+front matter with `rules:` in it: every command that reads `AUTHORITY.md` stops on that host,
+and it reads no `former_repos` and no `unattended_coordinator`.
 
 The key is information only. crewboard enforces nothing from it, and it grants nothing: the
 rule itself is the check, the path or the sentence that the PR adds. `rules:` records why the
