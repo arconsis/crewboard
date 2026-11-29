@@ -417,6 +417,13 @@ protected: [main]
 # unattended_budget: 10             # optional: the verdicts per UTC day of the unattended coordinator
 # former_repos:                     # optional: after a repo transfer or rename, see messages.md
 #   - { name: old-owner/old-repo, until: 2026-11-01T12:00:00Z }
+# rules:                            # optional, information only: a rule against a repeated fault, see below
+#   - tag: formatter
+#     since: 2026-11-20
+#     review: 2026-12-20
+#     evidence: "#41, #44, #47"
+#     retire_when: "no formatter fail in 30 days"
+#     rule: "checks: fmt in every Gate"
 # ADVICE: crewboard does not read these keys; the models read them as the owner's rules
 needs_owner: [release, credentials, delete, new-scope, new-repo]
 ---
@@ -447,6 +454,7 @@ the enforced keys.
 | `check_env` | `verify --run-check`: the names of more environment variables that a check gets ([Checks that the tool runs](ci.md#checks-that-the-tool-runs)) |
 | `checks` | `verify --run-check`: the named commands that the tool runs itself on a clean checkout of the PR head ([Checks that the tool runs](ci.md#checks-that-the-tool-runs)) |
 | `former_repos` | which messages verify after a repo transfer or rename: earlier names with an exclusive cutoff ([Repository moves](messages.md#repository-moves)) |
+| `rules` | No command: information only. crewboard enforces nothing from it, and it grants nothing. `retro` reads it for its section [Rules](retro.md#rules). A block list of entries; each entry has the six keys `tag` (the syntax of a review tag: lower-case letters, digits and `-`, at most 24), `since` and `review` (UTC days `YYYY-MM-DD`; `review` not before `since`), `evidence`, `retire_when` and `rule` (one line each, printable, at most 200 bytes; a text with `#` goes in quotes). At most 50 entries, one per tag. A missing, unknown or doubled key and every other bad value are `authority-bad-front-matter`. It is in this list because crewboard reads it ([From a repeated fault to a rule](../../guides/lessons.md)) |
 
 **Advice keys** (`authority::ADVICE_KEYS`): `needs_owner`. Its words (`release`, `credentials`,
 `delete`, `new-scope`, `new-repo`) tell the models what to ask the owner first. crewboard does

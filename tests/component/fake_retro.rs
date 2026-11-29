@@ -1218,3 +1218,227 @@ fn a_typed_note_of_the_tool_is_refused_and_writes_nothing() {
     assert!(o.stdout.contains("verify FAIL"), "{}", o.all());
     no_unhandled(&fake);
 }
+
+/// A ticket whose signed messages are at the time `at`: an assignment, a `done` and a review
+/// fail whose note is `note`. Returns the issue.
+fn ticket_with_fail(
+    fake: &FakeBoard,
+    c: &Agent,
+    b: &Agent,
+    title: &str,
+    at: i64,
+    note: &str,
+) -> u64 {
+    let t = fake.ticket_issue(
+        title,
+        "Goal: a ticket with a review fail.\n",
+        &["crew:work"],
+    );
+    let post = |who: &Agent, to: &str, kind: Kind, body: &str, at: i64| {
+        let text = crate::support::board::sign_ts(&who.key, t, &who.name, to, kind, body, at);
+        fake.comment_at(t, OWNER, &text, at, at);
+    };
+    post(
+        c,
+        &b.name,
+        Kind::Request,
+        "Assigned to you: t\ngate: g\n",
+        at,
+    );
+    post(
+        b,
+        "coordinator",
+        Kind::Done,
+        "Done. Evidence follows.\npr: https://github.com/fake-owner/fake-repo/pull/1\nsha: abc\nci: none\n",
+        at + 1,
+    );
+    post(
+        c,
+        &b.name,
+        Kind::Report,
+        &format!("verify: fail\nfailed: Gate check by the coordinator: {note}\n"),
+        at + 2,
+    );
+    t
+}
+
+/// MERGE_AUTHORITY with these lines of front matter before its closing `---`.
+fn authority_with(lines: &str) -> String {
+    assert!(MERGE_AUTHORITY.contains("\n---\n\n"));
+    MERGE_AUTHORITY.replace("\n---\n\n", &format!("\n{lines}---\n\n"))
+}
+
+/// The day of a time, `YYYY-MM-DD`.
+fn day(t: i64) -> String {
+    crewboard::clock::format_ts(t)[..10].to_string()
+}
+
+/// (fails, verified tickets) of the windows before and after of a JSON row of `rules`.
+fn rule_numbers(row: &Value) -> ((u64, u64), (u64, u64)) {
+    let n = |w: &str| {
+        (
+            row[w]["fails"]["count"].as_u64().unwrap(),
+            row[w]["verified_tickets"].as_u64().unwrap(),
+        )
+    };
+    (n("before"), n("after"))
+}
+
+#[test]
+fn the_rules_show_a_tag_before_and_after_its_rule_and_cost_no_request() {
+    let (fake, c, b) = crew();
+    let d = 86_400;
+    let now = crewboard::clock::now_epoch();
+    // the rule took effect two days ago, at 00:00 UTC: the windows are 2 to 3 days long
+    let since_day = day(now - 2 * d);
+    let since = crewboard::clock::parse_ts(&format!("{since_day}T00:00:00Z")).unwrap();
+    let far = ticket_with_fail(
+        &fake,
+        &c,
+        &b,
+        "IT rule far",
+        since - 10 * d,
+        "[formatter] far",
+    );
+    let before = ticket_with_fail(
+        &fake,
+        &c,
+        &b,
+        "IT rule before",
+        since - d,
+        "[formatter] not run",
+    );
+    let after = ticket_with_fail(
+        &fake,
+        &c,
+        &b,
+        "IT rule after",
+        now - 600,
+        "[formatter] again",
+    );
+    let other = ticket_with_fail(
+        &fake,
+        &c,
+        &b,
+        "IT rule other",
+        now - 300,
+        "[scope] too large",
+    );
+
+    // control: AUTHORITY.md without rules: no section, and the cost of a plain retro
+    fake.file("AUTHORITY.md", MERGE_AUTHORITY);
+    let from = fake.requests().len();
+    let o = retro(&fake, &c.dir, &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    let plain_reads = fake.requests().len() - from;
+    assert!(!o.stdout.contains("\nRules ("), "{}", o.all());
+    assert_eq!(
+        report(&retro(&fake, &c.dir, &["--json"]))["rules"]["rows"],
+        serde_json::json!([])
+    );
+
+    let review_day = day(now - d);
+    fake.file(
+        "AUTHORITY.md",
+        &authority_with(&format!(
+            "rules:\n  - tag: formatter   # the fault\n    since: {since_day}\n    review: {review_day}\n    evidence: \"#41, #44, #47\"\n    retire_when: \"no formatter fail in 30 days\"\n    rule: \"checks: fmt in every Gate\"\n  - tag: evidence\n    since: {since_day}\n    review: 2099-01-01\n    evidence: one old ticket\n    retire_when: never\n    rule: the done names the Gate part\n"
+        )),
+    );
+    let from = fake.requests().len();
+    let o = retro(&fake, &c.dir, &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    // the rules come from the AUTHORITY.md text that retro reads anyway
+    assert_eq!(fake.requests().len() - from, plain_reads);
+    let text = &o.stdout;
+    for want in [
+        "\nRules (rules: of AUTHORITY.md, information only: crewboard enforces nothing from it; "
+            .to_string(),
+        format!(
+            "  formatter: since {since_day}, review {review_day}, review due\n    before: 1 fail(s) in 1 verified ticket(s), "
+        ),
+        format!(
+            "    after: 1 fail(s) in 2 verified ticket(s), {since_day}T00:00:00Z to now\n    | rule: checks: fmt in every Gate\n    | retire when: no formatter fail in 30 days\n    | evidence: #41, #44, #47\n"
+        ),
+        // a rule without a fail of its tag still shows; its review is not due
+        format!(
+            "  evidence: since {since_day}, review 2099-01-01\n    before: 0 fail(s) in 1 verified ticket(s), "
+        ),
+    ] {
+        assert!(text.contains(&want), "missing {want:?} in:\n{text}");
+    }
+    assert!(!text.contains(&b.name) && !text.contains(&c.name), "{text}");
+
+    let r = report(&retro(&fake, &c.dir, &["--json"]));
+    let rows = &r["rules"]["rows"];
+    assert_eq!(r["rules"]["read"], true);
+    assert_eq!(rule_numbers(&rows[0]), ((1, 1), (1, 2)));
+    assert_eq!(rule_numbers(&rows[1]), ((0, 1), (0, 2)));
+    assert_eq!(rows[0]["before"]["fails"]["events"][0]["issue"], before);
+    assert_eq!(rows[0]["after"]["fails"]["events"][0]["issue"], after);
+    assert_eq!(
+        (&rows[0]["review_due"], &rows[1]["review_due"]),
+        (&Value::from(true), &Value::from(false))
+    );
+    assert_eq!(rows[0]["before"]["to"], format!("{since_day}T00:00:00Z"));
+    // the far fail is in Repeated faults, not in a window of the rule
+    let tags = &r["tags"]["rows"];
+    // (the rows of `tags` name their tag under the key `class`)
+    assert_eq!(
+        (&tags[0]["class"], &tags[0]["count"]),
+        (&Value::from("formatter"), &Value::from(3))
+    );
+    let _ = (far, other);
+
+    // --since 1d reads from a day ago: nothing before the rule is read, and the window after
+    // starts at the read; no request more than a plain retro with --since
+    fake.file("AUTHORITY.md", MERGE_AUTHORITY);
+    let from = fake.requests().len();
+    let _ = retro(&fake, &c.dir, &["--since", "1d"]);
+    let since_reads = fake.requests().len() - from;
+    fake.file(
+        "AUTHORITY.md",
+        &authority_with(&format!(
+            "rules:\n  - tag: formatter\n    since: {since_day}\n    review: {review_day}\n    evidence: e\n    retire_when: r\n    rule: x\n"
+        )),
+    );
+    let from = fake.requests().len();
+    let o = retro(&fake, &c.dir, &["--since", "1d"]);
+    assert_eq!(fake.requests().len() - from, since_reads);
+    assert!(
+        o.stdout.contains("review due\n    before: no time in the read\n    after: 1 fail(s) in 2 verified ticket(s), "),
+        "{}",
+        o.all()
+    );
+    assert!(
+        o.stdout
+            .contains("; cut at the start of the read (--since)\n"),
+        "{}",
+        o.all()
+    );
+    no_unhandled(&fake);
+}
+
+#[test]
+fn a_bad_rules_entry_leaves_the_report_and_names_the_refusal() {
+    let (fake, c, b) = crew();
+    let now = crewboard::clock::now_epoch();
+    let _ = ticket_with_fail(&fake, &c, &b, "IT rule bad", now - 600, "[formatter] x");
+    // the review is before the start: the front matter is refused
+    fake.file(
+        "AUTHORITY.md",
+        &authority_with(
+            "rules:\n  - tag: formatter\n    since: 2026-11-20\n    review: 2026-11-01\n    evidence: e\n    retire_when: r\n    rule: x\n",
+        ),
+    );
+    let o = retro(&fake, &c.dir, &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stdout.contains("the day of the rule)\n  not read: the front matter of AUTHORITY.md is refused (authority-bad-front-matter); `crewboard start` names the cause\n"),
+        "{}",
+        o.all()
+    );
+    let r = report(&retro(&fake, &c.dir, &["--json"]));
+    assert_eq!(r["rules"]["read"], false);
+    assert_eq!(r["tickets"], 1);
+    no_unhandled(&fake);
+}

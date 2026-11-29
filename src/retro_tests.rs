@@ -2342,3 +2342,159 @@ fn the_rows_and_the_merges_without_a_pass_add_up_to_the_outcome() {
         r.verify.passes + r.verify.fails
     );
 }
+
+/// A rule of the tag `formatter` that took effect at `since` hours, with a review at `review`
+/// hours.
+fn rule_def(tag: &str, since: i64, review: i64) -> RuleDef {
+    RuleDef {
+        tag: tag.into(),
+        since: since * HOUR,
+        review: review * HOUR,
+        evidence: "tickets 1, 2 and 3".into(),
+        retire_when: "no fail in 30 days".into(),
+        rule: "checks: fmt in every Gate".into(),
+    }
+}
+
+/// A ticket with one review fail at `hour` whose note starts with `note`.
+fn tagged_fail(issue: u64, hour: i64, note: &str) -> TicketLog {
+    Log::new(issue)
+        .assign(hour - 1)
+        .done(hour - 1)
+        .fail(hour, &[review(note)])
+        .build()
+}
+
+/// (fails, verified tickets) of the windows before and after of each row.
+fn rule_counts(rows: &[RuleRow]) -> Vec<((usize, usize), (usize, usize))> {
+    rows.iter()
+        .map(|r| {
+            (
+                (r.before.fails.len(), r.before.verified),
+                (r.after.fails.len(), r.after.verified),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_windows_of_a_rule_have_the_same_length_before_and_after_and_the_read_cuts_them() {
+    // a rule of hour 100, a report at hour 150: 50 hours on each side
+    let ((bf, bt, bc), (af, at, ac)) = rule_spans(100 * HOUR, None, 150 * HOUR);
+    assert_eq!((bf, bt, bc), (50 * HOUR, 100 * HOUR, false));
+    assert_eq!((af, at, ac), (100 * HOUR, 150 * HOUR, false));
+    // a read from hour 80 cuts the window before, not the one after
+    let (before, after) = rule_spans(100 * HOUR, Some(80 * HOUR), 150 * HOUR);
+    assert_eq!(before, (80 * HOUR, 100 * HOUR, true));
+    assert_eq!(after, (100 * HOUR, 150 * HOUR, false));
+    // a read from exactly the start of the window before cuts nothing
+    assert!(!rule_spans(100 * HOUR, Some(50 * HOUR), 150 * HOUR).0.2);
+    // a read from after the rule: no time before, and the window after starts at the read
+    let (before, after) = rule_spans(100 * HOUR, Some(120 * HOUR), 150 * HOUR);
+    assert_eq!(before, (120 * HOUR, 100 * HOUR, true));
+    assert_eq!(after, (120 * HOUR, 150 * HOUR, true));
+    // a rule after the report: both windows are empty
+    let (before, after) = rule_spans(200 * HOUR, None, 150 * HOUR);
+    assert!(
+        before.0 >= before.1 && after.0 >= after.1,
+        "{before:?} {after:?}"
+    );
+}
+
+#[test]
+fn a_rule_counts_the_tagged_review_fails_before_and_after_its_day_with_the_verified_tickets() {
+    let logs = vec![
+        // before the window before: not counted
+        tagged_fail(1, 40, "[formatter] too early"),
+        // in the window before
+        tagged_fail(2, 60, "[formatter] not run"),
+        // exactly at the start of the rule: after
+        tagged_fail(3, 100, "[formatter] not run again"),
+        // after
+        tagged_fail(4, 120, "[formatter] still not run"),
+        // another tag, and no tag: verified tickets, no fail of the rule
+        tagged_fail(5, 70, "[scope] too large"),
+        tagged_fail(6, 130, "no tag here"),
+        // a pass in the window after: a verified ticket
+        Log::new(7).assign(109).done(109).pass(110).build(),
+        // a fail that is no review fail (CI red): a verified ticket, no fail of the rule
+        Log::new(8)
+            .assign(119)
+            .done(119)
+            .fail(120, &[red()])
+            .build(),
+    ];
+    let folded = fold(&logs);
+    let rows = folded.rules(&[rule_def("formatter", 100, 200)], None, 150 * HOUR);
+    assert_eq!(rows.len(), 1);
+    let r = &rows[0];
+    assert_eq!(issues(&r.before.fails.iter().collect::<Vec<_>>()), [2]);
+    assert_eq!(issues(&r.after.fails.iter().collect::<Vec<_>>()), [3, 4]);
+    // before: tickets 2 and 5; after: tickets 3, 4, 6, 7 and 8
+    assert_eq!(rule_counts(&rows), [((1, 2), (2, 5))]);
+    assert!(r.started && !r.review_due);
+    assert!(!r.before.cut && !r.after.cut);
+    // the rule data stays as it was passed
+    assert_eq!(r.def, rule_def("formatter", 100, 200));
+}
+
+#[test]
+fn a_rule_without_a_fail_of_its_tag_still_has_a_row() {
+    let logs = vec![tagged_fail(1, 60, "[scope] too large")];
+    let rows = fold(&logs).rules(
+        &[
+            rule_def("formatter", 100, 200),
+            rule_def("evidence", 100, 200),
+        ],
+        None,
+        150 * HOUR,
+    );
+    // one row per rule, in the order of the file, each with no fail
+    let tags: Vec<&str> = rows.iter().map(|r| r.def.tag.as_str()).collect();
+    assert_eq!(tags, ["formatter", "evidence"]);
+    assert_eq!(rule_counts(&rows), [((0, 1), (0, 0)), ((0, 1), (0, 0))]);
+    // no rule: no row
+    assert!(fold(&logs).rules(&[], None, 150 * HOUR).is_empty());
+}
+
+#[test]
+fn a_rule_counts_only_what_lies_inside_the_read() {
+    let logs = vec![
+        tagged_fail(1, 60, "[formatter] early in the window before"),
+        tagged_fail(2, 90, "[formatter] late in the window before"),
+        tagged_fail(3, 120, "[formatter] after"),
+    ];
+    let folded = fold(&logs);
+    let rules = [rule_def("formatter", 100, 200)];
+    // control: the whole read
+    assert_eq!(
+        rule_counts(&folded.rules(&rules, None, 150 * HOUR)),
+        [((2, 2), (1, 1))]
+    );
+    // a read from hour 80: the fail of hour 60 is in the log of its ticket, but before the read
+    let rows = folded.rules(&rules, Some(80 * HOUR), 150 * HOUR);
+    assert_eq!(rule_counts(&rows), [((1, 1), (1, 1))]);
+    assert_eq!(rows[0].before.from, 80 * HOUR);
+    assert!(rows[0].before.cut && !rows[0].after.cut);
+    // a read from hour 110: no time before the rule is read
+    let rows = folded.rules(&rules, Some(110 * HOUR), 150 * HOUR);
+    assert_eq!(rule_counts(&rows), [((0, 0), (1, 1))]);
+    assert!(rows[0].before.is_empty() && rows[0].after.cut);
+}
+
+#[test]
+fn a_review_is_due_from_its_day_on_and_a_rule_of_a_later_day_is_not_in_effect() {
+    let logs = vec![tagged_fail(1, 60, "[formatter] not run")];
+    let folded = fold(&logs);
+    let due = |review: i64, now: i64| {
+        folded.rules(&[rule_def("formatter", 50, review)], None, now * HOUR)[0].review_due
+    };
+    assert!(due(150, 150));
+    assert!(due(150, 151));
+    assert!(!due(150, 149));
+    // a rule whose day is after the report: no window, no count
+    let rows = folded.rules(&[rule_def("formatter", 200, 300)], None, 150 * HOUR);
+    assert!(!rows[0].started);
+    assert!(rows[0].before.is_empty() && rows[0].after.is_empty());
+    assert_eq!(rule_counts(&rows), [((0, 0), (0, 0))]);
+}

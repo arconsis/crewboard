@@ -20,6 +20,10 @@
 //!
 //! The section "Review modes" reads the verify results in the comments above and the numbers
 //! of "Outcome": no request of its own.
+//!
+//! The section "Rules" reads `rules:` of the AUTHORITY.md text that the context read when it
+//! loaded, and the verify results in the comments above: no request of its own. It counts only
+//! what the read holds: with `--since`, a window that would start earlier starts at that time.
 
 use super::audit::parse_since;
 use super::{Ctx, Global, load_world};
@@ -32,8 +36,8 @@ use crate::github::GhError;
 use crate::github::paging::{MAX_PAGES, paged_once};
 use crate::registry::{CREW_PREFIX, Trust};
 use crate::retro::{
-    BaseCommit, Event, ReadFault, RepoCommits, RepoNames, Report, ReviewMode, Spread, TicketLog,
-    Unread, Window, fold,
+    BaseCommit, Event, ReadFault, RepoCommits, RepoNames, Report, ReviewMode, RuleDef, RuleWindow,
+    Rules, Spread, TicketLog, Unread, Window, fold,
 };
 use crate::state::StateCache;
 use crate::ticket::{Sender, out_of_window_messages, verified_messages};
@@ -195,9 +199,65 @@ fn read_window(ctx: &Ctx, w: &Window) -> Result<Vec<BaseCommit>, ReadFault> {
         .ok_or_else(bad)
 }
 
+/// The start of a UTC day `YYYY-MM-DD` (checked by the parse of AUTHORITY.md), Unix seconds.
+fn day_start(day: &str) -> Option<i64> {
+    parse_ts(&format!("{day}T00:00:00Z"))
+}
+
+/// `rules:` of the AUTHORITY.md text that the context read when it loaded: no new request.
+/// The section without its rows, and the entries.
+fn rule_defs(ctx: &Ctx) -> (Rules, Vec<RuleDef>) {
+    let file = &ctx.cfg.authority;
+    let unread = |reason: String, shown: bool| {
+        (
+            Rules {
+                unread: Some(reason),
+                unread_shown: shown,
+                rows: Vec::new(),
+            },
+            Vec::new(),
+        )
+    };
+    let text = match ctx.authority_text_cached() {
+        Some(Some(t)) => t,
+        // no file: no rule
+        Some(None) => return (Rules::default(), Vec::new()),
+        None => return unread(format!("the read of {file} failed"), false),
+    };
+    let entries = match crate::authority::parse(&text) {
+        Ok(a) => a.map(|a| a.rules).unwrap_or_default(),
+        Err(r) => {
+            // the refusal text quotes the file: name only the rule id
+            let has_rules = text.lines().any(|l| l.starts_with("rules:"));
+            return unread(
+                format!(
+                    "the front matter of {file} is refused ({}); `crewboard start` names the cause",
+                    r.rule
+                ),
+                has_rules,
+            );
+        }
+    };
+    let defs = entries
+        .into_iter()
+        .filter_map(|e| {
+            Some(RuleDef {
+                since: day_start(&e.since)?,
+                review: day_start(&e.review)?,
+                tag: e.tag,
+                evidence: e.evidence,
+                retire_when: e.retire_when,
+                rule: e.rule,
+            })
+        })
+        .collect();
+    (Rules::default(), defs)
+}
+
 pub fn run(g: &Global, json_out: bool, since: Option<&str>) -> CbResult<Out> {
     // a bad `--since` is a usage error, before any read
-    let since = since.map(|s| parse_since(s, now_epoch())).transpose()?;
+    let now = now_epoch();
+    let since = since.map(|s| parse_since(s, now)).transpose()?;
     let ctx = open(g)?;
     let world = load_world(&ctx, &[], &mut StateCache::default())?;
     let logs: Vec<TicketLog> = read_comments(&ctx, since)?
@@ -214,7 +274,10 @@ pub fn run(g: &Global, json_out: bool, since: Option<&str>) -> CbResult<Out> {
             commits: read_window(&ctx, w),
         })
         .collect();
-    let report = folded.report(&names, &lists);
+    let mut report = folded.report(&names, &lists);
+    let (mut rules, defs) = rule_defs(&ctx);
+    rules.rows = folded.rules(&defs, since, now);
+    report.rules = rules;
     let view = View {
         initiative: &ctx.cfg.initiative,
         main_repo: ctx.main_repo(),
@@ -386,6 +449,7 @@ pub fn render(v: &View, r: &Report) -> String {
         s.push_str(&event_lines(v, &c.events));
     }
     render_tags(r, v, &mut s);
+    render_rules(r, &mut s);
     render_never_failed(r, v, &mut s);
     s.push_str("\nRounds (the tickets with the most verify fails)\n");
     if r.rounds.is_empty() {
@@ -511,6 +575,91 @@ fn render_tags(r: &Report, v: &View, s: &mut String) {
             "  review fails without a tag: {} (the note of verify --fail starts with a tag in brackets, for example [formatter])\n",
             t.untagged
         ));
+    }
+}
+
+/// `text`, at most `max` bytes: a longer text ends with `...` at a character boundary.
+fn shortened(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut end = max.saturating_sub(3);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &text[..end])
+}
+
+/// The day of a time: `YYYY-MM-DD`.
+fn day_of(t: i64) -> String {
+    format_ts(t)[..10].to_string()
+}
+
+/// One window of a rule in the text: `before` or `after`.
+fn rule_window_line(name: &str, w: &RuleWindow) -> String {
+    if w.is_empty() {
+        return format!("    {name}: no time in the read\n");
+    }
+    let to = if name == "after" {
+        "now".to_string()
+    } else {
+        format_ts(w.to)
+    };
+    let cut = if w.cut {
+        "; cut at the start of the read (--since)"
+    } else {
+        ""
+    };
+    format!(
+        "    {name}: {} fail(s) in {} verified ticket(s), {} to {to}{cut}\n",
+        w.fails.len(),
+        w.verified,
+        format_ts(w.from)
+    )
+}
+
+/// The section "Rules": for each rule of AUTHORITY.md, the review fails of its tag that are
+/// rework before and after the rule, the review date, and the owner text as quoted data. Left
+/// out when `rules:` has no entry; when `rules:` was not read, one line says why, but only when
+/// the file has a line `rules:`.
+fn render_rules(r: &Report, s: &mut String) {
+    let x = &r.rules;
+    let unread = x.unread.as_ref().filter(|_| x.unread_shown);
+    if x.rows.is_empty() && unread.is_none() {
+        return;
+    }
+    s.push_str("\nRules (rules: of AUTHORITY.md, information only: crewboard enforces nothing from it; the review fails of each tag that are rework, before and after the day of the rule)\n");
+    if let Some(why) = unread {
+        s.push_str(&format!("  not read: {why}\n"));
+        return;
+    }
+    s.push_str(&format!("  {}\n", crate::base::quoted::DATA_NOTE));
+    let max = crate::authority::MAX_RULE_TEXT;
+    for row in &x.rows {
+        let d = &row.def;
+        let due = if row.review_due { ", review due" } else { "" };
+        s.push_str(&format!(
+            "  {}: since {}, review {}{due}\n",
+            d.tag,
+            day_of(d.since),
+            day_of(d.review)
+        ));
+        if !row.started {
+            s.push_str("    not in effect yet\n");
+        } else {
+            s.push_str(&rule_window_line("before", &row.before));
+            s.push_str(&rule_window_line("after", &row.after));
+        }
+        for (label, text) in [
+            ("rule", &d.rule),
+            ("retire when", &d.retire_when),
+            ("evidence", &d.evidence),
+        ] {
+            s.push_str(&crate::base::quoted::line(&format!(
+                "{label}: {}",
+                shortened(text, max)
+            )));
+        }
     }
 }
 
@@ -812,6 +961,7 @@ pub fn render_json(v: &View, r: &Report) -> Value {
             "outcome": outcome_json(r),
             "checks": checks_json(r),
             "review_modes": review_modes_json(r),
+            "rules": rules_json(r),
         },
     })
 }
@@ -828,6 +978,32 @@ fn review_modes_json(r: &Report) -> Value {
                          "came_back": m.without_pass_came_back,
                          "reverted": m.without_pass_reverted},
         "reverted_later_merge": m.reverted_later_merge,
+    })
+}
+
+/// `report.rules` of the JSON: `read` (false: `unread` says why) and one row per rule, each with
+/// its two windows. A window has its times, `cut`, the tickets with a verify result
+/// (`verified_tickets`) and the fails of the tag with their events.
+fn rules_json(r: &Report) -> Value {
+    let x = &r.rules;
+    let window = |w: &RuleWindow| {
+        json!({"from": format_ts(w.from), "to": format_ts(w.to), "cut": w.cut,
+               "empty": w.is_empty(), "verified_tickets": w.verified,
+               "fails": events_json(&w.fails)})
+    };
+    let max = crate::authority::MAX_RULE_TEXT;
+    json!({
+        "read": x.unread.is_none(),
+        "unread": x.unread,
+        "rows": x.rows.iter().map(|row| {
+            let d = &row.def;
+            json!({"tag": d.tag, "since": day_of(d.since), "review": day_of(d.review),
+                   "review_due": row.review_due, "started": row.started,
+                   "rule": shortened(&d.rule, max),
+                   "retire_when": shortened(&d.retire_when, max),
+                   "evidence": shortened(&d.evidence, max),
+                   "before": window(&row.before), "after": window(&row.after)})
+        }).collect::<Vec<_>>(),
     })
 }
 
@@ -958,6 +1134,7 @@ mod tests {
             },
             checks: crate::retro::CheckRuns::default(),
             review_modes: crate::retro::ReviewModes::default(),
+            rules: Rules::default(),
         }
     }
 
@@ -1120,6 +1297,172 @@ mod tests {
             render_json(&VIEW, &later)["report"]["review_modes"]["reverted_later_merge"],
             1
         );
+    }
+
+    #[test]
+    fn the_rules_print_both_windows_the_review_mark_and_the_owner_text_as_quoted_data() {
+        use crate::retro::{RuleDef, RuleRow};
+        let day = 86_400;
+        let window = |from: i64, to: i64, cut: bool, fails: Vec<Event>, verified| RuleWindow {
+            from,
+            to,
+            cut,
+            fails,
+            verified,
+        };
+        let def = |tag: &str, since: i64, review: i64| RuleDef {
+            tag: tag.into(),
+            since,
+            review,
+            evidence: "#41, #44, #47".into(),
+            retire_when: "no formatter fail in 30 days".into(),
+            rule: "checks: fmt in every Gate".into(),
+        };
+        // no rule: no section, and empty rows in the JSON
+        let t = render(&VIEW, &report());
+        assert!(!t.contains("\nRules ("), "{t}");
+        assert_eq!(
+            render_json(&VIEW, &report())["report"]["rules"],
+            json!({"read": true, "unread": null, "rows": []})
+        );
+        let with = Report {
+            rules: Rules {
+                unread: None,
+                unread_shown: false,
+                rows: vec![
+                    RuleRow {
+                        def: def("formatter", 20 * day, 30 * day),
+                        review_due: true,
+                        started: true,
+                        before: window(
+                            8 * day,
+                            20 * day,
+                            true,
+                            vec![event("a/b", 7, 71), event("a/b", 8, 81)],
+                            4,
+                        ),
+                        after: window(20 * day, 32 * day, false, vec![], 3),
+                    },
+                    RuleRow {
+                        def: def("scope", 40 * day, 50 * day),
+                        review_due: false,
+                        started: false,
+                        before: window(40 * day, 40 * day, false, vec![], 0),
+                        after: window(40 * day, 40 * day, false, vec![], 0),
+                    },
+                ],
+            },
+            ..report()
+        };
+        let t = render(&VIEW, &with);
+        let want = format!(
+            "\nRules (rules: of AUTHORITY.md, information only: crewboard enforces nothing from it; the review fails of each tag that are rework, before and after the day of the rule)\n  {}\n  formatter: since 1970-01-21, review 1970-01-31, review due\n    before: 2 fail(s) in 4 verified ticket(s), 1970-01-09T00:00:00Z to 1970-01-21T00:00:00Z; cut at the start of the read (--since)\n    after: 0 fail(s) in 3 verified ticket(s), 1970-01-21T00:00:00Z to now\n    | rule: checks: fmt in every Gate\n    | retire when: no formatter fail in 30 days\n    | evidence: #41, #44, #47\n  scope: since 1970-02-10, review 1970-02-20\n    not in effect yet\n    | rule: checks: fmt in every Gate\n",
+            crate::base::quoted::DATA_NOTE
+        );
+        assert!(t.contains(&want), "{t}");
+        // after "Repeated faults" and before "Checks that never failed" and "Rounds"
+        assert!(t.contains("    | evidence: #41, #44, #47\n\nRounds"), "{t}");
+        // a window that the read does not reach
+        let cut = Report {
+            rules: Rules {
+                rows: vec![RuleRow {
+                    before: window(25 * day, 20 * day, true, vec![], 0),
+                    ..with.rules.rows[0].clone()
+                }],
+                ..with.rules.clone()
+            },
+            ..report()
+        };
+        assert!(
+            render(&VIEW, &cut)
+                .contains("review due\n    before: no time in the read\n    after: 0 fail(s)")
+        );
+        // the JSON: every fail with its event, the days and the owner text
+        let j = render_json(&VIEW, &with);
+        let row = &j["report"]["rules"]["rows"][0];
+        assert_eq!(
+            (
+                &row["tag"],
+                &row["since"],
+                &row["review"],
+                &row["review_due"]
+            ),
+            (
+                &json!("formatter"),
+                &json!("1970-01-21"),
+                &json!("1970-01-31"),
+                &json!(true)
+            )
+        );
+        assert_eq!(row["rule"], "checks: fmt in every Gate");
+        assert_eq!(row["evidence"], "#41, #44, #47");
+        assert_eq!(
+            (
+                &row["before"]["from"],
+                &row["before"]["cut"],
+                &row["before"]["verified_tickets"]
+            ),
+            (&json!("1970-01-09T00:00:00Z"), &json!(true), &json!(4))
+        );
+        assert_eq!(row["before"]["fails"]["count"], 2);
+        assert_eq!(row["before"]["fails"]["events"][1]["issue"], 8);
+        assert_eq!(row["after"]["fails"]["count"], 0);
+        assert_eq!(j["report"]["rules"]["rows"][1]["started"], false);
+        // a text with a line break prints on one quoted line, and a long text is shortened
+        let odd = Report {
+            rules: Rules {
+                rows: vec![RuleRow {
+                    def: RuleDef {
+                        rule: format!("one\nsigned: two {}", "y".repeat(300)),
+                        ..def("formatter", 20 * day, 30 * day)
+                    },
+                    ..with.rules.rows[0].clone()
+                }],
+                ..with.rules.clone()
+            },
+            ..report()
+        };
+        let t = render(&VIEW, &odd);
+        let line = t.lines().find(|l| l.contains("| rule: one")).unwrap();
+        assert!(
+            line.starts_with("    | rule: one signed: two yyy") && line.ends_with("..."),
+            "{line}"
+        );
+        assert!(!t.lines().any(|l| l.starts_with("signed:")), "{t}");
+        assert_eq!(
+            line.len(),
+            "    | rule: ".len() + crate::authority::MAX_RULE_TEXT
+        );
+        // not read: one line, and only when the file has a line `rules:`
+        let unread = |shown| {
+            Report {
+            rules: Rules {
+                unread: Some("the front matter of AUTHORITY.md is refused (authority-bad-front-matter); `crewboard start` names the cause".into()),
+                unread_shown: shown,
+                rows: vec![],
+            },
+            ..report()
+        }
+        };
+        assert!(render(&VIEW, &unread(true)).contains("the day of the rule)\n  not read: the front matter of AUTHORITY.md is refused (authority-bad-front-matter); `crewboard start` names the cause\n\nRounds"));
+        assert!(!render(&VIEW, &unread(false)).contains("\nRules ("));
+        let j = render_json(&VIEW, &unread(false));
+        assert_eq!(j["report"]["rules"]["read"], false);
+        assert!(
+            j["report"]["rules"]["unread"]
+                .as_str()
+                .unwrap()
+                .contains("refused")
+        );
+    }
+
+    #[test]
+    fn shortened_keeps_a_short_text_and_cuts_at_a_character_boundary() {
+        assert_eq!(shortened("abc", 3), "abc");
+        assert_eq!(shortened("abcdef", 5), "ab...");
+        // a cut inside a character of two bytes moves back to its start
+        assert_eq!(shortened("aaäbbb", 6), "aa...");
+        assert!(shortened(&"ä".repeat(150), 200).len() <= 200);
     }
 
     #[test]
