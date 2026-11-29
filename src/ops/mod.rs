@@ -35,6 +35,7 @@ pub(crate) mod pr_state;
 pub(crate) mod profile;
 pub(crate) mod prune;
 pub(crate) mod queue;
+pub(crate) mod readiness;
 mod registry_post;
 pub mod repeat_cmd;
 pub(crate) mod repo_migration;

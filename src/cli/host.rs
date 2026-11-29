@@ -447,6 +447,21 @@ pub(super) fn dispatch(cli: &Cli, c: &HostCmd) -> Outcome {
             }
             Err(e) => fail(e),
         },
+        HostCmd::Doctor {
+            readiness: true,
+            sel,
+            ..
+        } => match ops::readiness::run(&global(cli, sel, false)) {
+            Ok(text) => {
+                print!("{text}");
+                Outcome {
+                    exit: Exit::Ok,
+                    code: None,
+                    message: None,
+                }
+            }
+            Err(e) => fail(e),
+        },
         HostCmd::Doctor { board, sel, .. } => {
             let (host, host_verdict) = ops::doctor::host_report(&ops::doctor::Host::probe());
             print!("{host}");

@@ -2,6 +2,18 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Added:
+
+- `doctor --readiness` says how ready the main repo is to run agents without you. It reads
+  only, and its exit is 0 whatever it finds. One line per criterion, `ok` or `missing` with
+  the fix: `AUTHORITY.md` valid, named `checks`, `protected_paths` set and covering every file
+  that a check runs, a rule on the default branch, a required status check (or `ci_mode:
+  local`), `max_rounds` and `daily_digest`. Then the share of open tickets whose `Gate` field
+  is typed (`ci` or `checks: a, b`) and `n of 7 criteria met`. Eight requests on a board of up
+  to 100 items. Guide: `docs/guides/owner.md#readiness`.
+
 ## v0.15.0 (2026-11-29)
 
 Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.

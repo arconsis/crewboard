@@ -697,16 +697,39 @@ pub fn check_no_required_checks(
     branch: &Value,
     rules: Result<&Value, (u16, String)>,
 ) -> Result<(), String> {
-    let protected = branch
-        .get("protected")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| format!("the answer for branch {base} has no `protected`"))?;
+    match required_checks(base, branch, rules) {
+        RequiredChecks::None => Ok(()),
+        RequiredChecks::Required(why) | RequiredChecks::Unknown(why) => Err(why),
+    }
+}
+
+/// What the answers say about required checks on a branch ([`required_checks`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequiredChecks {
+    /// No status check and no rule that needs a check applies.
+    None,
+    /// GitHub waits for a check before a merge (the text names it).
+    Required(String),
+    /// The answers cannot tell (the text says why).
+    Unknown(String),
+}
+
+/// The judgment behind [`check_no_required_checks`], with "required" apart from "cannot
+/// tell". `doctor --readiness` asks it too. Pure.
+pub fn required_checks(
+    base: &str,
+    branch: &Value,
+    rules: Result<&Value, (u16, String)>,
+) -> RequiredChecks {
+    let Some(protected) = branch.get("protected").and_then(Value::as_bool) else {
+        return RequiredChecks::Unknown(format!("the answer for branch {base} has no `protected`"));
+    };
     if protected {
-        let rsc = branch
-            .pointer("/protection/required_status_checks")
-            .ok_or_else(|| {
-                format!("branch {base} is protected and its required status checks cannot be read")
-            })?;
+        let Some(rsc) = branch.pointer("/protection/required_status_checks") else {
+            return RequiredChecks::Unknown(format!(
+                "branch {base} is protected and its required status checks cannot be read"
+            ));
+        };
         let level = rsc
             .get("enforcement_level")
             .and_then(Value::as_str)
@@ -725,7 +748,7 @@ pub fn check_no_required_checks(
             }
         }
         if level != "off" && !names.is_empty() {
-            return Err(format!(
+            return RequiredChecks::Required(format!(
                 "branch {base} requires the status checks {}; GitHub waits for them, so a PR without a run cannot merge",
                 names.join(", ")
             ));
@@ -733,9 +756,11 @@ pub fn check_no_required_checks(
     }
     match rules {
         Ok(v) => {
-            let arr = v
-                .as_array()
-                .ok_or_else(|| format!("the rules answer for branch {base} is not a list"))?;
+            let Some(arr) = v.as_array() else {
+                return RequiredChecks::Unknown(format!(
+                    "the rules answer for branch {base} is not a list"
+                ));
+            };
             const NEED_A_CHECK: [&str; 4] = [
                 "required_status_checks",
                 "workflows",
@@ -747,14 +772,14 @@ pub fn check_no_required_checks(
                     .and_then(Value::as_str)
                     .filter(|t| NEED_A_CHECK.contains(t))
             }) {
-                return Err(format!(
+                return RequiredChecks::Required(format!(
                     "a ruleset of branch {base} has the rule {r}; GitHub waits for it, so a PR without a run cannot merge"
                 ));
             }
-            Ok(())
+            RequiredChecks::None
         }
-        Err((403, m)) if m.contains("Upgrade to GitHub Pro") => Ok(()),
-        Err((s, m)) => Err(format!(
+        Err((403, m)) if m.contains("Upgrade to GitHub Pro") => RequiredChecks::None,
+        Err((s, m)) => RequiredChecks::Unknown(format!(
             "the rules of branch {base} cannot be read (HTTP {s}: {m})"
         )),
     }
@@ -1467,6 +1492,40 @@ mod tests {
         }
         assert!(check_no_required_checks("main", &off, Err((404, "Not Found".into()))).is_err());
         assert!(check_no_required_checks("main", &off, Err((403, "Forbidden".into()))).is_err());
+    }
+
+    #[test]
+    fn required_checks_tell_required_apart_from_cannot_tell() {
+        let empty = serde_json::json!([]);
+        let req = serde_json::json!({"protected": true, "protection": {"enabled": true,
+            "required_status_checks": {"enforcement_level": "everyone", "contexts": ["ci"], "checks": []}}});
+        assert!(matches!(
+            required_checks("main", &req, Ok(&empty)),
+            RequiredChecks::Required(_)
+        ));
+        let rule = serde_json::json!([{"type": "required_status_checks"}]);
+        let open = serde_json::json!({"protected": false});
+        assert!(matches!(
+            required_checks("main", &open, Ok(&rule)),
+            RequiredChecks::Required(_)
+        ));
+        assert_eq!(
+            required_checks("main", &open, Ok(&empty)),
+            RequiredChecks::None
+        );
+        for (branch, rules) in [
+            (serde_json::json!({"protected": true}), Ok(&empty)),
+            (serde_json::json!({}), Ok(&empty)),
+            (open.clone(), Err((500, "boom".to_string()))),
+        ] {
+            assert!(
+                matches!(
+                    required_checks("main", &branch, rules.clone()),
+                    RequiredChecks::Unknown(_)
+                ),
+                "{branch}"
+            );
+        }
     }
 
     #[test]

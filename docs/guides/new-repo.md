@@ -52,6 +52,8 @@ The move:
    (`crewboard ticket new`). Link the old issue in the text if its discussion matters.
 7. **Smoke test.** `crewboard doctor --board --initiative <new-initiative>`, then as an agent
    `crewboard status`: every agent is `trusted`, and the tickets are on the new board.
+   `crewboard doctor --readiness --initiative <new-initiative>` lists what the repo still needs
+   before agents work without you ([Readiness](owner.md#readiness)).
 8. **Retire the old crew.** Leave the old board as it is, or close the project on GitHub (you can
    reopen it). An archive is only read. Do not point a newer crewboard
    release at it later; a release can drop support for old board options.
