@@ -2498,3 +2498,77 @@ fn a_review_is_due_from_its_day_on_and_a_rule_of_a_later_day_is_not_in_effect() 
     assert!(rows[0].before.is_empty() && rows[0].after.is_empty());
     assert_eq!(rule_counts(&rows), [((0, 0), (0, 0))]);
 }
+
+/// (expected, received, the issues of the waiting tickets) of one row.
+fn expect_counts(row: &ExpectRow) -> (usize, usize, Vec<u64>) {
+    let waiting: Vec<&Event> = row.waiting.iter().collect();
+    (row.expected, row.received, issues(&waiting))
+}
+
+#[test]
+fn expected_and_received_counts_each_step_against_the_step_before_it() {
+    let drop = "dropped: not needed\n";
+    let logs = [
+        // assigned, no done, open: a gap that waits since the assignment
+        Log::new(1).assign(1).build(),
+        // assigned, no done, dropped: a gap on a ticket that ended
+        Log::new(2).assign(1).coord(2, Kind::Info, drop).build(),
+        // a done without a verify result, open
+        Log::new(3).assign(1).done(2).build(),
+        // two dones before a verify result: the first is replaced, not expected
+        Log::new(4)
+            .assign(1)
+            .done(2)
+            .done(3)
+            .pass(4)
+            .merged(5)
+            .build(),
+        // a pass that is not merged, open
+        Log::new(5).assign(1).done(2).pass(3).build(),
+        // a fail after the pass: no merge is expected
+        Log::new(6)
+            .assign(1)
+            .done(2)
+            .pass(3)
+            .fail(4, &[review("[x] wrong")])
+            .build(),
+        // an accepted head-moved fail after the pass: the pass counts, the merge came
+        Log::new(7)
+            .assign(1)
+            .done(2)
+            .pass(3)
+            .fail(4, &[head_moved()])
+            .merged(5)
+            .build(),
+        // merged without a verify result: a gap on a ticket that ended
+        Log::new(8).assign(1).done(2).merged(3).build(),
+    ];
+    let r = retro(&logs);
+    let x = &r.expected;
+    assert_eq!(expect_counts(&x.done), (8, 6, vec![1]));
+    assert_eq!(x.done.missing(), 2);
+    assert_eq!(expect_counts(&x.verify), (6, 4, vec![3]));
+    assert_eq!(expect_counts(&x.merge), (3, 2, vec![5]));
+    // the message that waits: the assignment, the done, the pass
+    assert_eq!(x.done.waiting[0].url, url(100));
+    assert_eq!(x.verify.waiting[0].url, url(301));
+    assert_eq!(x.merge.waiting[0].url, url(502));
+    // the done row agrees with the volume numbers
+    assert_eq!((x.done.expected, x.done.received), (r.tickets, r.delivered));
+    // control: a ticket that ran the whole flow leaves no gap
+    let whole = Log::new(9).assign(1).done(2).pass(3).merged(4).build();
+    let x = retro(&[whole]).expected;
+    for row in [&x.done, &x.verify, &x.merge] {
+        assert_eq!(expect_counts(row), (1, 1, vec![]));
+    }
+    // the gap of an ended ticket is counted, not listed: the owner moves it back, and it waits
+    let moved = Log::new(10)
+        .assign(1)
+        .coord(2, Kind::Info, drop)
+        .owner(3, "/crew move Ready")
+        .build();
+    assert_eq!(
+        expect_counts(&retro(&[moved]).expected.done),
+        (1, 0, vec![10])
+    );
+}

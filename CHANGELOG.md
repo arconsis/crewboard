@@ -31,8 +31,24 @@ Added:
   as quoted data. With `--since`, a window starts no earlier than the read and is marked
   `cut`. No new request. `--json` has `report.rules`. Spec:
   `docs/design/spec/retro.md#rules`; guide: `docs/guides/lessons.md`.
+- `retro` has the section "Expected and received". It counts each step against the step that
+  made it due: a `done` for each assigned ticket, a verify result for each `done` (a `done`
+  that the next `done` replaced first is not expected), and a merge for each ticket whose
+  latest verify result is a pass. The gap on a ticket that has not ended is listed with the
+  message that waits; the gap on an ended ticket is counted. A silent agent no longer makes
+  the work look complete. No new request. `--json` has `report.expected_received`. Spec:
+  `docs/design/spec/retro.md#expected-and-received`.
 
 Changed:
+
+- The daily digest counts the agents that were expected against those it heard:
+  `Agents: <n> expected; heartbeat in time <n>; late <n>; dead <n>; no sign of life <n>`, with
+  names. Before, it named only the late and the dead agents, so an approved agent that never
+  started was not in the text. An agent is expected when the registry log approved it and did
+  not end it, and its `State` is not `requested` or `left`. An expected agent with no sign of
+  life (State `approved`, no State) makes the health `AT_RISK`, as a late agent does. The line
+  of the model wakes names the limit of a day: `model wakes: <n> of 6 (the limit of a day)`. No
+  new request. Spec: `docs/design/spec/agents.md#headless-coordinator`.
 
 - A typed text (`--body`, `--local-run`, the text of `say` and the other free texts) is
   refused with `text-reads-as-act`, in every config dir, when a line starts with

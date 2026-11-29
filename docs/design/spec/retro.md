@@ -63,6 +63,7 @@ agent: a retrospective looks for classes of causes, and a ranking of agents hide
 | Section | Content |
 |---|---|
 | Volume | The first and the last message time, the tickets with an assignment, the delivered tickets (at least one `done`), the [merged work without an assignment](#dropped-with-a-merged-pr). |
+| Expected and received | Each step of the flow against the step before it: a `done` for each assigned ticket, a verify result for each `done`, a merge for each ticket whose latest verify result is a pass. For each step the received count of the expected, the gap, and the part of the gap on tickets that have not ended, listed with the message that waits. [Expected and received](#expected-and-received) has the definitions. |
 | Verify | The tickets with a verify result. The tickets whose first result is a pass, with their share; when accepted fails exist (below), a second figure counts a ticket whose first result is an accepted fail as passed. The tickets with a fail and the number of fails, each with and without the accepted fails. The tickets that went back two times or more (two or more fails that are rework). The passes whose local-run line the tool wrote (`verify --run-check`), against all passes: how much of the verify work a machine decides. |
 | Gates | The tickets by the kind of their signed Gate: the `gate:` line of the latest assignment, never the issue body. `ci` is the typed CI-only Gate that the [headless coordinator](agents.md#headless-coordinator) can verify and merge; every other text is "another Gate". For each kind: the tickets and the share whose first verify passed. The share of `ci` tickets says how much of the work CI alone can decide. |
 | Verify fails by class | For each class: the count and the fails (ticket and URL). The text lists the latest 5 fails of a class and then the line `... and N more (--json lists all)`. The same limit holds for every list of the text. `--json` lists all. |
@@ -103,6 +104,32 @@ agent.
 
 When the period has no ticket, the text prints the line of the merged work without an
 assignment only when that number is not 0. The exit code stays 1.
+
+### Expected and received
+
+A count of what arrived does not show what is missing. A dead or silent agent leaves no
+message, so the other sections count less and look complete. This section counts each step
+against the step that made it due. It reads the messages that the other sections read and
+names no agent.
+
+- **done** (JSON: `expected_received.done`): the tickets with an assignment are expected; a
+  ticket with at least one `done` of its assignee is received. The same numbers as Volume. A
+  waiting ticket is listed with its latest assignment.
+- **verify result** (JSON: `expected_received.verify`): each `done` is expected; it is received
+  when a verify result of a coordinator follows it before the next `done` of the ticket. A
+  `done` that the next `done` replaced before any verify result is not expected: the new head
+  is what the coordinator verifies. A waiting ticket is listed with its latest `done`.
+- **merge** (JSON: `expected_received.merge`): a ticket whose latest verify result is a pass is
+  expected; a fail that is `accepted-after-head-moved` is skipped, as in
+  [Review modes](#review-modes). It is received when, after that pass, a close says the PR is
+  merged or a drop records a merged PR. A waiting ticket is listed with the pass.
+
+The gap of a step is `expected - received`. Its part on tickets that have not ended (the
+log does not end them in Done or Dropped) still waits: the text lists it with the URL of the
+message that waits, at most 5 per step, as every list. The part on tickets that ended is only
+counted: such a ticket closed another way, for example a drop without a `done`, or a merge
+without a verify result. `--json` has for each step `expected`, `received`, `missing` and
+`waiting` (every event).
 
 ### Outcome
 
@@ -438,7 +465,8 @@ It is the only read of commits, and `retro` reads no PR. A report without a merg
 no such request. The section [Checks that never failed](#checks-that-never-failed) reads the
 signed lines in the comments above and sends no request of its own. The section
 [Review modes](#review-modes) reads the verify results in the same comments and the numbers of
-Outcome: no request of its own. The section [Rules](#rules) reads `rules:` from the text of
+Outcome: no request of its own. The section [Expected and received](#expected-and-received)
+reads the messages in the same comments: no request of its own. The section [Rules](#rules) reads `rules:` from the text of
 `AUTHORITY.md` that `retro` reads anyway, and the verify results in the same comments: no
 request of its own, with or without `rules:`.
 

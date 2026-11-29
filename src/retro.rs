@@ -371,6 +371,53 @@ pub struct ReviewModes {
     pub reverted_later_merge: usize,
 }
 
+/// One step of the section "Expected and received": what the step before it made due, and how
+/// much of it arrived. `expected - received` is the gap.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExpectRow {
+    pub expected: usize,
+    pub received: usize,
+    /// The part of the gap whose ticket has not ended: for each such ticket, the message that
+    /// still waits for its answer. The rest of the gap is on tickets that ended.
+    pub waiting: Vec<Event>,
+}
+
+impl ExpectRow {
+    /// The expected items that did not arrive.
+    pub fn missing(&self) -> usize {
+        self.expected - self.received
+    }
+
+    /// Count one expected item. `got`: it arrived. `open`: its ticket has not ended. `last`:
+    /// the message that waits for it.
+    fn add(&mut self, got: bool, open: bool, last: Option<&Event>) {
+        self.expected += 1;
+        if got {
+            self.received += 1;
+        } else if open {
+            self.waiting.extend(last.cloned());
+        }
+    }
+}
+
+/// What each step of the flow expected, against what arrived (spec/retro#expected-and-received).
+/// A silent agent leaves a gap here: it does not make the work look complete.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExpectedReceived {
+    /// Assigned tickets, and those with a `done` of the assignee. A waiting ticket waits since
+    /// its latest assignment.
+    pub done: ExpectRow,
+    /// Each `done`, and those that a verify result of a coordinator answers: a verify result
+    /// after it and before the next `done`. A `done` that the next `done` replaced before any
+    /// verify result is not expected. A waiting ticket waits since its latest `done`.
+    pub verify: ExpectRow,
+    /// Tickets whose latest verify result is a pass (a fail that is
+    /// [`ACCEPTED_AFTER_HEAD_MOVED`] left out, as in "Review modes"), and those with a close
+    /// after that pass that says the PR is merged, or a drop that records a merged PR. A waiting
+    /// ticket waits since that pass.
+    pub merge: ExpectRow,
+}
+
 /// The fails of one class.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClassRow {
@@ -586,6 +633,8 @@ pub struct Report {
     pub tickets: usize,
     /// Tickets with at least one `done` of the assignee.
     pub delivered: usize,
+    /// Each step against the step before it: the section "Expected and received".
+    pub expected: ExpectedReceived,
     /// The counted messages of the tickets.
     pub messages: usize,
     /// How many of them fail only the replay window (a wrong clock, not a copy).
@@ -697,8 +746,10 @@ struct TicketFacts {
     assigned: Option<i64>,
     /// The signed Gate of the latest assignment; `None`: no signed gate line.
     gate: Option<crate::headless::Gate>,
-    /// Creation time of each `done` of the assignee.
-    dones: Vec<i64>,
+    /// The latest assignment of a coordinator.
+    assignment: Option<Event>,
+    /// Each `done` of the assignee.
+    dones: Vec<Event>,
     verifies: Vec<Verified>,
     closes: Vec<(CloseKind, Event)>,
     /// The comment ids of the drop notices that record a merged PR.
@@ -883,6 +934,7 @@ fn facts_of(log: &TicketLog) -> TicketFacts {
         match (m.kind, act) {
             (_, Act::Assignment { gate, .. }) if coordinator => {
                 f.assigned.get_or_insert(m.created);
+                f.assignment = Some(ev());
                 // the latest assignment decides, as for the headless coordinator
                 f.gate = gate.as_deref().map(crate::headless::Gate::parse);
                 assignee = Some(m.to.as_str());
@@ -943,7 +995,7 @@ fn facts_of(log: &TicketLog) -> TicketFacts {
             // (`ops::late::late_info_exists`)
             (_, Act::Late { .. }) if m.to == "owner" => f.late.push(ev()),
             (Some(Kind::Done), _) if by_assignee && parse_evidence(&m.body).is_some() => {
-                f.dones.push(m.created);
+                f.dones.push(ev());
                 // the red proof of a dev is the maker's own claim: only a coordinator line's counts
                 let line = kv(&m.body, "local-gate");
                 f.check_runs
@@ -1462,7 +1514,7 @@ fn flow(logs: &[&TicketLog], facts: &[TicketFacts]) -> Flow {
         }
         out.dropped_merged
             .extend(ended_drop_with_pr(log, f).cloned());
-        let (Some(assigned), Some(done)) = (f.assigned, f.dones.first().copied()) else {
+        let (Some(assigned), Some(done)) = (f.assigned, f.dones.first().map(|d| d.at)) else {
             continue;
         };
         to_done.push(done - assigned);
@@ -1556,6 +1608,7 @@ impl Folded<'_> {
         Report {
             tickets: tickets.len(),
             delivered: facts.iter().filter(|f| !f.dones.is_empty()).count(),
+            expected: expected_received(tickets, facts),
             messages: times().count(),
             outside_window: tickets.iter().map(|l| l.outside_window).sum(),
             first: times().min(),
@@ -1683,6 +1736,42 @@ fn review_modes(tickets: &[&TicketLog], facts: &[TicketFacts], outcome: &Outcome
     out.without_pass_came_back = count(&came_back, None);
     out.without_pass_reverted = count(&reverted, None);
     out.reverted_later_merge = later.len();
+    out
+}
+
+/// The section "Expected and received". `tickets` and `facts` are in the same order. The order
+/// of two messages of one ticket is their comment order.
+fn expected_received(tickets: &[&TicketLog], facts: &[TicketFacts]) -> ExpectedReceived {
+    let mut out = ExpectedReceived::default();
+    for (log, f) in tickets.iter().zip(facts) {
+        let open = !matches!(fold_ticket(&log.msgs).status, Expected::Is(s) if s.ended());
+        out.done
+            .add(!f.dones.is_empty(), open, f.assignment.as_ref());
+        for (i, d) in f.dones.iter().enumerate() {
+            let next = f.dones.get(i + 1).map_or(u64::MAX, |n| n.comment_id);
+            let answered = f
+                .verifies
+                .iter()
+                .any(|v| (d.comment_id + 1..next).contains(&v.event.comment_id));
+            // replaced by the next `done` before any verify result: not expected
+            if answered || next == u64::MAX {
+                out.verify.add(answered, open, Some(d));
+            }
+        }
+        if let Some(pass) = f
+            .verifies
+            .iter()
+            .rev()
+            .find(|v| !v.accepted)
+            .filter(|v| v.pass)
+        {
+            let merged = f.closes.iter().any(|(k, ev)| {
+                ev.comment_id > pass.event.comment_id
+                    && (is_merge_close(*k) || f.drops_with_pr.contains(&ev.comment_id))
+            });
+            out.merge.add(merged, open, Some(&pass.event));
+        }
+    }
     out
 }
 

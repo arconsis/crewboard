@@ -129,11 +129,15 @@ struct Scan<'a> {
 
 /// The count of the model wakes of the unattended coordinator, as the unit of a
 /// `wake --tick --runtime` holds it: a UTC day (`YYYY-MM-DD`, empty when the unit has no count
-/// yet) and the wakes of that day. The daily digest names the count of the day before today.
+/// yet) and the wakes of that day. The daily digest names the count of the day before today,
+/// against the limit of a day.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelWakes {
     pub day: String,
     pub count: u32,
+    /// The model wakes that the unit starts in one UTC day at most (the limit of the wake
+    /// policy; `ops` does not read the wake module, so the unit passes it).
+    pub limit: u32,
 }
 
 /// What the tick needs to run the checks of a ticket whose Gate is `checks: ...`.
@@ -699,10 +703,17 @@ fn daily_digest(ac: &AgentCtx, s: &Scan<'_>, tick_text: &str) -> CbResult<String
         if !e.approved() || e.rejected || e.departure.is_some_and(|d| d.ended()) {
             continue;
         }
-        match crate::ctx::agent_liveness(s.world, &e.name, s.now, ac.ctx.hb_interval).2 {
-            crate::late::liveness::Liveness::Late { .. } => facts.late.push(e.name.clone()),
-            crate::late::liveness::Liveness::Dead { .. } => facts.dead.push(e.name.clone()),
-            _ => {}
+        let (state, _, live) =
+            crate::ctx::agent_liveness(s.world, &e.name, s.now, ac.ctx.hb_interval);
+        let Some(heard) = digest::heard(state.as_deref(), &live) else {
+            continue;
+        };
+        facts.expected += 1;
+        match heard {
+            digest::Heard::InTime => {}
+            digest::Heard::Late => facts.late.push(e.name.clone()),
+            digest::Heard::Dead => facts.dead.push(e.name.clone()),
+            digest::Heard::NoSign => facts.silent.push(e.name.clone()),
         }
     }
     facts.unattended = unattended_part(ac, s);
@@ -753,7 +764,7 @@ fn unattended_part(ac: &AgentCtx, s: &Scan<'_>) -> Option<crate::ops::digest::Un
         report,
         wakes: s
             .model_wakes
-            .map(|w| if w.day == day { w.count } else { 0 }),
+            .map(|w| (if w.day == day { w.count } else { 0 }, w.limit)),
         waiting: s.judged.borrow().clone(),
     })
 }
