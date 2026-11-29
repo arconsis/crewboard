@@ -705,15 +705,19 @@ fn daily_digest(ac: &AgentCtx, s: &Scan<'_>, tick_text: &str) -> CbResult<String
         }
         let (state, _, live) =
             crate::ctx::agent_liveness(s.world, &e.name, s.now, ac.ctx.hb_interval);
-        let Some(heard) = digest::heard(state.as_deref(), &live) else {
+        // the log stops it (the ended ones are skipped above); `me`: this tick runs as it
+        let logged_stop = e.departure.is_some();
+        let me = e.name == s.me.name;
+        let Some(heard) = digest::heard(state.as_deref(), &live, logged_stop, me) else {
             continue;
         };
-        facts.expected += 1;
+        facts.expected += usize::from(heard.expected());
         match heard {
             digest::Heard::InTime => {}
             digest::Heard::Late => facts.late.push(e.name.clone()),
             digest::Heard::Dead => facts.dead.push(e.name.clone()),
             digest::Heard::NoSign => facts.silent.push(e.name.clone()),
+            digest::Heard::LeftOnBoard => facts.left_board.push(e.name.clone()),
         }
     }
     facts.unattended = unattended_part(ac, s);

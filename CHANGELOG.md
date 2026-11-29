@@ -45,8 +45,11 @@ Changed:
   `Agents: <n> expected; heartbeat in time <n>; late <n>; dead <n>; no sign of life <n>`, with
   names. Before, it named only the late and the dead agents, so an approved agent that never
   started was not in the text. An agent is expected when the registry log approved it and did
-  not end it, and its `State` is not `requested` or `left`. An expected agent with no sign of
-  life (State `approved`, no State) makes the health `AT_RISK`, as a late agent does. The line
+  not end it, and its `State` is not `left`. An expected agent with no sign of life (State
+  `approved` or `requested`, no State, or a value that is no State) makes the health
+  `AT_RISK`, as a late agent does. The coordinator that runs the tick never has no sign of
+  life. An agent in the State `left` without a stop in the registry log is named apart
+  (`left on the board only (no stop in the log)`) and changes no health. The line
   of the model wakes names the limit of a day: `model wakes: <n> of 6 (the limit of a day)`. No
   new request. Spec: `docs/design/spec/agents.md#headless-coordinator`.
 

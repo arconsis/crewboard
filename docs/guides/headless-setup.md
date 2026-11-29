@@ -360,8 +360,9 @@ Set `daily_digest: true` in `AUTHORITY.md`, and the first tick of each UTC day p
 project status update: the tickets by Status, the agents, and the Review tickets that wait for
 a person, with the reason for each. The line of the agents counts the expected agents against
 those heard in time, for example `Agents: 4 expected; heartbeat in time 2; late 1 (a); dead 0;
-no sign of life 1 (b)`. An approved agent that never ran `start` has no sign of life; an agent
-in the State `requested` or `left` is not expected. GitHub sends the update to the people who
+no sign of life 1 (b)`. An approved agent that never ran `start` has no sign of life. An agent
+in the State `left` is not expected when the registry log stops it; without such a stop the
+line names it as `left on the board only`. GitHub sends the update to the people who
 follow the project. The health value is `Off track` when an agent is dead and `At risk` when an
 agent is late, an expected agent has no sign of life, or a ticket waits for you. No model writes the text. With the unattended
 coordinator on, it also has the facts of the day before about it
