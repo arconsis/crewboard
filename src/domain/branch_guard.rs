@@ -54,6 +54,16 @@ pub fn rules_protect(rules: &Value) -> bool {
     rules.as_array().is_some_and(|a| !a.is_empty())
 }
 
+/// Does the answer of `GET repos/{r}/rules/branches/{b}` hold a rule of type `pull_request`?
+/// `None`: the answer is no list, so it cannot tell. A classic branch protection does not show
+/// here. `doctor --readiness` asks it.
+pub fn rules_require_pr(rules: &Value) -> Option<bool> {
+    rules.as_array().map(|a| {
+        a.iter()
+            .any(|r| r.get("type").and_then(Value::as_str) == Some("pull_request"))
+    })
+}
+
 /// The verdict after the rules read, for a branch whose `protected` is false (`prior` is
 /// [`Guard::Open`]; any other prior stands). A rule shows: [`Guard::Protected`]. A read that
 /// fails, or an answer that is no list, is [`Guard::Unknown`]: it is not a "no". One failure

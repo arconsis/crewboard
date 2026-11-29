@@ -136,7 +136,7 @@ fn covers_nothing(glob: &str) -> Option<&'static str> {
 }
 
 /// A file name or a glob for a refusal text: a control character reads as `?`.
-fn printable(s: &str) -> String {
+pub(crate) fn printable(s: &str) -> String {
     s.chars()
         .map(|c| if c.is_control() { '?' } else { c })
         .collect()

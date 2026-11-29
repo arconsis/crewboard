@@ -70,6 +70,8 @@ fn a_ready_repo_meets_every_criterion_and_counts_the_typed_gates() {
     fake.set_branch_answer(json!({"name": "main", "protected": true,
         "protection": {"enabled": true, "required_status_checks":
             {"enforcement_level": "everyone", "contexts": ["ci"], "checks": []}}}));
+    // the ruleset that `init` creates: it requires a pull request
+    fake.set_rules_answer(200, json!([{"type": "deletion"}, {"type": "pull_request"}]));
     // three tickets on the board: two typed Gates and one in prose; one more is not assigned
     // and so not on the board
     let gates = [
@@ -96,9 +98,9 @@ fn a_ready_repo_meets_every_criterion_and_counts_the_typed_gates() {
         ("protected paths", "scripts/, Cargo.toml"),
         (
             "branch rule",
-            "a rule protects main of fake-owner/fake-repo",
+            "a ruleset requires a pull request on main of fake-owner/fake-repo",
         ),
-        ("required CI", "main requires a status check"),
+        ("required CI", "main requires the status checks ci"),
         ("round limit", "max_rounds: 3"),
         ("daily digest", "daily_digest: true"),
     ] {
@@ -135,4 +137,23 @@ fn a_check_that_runs_an_unprotected_file_misses_the_protected_paths_criterion() 
         "missing  protected paths: checks run files that no protected path covers: scripts/test.sh. Fix: add them to protected_paths"
     );
     assert_eq!(line(&o, "ok       checks: "), "ok       checks: tests");
+}
+
+#[test]
+fn a_protected_branch_without_a_pull_request_rule_is_not_confirmed() {
+    let (fake, _c, _b) = crew();
+    // a classic rule only, and a readable rules list without `pull_request`
+    fake.set_branch_answer(json!({"name": "main", "protected": true,
+        "protection": {"enabled": true, "required_status_checks":
+            {"enforcement_level": "off", "contexts": [], "checks": []}}}));
+    fake.set_rules_answer(200, json!([{"type": "non_fast_forward"}]));
+    let o = readiness(&fake);
+    assert!(
+        line(&o, "missing  branch rule: ").starts_with(
+            "missing  branch rule: not confirmed: no rule found that requires a pull request (a classic rule may still require one)"
+        ),
+        "{}",
+        o.all()
+    );
+    assert!(line(&o, "missing  required CI: ").contains("requires no status check"));
 }

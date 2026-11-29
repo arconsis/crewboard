@@ -7,12 +7,16 @@ This file lists the changes of crewboard, one section for each release.
 Added:
 
 - `doctor --readiness` says how ready the main repo is to run agents without you. It reads
-  only, and its exit is 0 whatever it finds. One line per criterion, `ok` or `missing` with
-  the fix: `AUTHORITY.md` valid, named `checks`, `protected_paths` set and covering every file
-  that a check runs, a rule on the default branch, a required status check (or `ci_mode:
-  local`), `max_rounds` and `daily_digest`. Then the share of open tickets whose `Gate` field
-  is typed (`ci` or `checks: a, b`) and `n of 7 criteria met`. Eight requests on a board of up
-  to 100 items. Guide: `docs/guides/owner.md#readiness`.
+  only. Its exit is 0 for any finding; a config or token error still fails. One line per
+  criterion, `ok` or `missing` with the fix: `AUTHORITY.md` valid; named `checks`;
+  `protected_paths` set, every check running a script of the repo that a protected path
+  covers (a check that runs a tool of the host, such as `cargo test`, is `not confirmed`); a
+  ruleset rule `pull_request` on the default branch; a required CI check (a classic status
+  check or a ruleset rule `required_status_checks` or `workflows`), or `ci_mode: local`;
+  `max_rounds`; `daily_digest`. Then the share of open tickets whose `Gate` field is typed
+  (`ci` or `checks: a, b`), with `(n not readable)` for items that could not be read, and
+  `n of 7 criteria met`. Eight requests on a board of up to 100 items. Guide:
+  `docs/guides/owner.md#readiness`.
 
 ## v0.15.0 (2026-11-29)
 

@@ -490,7 +490,7 @@ Options:
           Dry run for a repo transfer or rename (read only): count the signed messages that verify under the current repo name and under each `former_repos` name of AUTHORITY.md, and list the ones that verify under no name. Exit 0 whatever it finds
 
       --readiness
-          How ready the main repo is to run as a software factory (read only): one line per criterion, ok or missing with the fix (AUTHORITY.md, checks, protected paths, branch rule, required CI, round limit, daily digest), the share of open tickets with a typed Gate, and `n of m criteria met`. Exit 0 whatever it finds
+          How ready the main repo is to run as a software factory (read only): one line per criterion, ok or missing with the fix (AUTHORITY.md, checks, protected paths, branch rule, required CI, round limit, daily digest), the share of open tickets with a typed Gate, and `n of m criteria met`. Exit 0 for any finding; a config or token error still fails
 
       --setup
           Agent: check the setup of this agent instead (token, push access, plain gh, git identity, runtime, board, AUTHORITY.md, approval, scheduled wakes). Read only. One line per check: ok, FAIL with the fix, or skip. Exit 2 if a check fails. Run it with the agent's environment: `crewboard agent exec --agent-dir <agent-dir> -- crewboard doctor --setup`
