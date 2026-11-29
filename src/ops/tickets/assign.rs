@@ -294,13 +294,6 @@ fn assign_queued(
     Ok(out)
 }
 
-/// The `Order` that puts a new ticket at the end of the queue of `agent`. Reads the open
-/// tickets of the agent.
-fn end_of_queue(ac: &AgentCtx, world: &World, agent: &str) -> CbResult<i64> {
-    let rows = crate::ops::lifecycle::rows_of(ac, world, agent)?;
-    Ok(crate::ticket::append_order(&rows, agent))
-}
-
 /// `assign <issue> --to <agent> [--order N]` (coordinator). A busy dev agent gets the
 /// ticket too: it waits in Ready with the Agent set (the queue). On a queued
 /// ticket it moves the ticket: `assign <issue> --order N` (no `--to`) sets the position, and
@@ -380,10 +373,30 @@ pub fn assign(
         .get(Field::Order)
         .filter(|_| ready_unassigned && !unattended)
         .and_then(|o| o.parse::<i64>().ok());
-    let (order, order_is_default) = match order.or(kept) {
-        Some(o) => (o, false),
-        None => (end_of_queue(ac, &world, to_name.as_str())?, true),
+    // The rows of the tickets, read once: for the end of the queue and for the path check. Only
+    // the end of the queue needs them; the path check turns a failed read into a warning, and
+    // a body without a path needs no read for it.
+    let rows = if order.or(kept).is_some() && !super::overlap::names_paths(&t.info.body) {
+        Ok(Vec::new())
+    } else {
+        crate::ops::lifecycle::ticket_rows(ac, &world)
     };
+    let (order, order_is_default, rows) = match (order.or(kept), rows) {
+        (Some(o), rows) => (o, false, rows.map_err(|e| e.to_string())),
+        (None, rows) => {
+            let rows = rows?;
+            let end = crate::ticket::append_order(&rows, to_name.as_str());
+            (end, true, Ok(rows))
+        }
+    };
+    // spec/tickets#assignment: another open ticket that names the same paths is a warning
+    // (one read of the other bodies), before the writes; it is printed after the result.
+    let overlap = super::overlap::warning(
+        ac,
+        (&t.key(), &t.item_id),
+        &t.info.body,
+        rows.as_deref().map_err(String::as_str),
+    );
     // The body is signed only for a ticket without an assignment in its log; a ticket that has
     // one (after a `reassign`) keeps its signed lines. A ticket that the board shows as assigned
     // without one (the message is gone or not valid) is signed from the body, with a warning.
@@ -461,6 +474,7 @@ pub fn assign(
         posted.url
     ));
     out.push_str(&lines.notes);
+    out.push_str(&overlap);
     // The work that an earlier agent left (spec/tickets#work-that-an-earlier-agent-left).
     out.push_str(&super::earlier_work::hint(ac, &t, to_name.as_str(), false));
     Ok(out)

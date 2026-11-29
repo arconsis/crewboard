@@ -1865,14 +1865,17 @@ fn item_json(st: &State, it: &Item) -> Value {
             })
         })
         .collect();
-    // The issue behind a ticket item (`PVTI_issue_<n>`) gives its state as `content.state`.
-    let state = it
+    // The issue behind a ticket item (`PVTI_issue_<n>`) gives its state and body as
+    // `content.state` and `content.body`.
+    let content = it
         .id
         .strip_prefix("PVTI_issue_")
         .and_then(|n| n.parse::<u64>().ok())
         .and_then(|n| st.issues.iter().find(|i| i.number == n))
-        .map(|i| i.state.to_uppercase());
-    let content = state.map_or(json!({}), |s| json!({"state": s}));
+        .map_or(
+            json!({}),
+            |i| json!({"state": i.state.to_uppercase(), "body": i.body}),
+        );
     json!({
         "id": it.id, "updatedAt": format_ts(it.updated), "type": it.kind,
         "isArchived": false, "project": {"number": PROJECT}, "content": content,
