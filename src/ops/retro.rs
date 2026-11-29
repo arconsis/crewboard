@@ -17,6 +17,9 @@
 //!
 //! The section "Checks that never failed" reads the signed lines of the check runs in the
 //! comments above: no request of its own.
+//!
+//! The section "Review modes" reads the verify results in the comments above and the numbers
+//! of "Outcome": no request of its own.
 
 use super::audit::parse_since;
 use super::{Ctx, Global, load_world};
@@ -29,8 +32,8 @@ use crate::github::GhError;
 use crate::github::paging::{MAX_PAGES, paged_once};
 use crate::registry::{CREW_PREFIX, Trust};
 use crate::retro::{
-    BaseCommit, Event, ReadFault, RepoCommits, RepoNames, Report, Spread, TicketLog, Unread,
-    Window, fold,
+    BaseCommit, Event, ReadFault, RepoCommits, RepoNames, Report, ReviewMode, Spread, TicketLog,
+    Unread, Window, fold,
 };
 use crate::state::StateCache;
 use crate::ticket::{Sender, out_of_window_messages, verified_messages};
@@ -409,7 +412,56 @@ pub fn render(v: &View, r: &Report) -> String {
     }
     render_flow(r, &mut s);
     render_outcome(v, r, &mut s);
+    render_review_modes(r, &mut s);
     s
+}
+
+/// What a review mode means, for the text.
+fn mode_text(m: ReviewMode) -> &'static str {
+    match m {
+        ReviewMode::Tool => "the tool ran the checks",
+        ReviewMode::Ci => "the tick, Gate `ci`: CI alone decided",
+        ReviewMode::Model => "the unattended coordinator, stamped",
+        ReviewMode::Attended => "an attended coordinator: a person or an interactive model session",
+    }
+}
+
+/// The section "Review modes": how each verify result was judged, and whether the merged work
+/// of each mode stayed. Left out when the period has no verify result.
+fn render_review_modes(r: &Report, s: &mut String) {
+    let m = &r.review_modes;
+    if m.rows.is_empty() {
+        return;
+    }
+    s.push_str("\nReview modes (how each verify result was judged; a merged ticket counts under the mode of the pass that its merge relied on)\n");
+    let merged = |merged: usize, came_back: usize, reverted: usize| {
+        format!(
+            "merged {merged}, came back {came_back} of {merged}{}, reverted {reverted}",
+            percent(came_back, merged)
+        )
+    };
+    for x in &m.rows {
+        s.push_str(&format!(
+            "  {} ({}): {} pass(es), {} fail(s); {}\n",
+            x.mode.word(),
+            mode_text(x.mode),
+            x.passes,
+            x.fails,
+            merged(x.merged, x.came_back, x.reverted)
+        ));
+    }
+    s.push_str(&format!(
+        "  merged without a pass: {}\n",
+        merged(
+            m.merged_without_pass,
+            m.without_pass_came_back,
+            m.without_pass_reverted
+        )
+    ));
+    let y = &r.outcome.reverted;
+    if !y.read() || y.outside > 0 {
+        s.push_str("  reverted counts only the repos whose commits were read (see Outcome)\n");
+    }
 }
 
 /// The section "Repeated faults": the review fails by the tag of their note. A tag with
@@ -753,7 +805,22 @@ pub fn render_json(v: &View, r: &Report) -> Value {
                      "done_to_close": spread_json(f.done_to_close)},
             "outcome": outcome_json(r),
             "checks": checks_json(r),
+            "review_modes": review_modes_json(r),
         },
+    })
+}
+
+/// `report.review_modes` of the JSON: one row per mode, in the order of the text. Empty rows:
+/// the period has no verify result. Whether every repo was read is `outcome.reverted.read`.
+fn review_modes_json(r: &Report) -> Value {
+    let m = &r.review_modes;
+    json!({
+        "rows": m.rows.iter().map(|x| json!({
+            "mode": x.mode.word(), "passes": x.passes, "fails": x.fails, "merged": x.merged,
+            "came_back": x.came_back, "reverted": x.reverted})).collect::<Vec<_>>(),
+        "without_pass": {"merged": m.merged_without_pass,
+                         "came_back": m.without_pass_came_back,
+                         "reverted": m.without_pass_reverted},
     })
 }
 
@@ -883,6 +950,7 @@ mod tests {
                 }),
             },
             checks: crate::retro::CheckRuns::default(),
+            review_modes: crate::retro::ReviewModes::default(),
         }
     }
 
@@ -959,6 +1027,74 @@ mod tests {
         };
         assert!(
             render(&VIEW, &unnamed).contains("proves that a check can fail)\n  none (no line of the tool named a check)\n  lines of the tool that name only the count of their checks: 3 (they count for no check)\n\nRounds"),
+        );
+    }
+
+    #[test]
+    fn the_review_modes_print_one_row_per_mode_and_the_section_hides_without_a_verify_result() {
+        use crate::retro::{ModeRow, ReviewModes};
+        // no verify result: no section, and empty rows in the JSON
+        let t = render(&VIEW, &report());
+        assert!(!t.contains("Review modes"), "{t}");
+        let j = render_json(&VIEW, &report());
+        assert_eq!(j["report"]["review_modes"]["rows"], json!([]));
+        let row = |mode, passes, fails, merged, came_back, reverted| ModeRow {
+            mode,
+            passes,
+            fails,
+            merged,
+            came_back,
+            reverted,
+        };
+        let with = Report {
+            review_modes: ReviewModes {
+                rows: vec![
+                    row(ReviewMode::Tool, 3, 1, 2, 1, 0),
+                    row(ReviewMode::Ci, 0, 0, 0, 0, 0),
+                    row(ReviewMode::Model, 2, 0, 1, 0, 1),
+                    row(ReviewMode::Attended, 1, 2, 0, 0, 0),
+                ],
+                merged_without_pass: 1,
+                without_pass_came_back: 0,
+                without_pass_reverted: 0,
+            },
+            ..report()
+        };
+        let t = render(&VIEW, &with);
+        assert!(
+            t.ends_with("\nReview modes (how each verify result was judged; a merged ticket counts under the mode of the pass that its merge relied on)\n  tool (the tool ran the checks): 3 pass(es), 1 fail(s); merged 2, came back 1 of 2 (50%), reverted 0\n  ci (the tick, Gate `ci`: CI alone decided): 0 pass(es), 0 fail(s); merged 0, came back 0 of 0, reverted 0\n  model (the unattended coordinator, stamped): 2 pass(es), 0 fail(s); merged 1, came back 0 of 1 (0%), reverted 1\n  attended (an attended coordinator: a person or an interactive model session): 1 pass(es), 2 fail(s); merged 0, came back 0 of 0, reverted 0\n  merged without a pass: merged 1, came back 0 of 1 (0%), reverted 0\n"),
+            "{t}"
+        );
+        let m = &render_json(&VIEW, &with)["report"]["review_modes"];
+        assert_eq!(
+            m["rows"][0],
+            json!({"mode": "tool", "passes": 3, "fails": 1, "merged": 2, "came_back": 1,
+                   "reverted": 0})
+        );
+        assert_eq!(m["rows"][3]["mode"], "attended");
+        assert_eq!(
+            m["without_pass"],
+            json!({"merged": 1, "came_back": 0, "reverted": 0})
+        );
+        // a repo whose commits were not read: the section says that "reverted" is short
+        let unread = Report {
+            outcome: Outcome {
+                reverted: Reverted {
+                    unread: vec![Unread {
+                        repo: "a/b".into(),
+                        fault: ReadFault::Cut,
+                        since: 0,
+                    }],
+                    ..Reverted::default()
+                },
+                ..Outcome::default()
+            },
+            ..with
+        };
+        assert!(
+            render(&VIEW, &unread).ends_with(
+                "  reverted counts only the repos whose commits were read (see Outcome)\n"
+            )
         );
     }
 

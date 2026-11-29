@@ -73,6 +73,7 @@ agent: a retrospective looks for classes of causes, and a ranking of agents hide
 | Refusals mentioned | For each [refusal id](../../reference/refusals.md) that a dev agent names as a whole word in a `question`, `blocked` or `report` message: the count and the messages. A refusal of the CLI is not on the board, so this is its only trace. |
 | Flow | The reassigned tickets, the dropped tickets, the tickets [dropped with a merged PR](#dropped-with-a-merged-pr), the closes by kind, the late notes. The median and the 90th percentile of the hours from the first assignment to the first `done`, and from the first `done` to the close. |
 | Outcome | The merged tickets. How many of them came back after the merge, and how many a commit of the default branch reverts. The tickets with an owner comment, and the wait for the answer to a question to the owner. [Outcome](#outcome) has the definitions. |
+| Review modes | For each review mode (`tool`, `ci`, `model`, `attended`): the verify passes and the fails, and the merged tickets whose merge relied on a pass of that mode, with how many came back and how many were reverted. Then the merged tickets without such a pass. [Review modes](#review-modes) has the definitions. |
 
 The median of an even number of values is the mean of the two middle values. The 90th
 percentile is the value at position `ceil(0.9 n)` of the sorted values. A close is counted for
@@ -181,6 +182,57 @@ Known limits:
 - An answer that the owner gives outside the ticket is not in the log. Such a question counts
   as open, or its wait ends at a later comment of the owner.
 - A revert PR that was never merged, and a later ticket that repairs the work, are not counted.
+
+### Review modes
+
+Each verify result was judged in one of a few ways. This section shows which kind of judgment
+holds up after the merge. It adds no line to a message: the mode comes from the lines that a
+verify result already carries.
+
+Only a verify result of a coordinator has a mode, with the trust filter of
+[What counts](#what-counts). The mode of a verify result is the first of these that applies:
+
+1. **`model`**: the result has a valid stamp `unattended: <n>/<budget>`
+   ([unattended coordinator](agents.md#unattended-coordinator)).
+2. **`tool`**: the result has the line `coordinator-local-gate: tool-run ...`
+   (`verify --run-check`, and `tick` for a Gate `checks: ...`), or it is the fail that `tick`
+   writes when a check did not pass (the note starts with
+   `the tool ran the checks of the Gate: check `).
+3. **`ci`**: the note of the result is the note of `tick` for a Gate `ci`
+   (`tick: Gate is CI only; evidence and CI checked by verify`). CI decided, and nothing else.
+4. **`attended`**: any other result. It is the verify of an attended coordinator. crewboard
+   cannot tell a person from an interactive model session, so the mode does not say which.
+
+The order answers the question of the section: does a judgment that is not a machine check
+hold up? A stamp names who decided. A stamped result that also ran the checks of the tool is
+a verdict of the unattended coordinator, so it counts as `model`, not as `tool`.
+
+For each mode, the text and `--json` give:
+
+- **passes** and **fails**: the verify results of that mode in the period;
+- **merged**: the merged tickets of [Outcome](#outcome) whose merge relied on a pass of that
+  mode. That pass is the latest verify result before the first close of the ticket that says
+  the PR is merged (or a drop that records a merged PR). A fail that is
+  `accepted-after-head-moved` is skipped: the result before it counts. When the result is a
+  fail, or when no result comes before the close, the ticket counts in **merged without a
+  pass**;
+- **came back** and **reverted**: those of the merged tickets that Outcome counts as came back
+  and as reverted. The section takes these numbers from Outcome and does not compute them
+  again. Each repo is judged as in Outcome: when the commits of a repo were not read, or a
+  ticket is in a repo outside the crew, the line `reverted counts only the repos whose commits
+  were read (see Outcome)` follows.
+
+The text names no agent and no message text. The section is left out when the period has no
+verify result. `--json` has `review_modes.rows` (one row per mode: `mode`, `passes`, `fails`,
+`merged`, `came_back`, `reverted`) and `review_modes.without_pass` (`merged`, `came_back`,
+`reverted`). Whether every repo was read is `outcome.reverted.read`.
+
+Known limits:
+
+- A `verify` of a `ci` ticket in a headless config dir by the command itself (not by `tick`)
+  has no note and no stamp: it counts as `attended`.
+- An attended coordinator that types the note of `tick` as its `--body` counts as `ci`.
+- A merge that relied on a pass of an earlier `done` counts under that pass.
 
 ### Checks that never failed
 
@@ -313,7 +365,9 @@ default branch of each repo of the initiative that has a merged ticket, from the
 window of that repo. This read follows at most 10 pages for each repo, that is 1000 commits.
 It is the only read of commits, and `retro` reads no PR. A report without a merged ticket sends
 no such request. The section [Checks that never failed](#checks-that-never-failed) reads the
-signed lines in the comments above and sends no request of its own.
+signed lines in the comments above and sends no request of its own. The section
+[Review modes](#review-modes) reads the verify results in the same comments and the numbers of
+Outcome: no request of its own.
 
 This read is soft, and each repo is judged on its own. When the read of a repo fails, or when
 the repo has more than 1000 commits in its window, the report prints without the tickets of

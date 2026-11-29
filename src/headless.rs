@@ -196,6 +196,11 @@ pub fn wake_child_refusal(what: WakeChild, wake: bool, headless: bool) -> Option
 /// and the signed `gate:` line of the assignment carries it.
 pub const GATE_CI: &str = "ci";
 
+/// The note of the verify result that `tick` writes for a ticket whose Gate is `ci`: the tick
+/// read the evidence and the CI again, and judged nothing else. `retro` reads this note as the
+/// review mode `ci`.
+pub const TICK_CI_NOTE: &str = "tick: Gate is CI only; evidence and CI checked by verify";
+
 /// The key of the Gate line of a ticket whose Gate is a list of checks: `Gate: checks: a, b`.
 pub const GATE_CHECKS: &str = "checks";
 

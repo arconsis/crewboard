@@ -2,6 +2,20 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Added:
+
+- `retro` has the section "Review modes". It counts the verify results of the coordinators by
+  how they were judged: `tool` (the tool ran the checks), `ci` (the tick passed a Gate `ci` on
+  CI alone), `model` (the unattended coordinator, stamped) and `attended` (an attended
+  coordinator: a person or an interactive model session). For each mode: the passes, the fails,
+  and the merged tickets whose merge relied on a pass of that mode, with how many came back
+  and how many were reverted. The numbers come from the section Outcome. A stamped result that
+  also ran the checks counts as `model`. No new line in a message and no new request: the mode
+  comes from the lines that a verify result already carries. `--json` has
+  `report.review_modes`. Spec: `docs/design/spec/retro.md#review-modes`.
+
 ## v0.14.0 (2026-11-29)
 
 Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.

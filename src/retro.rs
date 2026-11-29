@@ -180,6 +180,91 @@ impl CheckRuns {
     }
 }
 
+/// How a verify result was judged (spec/retro#review-modes). The mode comes from lines that the
+/// signed verify result already carries; no line of its own records it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReviewMode {
+    /// The tool ran the checks: the line `coordinator-local-gate: tool-run ...`, or the failure
+    /// note of a check that `tick` ran ([`crate::protocol::acts::TOOL_CHECK_NOTE`]).
+    Tool,
+    /// The headless `tick` passed or failed a ticket whose Gate is `ci`: CI decided, nothing
+    /// else ([`crate::headless::TICK_CI_NOTE`]).
+    Ci,
+    /// The unattended coordinator: the result carries a valid stamp `unattended: <n>/<budget>`.
+    Model,
+    /// Any other verify result of a coordinator: an attended coordinator. crewboard cannot tell
+    /// a person from an interactive model session.
+    Attended,
+}
+
+impl ReviewMode {
+    /// The modes in the order of the report: from a machine check to a judgment.
+    pub const ALL: [ReviewMode; 4] = [Self::Tool, Self::Ci, Self::Model, Self::Attended];
+
+    /// The word of the mode in the report.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Tool => "tool",
+            Self::Ci => "ci",
+            Self::Model => "model",
+            Self::Attended => "attended",
+        }
+    }
+}
+
+/// The review mode of a verify result of a coordinator. The caller passes only a verified
+/// message whose act is a verify result of a coordinator; the mode reads only its body.
+///
+/// When two signs apply, the first of this order wins: model, tool, ci, attended. A stamp names
+/// who decided: the unattended coordinator, also when it ran the checks of the tool as a part
+/// of its judgment. The report asks whether a judgment that is not a machine check holds up, so
+/// such a verdict counts as `model`, not as `tool`.
+pub fn review_mode(msg: &VMsg) -> ReviewMode {
+    let body = &msg.body;
+    if crate::protocol::acts::unattended_of(body).is_some() {
+        ReviewMode::Model
+    } else if crate::protocol::acts::is_tool_run_verify(body)
+        || crate::protocol::acts::tool_check_failed(body).is_some()
+    {
+        ReviewMode::Tool
+    } else if kv(body, "note").as_deref() == Some(crate::headless::TICK_CI_NOTE) {
+        ReviewMode::Ci
+    } else {
+        ReviewMode::Attended
+    }
+}
+
+/// The numbers of one review mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModeRow {
+    pub mode: ReviewMode,
+    /// Verify results of this mode that are a pass.
+    pub passes: usize,
+    /// Verify results of this mode that are a fail.
+    pub fails: usize,
+    /// Merged tickets whose merge relied on a pass of this mode ([`Outcome::merged`]).
+    pub merged: usize,
+    /// Those of `merged` that came back after the merge ([`Outcome::came_back`]).
+    pub came_back: usize,
+    /// Those of `merged` that a commit of the default branch reverts ([`Reverted::reverts`]).
+    pub reverted: usize,
+}
+
+/// The verify results by review mode, and the merged tickets by the mode of the pass that the
+/// merge relied on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReviewModes {
+    /// One row per mode, in the order of [`ReviewMode::ALL`]. Empty: the period has no verify
+    /// result.
+    pub rows: Vec<ModeRow>,
+    /// Merged tickets whose merge relied on no pass: no pass before the first merge, or a fail
+    /// that is rework after the latest pass.
+    pub merged_without_pass: usize,
+    /// Of those, the tickets that came back and the tickets that a commit reverts.
+    pub without_pass_came_back: usize,
+    pub without_pass_reverted: usize,
+}
+
 /// The fails of one class.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClassRow {
@@ -420,6 +505,8 @@ pub struct Report {
     pub outcome: Outcome,
     /// The runs of the checks of the tool: the section "Checks that never failed".
     pub checks: CheckRuns,
+    /// The verify results and the merged tickets by review mode: the section "Review modes".
+    pub review_modes: ReviewModes,
 }
 
 /// The word of a close kind in the report.
@@ -490,6 +577,7 @@ struct Verified {
     tag: Option<String>,
     /// A pass whose local-run line the tool wrote.
     tool_run: bool,
+    mode: ReviewMode,
     event: Event,
 }
 
@@ -522,6 +610,8 @@ struct TicketFacts {
     merge_refs: Vec<MergedRef>,
     /// The first message that opened the ticket again after such a close.
     came_back: Option<Event>,
+    /// How many verify results came before the first such close: the merge relied on them.
+    merge_after: Option<usize>,
     /// The headerless comments of the owner from the first assignment on.
     owner_comments: usize,
     /// For each answered question to the owner: the seconds to the message that closed it.
@@ -709,6 +799,7 @@ fn facts_of(log: &TicketLog) -> TicketFacts {
                         crate::protocol::acts::review_tag(&m.body)
                     },
                     tool_run: pass && crate::protocol::acts::is_tool_run_verify(&m.body),
+                    mode: review_mode(m),
                     event: ev(),
                 });
                 // a fail can carry the passed checks of the tool too (CI red, head moved)
@@ -725,6 +816,7 @@ fn facts_of(log: &TicketLog) -> TicketFacts {
                 }
                 if is_merge_close(k) || drop_with_pr {
                     f.merged = true;
+                    f.merge_after.get_or_insert(f.verifies.len());
                     f.merge_refs.extend(merged_ref(
                         log,
                         ev(),
@@ -1340,6 +1432,7 @@ impl Folded<'_> {
                 .filter(|m| m.sender != Sender::Owner)
                 .map(|m| m.created)
         };
+        let outcome = outcome(facts, names, lists);
         Report {
             tickets: tickets.len(),
             delivered: facts.iter().filter(|f| !f.dones.is_empty()).count(),
@@ -1356,10 +1449,71 @@ impl Folded<'_> {
             refusals: refusal_rows(facts),
             flow: flow(tickets, facts),
             merged_unassigned: self.merged_unassigned.clone(),
-            outcome: outcome(facts, names, lists),
             checks: check_runs(facts, names),
+            // it reads the outcome: "came back" and "reverted" are computed one time
+            review_modes: review_modes(tickets, facts, &outcome),
+            outcome,
         }
     }
+}
+
+/// The mode of the pass that the merge of a ticket relied on: the latest verify result before
+/// the first merge close, when it is a pass. A fail that is [`ACCEPTED_AFTER_HEAD_MOVED`] is an
+/// artifact of the flow: the pass before it counts. `None`: the ticket has no merge, or its
+/// merge relied on no pass.
+fn merging_mode(f: &TicketFacts) -> Option<ReviewMode> {
+    f.verifies[..f.merge_after?]
+        .iter()
+        .rev()
+        .find(|v| !v.accepted)
+        .filter(|v| v.pass)
+        .map(|v| v.mode)
+}
+
+/// The section "Review modes". `tickets` and `facts` are in the same order; `outcome` is the
+/// outcome of the same facts. Empty when no ticket has a verify result.
+fn review_modes(tickets: &[&TicketLog], facts: &[TicketFacts], outcome: &Outcome) -> ReviewModes {
+    let mut out = ReviewModes::default();
+    if facts.iter().all(|f| f.verifies.is_empty()) {
+        return out;
+    }
+    let by_ticket: BTreeMap<&TicketRef, Option<ReviewMode>> = tickets
+        .iter()
+        .zip(facts)
+        .filter(|(_, f)| f.merged)
+        .map(|(log, f)| (&log.ticket, merging_mode(f)))
+        .collect();
+    let came_back: Vec<Option<ReviewMode>> = outcome
+        .came_back
+        .iter()
+        .filter_map(|e| by_ticket.get(&e.ticket).copied())
+        .collect();
+    let reverted: Vec<Option<ReviewMode>> = outcome
+        .reverted
+        .reverts
+        .iter()
+        .filter_map(|r| by_ticket.get(&r.close.ticket).copied())
+        .collect();
+    let count = |list: &[Option<ReviewMode>], m: Option<ReviewMode>| {
+        list.iter().filter(|x| **x == m).count()
+    };
+    let merged: Vec<Option<ReviewMode>> = by_ticket.values().copied().collect();
+    let verifies = || facts.iter().flat_map(|f| &f.verifies);
+    out.rows = ReviewMode::ALL
+        .iter()
+        .map(|&mode| ModeRow {
+            mode,
+            passes: verifies().filter(|v| v.pass && v.mode == mode).count(),
+            fails: verifies().filter(|v| !v.pass && v.mode == mode).count(),
+            merged: count(&merged, Some(mode)),
+            came_back: count(&came_back, Some(mode)),
+            reverted: count(&reverted, Some(mode)),
+        })
+        .collect();
+    out.merged_without_pass = count(&merged, None);
+    out.without_pass_came_back = count(&came_back, None);
+    out.without_pass_reverted = count(&reverted, None);
+    out
 }
 
 #[cfg(test)]
