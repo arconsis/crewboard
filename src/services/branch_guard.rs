@@ -4,7 +4,6 @@
 
 use crate::base::GhError;
 use crate::domain::branch_guard::{Guard, ReadError, judge, judge_rules};
-use crate::domain::ci::triggers::{RequiredChecks, required_checks};
 use crate::github::Client;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
@@ -78,10 +77,21 @@ fn read(client: &Client, repo: &str) -> (String, Guard) {
     (branch, g)
 }
 
-/// The default branch of `repo` for `doctor --readiness`: its name, its guard and whether it
-/// requires a status check. Three requests (the repo, the branch, its rules), not cached: the
-/// rules are read also for a protected branch, as the required checks can live in a ruleset.
-pub fn default_branch_facts(client: &Client, repo: &str) -> (String, Guard, RequiredChecks) {
+/// What `doctor --readiness` reads about the default branch of a repo: its name, its guard, and
+/// the two answers (the branch, its rules) for the judgments of readiness.
+pub struct BranchFacts {
+    pub branch: String,
+    pub guard: Guard,
+    /// The answer of `GET repos/{r}/branches/{b}`.
+    pub info: Result<serde_json::Value, ReadError>,
+    /// The answer of `GET repos/{r}/rules/branches/{b}`.
+    pub rules: Result<serde_json::Value, ReadError>,
+}
+
+/// The default branch of `repo` for `doctor --readiness`. Three requests (the repo, the branch,
+/// its rules), not cached: the rules are read also for a protected branch, as a ruleset holds
+/// the pull request rule and the required checks.
+pub fn default_branch_facts(client: &Client, repo: &str) -> BranchFacts {
     let branch = match default_branch_name(client, repo) {
         Ok(b) => b,
         Err(g) => {
@@ -89,19 +99,23 @@ pub fn default_branch_facts(client: &Client, repo: &str) -> (String, Guard, Requ
                 Guard::Unknown(w) => w.clone(),
                 _ => String::new(),
             };
-            return ("?".into(), g, RequiredChecks::Unknown(why));
+            return BranchFacts {
+                branch: "?".into(),
+                guard: g,
+                info: Err((0, why.clone())),
+                rules: Err((0, why)),
+            };
         }
     };
     let info = branch_read(client, repo, "branches", &branch);
     let rules = branch_read(client, repo, "rules/branches", &branch);
     let guard = judge_rules(judge(&branch, info.as_ref()), &branch, rules.as_ref());
-    let required = match &info {
-        Ok(b) => required_checks(&branch, b, rules.as_ref().map_err(Clone::clone)),
-        Err((s, m)) => {
-            RequiredChecks::Unknown(format!("branch {branch} cannot be read (HTTP {s}: {m})"))
-        }
-    };
-    (branch, guard, required)
+    BranchFacts {
+        branch,
+        guard,
+        info,
+        rules,
+    }
 }
 
 /// The guard of the default branch of `repo`, read once per run.

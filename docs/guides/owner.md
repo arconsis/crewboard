@@ -191,23 +191,24 @@ crewboard doctor --readiness --initiative <initiative>
 ```
 
 The check only reads. It prints one line per criterion, `ok` or `missing` with the fix, then
-the share of open tickets with a typed Gate, then `n of 7 criteria met`. The exit is 0 whatever
-it finds. The criteria:
+the share of open tickets with a typed Gate, then `n of 7 criteria met`. The exit is 0 for any
+finding; a config or token error still fails. The criteria:
 
 | Criterion | Met when |
 |---|---|
 | `authority` | `AUTHORITY.md` is on the default branch and its front matter is valid. |
 | `checks` | `checks` names at least one command ([Checks that the tool runs](../design/spec/ci.md#checks-that-the-tool-runs)). |
-| `protected paths` | `protected_paths` is set, and it covers every file that a check runs ([Protected paths](#protected-paths)). |
-| `branch rule` | A rule protects the default branch ([Branch rule](branch-rule.md)). The token cannot read whether the rule requires a pull request. |
-| `required CI` | The default branch requires a status check, so a red or missing run stops a merge. `ci_mode: local` also counts. |
+| `protected paths` | `protected_paths` is set, every check runs a script of the repo (a path such as `./gradlew`, or an interpreter such as `bash` with a script file), and a protected path covers that script ([Protected paths](#protected-paths)). A check whose program is a tool of the host (`cargo test`, `make test`, `npm test`, `python -m pytest`) gives `not confirmed`: crewboard cannot name its inputs (the build and test files). List them in `protected_paths` yourself; the line stays `missing`. |
+| `branch rule` | A ruleset of the default branch has a `pull_request` rule, as the one that `init` creates ([Branch rule](branch-rule.md)). The token reads the rulesets, not a classic branch protection: a protected branch whose rulesets have no `pull_request` rule gives `not confirmed`, and a classic rule may still require a pull request. When the rulesets cannot be read, a protected branch counts. |
+| `required CI` | The default branch requires a CI check: a classic rule with status checks and an enforcement level that is not `off`, or a ruleset rule `required_status_checks` or `workflows`. Other rules that make GitHub wait (`required_deployments`, `code_scanning`) do not count. `ci_mode: local` also counts. |
 | `round limit` | `max_rounds` is set. |
 | `daily digest` | `daily_digest: true` ([One digest per day](headless-setup.md#one-digest-per-day)). |
 
 The share line reads the `Gate` field of the open tickets: `typed Gates: 7 of 10 open tickets`.
 A typed Gate is `ci` or `checks: a, b`. The headless coordinator judges such a ticket without a
-model. The field is a copy of the Gate, so the line is a guide, not a proof. A board that
-cannot be read gives `typed Gates: not read` and the reason.
+model. The field is a copy of the Gate, so the line is a guide, not a proof. Items that the
+listing named but that could not be read show as `(n not readable)`. A board that cannot be
+read gives `typed Gates: not read` and the reason.
 
 ## AUTHORITY.md
 
