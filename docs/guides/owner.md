@@ -182,6 +182,33 @@ request, so an agent cannot push a change of `AUTHORITY.md` or `.crewboard.toml`
 the rule holds, what `init` does when GitHub refuses, and `--no-branch-rule`:
 [Branch rule](branch-rule.md).
 
+## Readiness
+
+Before agents work without you, check what the repo still needs:
+
+```sh
+crewboard doctor --readiness --initiative <initiative>
+```
+
+The check only reads. It prints one line per criterion, `ok` or `missing` with the fix, then
+the share of open tickets with a typed Gate, then `n of 7 criteria met`. The exit is 0 whatever
+it finds. The criteria:
+
+| Criterion | Met when |
+|---|---|
+| `authority` | `AUTHORITY.md` is on the default branch and its front matter is valid. |
+| `checks` | `checks` names at least one command ([Checks that the tool runs](../design/spec/ci.md#checks-that-the-tool-runs)). |
+| `protected paths` | `protected_paths` is set, and it covers every file that a check runs ([Protected paths](#protected-paths)). |
+| `branch rule` | A rule protects the default branch ([Branch rule](branch-rule.md)). The token cannot read whether the rule requires a pull request. |
+| `required CI` | The default branch requires a status check, so a red or missing run stops a merge. `ci_mode: local` also counts. |
+| `round limit` | `max_rounds` is set. |
+| `daily digest` | `daily_digest: true` ([One digest per day](headless-setup.md#one-digest-per-day)). |
+
+The share line reads the `Gate` field of the open tickets: `typed Gates: 7 of 10 open tickets`.
+A typed Gate is `ci` or `checks: a, b`. The headless coordinator judges such a ticket without a
+model. The field is a copy of the Gate, so the line is a guide, not a proof. A board that
+cannot be read gives `typed Gates: not read` and the reason.
+
 ## AUTHORITY.md
 
 Edit the file on the branch `crewboard/init-<initiative>` of the init pull request. The front

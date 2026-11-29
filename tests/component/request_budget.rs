@@ -231,3 +231,22 @@ fn assign_done_watch_and_acted_make_the_same_number_of_reads() {
     ];
     assert_eq!(got, want.to_vec(), "reads per command: (command, reads)");
 }
+
+/// `doctor --readiness`: AUTHORITY.md (1), the repo, its default branch and the rules of the
+/// branch (3), the owner and the project (2), the item list (1) and the items (1), on a board
+/// with tickets. It writes nothing.
+#[test]
+fn doctor_readiness_makes_the_same_number_of_reads() {
+    let (fake, c, b) = crew();
+    let t1 = ticket(&fake, "IT budget readiness 1");
+    let t2 = ticket(&fake, "IT budget readiness 2");
+    run_ok(&fake, &c, &["assign", &t1, "--to", &b.name]);
+    run_ok(&fake, &c, &["assign", &t2, "--to", &b.name]);
+    let before = crate::support::cli::writes(&fake);
+    assert_eq!(
+        spent(&fake, &c, &["doctor", "--readiness"]),
+        8,
+        "reads of doctor --readiness"
+    );
+    assert_eq!(crate::support::cli::writes(&fake), before, "it wrote");
+}

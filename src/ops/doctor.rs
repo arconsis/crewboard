@@ -263,6 +263,21 @@ pub fn unprotected_checks_warning(
     authority_file: &str,
     a: &crate::authority::Authority,
 ) -> Option<String> {
+    let open = unprotected_check_files(authority_file, a);
+    (!open.is_empty()).then(|| {
+        format!(
+            "warning: checks of AUTHORITY.md run files that a PR can change: {}. List them in protected_paths, or read their diff at each verify (docs/design/spec/ci.md#checks-that-the-tool-runs)",
+            open.join(", ")
+        )
+    })
+}
+
+/// The files of the repo that `checks` of AUTHORITY.md run and that no protected path covers,
+/// each once, in order (see [`unprotected_checks_warning`]). Pure.
+pub fn unprotected_check_files(
+    authority_file: &str,
+    a: &crate::authority::Authority,
+) -> Vec<String> {
     let guard = crate::rules::protected::Protect::new(authority_file, &a.protected_paths);
     let mut open: Vec<String> = Vec::new();
     for c in &a.checks {
@@ -283,12 +298,7 @@ pub fn unprotected_checks_warning(
             }
         }
     }
-    (!open.is_empty()).then(|| {
-        format!(
-            "warning: checks of AUTHORITY.md run files that a PR can change: {}. List them in protected_paths, or read their diff at each verify (docs/design/spec/ci.md#checks-that-the-tool-runs)",
-            open.join(", ")
-        )
-    })
+    open
 }
 
 /// The lines of `doctor --setup`, in order.

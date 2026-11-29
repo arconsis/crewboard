@@ -973,19 +973,26 @@ pub enum HostCmd {
     /// Any: a local check of the headless scope. Prints whether the `headless` key of the config
     /// dir (a guardrail) is on, and a note for a leftover system scope file that is not read any
     /// more. Reads no board. `--repo-move` is the read-only dry run before and after a repo
-    /// transfer or rename.
+    /// transfer or rename. `--readiness` says what a repo still needs before agents work
+    /// unattended.
     #[command(display_order = 36)]
     Doctor {
         /// Also read the board and warn about built-in project workflows that write Status behind
         /// crewboard (fix for the four that `init` deletes: `crewboard init`). A warning
         /// only: the exit stays the one of the local check.
-        #[arg(long, conflicts_with_all = ["setup", "repo_move"])]
+        #[arg(long, conflicts_with_all = ["setup", "repo_move", "readiness"])]
         board: bool,
         /// Dry run for a repo transfer or rename (read only): count the signed messages that
         /// verify under the current repo name and under each `former_repos` name of
         /// AUTHORITY.md, and list the ones that verify under no name. Exit 0 whatever it finds.
-        #[arg(long = "repo-move", conflicts_with = "setup")]
+        #[arg(long = "repo-move", conflicts_with_all = ["setup", "readiness"])]
         repo_move: bool,
+        /// How ready the main repo is to run as a software factory (read only): one line per
+        /// criterion, ok or missing with the fix (AUTHORITY.md, checks, protected paths, branch
+        /// rule, required CI, round limit, daily digest), the share of open tickets with a typed
+        /// Gate, and `n of m criteria met`. Exit 0 whatever it finds.
+        #[arg(long, conflicts_with = "setup")]
+        readiness: bool,
         /// Agent: check the setup of this agent instead (token, push access, plain gh, git
         /// identity, runtime, board, AUTHORITY.md, approval, scheduled wakes). Read only. One line
         /// per check:

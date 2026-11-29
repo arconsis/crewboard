@@ -122,6 +122,8 @@ mod fake_pr_already_merged;
 mod fake_protected_paths;
 #[path = "component/fake_queue.rs"]
 mod fake_queue;
+#[path = "component/fake_readiness.rs"]
+mod fake_readiness;
 #[path = "component/fake_reassign_stop.rs"]
 mod fake_reassign_stop;
 #[path = "component/fake_rejoin.rs"]
