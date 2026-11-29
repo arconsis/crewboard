@@ -1135,7 +1135,7 @@ fn the_review_modes_count_a_stamped_pass_and_a_tool_pass_and_cost_no_request() {
     assert_eq!(fake.requests().len() - from, plain_reads);
     let text = &o.stdout;
     assert!(
-        text.contains("\nReview modes (how each verify result was judged; a merged ticket counts under the mode of the pass that its merge relied on)\n  tool (the tool ran the checks): 1 pass(es), 0 fail(s); merged 1, came back 1 of 1 (100%), reverted 0\n  ci (the tick, Gate `ci`: CI alone decided): 0 pass(es), 0 fail(s); merged 0, came back 0 of 0, reverted 0\n  model (the unattended coordinator, stamped): 1 pass(es), 0 fail(s); merged 1, came back 0 of 1 (0%), reverted 0\n  attended (an attended coordinator: a person or an interactive model session): 1 pass(es), 2 fail(s); merged 1, came back 0 of 1 (0%), reverted 0\n  merged without a pass: merged 1, came back 0 of 1 (0%), reverted 0\n"),
+        text.contains("\nReview modes (verify results by how they were judged; a merged ticket under the mode of its pass)\n  tool (the tool ran the checks): 1 pass(es), 0 fail(s); merged 1, came back 1 of 1 (100%), reverted 0\n  ci (the tick, Gate `ci`: CI alone decided): 0 pass(es), 0 fail(s); merged 0, came back 0 of 0, reverted 0\n  model (the unattended coordinator, stamped): 1 pass(es), 0 fail(s); merged 1, came back 0 of 1 (0%), reverted 0\n  attended (an attended coordinator: a person or an interactive model session): 1 pass(es), 2 fail(s); merged 1, came back 0 of 1 (0%), reverted 0\n  merged without a pass: merged 1, came back 0 of 1 (0%), reverted 0\n"),
         "{text}"
     );
     assert!(!text.contains(&b.name) && !text.contains(&c.name), "{text}");
@@ -1173,5 +1173,48 @@ fn the_review_modes_count_a_stamped_pass_and_a_tool_pass_and_cost_no_request() {
     // the merged numbers are those of the outcome
     assert_eq!(r["outcome"]["merged"], 4);
     assert_eq!(r["outcome"]["came_back"]["count"], 1);
+    no_unhandled(&fake);
+}
+
+/// A typed note that reads as a note of the tool is refused in an interactive config dir: it
+/// would count as a judgment of the tool in "Review modes". Nothing is written.
+#[test]
+fn a_typed_note_of_the_tool_is_refused_and_writes_nothing() {
+    let (fake, c, b) = crew();
+    let (t, _) = delivered(&fake, &c, &b, "IT retro typed tool note");
+    let ts = t.to_string();
+    let check_note = format!(
+        "{}tests exited 1",
+        crewboard::protocol::acts::TOOL_CHECK_NOTE
+    );
+    let before = writes(&fake);
+    for argv in [
+        vec![
+            "verify",
+            ts.as_str(),
+            "--fail",
+            "--body",
+            check_note.as_str(),
+        ],
+        vec![
+            "verify",
+            ts.as_str(),
+            "--body",
+            "tick: Gate is CI only; evidence and CI checked by verify",
+        ],
+    ] {
+        let o = fake.run(&c.dir, &argv);
+        assert_eq!(o.code, 2, "{argv:?}: {}", o.all());
+        assert!(
+            o.stderr.contains("[rule=text-reads-as-act]")
+                && o.stderr.contains("only the tool writes"),
+            "{argv:?}: {}",
+            o.all()
+        );
+    }
+    assert_eq!(writes(&fake), before);
+    // a note in other words passes
+    let o = run_ok(&fake, &c, &["verify", &ts, "--fail", "--body", NOTE]);
+    assert!(o.stdout.contains("verify FAIL"), "{}", o.all());
     no_unhandled(&fake);
 }

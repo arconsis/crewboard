@@ -198,14 +198,22 @@ Only a verify result of a coordinator has a mode, with the trust filter of
    (`verify --run-check`, and `tick` for a Gate `checks: ...`), or it is the fail that `tick`
    writes when a check did not pass (the note starts with
    `the tool ran the checks of the Gate: check `).
-3. **`ci`**: the note of the result is the note of `tick` for a Gate `ci`
-   (`tick: Gate is CI only; evidence and CI checked by verify`). CI decided, and nothing else.
+3. **`ci`**: the whole note of the result is the note of `tick` for a Gate `ci`
+   (`tick: Gate is CI only; evidence and CI checked by verify`): the last line of the result
+   is `note: ` with this text, and the result has no other `note:` line. CI decided, and
+   nothing else.
 4. **`attended`**: any other result. It is the verify of an attended coordinator. crewboard
    cannot tell a person from an interactive model session, so the mode does not say which.
 
 The order answers the question of the section: does a judgment that is not a machine check
 hold up? A stamp names who decided. A stamped result that also ran the checks of the tool is
 a verdict of the unattended coordinator, so it counts as `model`, not as `tool`.
+
+Only the tool writes the notes of `tool` and `ci`, and their texts never change: `retro`
+reads old messages. A text that a person or a model passes in (`--body`, `--local-run`, the
+text of `say`) is refused with `text-reads-as-act`, in every config dir, when a line starts
+with `the tool ran the checks of the Gate: check`, or when the whole text is the note of the
+tick.
 
 For each mode, the text and `--json` give:
 
@@ -218,20 +226,24 @@ For each mode, the text and `--json` give:
   pass**;
 - **came back** and **reverted**: those of the merged tickets that Outcome counts as came back
   and as reverted. The section takes these numbers from Outcome and does not compute them
-  again. Each repo is judged as in Outcome: when the commits of a repo were not read, or a
-  ticket is in a repo outside the crew, the line `reverted counts only the repos whose commits
-  were read (see Outcome)` follows.
+  again. "Came back" in Outcome is about the first merge. A revert counts under the mode only
+  when the reverted merge is the first merge of the ticket. A revert of a later merge has its
+  own line, `reverted after a later merge (under no mode)`, shown only when it is not 0. So the
+  rows, the merged tickets without a pass and this line add up to the numbers of Outcome. Each
+  repo is judged as in Outcome: when the commits of a repo were not read, or a ticket is in a
+  repo outside the crew, the line `reverted counts only the repos whose commits were read (see
+  Outcome)` follows.
 
 The text names no agent and no message text. The section is left out when the period has no
 verify result. `--json` has `review_modes.rows` (one row per mode: `mode`, `passes`, `fails`,
-`merged`, `came_back`, `reverted`) and `review_modes.without_pass` (`merged`, `came_back`,
-`reverted`). Whether every repo was read is `outcome.reverted.read`.
+`merged`, `came_back`, `reverted`), `review_modes.without_pass` (`merged`, `came_back`,
+`reverted`) and `review_modes.reverted_later_merge`. Whether every repo was read is
+`outcome.reverted.read`.
 
 Known limits:
 
 - A `verify` of a `ci` ticket in a headless config dir by the command itself (not by `tick`)
   has no note and no stamp: it counts as `attended`.
-- An attended coordinator that types the note of `tick` as its `--body` counts as `ci`.
 - A merge that relied on a pass of an earlier `done` counts under that pass.
 
 ### Checks that never failed
@@ -333,12 +345,14 @@ A fail is `accepted-after-head-moved` when both of these hold:
 1. `head-moved` is its only class. A fail that also has a review text or another machine
    class stays rework.
 2. The next verify result of the ticket is a pass, or the ticket closes as merged
-   (`merge`, `close`, `close --verified`), and no other verify fail comes in between. A `done`
+   (`merge`, `close`, `close --verified`, or a drop whose note records a merged PR), and no
+   other verify fail comes in between. A `done`
    in between does not matter: the dev agent runs it again for the new head.
 
 Then nobody had to change the work: the head moved because somebody updated the branch, and
 the change was accepted as it was. This is an artifact of the flow, not rework. A fail that
-another fail follows, and a fail of a ticket that is dropped or still open, stays
+another fail follows, and a fail of a ticket that is dropped without a merged PR or still
+open, stays
 `head-moved`. The report shows the fails with and without the accepted ones, and the rounds
 leave them out.
 

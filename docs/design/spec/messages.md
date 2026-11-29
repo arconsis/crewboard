@@ -109,6 +109,10 @@ stamped message and counts for no budget. A text that a person or a model passes
 `verified-by:` is refused with `text-reads-as-act` in every config dir
 ([the stamp](agents.md#the-scope-of-the-unattended-coordinator) lists the commands). The daily digest reads the line from verified merge
 notices of coordinators (`verified_by_unattended_line`, `is_verified_by_unattended`).
+The same refusal holds for the two notes that only the tool writes into a verify result: a
+line that starts with `the tool ran the checks of the Gate: check`, and a whole text that is
+the note of the tick for a Gate `ci`. `retro` reads them as a review mode
+([Review modes](retro.md#review-modes)).
 
 Because the act is only text, a writer of free text must not produce it by accident. `say` and
 `block --why` refuse a body that parses to an act (`protocol::acts::reserved_for`, also

@@ -433,7 +433,7 @@ fn render_review_modes(r: &Report, s: &mut String) {
     if m.rows.is_empty() {
         return;
     }
-    s.push_str("\nReview modes (how each verify result was judged; a merged ticket counts under the mode of the pass that its merge relied on)\n");
+    s.push_str("\nReview modes (verify results by how they were judged; a merged ticket under the mode of its pass)\n");
     let merged = |merged: usize, came_back: usize, reverted: usize| {
         format!(
             "merged {merged}, came back {came_back} of {merged}{}, reverted {reverted}",
@@ -458,6 +458,12 @@ fn render_review_modes(r: &Report, s: &mut String) {
             m.without_pass_reverted
         )
     ));
+    if m.reverted_later_merge > 0 {
+        s.push_str(&format!(
+            "  reverted after a later merge (under no mode): {}\n",
+            m.reverted_later_merge
+        ));
+    }
     let y = &r.outcome.reverted;
     if !y.read() || y.outside > 0 {
         s.push_str("  reverted counts only the repos whose commits were read (see Outcome)\n");
@@ -821,6 +827,7 @@ fn review_modes_json(r: &Report) -> Value {
         "without_pass": {"merged": m.merged_without_pass,
                          "came_back": m.without_pass_came_back,
                          "reverted": m.without_pass_reverted},
+        "reverted_later_merge": m.reverted_later_merge,
     })
 }
 
@@ -1057,12 +1064,13 @@ mod tests {
                 merged_without_pass: 1,
                 without_pass_came_back: 0,
                 without_pass_reverted: 0,
+                reverted_later_merge: 0,
             },
             ..report()
         };
         let t = render(&VIEW, &with);
         assert!(
-            t.ends_with("\nReview modes (how each verify result was judged; a merged ticket counts under the mode of the pass that its merge relied on)\n  tool (the tool ran the checks): 3 pass(es), 1 fail(s); merged 2, came back 1 of 2 (50%), reverted 0\n  ci (the tick, Gate `ci`: CI alone decided): 0 pass(es), 0 fail(s); merged 0, came back 0 of 0, reverted 0\n  model (the unattended coordinator, stamped): 2 pass(es), 0 fail(s); merged 1, came back 0 of 1 (0%), reverted 1\n  attended (an attended coordinator: a person or an interactive model session): 1 pass(es), 2 fail(s); merged 0, came back 0 of 0, reverted 0\n  merged without a pass: merged 1, came back 0 of 1 (0%), reverted 0\n"),
+            t.ends_with("\nReview modes (verify results by how they were judged; a merged ticket under the mode of its pass)\n  tool (the tool ran the checks): 3 pass(es), 1 fail(s); merged 2, came back 1 of 2 (50%), reverted 0\n  ci (the tick, Gate `ci`: CI alone decided): 0 pass(es), 0 fail(s); merged 0, came back 0 of 0, reverted 0\n  model (the unattended coordinator, stamped): 2 pass(es), 0 fail(s); merged 1, came back 0 of 1 (0%), reverted 1\n  attended (an attended coordinator: a person or an interactive model session): 1 pass(es), 2 fail(s); merged 0, came back 0 of 0, reverted 0\n  merged without a pass: merged 1, came back 0 of 1 (0%), reverted 0\n"),
             "{t}"
         );
         let m = &render_json(&VIEW, &with)["report"]["review_modes"];
@@ -1095,6 +1103,22 @@ mod tests {
             render(&VIEW, &unread).ends_with(
                 "  reverted counts only the repos whose commits were read (see Outcome)\n"
             )
+        );
+        // a revert of a later merge: one line, only when it exists
+        assert!(!render(&VIEW, &unread).contains("later merge"));
+        let later = Report {
+            review_modes: ReviewModes {
+                reverted_later_merge: 1,
+                ..unread.review_modes.clone()
+            },
+            ..unread
+        };
+        assert!(render(&VIEW, &later).contains(
+            "  merged without a pass: merged 1, came back 0 of 1 (0%), reverted 0\n  reverted after a later merge (under no mode): 1\n  reverted counts only"
+        ));
+        assert_eq!(
+            render_json(&VIEW, &later)["report"]["review_modes"]["reverted_later_merge"],
+            1
         );
     }
 
