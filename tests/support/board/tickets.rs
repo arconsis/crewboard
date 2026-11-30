@@ -75,6 +75,16 @@ impl FakeBoard {
             .push((method.into(), path.into(), body.into()));
     }
 
+    /// The request with this method and a path containing `path` after `pass` such requests
+    /// gets a 500 (once): a read that fails only after an earlier read of the same path.
+    pub fn fail_later(&self, method: &str, path: &str, pass: usize) {
+        self.st
+            .lock()
+            .unwrap()
+            .fail_later
+            .push((method.into(), path.into(), pass));
+    }
+
     /// The title and body of an issue.
     pub fn issue_text(&self, issue: u64) -> Option<(String, String)> {
         let st = self.st.lock().unwrap();

@@ -147,15 +147,19 @@ Dropped that no signed message supports is detected this way, not prevented. It 
 comments are read already.
 
 `status` names the open questions to the owner that wait too long. A ticket waits for the owner
-while its board Status is Blocked or Review and it has an open question to the owner; the wait
-starts at the signed `ts` of that question. When one or more waits are `owner_wait_days` of
+while its board Status reads as Blocked or Review (the legacy `Needs Human` reads as Blocked),
+its issue is open, and it has an open question to the owner; the wait starts at the signed `ts`
+of that question. A closed issue waits for no one, in `status` and in the daily digest. When one or more waits are `owner_wait_days` of
 `AUTHORITY.md` (default 3) whole days or more, the text has one line `! Owner answers overdue
 (3 days or more): 2 tickets: #12 (5 days), #40 (3 days)`, the longest first, at most 10
 tickets and then `and <n> more` (on a board with more than one repo a ticket is
 `owner/repo#n`). Without such a wait there is no line. `--json` has `owner_answers_overdue`
-(`days` and the `tickets` with their `days`) and an `owner_wait_since` for each ticket. A
-warning only: it writes nothing and changes no Status. It costs no read: the comments and the
-authority file are read already.
+(`days`, `note`, and the `tickets`, each with its full key `owner/repo#n` and its `days`) and an
+`owner_wait_since` for each ticket. When `AUTHORITY.md` cannot be read or its front matter is
+bad, the limit is 3 and the text has the line `! owner_wait_days: AUTHORITY.md could not be used
+(<reason>); the overdue owner answers use 3 days. Fix: correct AUTHORITY.md on the default
+branch` (`--json`: `note`). A warning only: it writes nothing and changes no Status. It costs no
+read: the comments and the authority file are read already.
 
 `status` marks a ticket whose PR was merged without a passed `verify` with one line below it,
 `! merged without verify`, and `status --json` has `merged_without_verify` for each ticket

@@ -687,25 +687,12 @@ fn daily_digest(ac: &AgentCtx, s: &Scan<'_>, tick_text: &str) -> CbResult<String
     else {
         return Ok(String::new());
     };
-    let (owner_overdue, owner_overdue_unread) =
-        match owner_overdue(ac, s, &cache, authority.owner_wait_days) {
-            Ok(list) => (list, None),
-            Err(e) => (
-                Vec::new(),
-                Some(
-                    e.to_string()
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_string(),
-                ),
-            ),
-        };
+    let waits = owner_overdue(ac, s, &cache, authority.owner_wait_days);
     let mut facts = digest::Facts {
         left: digest::left_of(tick_text, LEFT),
-        owner_overdue,
-        owner_overdue_unread,
+        owner_overdue: waits.overdue,
+        owner_unread: waits.unread,
+        owner_unread_why: waits.why,
         owner_wait_days: authority.owner_wait_days,
         ..digest::Facts::default()
     };
@@ -755,33 +742,55 @@ fn daily_digest(ac: &AgentCtx, s: &Scan<'_>, tick_text: &str) -> CbResult<String
     )
 }
 
-/// The tickets of the digest whose question to the owner is open `days` or more, as
-/// `(label, whole days)` (`crate::ticket::owner_wait`). Only Blocked and Review tickets with an
-/// open issue can wait for the owner; without one nothing is read. Else one read of the comment
-/// feed of each repo that has such a ticket gives the signed messages (and one scan of the open
-/// tickets when the cache does not know one of them); the wait starts at the signed `ts` of the
-/// open question.
+/// What the digest knows of the waits for the owner: the overdue tickets as `(label, whole
+/// days)`, and the waiting tickets (labels, or item ids) whose messages could not be read, with
+/// the first reason.
+#[derive(Default)]
+struct OwnerWaits {
+    overdue: Vec<(String, i64)>,
+    unread: Vec<String>,
+    why: Option<String>,
+}
+
+impl OwnerWaits {
+    fn unread(&mut self, label: String, why: impl FnOnce() -> String) {
+        self.unread.push(label);
+        if self.why.is_none() {
+            self.why = Some(why().lines().next().unwrap_or("").trim().to_string());
+        }
+    }
+}
+
+/// The tickets of the digest whose question to the owner is open `days` or more
+/// (`crate::ticket::owner_wait`). Only a ticket whose board Status reads as Blocked or Review
+/// (the legacy `Needs Human` is Blocked) and whose issue is open can wait for the owner; a
+/// closed issue waits for no one, as in `status`. Without such a ticket nothing is read. Else
+/// the comments of each such ticket are read (one read per ticket, never the feed of the repo),
+/// and one scan of the open tickets runs when the cache does not know one of them. The wait
+/// starts at the signed `ts` of the open question. A ticket that cannot be resolved or read is
+/// named as unread; the others still count.
 fn owner_overdue(
     ac: &AgentCtx,
     s: &Scan<'_>,
     cache: &crate::state::StateCache,
     days: u32,
-) -> CbResult<Vec<(String, i64)>> {
+) -> OwnerWaits {
     use crate::ticket::owner_wait;
-    let waiting: Vec<&str> = s
+    let mut out = OwnerWaits::default();
+    let waiting: Vec<&crate::items::ItemSnapshot> = s
         .items
         .iter()
         .filter(|it| {
             it.project_number.is_none_or(|n| n == s.project)
                 && !it.issue_closed()
-                && [Status::Blocked, Status::Review]
-                    .iter()
-                    .any(|st| st.is(it.get(Field::Status)))
+                && matches!(
+                    it.get(Field::Status).and_then(Status::parse_board),
+                    Some(Status::Blocked | Status::Review)
+                )
         })
-        .map(|it| it.id.as_str())
         .collect();
     if waiting.is_empty() {
-        return Ok(Vec::new());
+        return out;
     }
     // A ticket that the cache does not know yet (a Blocked one that this host never saw): one
     // scan of the open tickets, into a copy, so the digest saves nothing of it.
@@ -792,41 +801,55 @@ fn owner_overdue(
         },
         ..crate::state::StateCache::default()
     };
-    if waiting.iter().any(|id| issue_of(&known, id).is_none()) {
-        discover_tickets(&ac.ctx.reader(), &s.world.trust, &mut known.index)?;
+    let mut scan_error = None;
+    if waiting.iter().any(|it| issue_of(&known, &it.id).is_none())
+        && let Err(e) = discover_tickets(&ac.ctx.reader(), &s.world.trust, &mut known.index)
+    {
+        scan_error = Some(e.to_string());
     }
-    let candidates: Vec<crate::ticket::TicketRow> = [Status::Blocked, Status::Review]
-        .into_iter()
-        .flat_map(|st| rows_of(s.items, &known, s.project, st))
-        .filter(|r| waiting.contains(&r.item_id.as_str()))
-        .collect();
     let one_repo = ac.ctx.cfg.repos.len() == 1;
     let mut waits = Vec::new();
-    for repo in &ac.ctx.cfg.repos {
-        let mine: Vec<&crate::ticket::TicketRow> = candidates
+    for it in waiting {
+        let row =
+            issue_of(&known, &it.id).and_then(|key| crate::ticket::TicketRow::from_item(it, &key));
+        let Some(r) = row else {
+            out.unread(it.id.clone(), || {
+                scan_error
+                    .clone()
+                    .unwrap_or_else(|| "no ticket is known for the board item".into())
+            });
+            continue;
+        };
+        if !ac
+            .ctx
+            .cfg
+            .repos
             .iter()
-            .filter(|r| crate::base::same_repo(&r.repo, repo))
-            .collect();
-        if mine.is_empty() {
+            .any(|repo| crate::base::same_repo(repo, &r.repo))
+        {
+            out.unread(owner_wait::label(&r.key(), one_repo), || {
+                format!("{} is not a repo of the board config", r.repo)
+            });
             continue;
         }
-        let feed = crate::feed::feed_since(&ac.ctx.client, repo, 0, None, &ac.ctx.cfg.owner_login)?;
-        for r in mine {
-            let own: Vec<crate::comments::Comment> = feed
-                .comments
-                .iter()
-                .filter(|c| c.issue == r.issue && crate::base::same_repo(&c.repo, &r.repo))
-                .cloned()
-                .collect();
-            let msgs = crate::ticket::verified_messages(&own, &ac.ctx.cfg, &s.world.trust);
-            if let Some(since) =
-                owner_wait::owner_wait_since(&msgs, r.status_board(), r.agent.as_deref())
-            {
-                waits.push((owner_wait::ticket_label(&r.repo, r.issue, one_repo), since));
+        match crate::services::ticket_loader::read_messages(
+            &ac.ctx.reader(),
+            &s.world.trust,
+            &r.repo,
+            r.issue,
+        ) {
+            Ok((_, msgs)) => {
+                if let Some(since) =
+                    owner_wait::owner_wait_since(&msgs, r.status_board(), r.agent.as_deref())
+                {
+                    waits.push((r.key(), since));
+                }
             }
+            Err(e) => out.unread(owner_wait::label(&r.key(), one_repo), || e.to_string()),
         }
     }
-    Ok(owner_wait::overdue(&waits, s.now, days))
+    out.overdue = owner_wait::labelled(&owner_wait::overdue(&waits, s.now, days), one_repo);
+    out
 }
 
 /// The part of the daily digest about the unattended coordinator: the stamped messages of the
