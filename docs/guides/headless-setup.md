@@ -364,7 +364,9 @@ no sign of life 1 (b)`. An approved agent that never ran `start` has no sign of 
 in the State `left` is not expected when the registry log stops it; without such a stop the
 line names it as `left on the board only`. GitHub sends the update to the people who
 follow the project. The health value is `Off track` when an agent is dead and `At risk` when an
-agent is late, an expected agent has no sign of life, or a ticket waits for you. No model writes the text. With the unattended
+agent is late, an expected agent has no sign of life, or a ticket waits for you. A question to
+you that is open `owner_wait_days` (default 3) days or more adds the line `Owner answers
+overdue (3 days or more): ...`; it does not change the health value. No model writes the text. With the unattended
 coordinator on, it also has the facts of the day before about it
 ([above](#a-model-for-the-tickets-that-need-a-judgment-optional)).
 

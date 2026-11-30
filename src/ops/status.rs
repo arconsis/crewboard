@@ -80,6 +80,9 @@ pub struct TicketLine {
     /// detected here, not prevented). `None`: the board agrees with the log, or the log
     /// says nothing.
     pub log_status: Option<String>,
+    /// Blocked or Review with an open question to the owner: the signed `ts` of that question
+    /// (Unix seconds, `crate::ticket::owner_wait`).
+    pub owner_wait_since: Option<i64>,
 }
 
 /// The tickets whose board `Status` the signed log does not support, as `(ticket, board status,
@@ -320,6 +323,8 @@ struct Snapshot {
     /// The whole feed of every repo.
     comments: Vec<Comment>,
     late: LateView,
+    /// `owner_wait_days` of AUTHORITY.md (the default when the file cannot be read).
+    owner_wait_days: u32,
     foreign_list: Vec<ForeignComment>,
     security_list: Vec<crate::events::SecurityEvent>,
 }
@@ -387,6 +392,7 @@ fn read_tickets(
             review_wait: None,
             verified_waiting_since: None,
             log_status: None,
+            owner_wait_since: None,
         })
         .collect();
     tickets.sort_by(|a, b| a.key.cmp(&b.key));
@@ -419,6 +425,11 @@ fn mark_ticket_proof(
         if crate::ticket::log::status_contradicts(&log, t.status.as_deref()) {
             t.log_status = Some(log.status.describe());
         }
+        t.owner_wait_since = crate::ticket::owner_wait::owner_wait_since(
+            &msgs,
+            t.status.as_deref().and_then(Status::parse_board),
+            t.agent.as_deref(),
+        );
         t.merged_without_verify = super::tickets::merged_unverified::status_marked(
             ctx,
             t.status.as_deref(),
@@ -470,6 +481,12 @@ fn read_snapshot(g: &Global) -> CbResult<Snapshot> {
         reads: found.reads,
     };
     mark_ticket_proof(&ctx, &world, &mut tickets, &comments, now);
+    // A warning only: a file that cannot be read gives the default (the late scan read it
+    // already, so this costs no read).
+    let owner_wait_days = crate::ctx::load_authority_quiet(&ctx)
+        .map_or(crate::authority::DEFAULT_OWNER_WAIT_DAYS, |a| {
+            a.owner_wait_days
+        });
     let foreign_list = foreign_comments(&comments, &ctx.cfg, &world.trust);
     // Foreign comments and security events come from the whole feed.
     let security_list = security_scan(&comments, &ctx.cfg, &world.trust);
@@ -485,9 +502,27 @@ fn read_snapshot(g: &Global) -> CbResult<Snapshot> {
         missing,
         comments,
         late,
+        owner_wait_days,
         foreign_list,
         security_list,
     })
+}
+
+/// The tickets whose question to the owner is open `owner_wait_days` or more, as
+/// `(label, days)`: the longest wait first.
+fn owner_overdue(snap: &Snapshot) -> Vec<(String, i64)> {
+    let one_repo = snap.ctx.cfg.repos.len() == 1;
+    let waits: Vec<(String, i64)> = snap
+        .tickets
+        .iter()
+        .filter_map(|t| {
+            let since = t.owner_wait_since?;
+            let (repo, n) = t.key.rsplit_once('#')?;
+            let label = crate::ticket::owner_wait::ticket_label(repo, n.parse().ok()?, one_repo);
+            Some((label, since))
+        })
+        .collect();
+    crate::ticket::owner_wait::overdue(&waits, snap.now, snap.owner_wait_days)
 }
 
 /// The reads that only the full output needs.
@@ -592,6 +627,7 @@ fn tickets_json(tickets: &[TicketLine], verify_limit: i64) -> Vec<Value> {
         "review_wait_s": t.review_wait.map(|w| w.waited),
         "review_done_at": t.review_wait.map(|w| format_ts(w.since)),
         "verified_waiting_since": t.verified_waiting_since.map(format_ts),
+        "owner_wait_since": t.owner_wait_since.map(format_ts),
         "waiting_for_verify": t.verified_waiting_since.is_none()
             && t.review_wait.is_some_and(|w| w.is_over(verify_limit))})
         })
@@ -635,6 +671,8 @@ fn render_json(snap: &Snapshot, ex: &Extras, queue: bool) -> String {
         "heartbeat_interval_s": ctx.hb_interval,
         "agents": agents_json(rows),
         "tickets": tickets_json(tickets, verify_limit),
+        "owner_answers_overdue": {"days": snap.owner_wait_days,
+            "tickets": owner_overdue(snap).iter().map(|(t, d)| json!({"ticket": t, "days": d})).collect::<Vec<_>>()},
         "status_log_mismatches": log_mismatches(tickets).iter().map(|(k, b, l)| json!({
             "ticket": k, "board_status": b, "log_status": l})).collect::<Vec<_>>(),
         "late": late.waits.iter().map(|l| l.to_json(&late.expect, late.coordinator_late, *now)).collect::<Vec<_>>(),
@@ -767,6 +805,12 @@ fn tickets_text(snap: &Snapshot, ex: &Extras, s: &mut String) {
         s.push_str(&format!(
             "  ! {key}: board Status is {board}, the signed log shows {log}\n"
         ));
+    }
+    // A warning only: the owner's queue, no Status change and no write.
+    if let Some(l) =
+        crate::ticket::owner_wait::overdue_line(&owner_overdue(snap), snap.owner_wait_days)
+    {
+        s.push_str(&format!("! {l}"));
     }
     for w in ready_warnings(&snap.rows, &snap.tickets) {
         s.push_str(&format!("! {w}\n"));
@@ -958,6 +1002,7 @@ mod tests {
             review_wait: None,
             verified_waiting_since: None,
             log_status: None,
+            owner_wait_since: None,
         }
     }
 

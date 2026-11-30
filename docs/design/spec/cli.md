@@ -146,6 +146,17 @@ is X, the signed log shows Y` line for each, and `--json` has `status_log_mismat
 Dropped that no signed message supports is detected this way, not prevented. It costs no read: the
 comments are read already.
 
+`status` names the open questions to the owner that wait too long. A ticket waits for the owner
+while its board Status is Blocked or Review and it has an open question to the owner; the wait
+starts at the signed `ts` of that question. When one or more waits are `owner_wait_days` of
+`AUTHORITY.md` (default 3) whole days or more, the text has one line `! Owner answers overdue
+(3 days or more): 2 tickets: #12 (5 days), #40 (3 days)`, the longest first, at most 10
+tickets and then `and <n> more` (on a board with more than one repo a ticket is
+`owner/repo#n`). Without such a wait there is no line. `--json` has `owner_answers_overdue`
+(`days` and the `tickets` with their `days`) and an `owner_wait_since` for each ticket. A
+warning only: it writes nothing and changes no Status. It costs no read: the comments and the
+authority file are read already.
+
 `status` marks a ticket whose PR was merged without a passed `verify` with one line below it,
 `! merged without verify`, and `status --json` has `merged_without_verify` for each ticket
 ([A PR merged without a passed verify](tickets.md#a-pr-merged-without-a-passed-verify)). A note

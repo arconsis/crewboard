@@ -116,6 +116,8 @@ mod fake_owner_move;
 mod fake_owner_question;
 #[path = "component/fake_owner_route.rs"]
 mod fake_owner_route;
+#[path = "component/fake_owner_wait.rs"]
+mod fake_owner_wait;
 #[path = "component/fake_paths_ignored.rs"]
 mod fake_paths_ignored;
 #[path = "component/fake_pr_already_merged.rs"]

@@ -6,6 +6,17 @@ This file lists the changes of crewboard, one section for each release.
 
 Added:
 
+- A warning when a ticket waits too long for the owner. The new `AUTHORITY.md` key
+  `owner_wait_days` (a whole number from 1, default 3) sets the limit. A ticket waits for the
+  owner while its board Status is Blocked or Review and it has an open question to the owner;
+  the wait starts at the signed `ts` of that question. `crewboard status` and the daily digest
+  of `tick` then have one line: `Owner answers overdue (3 days or more): 2 tickets: #12 (5
+  days), #40 (3 days)`, the longest first, at most 10 tickets, then `and n more`. `status
+  --json` has `owner_answers_overdue` and `owner_wait_since` per ticket. A warning only: no
+  comment, no Status change, and the health value of the digest does not change (the wait is
+  the owner's queue, not a fault of an agent). `status` reads nothing more; the digest reads
+  the comment feed of a repo once, and only when a Blocked or Review ticket is on the board
+  (plus one scan of the open tickets when the host does not know such a ticket yet).
 - `doctor --readiness` says how ready the main repo is to run agents without you. It reads
   only. Its exit is 0 for any finding; a config or token error still fails. One line per
   criterion, `ok` or `missing` with the fix: `AUTHORITY.md` valid; named `checks`;
