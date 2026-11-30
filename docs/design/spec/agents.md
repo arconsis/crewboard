@@ -117,6 +117,47 @@ wake script starts no model for a ticket that only waits.
    about 7 REST reads more per `mine`, and the wake script asks only after the back-off, with no
    events. One model wake that is not started saves far more.
 
+## Write cap per wake
+
+A dev agent in a scheduled wake can loop and write a lot. The owner can cap the board writes of
+one wake with `max_writes_per_wake: <N>` in `AUTHORITY.md` (a whole number from 1; no key means no
+cap; any other value is `authority-bad-front-matter`).
+
+1. **What counts.** Every write request that a crewboard command sends to GitHub: signed
+   comments, new issues, labels, field and Status moves. A read never counts. The plain `gh` and
+   `git` calls of the model (for example `gh pr create`, `git push`) do not go through crewboard
+   and are outside the cap. These do not count: the heartbeat, cursor, `Doing` and `State` of
+   the agent's own item, and the duties of a `poll` or `watch` cycle (owner commands such as
+   `/crew pause`, the leave of a draining agent, notes to the owner). Under the cap, a label that
+   exists is read first, so it costs no counted write.
+2. **Where the count is.** The wake empties `<state dir>/wake-writes` before it starts the model
+   of a dev agent and gives the model its path as `CREWBOARD_WAKE_WRITES` (an env file cannot
+   replace it). Each counted write appends one line. So each wake starts at 0, and all commands
+   of one wake count into one file. Outside a wake (`CREWBOARD_WAKE` not set) nothing is counted
+   and nothing is refused. When the wake cannot empty the file, its log says so, the model gets
+   `!<reason>` instead of the path, and every counted write of that wake is refused but the
+   escape.
+3. **At the cap.** A command is checked before its first write: its first counted write, or the
+   write of its own `State` (`stop`, `pause`, `resume`, `start`). At the cap the command is
+   refused with `wake-write-cap` (exit 2) before it sends anything, so it leaves no write at all.
+   The message names the count, the cap and what to do. A command that got past the check
+   finishes its writes, so no command stops halfway; the count can pass the cap by the rest of
+   that one command.
+4. **The one escape.** One `ask` per wake on a ticket assigned to the agent, in any status,
+   still goes out at the cap. It posts the question to the owner; an In Progress ticket moves to
+   Blocked, a ticket in another status keeps it. It leaves a marker line `escape ...` in the
+   count file, and its writes count too. A second `ask` at the cap is refused. So the cap ends
+   in a question to the owner, not in silence.
+5. **Who is counted.** A dev agent: the cap reads the `Role` of the agent's board item, only
+   when the key is set. A coordinator is never counted; it keeps its own daily caps
+   ([Unattended coordinator](#unattended-coordinator)). The model of a `--tick` unit gets no
+   count file either, and the `tick` itself runs in the wake, not in its model.
+6. **A guardrail.** The model of a wake can clear the variable in a full shell. The cap stops a
+   loop by mistake, not a model that wants to write more. When a dev agent in a wake cannot set
+   up the cap, it prints one line `write cap off: <reason>` to stderr and goes on without it:
+   AUTHORITY.md was not read, its front matter does not parse, or the count file is missing or
+   not writable.
+
 ## Coordinator failure: one owner alert
 
 

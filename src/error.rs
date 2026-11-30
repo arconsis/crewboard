@@ -36,7 +36,7 @@ impl CbError {
 
     pub fn exit(&self) -> Exit {
         match self {
-            CbError::Refused(_) => Exit::Refused,
+            CbError::Refused(_) | CbError::Network(GhError::Refused(_)) => Exit::Refused,
             CbError::Network(GhError::Auth(_) | GhError::InsufficientScopes { .. }) => Exit::Config,
             CbError::Network(_) => Exit::Network,
             CbError::Config(_) => Exit::Config,
@@ -66,7 +66,11 @@ impl From<Refusal> for CbError {
 
 impl From<GhError> for CbError {
     fn from(e: GhError) -> Self {
-        CbError::Network(e)
+        match e {
+            // a write that the client refused before it sent it is a refusal, not a network error
+            GhError::Refused(r) => CbError::Refused(r),
+            e => CbError::Network(e),
+        }
     }
 }
 

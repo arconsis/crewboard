@@ -19,8 +19,7 @@ find goes into a `report` to the coordinator.
   `crewboard take <n> --continue-pr <url>` and finish that PR, or ask the coordinator to close it.
 - Stuck on a tool or a missing tag: `crewboard block <n> --why "<text>"`.
 - Run the Gate yourself and paste its output.
-- One ticket, one small PR. A ticket that grows: ask the coordinator to split it (see
-  Extensions).
+- One ticket, one small PR. A ticket that grows: ask the coordinator to split it (see Extensions).
 - When the coordinator says that `main` moved, merge `main` into your branch now. `mine` shows
   `behind main by N commits` when your PR is behind.
 - Run `crewboard poll --quiet` before each `git push`, before `done` and before your wake ends.
@@ -67,8 +66,7 @@ find goes into a `report` to the coordinator.
   do not ask. Take your next Ready ticket. After an owner comment on that ticket, read the
   comment first. Run `take <n>` only when it tells you to go on.
 - A dead coordinator: crewboard tells the owner. Keep working.
-- Liveness is your heartbeat age. `poll`, `watch`, `take`, `say` and `done` write it; you do not
-  answer anything.
+- Liveness is your heartbeat age: `poll`, `watch`, `take`, `say` and `done` write it for you.
 - Leaving the crew: `crewboard stop`.
 
 ## Extensions
@@ -98,3 +96,5 @@ The wake prompt has the rule for a refused Bash command and the rule against bac
 processes that report back into the chat: such a report starts a new turn after the wake has
 ended, outside its lock, and two writers then share your checkout. Run a job that is longer
 than the wake with `crewboard lock run ... --detach --result <file>`.
+On `wake-write-cap`: stop the work. Run `crewboard ask <n> --body '<q>'` once, on any ticket
+assigned to you (In Progress moves to Blocked, any other status stays), then end the wake.

@@ -157,6 +157,9 @@ pub struct Paths {
     pub model_error: PathBuf,
     /// The time of a `wake` call that was refused inside a wake (`CREWBOARD_WAKE` was set).
     pub inside_wake: PathBuf,
+    /// The board writes of the running model wake of a dev agent, one line each
+    /// (spec/agents#write-cap-per-wake). Emptied before each model starts.
+    pub wake_writes: PathBuf,
 }
 
 impl Paths {
@@ -180,6 +183,7 @@ impl Paths {
             judgment: dir.join("judgment.txt"),
             model_error: dir.join("model-error"),
             inside_wake: dir.join("inside-wake"),
+            wake_writes: dir.join(crate::ctx::WAKE_WRITES_FILE),
             dir,
         }
     }

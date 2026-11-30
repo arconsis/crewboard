@@ -102,6 +102,7 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `headless-scope` | A headless coordinator does not do this; the interactive coordinator does. |
 | `unattended-off` | The unattended coordinator is off (`unattended_coordinator` of AUTHORITY.md); the interactive coordinator does this. |
 | `wake-inside-wake` | `crewboard wake` does not run inside a wake: only the scheduler starts a wake. |
+| `wake-write-cap` | This wake made the board writes that `max_writes_per_wake` of AUTHORITY.md allows; only a question to the owner on the own ticket (`ask`) still goes out. |
 | `unattended-budget` | The unattended coordinator has no verdict or message left for the day or for the ticket, or the count could not be read. |
 | `owner-command-malformed` | An owner command (`/crew ...`) cannot be read. |
 | `owner-command-bad-role` | The role in an owner command is not `coordinator` or `dev`. |

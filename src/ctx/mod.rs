@@ -82,6 +82,57 @@ fn read_authority(
     (former, kept)
 }
 
+/// The variable that names the count file of the write cap of a wake; the wake sets it.
+pub use crate::github::write_cap::{BROKEN_MARK, WAKE_WRITES_ENV, WAKE_WRITES_FILE};
+
+/// Set the write cap of a wake on the client (spec/agents#write-cap-per-wake): in a child of a
+/// wake that has a count file, for an agent whose board item does not have the `Role`
+/// Coordinator (a coordinator keeps its own daily caps), with `max_writes_per_wake` in the
+/// AUTHORITY.md that the context read. The item is read only when the key is set. When the cap
+/// cannot be set up, one line `write cap off: <reason>` goes to stderr: AUTHORITY.md not read,
+/// a front matter that does not parse, a count file that is missing or not writable.
+fn install_write_cap(ctx: &Ctx, item_id: &str) {
+    use crate::github::write_cap::{WakeWrites, WriteCap, check_file, wake_writes};
+    let ww = wake_writes();
+    // outside a wake nothing counts; a `--tick` unit gives its model no count file
+    if matches!(ww, WakeWrites::NotInWake | WakeWrites::NoFile) {
+        return;
+    }
+    let off = |why: &str| eprintln!("write cap off: {why}");
+    let a = match ctx.authority_text_cached() {
+        None => return off("AUTHORITY.md could not be read"),
+        Some(None) => return,
+        Some(Some(t)) => match crate::authority::parse(&t) {
+            Ok(Some(a)) => a,
+            Ok(None) => return,
+            Err(e) => {
+                return off(&format!(
+                    "the front matter of AUTHORITY.md does not parse: {e}"
+                ));
+            }
+        },
+    };
+    let Some(cap) = a.max_writes_per_wake else {
+        return;
+    };
+    // a read that fails caps the agent: a coordinator is known only from its item
+    if let Ok(item) = ctx.board.read_item(&ctx.client, item_id)
+        && item
+            .get(Field::Role)
+            .is_some_and(|r| r.eq_ignore_ascii_case("coordinator"))
+    {
+        return;
+    }
+    match ww {
+        WakeWrites::File(f) => match check_file(&f) {
+            Ok(()) => ctx.client.set_write_cap(WriteCap::new(f, cap)),
+            Err(why) => off(&why),
+        },
+        WakeWrites::Broken(why) => ctx.client.set_write_cap(WriteCap::broken(why, cap)),
+        WakeWrites::NotInWake | WakeWrites::NoFile => {}
+    }
+}
+
 fn warn_former(authority: &str, e: &dyn std::fmt::Display) {
     eprintln!("warning: former repo names not read from {authority}: {e}");
 }
@@ -322,6 +373,7 @@ impl AgentCtx {
         let client = new_client()?;
         require_agent(&client, &agent.board)?;
         let ctx = Ctx::load(client, agent.board.clone(), cd)?;
+        install_write_cap(&ctx, &agent.item_id);
         Ok(AgentCtx {
             ctx,
             agent,
@@ -360,22 +412,31 @@ impl AgentCtx {
     }
 
     /// Write a field of this agent's own item: the agent itself is the writer
-    /// (spec/board#fields). The field-writer table checks the write ([`Board::write`]).
+    /// (spec/board#fields). The field-writer table checks the write ([`Board::write`]). The
+    /// write cap of a wake does not count it: the own item is bookkeeping, not work.
     pub fn write_own(&self, field: Field, value: FieldValue<'_>) -> CbResult<()> {
-        self.ctx.board.write(
-            &self.ctx.client,
-            ItemRef::agent(&self.agent.item_id),
-            field,
-            value,
-            &WriteCtx::own_item(),
-        )
+        crate::github::write_cap::uncounted(|| {
+            self.ctx.board.write(
+                &self.ctx.client,
+                ItemRef::agent(&self.agent.item_id),
+                field,
+                value,
+                &WriteCtx::own_item(),
+            )
+        })
     }
 
-    /// Write the `State` of this agent's own item. The lifecycle check is the caller's.
+    /// Write the `State` of this agent's own item. The lifecycle check is the caller's. The
+    /// write cap of a wake does not count it, but checks the command first: `stop`, `pause`,
+    /// `resume` and `start` write the State before their signed notice, and a command that the
+    /// cap refuses must leave no write at all.
     pub fn write_own_state(&self, to: State) -> CbResult<()> {
-        self.ctx
-            .board
-            .write_state(&self.ctx.client, &self.agent.item_id, to)
+        self.ctx.client.admit_writes()?;
+        crate::github::write_cap::uncounted(|| {
+            self.ctx
+                .board
+                .write_state(&self.ctx.client, &self.agent.item_id, to)
+        })
     }
 
     /// Save the cache; a failure is an error (the message names the path). For `watch` (cursor,

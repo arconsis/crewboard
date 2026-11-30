@@ -16,6 +16,7 @@ pub(crate) mod api;
 pub(crate) mod paging;
 pub(crate) mod projects;
 mod token;
+pub mod write_cap;
 
 pub use token::{TEST_GH_AUTH_TOKEN_ENV, resolve_owner_token, resolve_token};
 
@@ -307,12 +308,30 @@ const IDEMPOTENT_MUTATIONS: &[&str] = &[
 /// mutation: only if every mutation field it calls is idempotent. An unknown field counts
 /// as not repeatable.
 pub fn graphql_is_repeatable(query: &str) -> bool {
-    let q = query.trim_start();
-    if !q.starts_with("mutation") {
+    if !is_mutation(query) {
         return true;
     }
-    let names: Vec<String> = q
-        .match_indices("(input:")
+    let names = mutation_names(query);
+    !names.is_empty()
+        && names
+            .iter()
+            .all(|n| IDEMPOTENT_MUTATIONS.contains(&n.as_str()))
+}
+
+/// A REST path without its query, for the count file of the write cap.
+fn path_only(path: &str) -> &str {
+    path.split('?').next().unwrap_or(path)
+}
+
+/// Is this GraphQL document a mutation (a write)?
+fn is_mutation(query: &str) -> bool {
+    query.trim_start().starts_with("mutation")
+}
+
+/// The mutation fields that a GraphQL document calls (the names before `(input:`).
+fn mutation_names(query: &str) -> Vec<String> {
+    let q = query.trim_start();
+    q.match_indices("(input:")
         .map(|(i, _)| {
             q[..i]
                 .chars()
@@ -323,11 +342,7 @@ pub fn graphql_is_repeatable(query: &str) -> bool {
                 .rev()
                 .collect()
         })
-        .collect();
-    !names.is_empty()
-        && names
-            .iter()
-            .all(|n| IDEMPOTENT_MUTATIONS.contains(&n.as_str()))
+        .collect()
 }
 
 /// A REST answer.
@@ -428,6 +443,9 @@ pub struct Client {
     /// sets it only when [`test_api_base`] names a loopback fake, so a test that makes
     /// the fake answer 502 or 429 does not wait seconds for real.
     sleep_cap: Option<Duration>,
+    /// The write cap of a wake ([`write_cap`]); empty outside a wake or without
+    /// `max_writes_per_wake`. The context sets it when it loads (`ctx::Ctx::load`).
+    write_cap: std::sync::OnceLock<write_cap::WriteCap>,
 }
 
 /// The cap of one backoff wait while `CREWBOARD_API_BASE` is set (the test fake).
@@ -519,7 +537,46 @@ impl Client {
             viewer: std::sync::OnceLock::new(),
             oauth_scopes: std::sync::Mutex::new(None),
             sleep_cap: None,
+            write_cap: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Count and cap the writes of this client ([`write_cap`]). The first cap set stays.
+    pub fn set_write_cap(&self, cap: write_cap::WriteCap) {
+        if self.write_cap.set(cap).is_err() {
+            // a cap is set already: it stays, with its count of this command
+        }
+    }
+
+    /// This command is the one escape of the write cap: `ask` on the agent's own ticket. Does
+    /// nothing without a cap.
+    pub fn open_write_cap_escape(&self) {
+        if let Some(c) = self.write_cap.get() {
+            c.open_escape();
+        }
+    }
+
+    /// Check the command before its first write, also a write that the cap does not count
+    /// (the own `State`): refused at the cap ([`write_cap::WriteCap::admit`]). Does nothing
+    /// without a cap.
+    pub fn admit_writes(&self) -> Result<(), GhError> {
+        match self.write_cap.get() {
+            Some(c) => c.admit(),
+            None => Ok(()),
+        }
+    }
+
+    /// Does a write cap count the writes of this client?
+    pub fn write_cap_active(&self) -> bool {
+        self.write_cap.get().is_some()
+    }
+
+    /// Check and count one write before it is sent ([`write_cap`]); `what` names it.
+    fn before_write(&self, what: impl FnOnce() -> String) -> Result<(), GhError> {
+        match self.write_cap.get() {
+            Some(c) => c.before_write(&what()),
+            None => Ok(()),
+        }
     }
 
     /// The scopes of a classic token, from the `x-oauth-scopes` header of the last REST answer
@@ -571,6 +628,9 @@ impl Client {
 
     /// GraphQL call. Returns the `data` object. Retries a temporary conflict 3 times.
     pub fn graphql(&self, query: &str, variables: Value) -> Result<Value, GhError> {
+        if is_mutation(query) {
+            self.before_write(|| format!("graphql {}", mutation_names(query).join(",")))?;
+        }
         if graphql_is_repeatable(query) {
             retry_transient(
                 TRANSIENT_ATTEMPTS,
@@ -664,6 +724,7 @@ impl Client {
                 || self.rest_once(&method, path, body, etag, true),
             )
         } else {
+            self.before_write(|| format!("{method} {}", path_only(path)))?;
             self.rest_once(&method, path, body, etag, true)
         }
     }

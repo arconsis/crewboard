@@ -236,6 +236,8 @@ catalog! {
             "The unattended coordinator is off (`unattended_coordinator` of AUTHORITY.md); the interactive coordinator does this.";
         WAKE_INSIDE_WAKE = "wake-inside-wake" :
             "`crewboard wake` does not run inside a wake: only the scheduler starts a wake.";
+        WAKE_WRITE_CAP = "wake-write-cap" :
+            "This wake made the board writes that `max_writes_per_wake` of AUTHORITY.md allows; only a question to the owner on the own ticket (`ask`) still goes out.";
         UNATTENDED_BUDGET = "unattended-budget" :
             "The unattended coordinator has no verdict or message left for the day or for the ticket, or the count could not be read.";
         OWNER_COMMAND_MALFORMED = "owner-command-malformed" :
