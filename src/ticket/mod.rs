@@ -14,10 +14,12 @@
 //!   plan of the `migrate` step.
 //! - [`rounds`]: the rounds of repair that a ticket has spent (spec/tickets#round-limit).
 //! - [`log`]: the status that the signed log shows, against the board.
+//! - [`owner_wait`]: the open questions to the owner that wait too long (`owner_wait_days`).
 
 mod evidence;
 pub(crate) mod log;
 mod messages;
+pub mod owner_wait;
 mod queue_order;
 mod rounds;
 mod rows;

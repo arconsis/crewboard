@@ -25,6 +25,9 @@
 //! - `max_rounds`: the round limit of repair (spec/tickets#round-limit). The failed verify that
 //!   spends the last round moves the ticket to Blocked with a question to the owner. Off without
 //!   the key.
+//! - `owner_wait_days`: after this many days an open question to the owner is named in
+//!   `status` and in the daily digest (a warning only: no write, no Status change, no health).
+//!   A whole number from 1, [`DEFAULT_OWNER_WAIT_DAYS`] without the key.
 //! - `unattended_coordinator`: `off` (default), `verify` or `verify-and-merge`
 //!   (spec/agents#unattended-coordinator). With a value that is not `off`, a headless config dir
 //!   may make the judgments of the unattended scope, and the headless `tick` lists the tickets
@@ -50,7 +53,7 @@ use crate::protocol::former::FormerRepo;
 use crate::rules::{Refusal, Verdict};
 
 /// The keys that crewboard reads and enforces (spec/board#authority).
-pub const ENFORCED_KEYS: [&str; 20] = [
+pub const ENFORCED_KEYS: [&str; 21] = [
     "initiative",
     "owner",
     "coordinator_may_create_tickets",
@@ -67,6 +70,7 @@ pub const ENFORCED_KEYS: [&str; 20] = [
     "check_timeout",
     "daily_digest",
     "max_rounds",
+    "owner_wait_days",
     "unattended_coordinator",
     "unattended_budget",
     "former_repos",
@@ -112,6 +116,9 @@ pub struct Authority {
     /// The round limit: after this many failed verifies that count, a ticket goes to the owner
     /// (spec/tickets#round-limit). `None`: no limit.
     pub max_rounds: Option<u32>,
+    /// The days after which an open question to the owner is overdue: `status` and the daily
+    /// digest name it ([`DEFAULT_OWNER_WAIT_DAYS`] without the key). A warning only.
+    pub owner_wait_days: u32,
     /// The mode of the unattended coordinator (spec/agents#unattended-coordinator): the
     /// judgments of a headless config dir, and the judgment list of the `tick`.
     pub unattended_coordinator: CoordMode,
@@ -203,6 +210,9 @@ impl CoordMode {
 /// `unattended_budget` without the key.
 pub const DEFAULT_UNATTENDED_BUDGET: u32 = 10;
 
+/// `owner_wait_days` without the key.
+pub const DEFAULT_OWNER_WAIT_DAYS: u32 = 3;
+
 /// The values that `crewboard init` writes (and that apply while a key is missing).
 impl Default for Authority {
     fn default() -> Self {
@@ -228,6 +238,7 @@ impl Default for Authority {
             check_timeout: DEFAULT_CHECK_TIMEOUT,
             daily_digest: false,
             max_rounds: None,
+            owner_wait_days: DEFAULT_OWNER_WAIT_DAYS,
             unattended_coordinator: CoordMode::Off,
             unattended_budget: DEFAULT_UNATTENDED_BUDGET,
             former_repos: Vec::new(),
@@ -693,6 +704,19 @@ fn rules_line(raw: &str, items: &mut Vec<String>) -> Result<bool, Refusal> {
 }
 
 /// Parse the front matter. `Ok(None)`: the text has no front matter (no `---` first line).
+/// The value of a key that is a whole number from 1. `without` says what no key means.
+fn whole_from_one(k: &str, v: &str, without: &str) -> Result<u32, Refusal> {
+    unquote(v)
+        .parse::<u32>()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| {
+            bad(format!(
+                "{k}: '{v}' is not a whole number from 1 (leave the key out for {without})"
+            ))
+        })
+}
+
 pub fn parse(text: &str) -> Result<Option<Authority>, Refusal> {
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {
@@ -793,18 +817,9 @@ pub fn parse(text: &str) -> Result<Option<Authority>, Refusal> {
                     ))
                 })?;
             }
-            "max_rounds" => {
-                a.max_rounds = Some(
-                    unquote(v)
-                        .parse::<u32>()
-                        .ok()
-                        .filter(|n| *n > 0)
-                        .ok_or_else(|| {
-                            bad(format!(
-                                "max_rounds: '{v}' is not a whole number from 1 (leave the key out for no limit)"
-                            ))
-                        })?,
-                );
+            "max_rounds" => a.max_rounds = Some(whole_from_one(k, v, "no limit")?),
+            "owner_wait_days" => {
+                a.owner_wait_days = whole_from_one(k, v, &DEFAULT_OWNER_WAIT_DAYS.to_string())?
             }
             "unattended_coordinator" => a.unattended_coordinator = parse_coord_mode(v)?,
             "unattended_budget" => a.unattended_budget = parse_unattended_budget(v)?,
@@ -1320,6 +1335,30 @@ needs_owner: [release, credentials, delete, new-scope, new-repo]\n\
     }
 
     #[test]
+    fn owner_wait_days_is_a_whole_number_from_one_and_three_without_the_key() {
+        assert_eq!(parsed("---\ninitiative: x\n---\n").owner_wait_days, 3);
+        assert_eq!(
+            Authority::default().owner_wait_days,
+            DEFAULT_OWNER_WAIT_DAYS
+        );
+        for (v, n) in [("1", 1), ("3", 3), ("14", 14), ("\"7\" # a week", 7)] {
+            assert_eq!(
+                parsed(&format!("---\nowner_wait_days: {v}\n---\n")).owner_wait_days,
+                n,
+                "{v}"
+            );
+        }
+        // refused: 0, a negative number, a word, a fraction, a list, a bool, no value
+        for v in ["0", "-1", "three", "2.5", "[3]", "true"] {
+            let r = parse(&format!("---\nowner_wait_days: {v}\n---\n")).unwrap_err();
+            assert_eq!(r.rule, "authority-bad-front-matter", "{v}");
+            assert!(r.message.contains("owner_wait_days"), "{}", r.message);
+        }
+        let r = parse("---\nowner_wait_days:\n---\n").unwrap_err();
+        assert_eq!(r.rule, "authority-bad-front-matter");
+    }
+
+    #[test]
     fn unattended_coordinator_is_off_by_default_and_takes_three_values() {
         assert_eq!(
             parsed("---\ninitiative: x\n---\n").unattended_coordinator,
@@ -1406,7 +1445,7 @@ needs_owner: [release, credentials, delete, new-scope, new-repo]\n\
                 "former_repos" | "checks" | "rules" => "[]",
                 "ci_mode" => "ci",
                 "check_timeout" => "30m",
-                "max_rounds" => "3",
+                "max_rounds" | "owner_wait_days" => "3",
                 "unattended_coordinator" => "verify",
                 "unattended_budget" => "5",
                 _ => "x",

@@ -28,6 +28,14 @@ pub struct Facts {
     /// The part about the unattended coordinator (spec/agents#unattended-coordinator). `None`:
     /// the text has no such part, and is the text without the key.
     pub unattended: Option<Unattended>,
+    /// The tickets whose question to the owner is open `owner_wait_days` or more, as
+    /// `(label, whole days)`, the longest first (`crate::ticket::owner_wait`). A warning line
+    /// only: no health rule reads it.
+    pub owner_overdue: Vec<(String, i64)>,
+    /// Why the messages for [`Facts::owner_overdue`] could not be read (one line); `None`: read.
+    pub owner_overdue_unread: Option<String>,
+    /// `owner_wait_days` of AUTHORITY.md, for the line.
+    pub owner_wait_days: u32,
 }
 
 /// What the tick knows about the unattended coordinator: the stamped messages of one UTC day
@@ -168,7 +176,8 @@ fn unattended_text(u: &Unattended) -> String {
 /// The health of the update. `OFF_TRACK`: an agent is dead, so work stands still. `AT_RISK`:
 /// an agent is late, an expected agent gave no sign of life, or a ticket waits for a person.
 /// Else `ON_TRACK`. An agent with no sign of life is like a running agent that never wrote a
-/// heartbeat, which liveness calls late. Pure.
+/// heartbeat, which liveness calls late. An overdue owner answer changes nothing: it is the
+/// owner's queue, not a fault of an agent. Pure.
 pub fn health(f: &Facts) -> &'static str {
     if !f.dead.is_empty() {
         "OFF_TRACK"
@@ -245,6 +254,15 @@ pub fn text(f: &Facts, day: &str) -> String {
             f.left.len() - MAX_LEFT_LINES
         ));
     }
+    if let Some(l) = crate::ticket::owner_wait::overdue_line(&f.owner_overdue, f.owner_wait_days) {
+        s.push_str(&l);
+    }
+    if let Some(why) = &f.owner_overdue_unread {
+        let why: String = why.chars().take(140).collect();
+        s.push_str(&format!(
+            "Owner answers overdue: the messages could not be read: {why}\n"
+        ));
+    }
     if let Some(u) = &f.unattended {
         s.push_str(&unattended_text(u));
     }
@@ -291,6 +309,9 @@ mod tests {
             silent: vec![],
             left_board: vec![],
             unattended: None,
+            owner_overdue: vec![],
+            owner_overdue_unread: None,
+            owner_wait_days: 3,
         }
     }
 
@@ -489,6 +510,38 @@ mod tests {
             text(&Facts::default(), "d").lines().nth(2),
             Some("Tickets: none")
         );
+    }
+
+    #[test]
+    fn an_overdue_owner_answer_is_one_line_and_changes_no_health() {
+        let plain = text(&facts(), "d");
+        assert!(!plain.contains("Owner answers overdue"), "{plain}");
+        let f = Facts {
+            owner_overdue: vec![("#12".into(), 5), ("#40".into(), 3)],
+            ..facts()
+        };
+        let t = text(&f, "d");
+        assert!(
+            t.contains("- o/r#7: the Gate is not CI only\nOwner answers overdue (3 days or more): 2 tickets: #12 (5 days), #40 (3 days)\n"),
+            "{t}"
+        );
+        assert_eq!(t.matches("Owner answers overdue").count(), 1);
+        assert_eq!(health(&f), health(&facts()));
+        let quiet = Facts {
+            owner_overdue: vec![("#1".into(), 9)],
+            ..Facts::default()
+        };
+        assert_eq!(health(&quiet), "ON_TRACK");
+        // a read that failed is said, never shown as "nothing overdue"
+        let unread = Facts {
+            owner_overdue_unread: Some("HTTP 502".into()),
+            ..facts()
+        };
+        assert!(
+            text(&unread, "d")
+                .contains("Owner answers overdue: the messages could not be read: HTTP 502\n")
+        );
+        assert_eq!(health(&unread), health(&facts()));
     }
 
     #[test]

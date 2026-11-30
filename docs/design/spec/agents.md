@@ -401,10 +401,17 @@ the tickets that need a judgment, when `AUTHORITY.md` allows it
    State `left` is not expected when the log stops it (the owner's `/crew stop`, its own
    notice). Without such an entry (a field write, or a coordinator's `stop --force`) the line
    ends with `; left on the board only (no stop in the log) <n>` and the names: an unsigned
-   field write does not hide an agent. Its health value follows a fixed rule: `OFF_TRACK` when
+   field write does not hide an agent. When a Blocked or Review ticket has a question to the
+   owner that is open `owner_wait_days` (default 3) whole days or more, the text has one line
+   `Owner answers overdue (3 days or more): <n> tickets: #12 (5 days), ...` (at most 10
+   tickets, from the signed `ts` of the question; [Authority](board.md#authority)). Only when
+   such a ticket is on the board does the tick read the comment feed of its repo, once (and
+   scan the open tickets once when its state does not know such a ticket); a read that fails
+   is one line of the text, never an empty list. Its health value follows a fixed rule: `OFF_TRACK` when
    an agent is dead; `AT_RISK` when an agent is late, an expected agent has no sign of life, or
    a ticket waits for a person; else `ON_TRACK`. An agent that is only left on the board
-   changes no health value. A write of the State `approved` on the item of a running agent
+   changes no health value, and neither does an overdue owner answer: it is the owner's queue,
+   not a fault of an agent. A write of the State `approved` on the item of a running agent
    makes the digest `AT_RISK` falsely: such a write fails loud, it hides nothing. The tick
    notes the day in its state cache before the post: it looks at the key once per day, so a
    change of the key takes effect on the next day, and a post that fails is one line of the
