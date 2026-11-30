@@ -32,8 +32,11 @@ pub struct Facts {
     /// `(label, whole days)`, the longest first (`crate::ticket::owner_wait`). A warning line
     /// only: no health rule reads it.
     pub owner_overdue: Vec<(String, i64)>,
-    /// Why the messages for [`Facts::owner_overdue`] could not be read (one line); `None`: read.
-    pub owner_overdue_unread: Option<String>,
+    /// The waiting tickets (labels, or item ids) whose messages could not be read, so they are
+    /// not in [`Facts::owner_overdue`]; the others still are.
+    pub owner_unread: Vec<String>,
+    /// The first reason of [`Facts::owner_unread`] (one line).
+    pub owner_unread_why: Option<String>,
     /// `owner_wait_days` of AUTHORITY.md, for the line.
     pub owner_wait_days: u32,
 }
@@ -257,11 +260,10 @@ pub fn text(f: &Facts, day: &str) -> String {
     if let Some(l) = crate::ticket::owner_wait::overdue_line(&f.owner_overdue, f.owner_wait_days) {
         s.push_str(&l);
     }
-    if let Some(why) = &f.owner_overdue_unread {
-        let why: String = why.chars().take(140).collect();
-        s.push_str(&format!(
-            "Owner answers overdue: the messages could not be read: {why}\n"
-        ));
+    if let Some(l) =
+        crate::ticket::owner_wait::unread_line(&f.owner_unread, f.owner_unread_why.as_deref())
+    {
+        s.push_str(&l);
     }
     if let Some(u) = &f.unattended {
         s.push_str(&unattended_text(u));
@@ -310,7 +312,8 @@ mod tests {
             left_board: vec![],
             unattended: None,
             owner_overdue: vec![],
-            owner_overdue_unread: None,
+            owner_unread: vec![],
+            owner_unread_why: None,
             owner_wait_days: 3,
         }
     }
@@ -532,14 +535,17 @@ mod tests {
             ..Facts::default()
         };
         assert_eq!(health(&quiet), "ON_TRACK");
-        // a read that failed is said, never shown as "nothing overdue"
+        // a read that failed is said, never shown as "nothing overdue"; the good results stay
         let unread = Facts {
-            owner_overdue_unread: Some("HTTP 502".into()),
+            owner_overdue: vec![("#12".into(), 5)],
+            owner_unread: vec!["#13".into()],
+            owner_unread_why: Some("HTTP 502".into()),
             ..facts()
         };
         assert!(
+            text(&unread, "d").contains("Owner answers overdue (3 days or more): 1 ticket: #12 (5 days)\nOwner answers overdue: 1 ticket could not be read: #13 (HTTP 502)\n"),
+            "{}",
             text(&unread, "d")
-                .contains("Owner answers overdue: the messages could not be read: HTTP 502\n")
         );
         assert_eq!(health(&unread), health(&facts()));
     }

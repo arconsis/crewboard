@@ -148,6 +148,9 @@ struct State {
     next_sha: u64,
     /// `(method, path part, body part)`: the next matching request gets a 500, once.
     fail_once: Vec<(String, String, String)>,
+    /// `(method, path part, matches to let pass)`: the matching request after that many gets a
+    /// 500, once.
+    fail_later: Vec<(String, String, usize)>,
     /// `(repo, issue)` of a comment flood: the comment list of the issue never ends (each page
     /// names a next page), so a read hits the page limit.
     flooded: Vec<(String, u64)>,
@@ -308,6 +311,7 @@ fn new_state(base: &str) -> State {
         labels: BTreeMap::new(),
         next_sha: 1,
         fail_once: Vec::new(),
+        fail_later: Vec::new(),
         flooded: Vec::new(),
         users: Vec::new(),
         next_option: 1,
@@ -1292,6 +1296,27 @@ pub fn sign_ts_re(
 
 // ---- endpoints ---------------------------------------------------------------------
 
+/// The 500 of a failure that a test injected ([`FakeBoard::fail_once`], `fail_later`).
+fn injected_failure(st: &mut State, r: &Req) -> Option<Resp> {
+    let fail = || Some(Resp::json(500, r#"{"message":"fake: injected failure"}"#));
+    if let Some(k) = st
+        .fail_later
+        .iter()
+        .position(|(m, p, _)| *m == r.method && r.path.contains(p.as_str()))
+    {
+        if st.fail_later[k].2 == 0 {
+            st.fail_later.remove(k);
+            return fail();
+        }
+        st.fail_later[k].2 -= 1;
+    }
+    let k = st.fail_once.iter().position(|(m, p, b)| {
+        *m == r.method && r.path.contains(p.as_str()) && r.body.contains(b.as_str())
+    })?;
+    st.fail_once.remove(k);
+    fail()
+}
+
 fn route(st: &mut State, r: &Req) -> Resp {
     // REST follows the redirect of a repo that moved; GraphQL by owner and name does not
     let moved = st.moved_from.iter().find_map(|(old, new)| {
@@ -1308,11 +1333,8 @@ fn route(st: &mut State, r: &Req) -> Resp {
         }
         None => r,
     };
-    if let Some(k) = st.fail_once.iter().position(|(m, p, b)| {
-        *m == r.method && r.path.contains(p.as_str()) && r.body.contains(b.as_str())
-    }) {
-        st.fail_once.remove(k);
-        return Resp::json(500, r#"{"message":"fake: injected failure"}"#);
+    if let Some(fail) = injected_failure(st, r) {
+        return fail;
     }
     let (path, query) = r.path.split_once('?').unwrap_or((&r.path, ""));
     let seg: Vec<&str> = path.split('/').collect();

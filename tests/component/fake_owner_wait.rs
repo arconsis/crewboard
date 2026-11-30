@@ -18,16 +18,9 @@ struct Case {
     t: u64,
 }
 
-/// A ticket of the dev, Blocked, with a question to the owner that the dev signed `ago`
-/// seconds ago, and a headless copy of the coordinator.
-fn case(extra: &str, ago: i64) -> Case {
-    let fake = FakeBoard::new();
-    let c = fake.agent("codex@fake-c", Role::Coordinator);
-    let dev = fake.agent("hermes@fake-b", Role::Dev);
-    fake.file(
-        "AUTHORITY.md",
-        &authority_with("fake-owner", NEEDS_OWNER_ALL, extra),
-    );
+/// A ticket of `dev` in the board Status `status`, with a question to the owner that the dev
+/// signed `ago` seconds ago.
+fn waiting_ticket(fake: &FakeBoard, c: &Agent, dev: &Agent, status: &str, ago: i64) -> u64 {
     let t = fake.ticket_issue("IT owner wait", "Goal: x.\n\nGate: ci\n", &["crew:work"]);
     let ts = t.to_string();
     assert_eq!(
@@ -36,7 +29,7 @@ fn case(extra: &str, ago: i64) -> Case {
     );
     assert_eq!(fake.run(&dev.dir, &["take", &ts]).code, 0);
     let item = fake.item_of_issue(t).expect("item");
-    fake.set_item(&item, "Status", "Blocked");
+    fake.set_item(&item, "Status", status);
     fake.signed_ago(
         &dev.key,
         &dev.name,
@@ -46,6 +39,23 @@ fn case(extra: &str, ago: i64) -> Case {
         "release now or after the freeze?",
         ago,
     );
+    t
+}
+
+/// [`waiting_ticket`] in Blocked, and a headless copy of the coordinator.
+fn case(extra: &str, ago: i64) -> Case {
+    case_in(extra, "Blocked", ago)
+}
+
+fn case_in(extra: &str, status: &str, ago: i64) -> Case {
+    let fake = FakeBoard::new();
+    let c = fake.agent("codex@fake-c", Role::Coordinator);
+    let dev = fake.agent("hermes@fake-b", Role::Dev);
+    fake.file(
+        "AUTHORITY.md",
+        &authority_with("fake-owner", NEEDS_OWNER_ALL, extra),
+    );
+    let t = waiting_ticket(&fake, &c, &dev, status, ago);
     let headless = tempfile::tempdir().unwrap();
     crate::support::headless::copy_headless(&c, headless.path());
     Case {
@@ -84,6 +94,13 @@ fn status_and_the_digest_name_an_owner_answer_that_is_overdue() {
     let v: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
     assert_eq!(v["owner_answers_overdue"]["days"], 3, "{v}");
     assert_eq!(v["owner_answers_overdue"]["tickets"][0]["days"], 4, "{v}");
+    // JSON names the full key, as its other ticket fields do
+    assert_eq!(
+        v["owner_answers_overdue"]["tickets"][0]["ticket"],
+        format!("{}#{}", crate::support::board::REPO, k.t),
+        "{v}"
+    );
+    assert!(v["owner_answers_overdue"]["note"].is_null(), "{v}");
     let (health, body) = digest(&k);
     // the last line of the update: the post trims the final newline
     assert!(body.contains(line.trim_end()), "{body}");
@@ -123,4 +140,103 @@ fn an_answered_question_is_no_wait() {
     assert!(!o.stdout.contains("Owner answers overdue"), "{}", o.all());
     let (_, body) = digest(&k);
     assert!(!body.contains("Owner answers overdue"), "{body}");
+}
+
+#[test]
+fn a_review_ticket_and_a_legacy_needs_human_ticket_wait_too() {
+    for st in ["Review", "Needs Human"] {
+        let k = case_in("daily_digest: true\n", st, 4 * DAY + 30);
+        let line = format!(
+            "Owner answers overdue (3 days or more): 1 ticket: #{} (4 days)",
+            k.t
+        );
+        let o = status(&k);
+        assert!(o.stdout.contains(&line), "{st}: {}", o.all());
+        let (_, body) = digest(&k);
+        assert!(body.contains(&line), "{st}: {body}");
+    }
+}
+
+#[test]
+fn the_digest_names_every_overdue_ticket_and_one_that_could_not_be_read() {
+    let k = case("daily_digest: true\n", 4 * DAY + 30);
+    // a second ticket of another dev, that the headless copy has never seen
+    let dev2 = k.fake.agent("pi@fake-d", Role::Dev);
+    let t2 = waiting_ticket(&k.fake, &k.coord, &dev2, "Blocked", 6 * DAY + 30);
+    let (health, body) = digest(&k);
+    assert!(
+        body.contains(&format!(
+            "Owner answers overdue (3 days or more): 2 tickets: #{t2} (6 days), #{} (4 days)",
+            k.t
+        )),
+        "{body}"
+    );
+    assert_eq!(health, "ON_TRACK", "{body}");
+
+    // the comments of a known ticket cannot be read: the other ticket still counts, the failed
+    // one is named by its ticket
+    let k = case("daily_digest: true\n", 4 * DAY + 30);
+    let dev2 = k.fake.agent("pi@fake-d", Role::Dev);
+    let t2 = waiting_ticket(&k.fake, &k.coord, &dev2, "Blocked", 6 * DAY + 30);
+    // the scan for the tickets that the headless host does not know reads it first
+    k.fake
+        .fail_later("GET", &format!("issues/{t2}/comments"), 1);
+    let (health, body) = digest(&k);
+    assert!(
+        body.contains(&format!(
+            "Owner answers overdue (3 days or more): 1 ticket: #{} (4 days)\nOwner answers overdue: 1 ticket could not be read: #{t2} (GitHub HTTP 500",
+            k.t
+        )),
+        "{body}"
+    );
+    assert_eq!(health, "ON_TRACK", "{body}");
+
+    // an item that the host does not know, and the scan for it fails: named by its item id
+    let k = case("daily_digest: true\n", 4 * DAY + 30);
+    let dev2 = k.fake.agent("pi@fake-d", Role::Dev);
+    let t2 = waiting_ticket(&k.fake, &k.coord, &dev2, "Blocked", 6 * DAY + 30);
+    k.fake
+        .fail_once("GET", &format!("issues/{t2}/comments"), "");
+    let (_, body) = digest(&k);
+    let item = k.fake.item_of_issue(t2).unwrap();
+    assert!(
+        body.contains(&format!(
+            "Owner answers overdue (3 days or more): 1 ticket: #{} (4 days)\nOwner answers overdue: 1 ticket could not be read: {item} (",
+            k.t
+        )),
+        "{body}"
+    );
+}
+
+#[test]
+fn a_closed_issue_waits_for_no_one_in_both_outputs() {
+    let k = case("daily_digest: true\n", 4 * DAY + 30);
+    k.fake.close_issue(k.t);
+    let o = status(&k);
+    assert!(!o.stdout.contains("Owner answers overdue"), "{}", o.all());
+    let (_, body) = digest(&k);
+    assert!(!body.contains("Owner answers overdue"), "{body}");
+}
+
+#[test]
+fn a_bad_owner_wait_days_is_a_note_in_status_not_a_silent_default() {
+    let k = case("", 4 * DAY + 30);
+    // the owner writes a bad value after the setup (every command that obeys the file refuses
+    // it; `status` still runs and says so)
+    k.fake.file(
+        "AUTHORITY.md",
+        &authority_with("fake-owner", NEEDS_OWNER_ALL, "owner_wait_days: 0\n"),
+    );
+    let o = k.fake.run(&k.coord.dir, &["status"]);
+    assert!(
+        o.stdout
+            .contains("! owner_wait_days: AUTHORITY.md could not be used ("),
+        "{}",
+        o.all()
+    );
+    assert!(
+        o.stdout.contains("the overdue owner answers use 3 days"),
+        "{}",
+        o.all()
+    );
 }

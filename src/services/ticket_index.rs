@@ -239,26 +239,42 @@ pub(crate) fn read_ticket_rows(
     r: &Reader,
     tickets: &mut BTreeMap<String, String>,
 ) -> CbResult<Vec<TicketRow>> {
+    Ok(read_ticket_rows_and_closed(r, tickets)?.0)
+}
+
+/// [`read_ticket_rows`], and the item ids of the rows whose issue is closed.
+pub(crate) fn read_ticket_rows_and_closed(
+    r: &Reader,
+    tickets: &mut BTreeMap<String, String>,
+) -> CbResult<(Vec<TicketRow>, BTreeSet<String>)> {
     fold_spellings(tickets, &r.cfg.repos);
     let ids: Vec<String> = tickets.values().cloned().collect();
     let read = read_items_retrying(r, &ids, |gone| tickets.retain(|_, id| !gone.contains(id)))?;
     let items = match read {
-        Read::Empty => return Ok(Vec::new()),
+        Read::Empty => return Ok((Vec::new(), BTreeSet::new())),
         Read::Exhausted { ids } if !ids.is_empty() => {
             return Err(GhError::Shape(format!(
                 "ticket items could not be read after {ATTEMPTS} attempts"
             ))
             .into());
         }
-        Read::Exhausted { .. } => return Ok(Vec::new()),
+        Read::Exhausted { .. } => return Ok((Vec::new(), BTreeSet::new())),
         Read::Items(items) => items,
     };
     // the keys that were read: `tickets` after the forgetting, in the order of the ids
-    Ok(tickets
+    let mut closed = BTreeSet::new();
+    let rows = tickets
         .keys()
         .zip(items)
-        .filter_map(|(key, it)| TicketRow::from_item(&it.filter(|i| of_project(i, r.cfg))?, key))
-        .collect())
+        .filter_map(|(key, it)| {
+            let it = it.filter(|i| of_project(i, r.cfg))?;
+            if it.issue_closed() {
+                closed.insert(it.id.clone());
+            }
+            TicketRow::from_item(&it, key)
+        })
+        .collect();
+    Ok((rows, closed))
 }
 
 /// Read items by id; an id that GitHub cannot resolve (the item was deleted) is left out and
