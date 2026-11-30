@@ -738,7 +738,11 @@ pub fn cycle(
     let snaps_before = cache.index.ticket_snaps.clone();
     let notes_before = cache.notes.clone();
     let mut collected = collect(ac, &world, cursor, cache, !opts.quiet)?;
-    let duty_events = run_duties(ac, &world, &mut collected, cache, now)?;
+    // The duties of the cycle (owner commands, the leave of a draining agent, notes to the
+    // owner) are not work of the model: the write cap of a wake neither counts nor refuses them,
+    // so an owner's `/crew pause` still takes effect at the cap.
+    let duty_events =
+        crate::github::write_cap::uncounted(|| run_duties(ac, &world, &mut collected, cache, now))?;
     merge_duty_events(&mut collected, duty_events, cache, opts.quiet);
     if opts.quiet {
         // A peek reports and changes nothing that a later real cycle depends on: a deleted

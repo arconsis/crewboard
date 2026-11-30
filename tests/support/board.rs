@@ -1376,8 +1376,8 @@ fn route(st: &mut State, r: &Req) -> Resp {
         ("DELETE", ["", "repos", o, n, "issues", "comments", id]) => {
             tickets::delete_comment(st, &format!("{o}/{n}"), id)
         }
-        ("POST", ["", "repos", o, n, "labels"]) => {
-            tickets::post_label(st, &format!("{o}/{n}"), &r.body)
+        (m @ ("POST" | "GET"), ["", "repos", o, n, "labels", rest @ ..]) => {
+            tickets::repo_labels(st, m, &format!("{o}/{n}"), rest, &r.body)
         }
         ("POST", ["", "repos", o, n, "issues", num, "labels"]) => {
             tickets::add_issue_label(st, &format!("{o}/{n}"), num, &r.body)

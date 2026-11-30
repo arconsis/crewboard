@@ -20,7 +20,7 @@ fn the_env_file_cannot_replace_what_the_wake_sets() {
     let file = rig.p("agent.env");
     std::fs::write(
         &file,
-        "GH_TOKEN=tok-in-file\nGH_CONFIG_DIR=/evil\nCREWBOARD_LOCK_RUN_DIRS=/etc\nCREWBOARD_WAKE=0\nCREWBOARD_EVENTS_FILE=/evil\nCREWBOARD_WAKE_REASON=evil\nCREWBOARD_RESULTS_DIR=/evil\n",
+        "GH_TOKEN=tok-in-file\nGH_CONFIG_DIR=/evil\nCREWBOARD_LOCK_RUN_DIRS=/etc\nCREWBOARD_WAKE=0\nCREWBOARD_EVENTS_FILE=/evil\nCREWBOARD_WAKE_REASON=evil\nCREWBOARD_RESULTS_DIR=/evil\nCREWBOARD_WAKE_WRITES=/evil\n",
     )
     .unwrap();
     {
@@ -84,6 +84,17 @@ fn the_env_file_cannot_replace_what_the_wake_sets() {
         Some(rig.p("agent/gh-empty-config").to_str().unwrap())
     );
     assert_eq!(get("CREWBOARD_WAKE_REASON").as_deref(), Some("events"));
+    // the count file of the write cap is the one of the state dir
+    assert_eq!(
+        get("CREWBOARD_WAKE_WRITES"),
+        Some(
+            s.paths
+                .dir
+                .join("wake-writes")
+                .to_string_lossy()
+                .into_owned()
+        )
+    );
     assert_eq!(
         get("CREWBOARD_RESULTS_DIR"),
         Some(s.paths.results.to_string_lossy().into_owned())
@@ -139,6 +150,108 @@ fn the_env_file_cannot_replace_what_the_wake_sets() {
             .all(|(k, _)| k != "CREWBOARD_WAKE" && k != "GH_CONFIG_DIR")
     );
     assert_eq!(c2.get_program(), "sh");
+}
+
+/// The model of a `--tick` unit (the headless coordinator) gets no count file of the write cap,
+/// also not from the env file: it keeps its own daily caps.
+#[test]
+fn the_model_of_a_tick_unit_gets_no_write_count_file() {
+    let rig = Rig::new();
+    let wd = rig.p("wd");
+    std::fs::create_dir_all(&wd).unwrap();
+    let file = rig.p("agent.env");
+    std::fs::write(&file, "GH_TOKEN=tok\nCREWBOARD_WAKE_WRITES=/evil\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let loaded = crate::agent_env::load(&rig.p("cfg"), Some(&file)).unwrap();
+    let s = rig
+        .settings(
+            &[
+                "--tick",
+                "--initiative",
+                "demo",
+                "--runtime",
+                "claude",
+                "--no-events-hook",
+                "--runtime-bin",
+                "/bin/sh",
+                "--work-dir",
+                wd.to_str().unwrap(),
+            ],
+            &[],
+        )
+        .unwrap();
+    assert!(s.tick, "a unit of the tick");
+    let log = Log::with_err(s.paths.log.clone(), &rig.clock, Box::new(rig.err.clone()));
+    let mut st = Scripted::new(&[]);
+    let flow = Flow {
+        s: &s,
+        steps: &mut st,
+        clock: &rig.clock,
+        pids: &SystemProcs,
+        log: &log,
+        host: "testhost",
+        sig: Cell::new(None),
+        signals: &|| None,
+        heartbeat_steps: None,
+    };
+    let c = flow.wake_child("", Reason::Judgment, Some(&loaded));
+    let writes: Vec<_> = c
+        .get_envs()
+        .filter(|(k, _)| *k == "CREWBOARD_WAKE_WRITES")
+        .collect();
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert_eq!(writes[0].1, None, "removed, not the value of the env file");
+    // a tick unit leaves the count file alone
+    std::fs::create_dir_all(&s.paths.dir).unwrap();
+    std::fs::write(&s.paths.wake_writes, "1 POST a\n").unwrap();
+    assert_eq!(flow.reset_write_count(), None);
+    assert_eq!(read(&s.paths.wake_writes), "1 POST a\n");
+}
+
+/// A model wake of a dev agent starts its write count at 0: the wake empties the count file
+/// before it starts the command, and the command gets the path.
+#[test]
+fn the_wake_empties_the_write_count_before_the_command_starts() {
+    let rig = Rig::new();
+    rig.write_state("wake-writes", "1 POST a\n2 POST b\nescape 3 ask\n");
+    let mut st = Scripted::new(&["0||"]);
+    let cmd = format!(
+        "cp \"$CREWBOARD_WAKE_WRITES\" '{}'; echo \"$CREWBOARD_WAKE_WRITES\" > '{}'",
+        rig.p("seen").display(),
+        rig.p("path").display()
+    );
+    assert_eq!(rig.run(&mut st, &["--wake-cmd", &cmd]), 0);
+    assert_eq!(read(&rig.p("seen")), "", "the command saw an empty count");
+    assert_eq!(
+        read(&rig.p("path")),
+        format!("{}\n", rig.state().join("wake-writes").display())
+    );
+}
+
+/// A count file that cannot be emptied: the log says that the writes of the wake are refused,
+/// and the command gets `!<reason>` instead of the path.
+#[test]
+fn a_count_file_that_cannot_be_emptied_refuses_the_writes_of_the_wake() {
+    let rig = Rig::new();
+    // a directory in the place of the count file cannot be emptied
+    std::fs::create_dir_all(rig.state().join("wake-writes")).unwrap();
+    let mut st = Scripted::new(&["0||"]);
+    let cmd = format!(
+        "echo \"$CREWBOARD_WAKE_WRITES\" > '{}'",
+        rig.p("path").display()
+    );
+    assert_eq!(rig.run(&mut st, &["--wake-cmd", &cmd]), 0);
+    let seen = read(&rig.p("path"));
+    assert!(seen.starts_with("!cannot empty "), "{seen}");
+    let log = rig.log();
+    assert!(
+        log.contains("the write count of this wake is not reset")
+            && log.contains("every board write of a crewboard command in this wake is refused"),
+        "{log}"
+    );
 }
 
 #[test]

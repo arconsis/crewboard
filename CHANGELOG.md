@@ -20,6 +20,19 @@ Added:
   the comments of each waiting ticket (one read each, plus one scan of the open tickets when
   the host does not know such a ticket yet), and names the tickets it could not read in a
   second line.
+- `max_writes_per_wake: <N>` in `AUTHORITY.md` caps the board writes that the crewboard
+  commands of a dev agent make in one scheduled wake (default: no cap). Every write request of
+  a crewboard command counts (signed comments, new issues, labels, field and Status moves).
+  Plain `gh` and `git` calls of the model (for example `gh pr create`, `git push`) are outside
+  the cap. Reads, the heartbeat, cursor and `Doing` of the agent's own item and the duties of a
+  `poll` cycle (owner commands) do not count. The wake empties `<state dir>/wake-writes` before
+  it starts the model and passes it as `CREWBOARD_WAKE_WRITES`, so each wake starts at 0. A
+  command is checked before its first write, its own `State` included; at the cap it is
+  refused with `wake-write-cap` (exit 2) and writes nothing. A command that started writing
+  finishes. The one escape: one `ask` per wake on a ticket assigned to the agent, in any
+  status; it moves an In Progress ticket to Blocked. A coordinator is never counted. A dev
+  agent that cannot set up the cap prints `write cap off: <reason>`. Spec:
+  `docs/design/spec/agents.md#write-cap-per-wake`.
 - `doctor --readiness` says how ready the main repo is to run agents without you. It reads
   only. Its exit is 0 for any finding; a config or token error still fails. One line per
   criterion, `ok` or `missing` with the fix: `AUTHORITY.md` valid; named `checks`;

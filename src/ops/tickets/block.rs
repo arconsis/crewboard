@@ -215,6 +215,13 @@ pub fn ask(ac: &AgentCtx, issue_arg: &str, question: &str, anyway: bool) -> CbRe
     let unread_line = unread_guard(ac, &world, &t, anyway)?;
     let unread_note = crate::unread::note(unread_line.as_deref());
     let moves_to = ask_moves_to(from, is_assignee);
+    // The one escape of the write cap of a wake (spec/agents#write-cap-per-wake): one question
+    // to the owner per wake on a ticket assigned to the agent, in any status. An In Progress
+    // ticket moves to Blocked; any other keeps its status. The cap ends in a question, not in
+    // silence.
+    if is_assignee {
+        ac.ctx.client.open_write_cap_escape();
+    }
     let body = crate::unread::with_override(question.trim(), unread_line.as_deref());
     if moves_to.is_some() {
         check_status_unchanged(ac, &t.item_id, &t.key(), from, None)?;

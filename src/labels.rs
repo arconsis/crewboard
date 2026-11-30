@@ -72,6 +72,15 @@ fn ensure_label(
     color: &str,
     desc: &str,
 ) -> Result<(), GhError> {
+    // Under the write cap of a wake, one read saves a counted write for a label that exists
+    // (spec/agents#write-cap-per-wake). Without a cap the post alone is cheaper.
+    if client.write_cap_active()
+        && client
+            .get(&format!("repos/{repo}/labels/{}", encode_path(name)))
+            .is_ok()
+    {
+        return Ok(());
+    }
     match client.post(
         &format!("repos/{repo}/labels"),
         &json!({"name": name, "color": color, "description": desc}),

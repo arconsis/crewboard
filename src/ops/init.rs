@@ -152,6 +152,7 @@ protected: [main]\n\
 # daily_digest: true                # the headless tick posts one project status update per day\n\
 # max_rounds: 3                     # after 3 failed verifies a ticket goes to the owner, not back to the dev\n\
 # owner_wait_days: 3                # status and the daily digest name a question to the owner open this many days (default 3)\n\
+# max_writes_per_wake: 40           # at most 40 board writes of a dev agent in one scheduled wake; then only `ask` on its own ticket\n\
 # unattended_coordinator: verify    # off (default), verify or verify-and-merge: a headless config dir may verify, answer, unblock, assign and ask inside a budget; verify-and-merge also merges a prose Gate after a passing verify\n\
 # unattended_budget: 10             # the verdicts per UTC day (1 to 50) of the unattended coordinator\n\
 # former_repos:                     # after a repo transfer or rename: the old name and an exclusive cutoff\n\

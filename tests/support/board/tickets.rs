@@ -783,7 +783,7 @@ pub(super) fn delete_comment(st: &mut State, repo: &str, id: &str) -> Resp {
 // ---- labels ----------------------------------------------------------------------------
 
 /// `POST /repos/{repo}/labels`: 422 `already_exists` for a known name.
-pub(super) fn post_label(st: &mut State, repo: &str, body: &str) -> Resp {
+fn post_label(st: &mut State, repo: &str, body: &str) -> Resp {
     let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     let (Some(name), color) = (v["name"].as_str(), v["color"].as_str().unwrap_or("ededed")) else {
         return Resp::json(422, r#"{"message":"Validation Failed"}"#);
@@ -797,6 +797,30 @@ pub(super) fn post_label(st: &mut State, repo: &str, body: &str) -> Resp {
     }
     st.labels.insert(key, color.to_string());
     Resp::json(201, &label_json(st, repo, name).to_string())
+}
+
+/// `POST /repos/{repo}/labels` and `GET /repos/{repo}/labels/{name}`.
+pub(super) fn repo_labels(
+    st: &mut State,
+    method: &str,
+    repo: &str,
+    rest: &[&str],
+    body: &str,
+) -> Resp {
+    match (method, rest) {
+        ("POST", []) => post_label(st, repo, body),
+        ("GET", [name]) => get_label(st, repo, name),
+        _ => not_found(),
+    }
+}
+
+/// `GET /repos/{repo}/labels/{name}`: the label, or 404.
+fn get_label(st: &State, repo: &str, name: &str) -> Resp {
+    let name = percent_decode(name);
+    if !st.labels.contains_key(&(repo.to_string(), name.clone())) {
+        return not_found();
+    }
+    ok(label_json(st, repo, &name))
 }
 
 /// `POST /repos/{repo}/issues/{n}/labels`: adds the names; an unknown name is created.

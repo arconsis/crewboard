@@ -53,6 +53,14 @@ impl Flow<'_, '_> {
         if let Some(d) = &self.s.config_dir {
             c.env("CREWBOARD_CONFIG_DIR", d);
         }
+        // the write cap counts the model wake of a dev agent; the model of a `--tick` unit (the
+        // headless coordinator) keeps its own daily caps and gets no count file, also not from
+        // the env file
+        if self.s.tick {
+            c.env_remove(crate::ctx::WAKE_WRITES_ENV);
+        } else {
+            c.env(crate::ctx::WAKE_WRITES_ENV, &self.s.paths.wake_writes);
+        }
         if let Some(d) = &self.s.direct {
             c.envs(d.env.iter().map(|(k, v)| (k, v)));
         }
@@ -75,8 +83,31 @@ impl Flow<'_, '_> {
         self.watch(&mut child)
     }
 
+    /// Each model wake of a dev agent starts its write count at 0: empty the count file. `None`
+    /// when it is empty (or for a `--tick` unit, which has no count); else the reason why it
+    /// could not be emptied. The model then gets `!<reason>` instead of the path, and every
+    /// counted write of the wake is refused (spec/agents#write-cap-per-wake).
+    pub(super) fn reset_write_count(&self) -> Option<String> {
+        if self.s.tick {
+            return None;
+        }
+        let e = std::fs::write(&self.s.paths.wake_writes, "").err()?;
+        let why = format!("cannot empty {}: {e}", self.s.paths.wake_writes.display());
+        self.log.line(&format!(
+            "the write count of this wake is not reset ({why}): with max_writes_per_wake in AUTHORITY.md, every board write of a crewboard command in this wake is refused, but one ask on an own ticket"
+        ));
+        Some(why)
+    }
+
     fn spawn_wake(&self, cmd: &str, reason: Reason) -> std::io::Result<Child> {
+        let broken = self.reset_write_count();
         let mut c = self.wake_child(cmd, reason, crate::agent_env::current());
+        if let Some(why) = broken {
+            c.env(
+                crate::ctx::WAKE_WRITES_ENV,
+                format!("{}{why}", crate::ctx::BROKEN_MARK),
+            );
+        }
         c.stdin(Stdio::null());
         #[cfg(unix)]
         {

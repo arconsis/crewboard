@@ -136,6 +136,9 @@ pub enum GhError {
     PageLimit(String),
     /// "temporary conflict" after the retries were used up.
     ConflictExhausted(String),
+    /// The client refused a write before it sent it (the write cap of a wake,
+    /// `github::write_cap`). Nothing went to GitHub; the CLI exits 2 like any refusal.
+    Refused(Refusal),
 }
 
 impl GhError {
@@ -170,6 +173,7 @@ impl fmt::Display for GhError {
             GhError::ConflictExhausted(m) => {
                 write!(f, "GitHub write conflict persisted after 3 retries: {m}")
             }
+            GhError::Refused(r) => write!(f, "{r}"),
         }
     }
 }
