@@ -2,12 +2,23 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.17.0 (2026-12-01)
 
-Upgrade: an existing issue body may have a `Found during:` or `Repairs:` line from before.
-When its value is no ticket reference, the first `assign` and `ticket adopt` print a warning
-and sign no origin; they do not refuse. A value that is a ticket reference is judged and can
-be refused (`ticket-origin-invalid`).
+Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.
+Nothing changes on the board. Behaviour that changes for existing setups:
+
+- Update every host before you add `check_passes` to `AUTHORITY.md`: an older crewboard
+  refuses the whole front matter when it sees a key it does not know.
+- Update every coordinator host before you create tickets with `--found-during` or
+  `--repairs`: an older coordinator drops the signed origin line at a later assignment.
+- An existing issue body may have a `Found during:` or `Repairs:` line from before. When its
+  value is no ticket reference, the first `assign` and `ticket adopt` print a warning and sign
+  no origin; they do not refuse. A value that is a ticket reference is judged and can be
+  refused (`ticket-origin-invalid`).
+- `crewboard update` refuses a binary that Homebrew or a deb/rpm package owns. Upgrade such an
+  install with the package manager, then run `crewboard skill install`.
+- This is the first release with `.deb` and `.rpm` files. The Homebrew tap gets this version
+  when the owner has set up the tap (CONTRIBUTING.md).
 
 Added:
 
