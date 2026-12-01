@@ -471,8 +471,16 @@ fn read_snapshot(g: &Global) -> CbResult<Snapshot> {
     let missing = missing_from_listing(&known, &listed);
     let mut comments: Vec<Comment> = Vec::new();
     for repo in &ctx.cfg.repos {
-        comments
-            .extend(feed::feed_since(&ctx.client, repo, 0, None, &ctx.cfg.owner_login)?.comments);
+        comments.extend(
+            feed::feed_since(
+                &ctx.client,
+                repo,
+                0,
+                None,
+                &ctx.cfg.maintainers().named_set(),
+            )?
+            .comments,
+        );
     }
     // Late work (spec/events#stale-work): the late waits of every ticket, with the GitHub reads
     // they cost.
@@ -705,6 +713,7 @@ fn render_json(snap: &Snapshot, ex: &Extras, queue: bool) -> String {
         "comments_scanned": snap.comments.len(),
         "trust_problems": world.trust.problems,
         "registry_notes": world.reg.notes,
+        "maintainers": maintainers_json(&snap.ctx.cfg.maintainers()),
         "rate_limit": {"core": {"remaining": ex.core.remaining, "limit": ex.core.limit},
                        "graphql": {"remaining": ex.gql.remaining, "limit": ex.gql.limit}},
     });
@@ -730,6 +739,9 @@ fn header_text(snap: &Snapshot) -> String {
             "identity: ONE ACCOUNT (insecure)\n",
         );
     }
+    if let Some(line) = maintainers_line(&ctx.cfg.maintainers()) {
+        s.insert_str(s.find('\n').map_or(0, |i| i + 1), &format!("{line}\n"));
+    }
     match &snap.board_diff {
         Some(Ok(Some(line))) => {
             s.insert_str(s.find('\n').map_or(0, |i| i + 1), &format!("{line}\n"))
@@ -738,6 +750,37 @@ fn header_text(snap: &Snapshot) -> String {
         _ => {}
     }
     s
+}
+
+/// The line of the maintainer group (spec/security-details#maintainers): why the list does not count, or the
+/// logins that count besides the root owner. `None` for the root owner alone, as on a board
+/// without the list.
+fn maintainers_line(g: &crate::config::Group) -> Option<String> {
+    if !g.has_others() {
+        return None;
+    }
+    let active: Vec<&str> = g.active(now_epoch()).map(|m| m.login.as_str()).collect();
+    let mut line = format!("maintainers: {} (root owner)", g.root());
+    for l in active {
+        line.push_str(&format!(", {l}"));
+    }
+    let removed: Vec<String> = g
+        .removed(now_epoch())
+        .map(|m| format!("{} (until {})", m.login, format_ts(m.until.unwrap_or(0))))
+        .collect();
+    if !removed.is_empty() {
+        line.push_str(&format!("; removed: {}", removed.join(", ")));
+    }
+    Some(line)
+}
+
+/// `maintainers` of the JSON output: the root owner, the open stretches and the ended ones.
+fn maintainers_json(g: &crate::config::Group) -> Value {
+    json!({
+        "root": g.root(),
+        "active": g.active(now_epoch()).map(|m| json!({"login": m.login, "id": m.id, "since": format_ts(m.since)})).collect::<Vec<_>>(),
+        "removed": g.removed(now_epoch()).map(|m| json!({"login": m.login, "until": m.until.map(format_ts)})).collect::<Vec<_>>(),
+    })
 }
 
 fn agents_text(snap: &Snapshot, s: &mut String) {

@@ -3,6 +3,8 @@
 //! The layer between `github.rs` (HTTP) and the callers (`ops/say.rs`, `ops/watch.rs`).
 //! It reads with ETags and a cursor, and posts a comment once only.
 
+/// The persons whose edited comments a read checks (re-exported for the callers of the feed).
+pub use crate::base::Named;
 use crate::comments::{Comment, UNKNOWN_EDITOR};
 use crate::error::{CbError, CbResult};
 use crate::github::paging::{MAX_PAGES, paged_from};
@@ -78,15 +80,20 @@ pub fn editors_of_node(node: &Value) -> Vec<String> {
     out
 }
 
-/// Read the editors of every edited owner comment that does not know them yet. One GraphQL
+/// Read the editors of every edited comment of a maintainer (`maintainers`: every login of the
+/// group, `BoardConfig::maintainers`) that does not know them yet. One GraphQL
 /// call per 100 such comments; no call when there is none (the normal case). A comment that
 /// GitHub does not return stays unresolved, which the readers treat as untrusted. A failed
 /// call is an error: the caller keeps its cursor and reads again, so no owner message is lost
 /// to a transient failure.
-pub fn resolve_owner_edits(client: &Client, comments: &mut [Comment], owner: &str) -> CbResult<()> {
+pub fn resolve_owner_edits(
+    client: &Client,
+    comments: &mut [Comment],
+    maintainers: &crate::base::Named,
+) -> CbResult<()> {
     let ids: Vec<String> = comments
         .iter()
-        .filter(|c| c.needs_editor_read(owner))
+        .filter(|c| c.needs_editor_read(maintainers))
         .map(|c| c.node_id.clone())
         .collect();
     for chunk in ids.chunks(EDITORS_BATCH) {
@@ -127,7 +134,7 @@ pub fn feed_since(
     repo: &str,
     since_epoch: i64,
     etag: Option<&str>,
-    owner: &str,
+    maintainers: &crate::base::Named,
 ) -> CbResult<Feed> {
     match feed_since_unresolved(client, repo, since_epoch, etag)? {
         None => Ok(Feed {
@@ -135,7 +142,7 @@ pub fn feed_since(
             etag: etag.map(str::to_string),
         }),
         Some(mut feed) => {
-            resolve_owner_edits(client, &mut feed.comments, owner)?;
+            resolve_owner_edits(client, &mut feed.comments, maintainers)?;
             Ok(feed)
         }
     }
@@ -170,7 +177,7 @@ pub fn feed_since_unresolved(
 /// unchanged (a registry past 100 comments then hid new agents behind a 304). A full first page means
 /// "do not trust the ETag".
 pub fn etag_covers_all(c: &CachedComments) -> bool {
-    c.comments.len() < 100
+    c.with_ids && c.comments.len() < 100
 }
 
 /// All comments of one issue, ascending by id. Uses the cache when GitHub answers 304.
@@ -179,7 +186,7 @@ pub fn issue_comments(
     repo: &str,
     issue: u64,
     cache: Option<&CachedComments>,
-    owner: &str,
+    maintainers: &crate::base::Named,
 ) -> CbResult<(Vec<Comment>, Option<String>)> {
     let path = format!("repos/{repo}/issues/{issue}/comments?per_page=100");
     match client.get_conditional(
@@ -192,14 +199,14 @@ pub fn issue_comments(
             Some(c) => {
                 // A cache from an older run may hold an edited owner comment without editors.
                 let mut comments = c.comments.clone();
-                resolve_owner_edits(client, &mut comments, owner)?;
+                resolve_owner_edits(client, &mut comments, maintainers)?;
                 Ok((comments, Some(c.etag.clone())))
             }
             None => Err(GhError::Shape("304 without a cached body".into()).into()),
         },
         Conditional::Modified(first) => {
             let (mut comments, etag) = read_all(client, first, repo)?;
-            resolve_owner_edits(client, &mut comments, owner)?;
+            resolve_owner_edits(client, &mut comments, maintainers)?;
             comments.sort_by_key(|c| c.id);
             Ok((comments, etag))
         }
@@ -213,6 +220,16 @@ pub fn post_comment(
     issue: u64,
     body: &str,
 ) -> CbResult<(u64, String)> {
+    post_comment_at(client, repo, issue, body).map(|(id, url, _)| (id, url))
+}
+
+/// [`post_comment`], with the `created_at` of the comment that GitHub gives (Unix seconds).
+pub fn post_comment_at(
+    client: &Client,
+    repo: &str,
+    issue: u64,
+    body: &str,
+) -> CbResult<(u64, String, Option<i64>)> {
     let me = client.viewer_login()?;
     let r = post_once_safely(
         crate::clock::pause,
@@ -223,17 +240,20 @@ pub fn post_comment(
             )
         },
         || {
-            let (all, _) = issue_comments(client, repo, issue, None, "").map_err(|e| match e {
-                CbError::Network(g) => g,
-                other => GhError::Shape(other.to_string()),
-            })?;
+            let (all, _) =
+                issue_comments(client, repo, issue, None, &crate::base::Named::default()).map_err(
+                    |e| match e {
+                        CbError::Network(g) => g,
+                        other => GhError::Shape(other.to_string()),
+                    },
+                )?;
             Ok(all
                 .into_iter()
                 .find(|c| c.body == body && c.by(&me))
                 .map(|c| Rest {
                     etag: None,
                     link_next: None,
-                    body: json!({"id": c.id, "html_url": c.url}),
+                    body: json!({"id": c.id, "html_url": c.url, "created_at": c.created}),
                 }))
         },
     )?;
@@ -248,7 +268,23 @@ pub fn post_comment(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    Ok((id, url))
+    let created = r
+        .body
+        .get("created_at")
+        .and_then(Value::as_str)
+        .and_then(crate::clock::parse_ts);
+    Ok((id, url, created))
+}
+
+/// Replace the body of a comment (`PATCH /repos/{repo}/issues/comments/{id}`). Only the author
+/// of a comment, or an account with Write, can.
+pub fn edit_comment(client: &Client, repo: &str, id: u64, body: &str) -> CbResult<()> {
+    client.send(
+        "PATCH",
+        &format!("repos/{repo}/issues/comments/{id}"),
+        Some(&json!({"body": body})),
+    )?;
+    Ok(())
 }
 
 /// Post a comment at most once. A comment is not idempotent: a request that failed with a
@@ -446,12 +482,19 @@ mod tests {
                     .unwrap()
                 })
                 .collect(),
+            with_ids: true,
         }
     }
 
     #[test]
     fn an_etag_is_trusted_on_one_page_and_never_on_a_full_first_page() {
         assert!(etag_covers_all(&cached(99)));
+        // a cache of an older version has no user ids: its ETag is not used
+        let old = CachedComments {
+            with_ids: false,
+            ..cached(3)
+        };
+        assert!(!etag_covers_all(&old));
         assert!(!etag_covers_all(&cached(100)));
         assert!(!etag_covers_all(&cached(162)));
     }

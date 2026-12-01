@@ -327,7 +327,7 @@ impl GhProbe<'_> {
                     &t.repo,
                     t.issue,
                     None,
-                    &self.ctx.cfg.owner_login,
+                    &self.ctx.cfg.maintainers().named_set(),
                 )
                 .ok()?
                 .0;

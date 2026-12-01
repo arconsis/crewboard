@@ -221,6 +221,9 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
             .collect::<Vec<_>>(),
         &mut cache,
     )?;
+    // the registry read knows the maintainer group: a join with the token of any login that the
+    // root owner ever added is refused like one with the owner's (spec/security-details#maintainers)
+    super::require_agent(&ctx.client, &ctx.cfg)?;
     check_name_free(&world, &name, &key)?;
     let registered = world.reg.agents.get(name.as_str());
     let approved = registered.is_some_and(|e| e.approved());

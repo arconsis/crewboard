@@ -66,25 +66,33 @@ impl IdentityMode {
 }
 
 /// Agent commands. In the one-person trial (`insecure_one_account`) any token passes. On a crew
-/// board (with or without `crew_login`) the owner's token is refused (`agent-uses-owner-token`);
-/// any other account passes here. Which account an agent must use, the registry decides: the
-/// owner's approval binds the account that wrote the join, and `start` checks the token against it
-/// ([`judge_agent_account`]).
+/// board (with or without `crew_login`) the token of a maintainer is refused
+/// (`agent-uses-owner-token`): the root owner's, and the token of every login that the root owner
+/// ever added in the registry issue, as far as `cfg` knows the group
+/// (spec/security-details#maintainers). Any other account passes here. Which account an agent
+/// must use, the registry decides: the approval binds the account that wrote the join, and
+/// `start` checks the token against it ([`judge_agent_account`]).
 pub fn judge_agent(viewer: &str, cfg: &BoardConfig) -> CbResult<()> {
-    if cfg.insecure_one_account || !viewer.eq_ignore_ascii_case(&cfg.owner_login) {
+    let group = cfg.maintainers();
+    if cfg.insecure_one_account || !group.named(viewer) {
         return Ok(());
     }
     let who = match &cfg.crew_login {
         Some(crew) => format!("the shared agent account {crew} or their own account"),
         None => "their own account (the board names no crew_login)".to_string(),
     };
-    Err(CbError::refused(
-        ids::AGENT_USES_OWNER_TOKEN,
+    let message = if group.is_root(viewer) {
         format!(
             "this token is the owner {viewer}; agents of initiative {} act as {who}. Load the agent's token (`crewboard agent with-env --env-file ...`), never the owner's. Only the owner can make a one-person trial (`insecure_one_account = true`, `crewboard init --insecure-one-account`)",
             cfg.initiative
-        ),
-    ))
+        )
+    } else {
+        format!(
+            "this token is {viewer}, a maintainer of the board (added in the registry issue); agents of initiative {} act as {who}. Load the agent's token (`crewboard agent with-env --env-file ...`), never the token of a maintainer",
+            cfg.initiative
+        )
+    };
+    Err(CbError::refused(ids::AGENT_USES_OWNER_TOKEN, message))
 }
 
 /// The token of an agent against the account that the registry bound to it: the login of its
@@ -102,24 +110,103 @@ pub fn judge_agent_account(viewer: &str, name: &str, bound: &str) -> CbResult<()
     ))
 }
 
-/// [`judge_owner`] with the login read from the token (cached per client) and the owner of
-/// the board config.
-pub fn require_owner(client: &Client, cfg: &BoardConfig, action: &str) -> CbResult<()> {
-    judge_owner(
-        &client.viewer_login()?,
-        &cfg.owner_login,
+/// A maintainer command (spec/security-details#maintainers): the token must be the root owner's,
+/// or the token of a person of `group` with the pinned user id whose stretch covers `now`. A
+/// board where the root owner never added anybody gets the refusal of [`judge_owner`], word for
+/// word; else the refusal also names the group. Pure.
+pub fn judge_maintainer(
+    viewer: &str,
+    viewer_id: Option<u64>,
+    group: &crate::config::Group,
+    now: i64,
+    source: OwnerSource,
+    action: &str,
+) -> CbResult<()> {
+    if group.counts_at(viewer, viewer_id, now) {
+        return Ok(());
+    }
+    let refused = judge_owner(viewer, group.root(), source, action);
+    if !group.has_others() {
+        return refused;
+    }
+    match refused {
+        Err(CbError::Refused(mut r)) => {
+            r.message.push_str(&format!(
+                ". A maintainer that the root owner added in the registry issue may run it too; {viewer} is not one now (`crewboard maintainer list`)"
+            ));
+            Err(CbError::Refused(r))
+        }
+        other => other,
+    }
+}
+
+/// [`judge_maintainer`] for an owner command, after its context read the registry
+/// ([`super::load_world`] keeps the group in the board config): one read, one decision. The login
+/// and the user id come from the token (cached per client).
+pub fn require_maintainer(ctx: &super::Ctx, action: &str) -> CbResult<()> {
+    judge_maintainer(
+        &ctx.client.viewer_login()?,
+        ctx.client.viewer_id()?,
+        &ctx.cfg.maintainers(),
+        crate::clock::now_epoch(),
         crate::agent_env::owner_source(),
         action,
     )
 }
 
-/// [`judge_agent`] with the login read from the token (cached per client). It reads
+/// The commands that change the group (`crewboard maintainer add|remove`) need the token of the
+/// root owner: refused with `maintainer-needs-root-owner` for any other token. It reads only the
+/// login of the token.
+pub fn require_root_owner(client: &Client, cfg: &BoardConfig, action: &str) -> CbResult<()> {
+    let viewer = client.viewer_login()?;
+    if viewer.eq_ignore_ascii_case(&cfg.owner_login) {
+        return Ok(());
+    }
+    Err(CbError::refused(
+        ids::MAINTAINER_NEEDS_ROOT_OWNER,
+        format!(
+            "only the root owner {} {action}; this token is {viewer}. Run it with the gh login of {} or --env-file with a token of {}",
+            cfg.owner_login, cfg.owner_login, cfg.owner_login
+        ),
+    ))
+}
+
+/// [`judge_agent`] with the login read from the token (cached per client), and the user id of the
+/// token: a maintainer that renamed the account keeps the pinned id and is refused too. It reads
 /// `GET /user` on every crew board; the trial reads nothing.
 pub fn require_agent(client: &Client, cfg: &BoardConfig) -> CbResult<()> {
     if cfg.insecure_one_account {
         return Ok(());
     }
-    judge_agent(&client.viewer_login()?, cfg)
+    let viewer = client.viewer_login()?;
+    judge_agent(&viewer, cfg)?;
+    judge_agent_id(&viewer, client.viewer_id()?, cfg)
+}
+
+/// The user id of an agent token against the pinned ids of the group: a maintainer that renamed
+/// the account keeps the id. On a board with maintainers a token without a user id is refused
+/// too (fail closed). Pure.
+pub fn judge_agent_id(viewer: &str, id: Option<u64>, cfg: &BoardConfig) -> CbResult<()> {
+    let group = cfg.maintainers();
+    if cfg.insecure_one_account || !group.has_others() {
+        return Ok(());
+    }
+    let why = match id {
+        Some(id) if group.named_id(id) => format!(
+            "this token is {viewer}, the user id {id} of a maintainer of the board (added in the registry issue under another login)"
+        ),
+        Some(_) => return Ok(()),
+        None => format!(
+            "GitHub gave no user id for the token of {viewer}, so crewboard cannot tell it from a maintainer of the board"
+        ),
+    };
+    Err(CbError::refused(
+        ids::AGENT_USES_OWNER_TOKEN,
+        format!(
+            "{why}; agents of initiative {} may not act as a maintainer. Load the agent's token (`crewboard agent with-env --env-file ...`), never the token of a maintainer",
+            cfg.initiative
+        ),
+    ))
 }
 
 #[cfg(test)]
@@ -227,6 +314,110 @@ mod tests {
                 );
             }
         }
+    }
+
+    const T: i64 = 1_800_000_000;
+
+    /// `b` after a registry read in which the root owner added `maint-a` (id 501) at `T` and
+    /// added and removed `maint-old` (id 502).
+    fn listed(b: BoardConfig) -> BoardConfig {
+        let mut l = crate::config::MaintainerList::default();
+        l.add("maint-a", 501, T, None).unwrap();
+        l.add("maint-old", 502, T, None).unwrap();
+        l.remove("maint-old", 502, T + 100).unwrap();
+        b.maintainer_list.set(l);
+        b
+    }
+
+    #[test]
+    fn the_token_of_any_login_ever_added_is_refused_for_agents() {
+        let b = listed(board(None));
+        for v in ["maint-a", "MAINT-A", "maint-old", "owner-login"] {
+            assert_eq!(
+                rule_of(judge_agent(v, &b)),
+                Some("agent-uses-owner-token"),
+                "{v}"
+            );
+        }
+        let CbError::Refused(r) = judge_agent("maint-a", &b).unwrap_err() else {
+            panic!()
+        };
+        assert!(
+            r.message.contains("a maintainer of the board"),
+            "{}",
+            r.message
+        );
+        // control: a contributor passes, and the trial lets every token pass
+        assert!(judge_agent("dev-a", &b).is_ok());
+        let mut t = b.clone();
+        t.insecure_one_account = true;
+        assert!(judge_agent("maint-a", &t).is_ok());
+        // control: before the registry read the group is the root owner alone
+        assert!(judge_agent("maint-a", &board(None)).is_ok());
+    }
+
+    #[test]
+    fn a_renamed_maintainer_and_a_token_without_a_user_id_are_refused_for_agents() {
+        let b = listed(board(None));
+        for (id, want) in [
+            (Some(501), "the user id 501 of a maintainer"),
+            (Some(502), "the user id 502 of a maintainer"),
+            (None, "GitHub gave no user id"),
+        ] {
+            let CbError::Refused(r) = judge_agent_id("new-login", id, &b).unwrap_err() else {
+                panic!()
+            };
+            assert_eq!(r.rule.as_str(), "agent-uses-owner-token");
+            assert!(r.message.contains(want), "{}", r.message);
+        }
+        // control: another id passes; without maintainers a missing id passes as before
+        assert!(judge_agent_id("dev-a", Some(9), &b).is_ok());
+        assert!(judge_agent_id("dev-a", None, &board(None)).is_ok());
+        let mut t = b.clone();
+        t.insecure_one_account = true;
+        assert!(judge_agent_id("dev-a", None, &t).is_ok());
+    }
+
+    #[test]
+    fn a_maintainer_command_takes_a_person_inside_its_stretch_with_the_pinned_id() {
+        let gh = OwnerSource::GhLogin;
+        let b = listed(board(None));
+        let g = b.maintainers();
+        let ok = |v: &str, id: Option<u64>, now: i64| {
+            judge_maintainer(v, id, &g, now, gh, "may approve").is_ok()
+        };
+        assert!(ok("owner-login", None, T));
+        assert!(ok("Maint-A", Some(501), T + 1));
+        assert!(ok("maint-old", Some(502), T + 99));
+        assert!(!ok("maint-old", Some(502), T + 100), "removed");
+        assert!(
+            !ok("maint-a", Some(999), T + 1),
+            "another person with the login"
+        );
+        assert!(!ok("maint-a", Some(501), T - 1), "before the add");
+        let CbError::Refused(r) =
+            judge_maintainer("mallory", None, &g, T, gh, "may approve").unwrap_err()
+        else {
+            panic!()
+        };
+        assert_eq!(r.rule, ids::OWNER_COMMAND_NOT_OWNER.as_str());
+        assert!(
+            r.message.contains("mallory is not one now"),
+            "{}",
+            r.message
+        );
+        // without a person ever added the refusal is the one of judge_owner, word for word
+        let old = judge_owner("mallory", "owner-login", gh, "may approve").unwrap_err();
+        let new = judge_maintainer(
+            "mallory",
+            None,
+            &board(None).maintainers(),
+            T,
+            gh,
+            "may approve",
+        )
+        .unwrap_err();
+        assert_eq!(new.to_string(), old.to_string());
     }
 
     #[test]

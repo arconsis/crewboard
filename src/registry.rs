@@ -17,7 +17,7 @@
 //! A message of the agent counts only from that account.
 
 use crate::comments::Comment;
-use crate::config::BoardConfig;
+use crate::config::{BoardConfig, Group, MaintainerList, Standing};
 use crate::items::ItemSnapshot;
 use crate::owner_cmd::{self, OwnerCommand};
 use crate::protocol::former::FormerRepo;
@@ -42,6 +42,9 @@ pub struct JoinInfo {
     pub comment_id: u64,
     /// The GitHub login that wrote the join comment: the account of the agent.
     pub login: String,
+    /// The GitHub user id of that account, when the comment gave one. A renamed maintainer keeps
+    /// it.
+    pub login_id: Option<u64>,
 }
 
 impl JoinInfo {
@@ -187,6 +190,11 @@ impl AgentEntry {
     pub fn login(&self) -> Option<&str> {
         self.join.as_ref().map(|j| j.login.as_str())
     }
+
+    /// The GitHub user id of that account, when known.
+    pub fn login_id(&self) -> Option<u64> {
+        self.join.as_ref().and_then(|j| j.login_id)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -195,6 +203,9 @@ pub struct Registry {
     /// Things that were ignored on purpose (void approvals, late joins, second
     /// coordinator). `status` shows them.
     pub notes: Vec<String>,
+    /// The maintainer group of this read: the `/crew maintainer` comments of the root owner
+    /// (spec/security-details#maintainers).
+    pub maintainers: MaintainerList,
 }
 
 impl Registry {
@@ -243,13 +254,15 @@ pub fn parse_join(msg: &Message, comment_id: u64, login: &str) -> Option<JoinInf
         host: host.unwrap_or_default(),
         comment_id,
         login: login.to_string(),
+        login_id: None,
     })
 }
 
 /// A join comment whose signature verifies against the key it carries.
 fn signed_join(c: &Comment, former: &[FormerRepo]) -> Option<(Message, JoinInfo)> {
     let msg = Message::parse(&c.body).ok()?;
-    let join = parse_join(&msg, c.id, &c.author)?;
+    let mut join = parse_join(&msg, c.id, &c.author)?;
+    join.login_id = c.author_id;
     let key = join.key()?;
     c.verify(&msg, &key, former).ok()?;
     Some((msg, join))
@@ -275,9 +288,131 @@ pub fn join_replay(c: &Comment, former: &[FormerRepo]) -> Option<Replay> {
     c.check_ts(&msg).err()
 }
 
+/// A comment of the root owner that counts: no crew header, and never edited or edited by the
+/// root owner only.
+fn of_root(cfg: &BoardConfig, c: &Comment) -> bool {
+    !c.body.starts_with(CREW_PREFIX)
+        && c.by(&cfg.owner_login)
+        && c.untrusted_owner_edit(&cfg.owner_login).is_none()
+}
+
+/// The maintainer group from the `/crew maintainer add|remove` comments of the root owner, in
+/// comment order (spec/security-details#maintainers). A comment of anyone else never changes it.
+fn maintainer_list(
+    cfg: &BoardConfig,
+    sorted: &[&Comment],
+    notes: &mut Vec<String>,
+) -> MaintainerList {
+    let mut list = MaintainerList::default();
+    for c in sorted.iter().filter(|c| of_root(cfg, c)) {
+        let Ok(Some(OwnerCommand::Maintainer {
+            add,
+            login,
+            id,
+            until,
+        })) = owner_cmd::parse(&c.body)
+        else {
+            continue;
+        };
+        let done = if login.eq_ignore_ascii_case(&cfg.owner_login) {
+            Err(format!("{login} is the root owner"))
+        } else if add {
+            match until.as_deref().map(crate::config::epoch_of) {
+                // a time that does not read: no stretch (fail closed)
+                Some(None) => Err(format!(
+                    "its until= {} does not read",
+                    until.unwrap_or_default()
+                )),
+                u => list
+                    .add(&login, id, c.created_epoch, u.flatten())
+                    .map(|()| {
+                        if let Some(m) = list.members.last_mut() {
+                            m.add_comment = c.id;
+                        }
+                    }),
+            }
+        } else {
+            list.remove(&login, id, c.created_epoch)
+        };
+        if let Err(why) = done {
+            notes.push(format!(
+                "maintainer comment {} changes nothing: {why}",
+                c.id
+            ));
+        }
+    }
+    list
+}
+
+/// The standing of a headerless comment in the maintainer group: its author, user id, creation
+/// time and, when it was edited, its last edit time (spec/security-details#maintainers).
+pub fn standing_of(group: &Group, c: &Comment) -> Standing {
+    group.standing(
+        &c.author,
+        c.author_id,
+        c.created_epoch,
+        c.edited().then_some(c.updated_epoch),
+    )
+}
+
+/// Every person that the registry names as a maintainer, the root owner first: the logins and
+/// the user ids of the `/crew maintainer add` comments of the root owner, before any check of an
+/// edit. The feed reads the editors of the edited comments of these persons.
+pub fn maintainer_logins(cfg: &BoardConfig, comments: &[Comment]) -> crate::base::Named {
+    let mut v = crate::base::Named::logins_only(vec![cfg.owner_login.clone()]);
+    for c in comments
+        .iter()
+        .filter(|c| cfg.is_registry(&c.repo, c.issue) && c.by(&cfg.owner_login))
+    {
+        if let Ok(Some(OwnerCommand::Maintainer { login, id, .. })) = owner_cmd::parse(&c.body) {
+            if !v.logins.iter().any(|l| l.eq_ignore_ascii_case(&login)) {
+                v.logins.push(login);
+            }
+            if !v.ids.contains(&id) {
+                v.ids.push(id);
+            }
+        }
+    }
+    v
+}
+
+/// The persons ever added as a maintainer that are also the account of an agent (by login or by
+/// user id) or the shared agent account: agents may not act as a maintainer. `status` shows them
+/// as registry notes, `doctor` as warnings.
+pub fn maintainer_conflicts(cfg: &BoardConfig, reg: &Registry) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen: Vec<u64> = Vec::new();
+    for m in &reg.maintainers.members {
+        if seen.contains(&m.id) {
+            continue;
+        }
+        seen.push(m.id);
+        if cfg
+            .crew_login
+            .as_deref()
+            .is_some_and(|c| c.eq_ignore_ascii_case(&m.login))
+        {
+            out.push(format!(
+                "maintainer {} is the shared agent account (crew_login); agents may not act as a maintainer: remove it (`crewboard maintainer remove {}`)",
+                m.login, m.login
+            ));
+        } else if let Some(a) = reg.agents.values().find(|a| {
+            a.login().is_some_and(|l| l.eq_ignore_ascii_case(&m.login))
+                || a.login_id() == Some(m.id)
+        }) {
+            out.push(format!(
+                "maintainer {} is the account of the agent {}; agents may not act as a maintainer: remove it (`crewboard maintainer remove {}`) or reject the agent",
+                m.login, a.name, m.login
+            ));
+        }
+    }
+    out
+}
+
 /// Read the registry issue comments (any order; they are sorted by id here). A join is read from
 /// any author; a left marker or a stopping notice only from the account of the agent; an owner
-/// command only from the owner. Every other comment is ignored.
+/// command only from a maintainer (spec/security-details#maintainers): the root owner, or a person
+/// that the root owner added, inside its stretch. Every other comment is ignored.
 pub fn resolve(cfg: &BoardConfig, comments: &[Comment]) -> Registry {
     let mut sorted: Vec<&Comment> = comments
         .iter()
@@ -285,6 +420,11 @@ pub fn resolve(cfg: &BoardConfig, comments: &[Comment]) -> Registry {
         .collect();
     sorted.sort_by_key(|c| c.id);
     let mut reg = Registry::default();
+    reg.maintainers = maintainer_list(cfg, &sorted, &mut reg.notes);
+    let group = Group::new(
+        &cfg.owner_login,
+        std::sync::Arc::new(reg.maintainers.clone()),
+    );
     let mut seen = Seen::default();
     for c in sorted {
         if c.body.starts_with(CREW_PREFIX) {
@@ -323,8 +463,14 @@ pub fn resolve(cfg: &BoardConfig, comments: &[Comment]) -> Registry {
             } else {
                 entry.replace_join(join);
             }
-        } else if c.by(&cfg.owner_login) {
-            if let Some(editor) = c.untrusted_owner_edit(&cfg.owner_login) {
+        } else {
+            // a person before the add or after the remove has no power at all
+            if !standing_of(&group, c).grants() {
+                continue;
+            }
+            // a maintainer comment (spec/security-details#maintainers): only its author may have
+            // edited it
+            if let Some(editor) = c.untrusted_owner_edit(&c.author) {
                 reg.notes.push(format!(
                     "owner comment {} ignored: it was edited by {editor}",
                     c.id
@@ -332,7 +478,7 @@ pub fn resolve(cfg: &BoardConfig, comments: &[Comment]) -> Registry {
                 continue;
             }
             match owner_cmd::parse(&c.body) {
-                Ok(Some(cmd)) => apply_owner(&mut reg, cfg, c.id, cmd),
+                Ok(Some(cmd)) => apply_owner(&mut reg, cfg, &group, c, cmd),
                 Ok(None) => {}
                 Err(r) => reg
                     .notes
@@ -340,6 +486,8 @@ pub fn resolve(cfg: &BoardConfig, comments: &[Comment]) -> Registry {
             }
         }
     }
+    let conflicts = maintainer_conflicts(cfg, &reg);
+    reg.notes.extend(conflicts);
     reg
 }
 
@@ -399,7 +547,65 @@ fn other_coordinator(reg: &Registry, name: &str) -> Option<String> {
         .map(|a| a.name.clone())
 }
 
-fn apply_owner(reg: &mut Registry, cfg: &BoardConfig, comment_id: u64, cmd: OwnerCommand) {
+/// The note of a coordinator role that a maintainer other than the root owner gave: void
+/// (spec/security-details#what-stays-with-the-root-owner). `None`: the command may go on.
+fn coordinator_by_other(
+    cfg: &BoardConfig,
+    group: &Group,
+    c: &Comment,
+    cmd: &OwnerCommand,
+) -> Option<String> {
+    let (what, name) = match cmd {
+        OwnerCommand::Approve {
+            name,
+            role: Role::Coordinator,
+            ..
+        } => ("approval", name),
+        OwnerCommand::SetRole {
+            name,
+            role: Role::Coordinator,
+        } => ("role change", name),
+        _ => return None,
+    };
+    (!group.is_root(&c.author)).then(|| {
+        format!(
+            "{what} of {name} as coordinator (comment {}) is void: only the root owner {} gives the coordinator role, not {}",
+            c.id, cfg.owner_login, c.author
+        )
+    })
+}
+
+/// Why an owner command of `c` does not apply, before its own checks: a maintainer comment (the
+/// root owner's made the group already in `maintainer_list`; an empty note), or the coordinator
+/// role from another maintainer. `None`: it applies.
+fn owner_gate(cfg: &BoardConfig, group: &Group, c: &Comment, cmd: &OwnerCommand) -> Option<String> {
+    if let OwnerCommand::Maintainer { .. } = cmd {
+        return Some(if group.is_root(&c.author) {
+            String::new()
+        } else {
+            format!(
+                "maintainer comment {} of {} ignored: only the root owner {} adds or removes a maintainer",
+                c.id, c.author, cfg.owner_login
+            )
+        });
+    }
+    coordinator_by_other(cfg, group, c, cmd)
+}
+
+fn apply_owner(
+    reg: &mut Registry,
+    cfg: &BoardConfig,
+    group: &Group,
+    c: &Comment,
+    cmd: OwnerCommand,
+) {
+    let comment_id = c.id;
+    if let Some(note) = owner_gate(cfg, group, c, &cmd) {
+        if !note.is_empty() {
+            reg.notes.push(note);
+        }
+        return;
+    }
     match cmd {
         OwnerCommand::Approve {
             name,
@@ -476,7 +682,7 @@ fn apply_owner(reg: &mut Registry, cfg: &BoardConfig, comment_id: u64, cmd: Owne
                 ));
                 return;
             }
-            if let Some(why) = owner_account_refusal(cfg, &join.login) {
+            if let Some(why) = owner_account_refusal(cfg, group, &join.login, join.login_id) {
                 reg.notes.push(format!(
                     "approval of {n} (comment {comment_id}) is void: {why}"
                 ));
@@ -542,7 +748,8 @@ fn apply_owner(reg: &mut Registry, cfg: &BoardConfig, comment_id: u64, cmd: Owne
         OwnerCommand::Profile { .. }
         | OwnerCommand::Pause { .. }
         | OwnerCommand::Resume { .. }
-        | OwnerCommand::Move { .. } => {}
+        | OwnerCommand::Move { .. }
+        | OwnerCommand::Maintainer { .. } => {}
     }
 }
 
@@ -562,13 +769,27 @@ pub fn wrong_account(author: &str, from: &str, login: &str) -> String {
     )
 }
 
-/// Why a join of `login` may not be approved: the owner's account on a crew board (agents may
-/// not act as the owner). Only the one-person trial (`insecure_one_account`) lets the agents use
-/// the owner's account (spec/identity#identity-modes). `None`: the account may be approved.
-pub fn owner_account_refusal(cfg: &BoardConfig, login: &str) -> Option<String> {
-    (!cfg.insecure_one_account && login.eq_ignore_ascii_case(&cfg.owner_login)).then(|| {
+/// Why a join of `login` may not be approved: the account of a maintainer on a crew board
+/// (agents may not act as the root owner or as any login that the root owner ever added,
+/// spec/security-details#maintainers). Only the one-person trial (`insecure_one_account`) lets the
+/// agents use the owner's account (spec/identity#identity-modes). `None`: the account may be
+/// approved.
+pub fn owner_account_refusal(
+    cfg: &BoardConfig,
+    group: &Group,
+    login: &str,
+    id: Option<u64>,
+) -> Option<String> {
+    if cfg.insecure_one_account || !(group.named(login) || id.is_some_and(|i| group.named_id(i))) {
+        return None;
+    }
+    Some(if group.is_root(login) {
         format!(
             "the join is a comment of the owner account {login}; agents may not act as the owner on a crew board (only a one-person trial with insecure_one_account allows it)"
+        )
+    } else {
+        format!(
+            "the join is a comment of {login}, a maintainer of the board (added in the registry issue); agents may not act as a maintainer"
         )
     })
 }
@@ -1637,6 +1858,298 @@ insecure_one_account = true
         // the one-person trial (insecure_one_account): the agents act as the owner
         let reg = resolve(&cfg(), &comments);
         assert!(reg.agents["claude@a"].approved(), "{:?}", reg.notes);
+    }
+
+    /// The creation time of every comment of the `comment` helper.
+    const T0: i64 = 1_792_072_800;
+
+    /// `c` as a comment of `login` with the user id `id`, created at `at`.
+    fn of(mut c: Comment, login: &str, id: u64, at: i64) -> Comment {
+        c.author = login.into();
+        c.author_id = Some(id);
+        c.created_epoch = at;
+        c.updated_epoch = at;
+        c
+    }
+
+    /// The root owner's comment `text`, created at `at`.
+    fn root_at(n: u64, text: &str, at: i64) -> Comment {
+        let mut c = owner(n, text);
+        c.created_epoch = at;
+        c.updated_epoch = at;
+        c
+    }
+
+    #[test]
+    fn a_maintainer_that_the_root_owner_added_approves_a_dev_and_never_the_coordinator() {
+        let (ka, kb, kc) = (
+            generate_key().unwrap(),
+            generate_key().unwrap(),
+            generate_key().unwrap(),
+        );
+        let comments = vec![
+            by(join_comment(1, "claude@a", &ka, "PVTI_a"), "dev-a"),
+            by(join_comment(2, "hermes@b", &kb, "PVTI_b"), "dev-b"),
+            by(join_comment(3, "codex@c", &kc, "PVTI_c"), "dev-c"),
+            // planted before the add: never counts
+            of(owner(4, "/crew approve codex@c"), "Maint-A", 501, T0 - 10),
+            root_at(5, "/crew maintainer add maint-a id=501", T0),
+            of(
+                owner(6, "/crew approve claude@a role=coordinator"),
+                "Maint-A",
+                501,
+                T0 + 10,
+            ),
+            of(owner(7, "/crew approve hermes@b"), "maint-a", 501, T0 + 10),
+            // the same login with another user id (a renamed or a new account): never counts
+            of(owner(8, "/crew approve codex@c"), "maint-a", 777, T0 + 10),
+            // a maintainer cannot add a maintainer
+            of(
+                owner(9, "/crew maintainer add maint-b id=502"),
+                "maint-a",
+                501,
+                T0 + 10,
+            ),
+            of(owner(10, "/crew approve codex@c"), "maint-b", 502, T0 + 20),
+        ];
+        let reg = resolve(&crew_cfg(None), &comments);
+        assert!(reg.agents["hermes@b"].approved(), "{:?}", reg.notes);
+        assert!(!reg.agents["claude@a"].approved());
+        assert!(!reg.agents["codex@c"].approved(), "{:?}", reg.notes);
+        for want in [
+            "approval of claude@a as coordinator (comment 6) is void: only the root owner owner-login gives the coordinator role, not Maint-A",
+            "maintainer comment 9 of maint-a ignored: only the root owner owner-login adds or removes a maintainer",
+        ] {
+            assert!(
+                reg.notes.iter().any(|n| n == want),
+                "{want}: {:?}",
+                reg.notes
+            );
+        }
+        assert_eq!(reg.maintainers.members.len(), 1);
+        // control: the root owner gives the coordinator role
+        let mut more = comments.clone();
+        more.push(owner(11, "/crew approve claude@a role=coordinator"));
+        assert!(resolve(&crew_cfg(None), &more).agents["claude@a"].approved());
+    }
+
+    #[test]
+    fn after_a_remove_no_act_counts_and_a_late_edit_voids_an_old_one() {
+        let (ka, kb) = (generate_key().unwrap(), generate_key().unwrap());
+        let base = vec![
+            by(join_comment(1, "claude@a", &ka, "PVTI_a"), "dev-a"),
+            by(join_comment(2, "hermes@b", &kb, "PVTI_b"), "dev-b"),
+            root_at(3, "/crew maintainer add maint-a id=501", T0),
+            of(owner(4, "/crew approve claude@a"), "maint-a", 501, T0 + 10),
+            root_at(5, "/crew maintainer remove maint-a id=501", T0 + 100),
+        ];
+        let reg = resolve(&crew_cfg(None), &base);
+        assert!(reg.agents["claude@a"].approved(), "the past act stays");
+        let mut late = base.clone();
+        late.push(of(
+            owner(6, "/crew approve hermes@b"),
+            "maint-a",
+            501,
+            T0 + 200,
+        ));
+        late.push(of(
+            owner(7, "/crew reject claude@a"),
+            "maint-a",
+            501,
+            T0 + 200,
+        ));
+        let reg = resolve(&crew_cfg(None), &late);
+        assert!(!reg.agents["hermes@b"].approved(), "{:?}", reg.notes);
+        assert!(
+            !reg.agents["claude@a"].rejected,
+            "after the remove a reject does not count either"
+        );
+        assert!(reg.agents["claude@a"].approved());
+        // the approval, edited by its author after the remove: void
+        let mut edited = base.clone();
+        let mut e = edited.remove(3);
+        e.updated = "2026-10-15T15:00:00Z".into();
+        e.updated_epoch = T0 + 150;
+        e.editors = Some(vec!["maint-a".into()]);
+        edited.insert(3, e.clone());
+        assert!(!resolve(&crew_cfg(None), &edited).agents["claude@a"].approved());
+        // control: the same edit inside the stretch keeps it
+        e.updated_epoch = T0 + 50;
+        edited[3] = e;
+        assert!(resolve(&crew_cfg(None), &edited).agents["claude@a"].approved());
+    }
+
+    /// The add comment after `crewboard maintainer remove`: `until=` and an edit by the root owner.
+    fn add_until(n: u64, at: i64, until: i64) -> Comment {
+        let mut c = root_at(
+            n,
+            &crate::owner_cmd::maintainer_add_until_text(
+                "maint-a",
+                501,
+                &crate::clock::format_ts(until),
+            ),
+            at,
+        );
+        c.updated = "2026-10-15T15:00:00Z".into();
+        c.updated_epoch = until;
+        c.editors = Some(vec!["owner-login".into()]);
+        c
+    }
+
+    #[test]
+    fn a_deleted_remove_comment_keeps_the_stretch_closed_and_a_deleted_add_voids_the_acts() {
+        let k = generate_key().unwrap();
+        let join = by(join_comment(1, "claude@a", &k, "PVTI_a"), "dev-a");
+        let approve = |n, at| of(owner(n, "/crew approve claude@a"), "maint-a", 501, at);
+        // the remove comment is gone; the until= of the add still ends the stretch
+        let gone_remove = vec![
+            join.clone(),
+            add_until(2, T0, T0 + 100),
+            approve(3, T0 + 200),
+        ];
+        let reg = resolve(&crew_cfg(None), &gone_remove);
+        assert!(!reg.agents["claude@a"].approved(), "{:?}", reg.notes);
+        assert_eq!(reg.maintainers.members[0].until, Some(T0 + 100));
+        // with both comments: the same end, and no note
+        let mut both = gone_remove.clone();
+        both.insert(
+            2,
+            root_at(4, "/crew maintainer remove maint-a id=501", T0 + 100),
+        );
+        both.sort_by_key(|c| c.id);
+        let reg = resolve(&crew_cfg(None), &both);
+        assert!(!reg.agents["claude@a"].approved());
+        assert!(
+            !reg.notes.iter().any(|n| n.contains("changes nothing")),
+            "{:?}",
+            reg.notes
+        );
+        // control: inside the stretch the approval counts
+        let inside = vec![
+            join.clone(),
+            add_until(2, T0, T0 + 100),
+            approve(3, T0 + 50),
+        ];
+        assert!(resolve(&crew_cfg(None), &inside).agents["claude@a"].approved());
+        // the add comment is gone: no member, and the past approval does not count (fail closed)
+        let gone_add = vec![join, approve(3, T0 + 50)];
+        let reg = resolve(&crew_cfg(None), &gone_add);
+        assert!(reg.maintainers.members.is_empty());
+        assert!(!reg.agents["claude@a"].approved());
+        // an until= edited by somebody else voids the add comment
+        let mut forged = add_until(2, T0, T0 + 100);
+        forged.editors = Some(vec!["owner-login".into(), "maint-a".into()]);
+        let reg = resolve(&crew_cfg(None), &[forged]);
+        assert!(reg.maintainers.members.is_empty());
+    }
+
+    #[test]
+    fn the_user_id_is_the_person_and_the_login_is_for_display() {
+        let k = generate_key().unwrap();
+        let base = vec![
+            by(join_comment(1, "claude@a", &k, "PVTI_a"), "dev-a"),
+            root_at(2, "/crew maintainer add maint-a id=501", T0),
+        ];
+        // the maintainer renamed the account: the same id under a new login counts
+        let mut renamed = base.clone();
+        renamed.push(of(
+            owner(3, "/crew approve claude@a"),
+            "maint-new",
+            501,
+            T0 + 10,
+        ));
+        assert!(resolve(&crew_cfg(None), &renamed).agents["claude@a"].approved());
+        // a new account that took the old login has another id: it does not count
+        let mut taken = base;
+        taken.push(of(
+            owner(3, "/crew approve claude@a"),
+            "maint-a",
+            777,
+            T0 + 10,
+        ));
+        assert!(!resolve(&crew_cfg(None), &taken).agents["claude@a"].approved());
+    }
+
+    #[test]
+    fn a_join_of_a_login_ever_added_is_refused_like_the_owner_account() {
+        let k = generate_key().unwrap();
+        let mut comments = vec![
+            root_at(1, "/crew maintainer add maint-a id=501", T0),
+            by(join_comment(2, "claude@a", &k, "PVTI_a"), "MAINT-A"),
+            owner(3, "/crew approve claude@a"),
+        ];
+        let reg = resolve(&crew_cfg(None), &comments);
+        assert!(!reg.agents["claude@a"].approved());
+        assert!(
+            reg.notes
+                .iter()
+                .any(|n| n.contains("void") && n.contains("a maintainer of the board")),
+            "{:?}",
+            reg.notes
+        );
+        // also after the remove
+        comments.insert(
+            1,
+            root_at(9, "/crew maintainer remove maint-a id=501", T0 + 1),
+        );
+        assert!(!resolve(&crew_cfg(None), &comments).agents["claude@a"].approved());
+        // control: without the add the account is a contributor and the approval binds
+        let reg = resolve(&crew_cfg(None), &comments[2..]);
+        assert!(reg.agents["claude@a"].approved(), "{:?}", reg.notes);
+    }
+
+    #[test]
+    fn a_join_of_a_renamed_maintainer_is_refused_by_the_user_id() {
+        let k = generate_key().unwrap();
+        let mut join = by(join_comment(2, "claude@a", &k, "PVTI_a"), "new-login");
+        join.author_id = Some(501);
+        let comments = vec![
+            root_at(1, "/crew maintainer add maint-a id=501", T0),
+            join.clone(),
+            owner(3, "/crew approve claude@a"),
+        ];
+        let reg = resolve(&crew_cfg(None), &comments);
+        assert!(!reg.agents["claude@a"].approved(), "{:?}", reg.notes);
+        assert!(
+            reg.notes
+                .iter()
+                .any(|n| n.contains("maintainer maint-a is the account of the agent claude@a")),
+            "{:?}",
+            reg.notes
+        );
+        // control: another id binds
+        join.author_id = Some(777);
+        let reg = resolve(
+            &crew_cfg(None),
+            &[comments[0].clone(), join, comments[2].clone()],
+        );
+        assert!(reg.agents["claude@a"].approved(), "{:?}", reg.notes);
+    }
+
+    #[test]
+    fn a_maintainer_that_is_the_account_of_an_agent_is_a_registry_note() {
+        let k = generate_key().unwrap();
+        let comments = vec![
+            by(join_comment(1, "claude@a", &k, "PVTI_a"), "dev-a"),
+            owner(2, "/crew approve claude@a"),
+            root_at(3, "/crew maintainer add dev-a id=601", T0 + 10),
+            root_at(4, "/crew maintainer add crew-bot id=602", T0 + 10),
+        ];
+        let reg = resolve(&crew_cfg(Some("crew-bot")), &comments);
+        assert!(
+            reg.notes
+                .iter()
+                .any(|n| n.contains("maintainer dev-a is the account of the agent claude@a")),
+            "{:?}",
+            reg.notes
+        );
+        assert!(
+            reg.notes
+                .iter()
+                .any(|n| n.contains("maintainer crew-bot is the shared agent account")),
+            "{:?}",
+            reg.notes
+        );
     }
 
     #[test]

@@ -245,7 +245,7 @@ pub fn run(ac: &AgentCtx, a: SayArgs<'_>) -> CbResult<String> {
         &tref.repo,
         tref.issue,
         None,
-        &ac.ctx.cfg.owner_login,
+        &ac.ctx.cfg.maintainers().named_set(),
     )?;
     let held = crate::unread::held_in_cache(&cache, &tref, ac.name.as_str());
     let indexed = cache.index.tickets.contains_key(&tref.to_string());

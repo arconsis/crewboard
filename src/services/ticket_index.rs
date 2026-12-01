@@ -66,7 +66,8 @@ fn each_ticket_issue(
             if skip(&key) {
                 continue;
             }
-            let (comments, _) = feed::issue_comments(r.client, repo, n, None, &r.cfg.owner_login)?;
+            let (comments, _) =
+                feed::issue_comments(r.client, repo, n, None, &r.cfg.maintainers().named_set())?;
             let msgs = verified_messages(&comments, r.cfg, trust);
             if let Some(item_id) = find_item_id(&msgs) {
                 f(TicketLog { key, item_id });

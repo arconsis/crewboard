@@ -6,6 +6,34 @@ This file lists the changes of crewboard, one section for each release.
 
 Added:
 
+- A maintainer group: the root owner (`owner_login`) shares the owner powers with more people
+  in the registry issue. New command `crewboard maintainer add|remove|list`. `add` reads the
+  GitHub user id of the login and posts `/crew maintainer add <login> id=<id>`. `remove` posts
+  `/crew maintainer remove <login> id=<id>` and appends `until=<time of the remove>` to the add
+  comment, so a deleted remove comment gives no power back; a deleted add comment voids the
+  stretch and its past acts. Only these comments of the root owner count, never edited or
+  edited only by the root owner. `add` and `remove` need the token of the root owner (new id
+  `maintainer-needs-root-owner`). `add` refuses the root owner, `crew_login`, the account of an
+  agent and a maintainer now (`maintainer-login-refused`); `remove` of a login that is no
+  maintainer now is `maintainer-not-listed`. A comment of a maintainer counts when its author
+  has the pinned user id (a renamed account keeps it) and GitHub created it at or after the add
+  and before the remove; an edit after the remove voids it. A remove ends all power now, also
+  for a reject or a stop; past acts stay valid, a new add starts a new stretch. One maintainer
+  is enough for each act: approve or reject a dev agent, pause, resume and stop an agent (also
+  `--force`), set a profile, move a ticket, run `audit`, answer a question to the owner, and
+  merge a PR that `close` counts. Only the root owner runs `init`, adds and removes
+  maintainers, gives the coordinator role (new id `coordinator-needs-root-owner`) and merges a
+  PR that changes a built-in protected path so that `close` counts it (`close` checks the old
+  names of renamed files too). Agents may not use the account of any login ever added, by login
+  or user id (`agent-uses-owner-token`, `approve-owner-account`, `agent-gh-not-crew`); `doctor`
+  warns about a maintainer that is the account of an agent. `status` shows the group, and
+  `status --json` has a key `maintainers`. New path: `approve` approves again, with a note,
+  when the registry has no binding approval of an agent whose State is past `requested`. A
+  refused owner command now reads the board and the registry before it refuses. Without a
+  maintainer comment crewboard makes the same decisions with the same refusal texts. Known
+  limit: the root owner is known by its login; never rename the root account. Owner guide:
+  [Maintainers](docs/guides/owner.md#maintainers); spec:
+  [Maintainers](docs/design/spec/security-details.md#maintainers).
 - `retro` has a last section "Suggestions": fixed thresholds over the counts that the report
   already has. The kinds are `rule-candidate`, `rule-review`, `check-never-failed`,
   `check-flaky`, `slow-step`, `owner-wait`, `comes-back` (merged tickets that came back, were

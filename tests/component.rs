@@ -86,6 +86,8 @@ mod fake_leave;
 mod fake_local_gate;
 #[path = "component/fake_log_check.rs"]
 mod fake_log_check;
+#[path = "component/fake_maintainers.rs"]
+mod fake_maintainers;
 #[path = "component/fake_merge_first.rs"]
 mod fake_merge_first;
 #[path = "component/fake_merged_without_verify.rs"]

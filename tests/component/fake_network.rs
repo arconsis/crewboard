@@ -36,6 +36,7 @@ fn agent_dir(root: &Path) {
         stale: None,
         late: None,
         former_repos: vec![],
+        maintainer_list: Default::default(),
     };
     let agent = AgentConfig {
         name: "claude@fake".into(),

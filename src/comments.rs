@@ -27,6 +27,10 @@ pub struct Comment {
     pub issue: u64,
     /// GitHub login of the author.
     pub author: String,
+    /// GitHub user id of the author (`user.id`); `None` for a deleted account or an old cache.
+    /// A maintainer comment counts only with the id that the add pinned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_id: Option<u64>,
     pub created: String,
     pub updated: String,
     pub created_epoch: i64,
@@ -79,6 +83,7 @@ impl Comment {
             repo: repo.to_string(),
             issue,
             author,
+            author_id: v.pointer("/user/id").and_then(Value::as_u64),
             created_epoch: parse_ts(&created).ok_or_else(|| shape("bad created_at"))?,
             updated_epoch: parse_ts(&updated).ok_or_else(|| shape("bad updated_at"))?,
             created,
@@ -108,7 +113,9 @@ impl Comment {
     }
 
     /// An owner comment is trusted when it was never edited, or when every edit was made by
-    /// the owner (spec/security-details#edited-owner-comments). `None`: trusted. `Some(editor)`: the
+    /// the owner (spec/security-details#edited-owner-comments). For a maintainer comment
+    /// (spec/security-details#maintainers) `owner` is the author of the comment: an edit of another maintainer
+    /// voids it too. `None`: trusted. `Some(editor)`: the
     /// first editor who is not the owner, or [`UNKNOWN_EDITOR`] when the editors were not read
     /// (fail closed). Call it for comments of the owner only.
     pub fn untrusted_owner_edit(&self, owner: &str) -> Option<String> {
@@ -129,14 +136,15 @@ impl Comment {
         self.body.starts_with(crate::protocol::header::PREFIX)
     }
 
-    /// Must the feed read who edited this comment? Yes for an edited comment of the owner
-    /// without a crew header, as long as the editors are not known.
-    pub fn needs_editor_read(&self, owner: &str) -> bool {
+    /// Must the feed read who edited this comment? Yes for an edited comment of a maintainer
+    /// (`maintainers`: the root owner and the logins of the list, spec/security-details#maintainers) without a crew
+    /// header, as long as the editors are not known.
+    pub fn needs_editor_read(&self, maintainers: &crate::base::Named) -> bool {
         self.edited()
             && self.editors.is_none()
             && !self.node_id.is_empty()
             && !self.has_crew_header()
-            && self.by(owner)
+            && maintainers.has(&self.author, self.author_id)
     }
 
     /// The replay rule for a signed message that this comment carries: the signed `ts` must be
@@ -212,6 +220,7 @@ pub(crate) mod tests {
             repo: "example-org/app".into(),
             issue: 2,
             author: author.into(),
+            author_id: None,
             created: "2026-10-15T14:00:00Z".into(),
             updated: "2026-10-15T14:00:00Z".into(),
             created_epoch: 1_792_072_800,
@@ -221,6 +230,22 @@ pub(crate) mod tests {
             node_id: format!("IC_{id}"),
             editors: None,
         }
+    }
+
+    #[test]
+    fn the_editors_of_a_renamed_maintainer_are_read_by_the_user_id() {
+        let mut c = comment(7, "new-login", "-> hermes@b\nhello");
+        c.updated = "2026-10-15T14:05:00Z".into();
+        c.author_id = Some(501);
+        let named = crate::base::Named {
+            logins: vec!["owner-login".into(), "maint-a".into()],
+            ids: vec![501],
+        };
+        assert!(c.needs_editor_read(&named));
+        // control: another id, and a set without ids
+        c.author_id = Some(777);
+        assert!(!c.needs_editor_read(&named));
+        assert!(!c.needs_editor_read(&crate::base::Named::logins_only(vec!["maint-a".into()])));
     }
 
     fn json_comment() -> Value {

@@ -278,8 +278,13 @@ pub fn dry_run(client: &Client, cfg: &BoardConfig) -> CbResult<String> {
             .unwrap_or_default(),
         None => Vec::new(),
     };
-    let (registry, _) =
-        feed::issue_comments(client, &main, cfg.registry_issue, None, &cfg.owner_login)?;
+    let (registry, _) = feed::issue_comments(
+        client,
+        &main,
+        cfg.registry_issue,
+        None,
+        &cfg.maintainers().named_set(),
+    )?;
     let keys = join_keys(&registry);
     let count = |repo: &str, n: u64, comments: &[Comment]| {
         // former names belong to the main repo only
@@ -294,7 +299,8 @@ pub fn dry_run(client: &Client, cfg: &BoardConfig) -> CbResult<String> {
         let (open, closed) = ticket_issues(client, repo)?;
         for (list, into) in [(open, &mut open_counts), (closed, &mut closed_counts)] {
             for n in list {
-                let (comments, _) = feed::issue_comments(client, repo, n, None, &cfg.owner_login)?;
+                let (comments, _) =
+                    feed::issue_comments(client, repo, n, None, &cfg.maintainers().named_set())?;
                 into.push(count(repo, n, &comments));
             }
         }

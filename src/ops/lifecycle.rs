@@ -34,18 +34,29 @@ use crate::rules::lifecycle::{State, Who, check_lifecycle, check_resume};
 use crate::services::ticket_index::{discover_tickets, read_ticket_rows};
 use crate::ticket::{Sender, TicketRow, VMsg};
 
-/// The owner's lifecycle commands in the registry comments, in comment order.
+/// The lifecycle commands of the maintainers (spec/security-details#maintainers) in the registry comments, in
+/// comment order. A command counts when its author is a maintainer at its `created_at`; a pause
+/// or a stop also from a person whose stretch ended. Only the author may have edited it.
 pub fn owner_commands(
     registry_comments: &[Comment],
-    owner_login: &str,
+    cfg: &crate::config::BoardConfig,
 ) -> Vec<(u64, OwnerCommand)> {
+    let group = cfg.maintainers();
     let mut v: Vec<(u64, OwnerCommand)> = registry_comments
         .iter()
-        .filter(|c| c.by(owner_login) && !c.body.starts_with(CREW_PREFIX))
-        .filter(|c| c.untrusted_owner_edit(owner_login).is_none())
-        .filter_map(|c| match owner_cmd::parse(&c.body) {
-            Ok(Some(cmd)) if owner_cmd::lifecycle_of(&cmd).is_some() => Some((c.id, cmd)),
-            _ => None,
+        .filter(|c| !c.body.starts_with(CREW_PREFIX))
+        .filter(|c| c.untrusted_owner_edit(&c.author).is_none())
+        .filter_map(|c| {
+            let standing = crate::registry::standing_of(&group, c);
+            match owner_cmd::parse(&c.body) {
+                Ok(Some(cmd)) => match owner_cmd::lifecycle_of(&cmd) {
+                    Some((Verb::Resume | Verb::Pause | Verb::Stop, _)) if standing.grants() => {
+                        Some((c.id, cmd))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            }
         })
         .collect();
     v.sort_by_key(|(id, _)| *id);
@@ -316,7 +327,7 @@ pub(crate) fn ticket_rows(ac: &AgentCtx, world: &World) -> CbResult<Vec<TicketRo
                 repo,
                 since,
                 None,
-                &ac.ctx.cfg.owner_login,
+                &ac.ctx.cfg.maintainers().named_set(),
             )?;
             for (k, id) in
                 crate::ticket::announced_item_ids(&feed.comments, &ac.ctx.cfg, &world.trust)
@@ -334,7 +345,7 @@ pub(crate) fn ticket_rows(ac: &AgentCtx, world: &World) -> CbResult<Vec<TicketRo
 pub fn run_agent(ac: &AgentCtx, verb: Verb) -> CbResult<String> {
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;
-    let cmds = owner_commands(&world.registry_comments, &ac.ctx.cfg.owner_login);
+    let cmds = owner_commands(&world.registry_comments, &ac.ctx.cfg);
     let (_, text) = match verb {
         Verb::Pause => pause(ac, &world, me.state, Who::SelfAgent)?,
         Verb::Resume => resume(
@@ -391,7 +402,7 @@ pub fn apply_owner_commands(
 ) -> CbResult<(Vec<String>, Option<State>)> {
     let msgs = registry_msgs(ac, world);
     let late = registry_late_msgs(ac, world);
-    let cmds = owner_commands(&world.registry_comments, &ac.ctx.cfg.owner_login);
+    let cmds = owner_commands(&world.registry_comments, &ac.ctx.cfg);
     let pending = pending_commands(
         &cmds,
         &msgs,
@@ -454,9 +465,9 @@ pub fn run_owner(g: &Global, verb: Verb, agent: &str) -> CbResult<String> {
     let name = crate::protocol::names::AgentName::parse(agent)?;
     let cfg = resolve_board_config(g)?;
     let client = super::new_owner_client()?;
-    super::require_owner(&client, &cfg, "may command another agent")?;
     let ctx = super::Ctx::load(client, cfg, g.dir()?)?;
     let world = super::load_world(&ctx, &[], &mut crate::state::StateCache::default())?;
+    super::require_maintainer(&ctx, "may command another agent")?;
     let entry = world.reg.agents.get(name.as_str()).ok_or_else(|| {
         CbError::refused(
             ids::NO_JOIN_REQUEST,
@@ -487,7 +498,7 @@ mod tests {
             .iter()
             .map(|(i, t)| comment(*i, "owner-login", t))
             .collect();
-        owner_commands(&cs, "owner-login")
+        owner_commands(&cs, &crate::registry::tests::cfg())
     }
 
     #[test]
@@ -506,7 +517,7 @@ mod tests {
             "owner-login",
             "<!-- crew v=1 -->\n/crew stop b@x",
         ));
-        let got = owner_commands(&cs, "owner-login");
+        let got = owner_commands(&cs, &crate::registry::tests::cfg());
         let ids: Vec<u64> = got.iter().map(|(i, _)| *i).collect();
         assert_eq!(ids, vec![10, 30]);
     }

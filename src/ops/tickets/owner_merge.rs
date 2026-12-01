@@ -12,14 +12,20 @@
 //! - the ticket issue is closed;
 //! - a PR in a repo of the initiative is merged and its body closes this issue (the same
 //!   closing-keyword check that `done` uses);
-//! - the merge actor (`merged_by` of the PR) is the owner of AUTHORITY.md.
+//! - the merge actor (`merged_by` of the PR) is a maintainer (spec/security-details#maintainers): the root owner
+//!   `owner_login`, or a person that the root owner added in the registry issue, with the pinned
+//!   user id, whose stretch covers `merged_at`. A PR that
+//!   changes a built-in protected path (the trust root: AUTHORITY.md, `.crewboard.toml`,
+//!   CODEOWNERS, workflows and actions) counts only from the root owner; for the merge of another
+//!   maintainer the files of the PR are read once more.
 //!
 //! The owner route is the one exception to the closing keyword and to the closed issue. A PR
 //! that holds a workflow change only as a patch has no closing keyword by design
 //! (spec/tickets#workflow-files-the-owner-route), so the issue stays open after the owner
 //! merged it. When the latest signed `done` of the assignee is on the owner route (it has an
 //! `owner-route:` line), ONLY the owner-route proof counts, also when the PR text closes the
-//! issue: the PR of that `done` is in a repo of the initiative, merged by the owner, tied to
+//! issue: the PR of that `done` is in a repo of the initiative, merged by the root owner (a
+//! workflow change is a trust-root change), tied to
 //! THIS ticket ([`super::owner_applied::tied`]: the patch is `patch_path(issue)` and the PR
 //! contains it) and the workflow change is applied ([`super::owner_applied::patch_applied`]: a
 //! content check that fails closed). `close` then also closes the issue. Reads: the PR once, its
@@ -48,10 +54,11 @@
 //! issue that is closed already keeps its state and its reason.
 
 use super::owner_applied::{Proof, names_this_ticket, patch_applied, tied};
-use super::pr_evidence::fetch_pr_files;
+use super::pr_evidence::{fetch_pr_files, fetch_pr_files_upto};
 use super::pr_read::{MergedPr, read_pr};
 use super::{Me, load_world_cached, me_of, needs_owner_lines, post, remember, to_agent};
 use crate::base::ids;
+use crate::config::Group;
 use crate::error::CbResult;
 use crate::github::api::issues;
 use crate::github::paging::MAX_PAGES;
@@ -60,6 +67,7 @@ use crate::ops::{AgentCtx, parse_issue_arg};
 use crate::protocol::names::{Kind, Re, To};
 use crate::rules::Refusal;
 use crate::rules::evidence::parse_pr_url;
+use crate::rules::protected::MAX_FILES;
 use crate::rules::status::{
     DoneReason, Status, Transition, check_status_transition, dropped_final,
 };
@@ -138,7 +146,7 @@ pub fn judge_pr(
     repos: &[String],
     ticket_repo: &str,
     issue: u64,
-    owner: &str,
+    owner: &Group,
 ) -> Result<(), String> {
     judge_pr_with(pr, repos, Some((ticket_repo, issue)), owner)
 }
@@ -149,7 +157,7 @@ fn judge_pr_with(
     pr: &MergedPr,
     repos: &[String],
     closing: Option<(&str, u64)>,
-    owner: &str,
+    owner: &Group,
 ) -> Result<(), String> {
     if !repos.iter().any(|r| crate::base::same_repo(r, &pr.repo)) {
         return Err(format!(
@@ -171,10 +179,26 @@ fn judge_pr_with(
         ));
     }
     match pr.merged_by.as_deref() {
-        Some(by) if by.eq_ignore_ascii_case(owner) => Ok(()),
+        Some(by) if owner.is_root(by) => Ok(()),
+        // another maintainer counts before the end of its login (the caller checks the trust root)
+        Some(by)
+            if pr
+                .merged_at
+                .is_some_and(|t| owner.counts_at(by, pr.merged_by_id, t)) =>
+        {
+            Ok(())
+        }
+        Some(by) if owner.has_others() => Err(format!(
+            "PR {}#{} was merged by {by}, not by a maintainer (the root owner {} or a maintainer of the registry issue at the time of the merge)",
+            pr.repo,
+            pr.number,
+            owner.root()
+        )),
         Some(by) => Err(format!(
-            "PR {}#{} was merged by {by}, not by the owner ({owner})",
-            pr.repo, pr.number
+            "PR {}#{} was merged by {by}, not by the owner ({})",
+            pr.repo,
+            pr.number,
+            owner.root()
         )),
         None => Err(format!(
             "GitHub names no merge actor for PR {}#{}",
@@ -220,13 +244,14 @@ pub fn timeline_prs(timeline: &[Value]) -> Vec<(String, u64)> {
     out
 }
 
-/// The login that counts as the owner: `owner_login` of the board config, the one source
-/// (`owner:` of AUTHORITY.md only ever agreed with it, because `start` refuses a mismatch).
-fn owner_of(ac: &AgentCtx) -> String {
-    ac.ctx.cfg.owner_login.clone()
+/// The group whose merge counts: the maintainers of the board config (spec/security-details#maintainers). The
+/// root owner is `owner_login`, the one source (`owner:` of AUTHORITY.md only ever agreed with
+/// it, because `start` refuses a mismatch).
+fn owner_of(ac: &AgentCtx) -> Group {
+    ac.ctx.cfg.maintainers()
 }
 
-/// A PR of the ticket that is merged, but not by the owner: it meets every condition of
+/// A PR of the ticket that is merged, but not by a maintainer: it meets every condition of
 /// [`judge_pr`] but the merge actor. The work is on the base branch, so a drop records the PR
 /// (it gives no Done). A PR without a merge actor is not one.
 pub fn merged_by_another(
@@ -234,11 +259,57 @@ pub fn merged_by_another(
     repos: &[String],
     ticket_repo: &str,
     issue: u64,
-    owner: &str,
+    owner: &Group,
 ) -> bool {
     pr.merged_by.as_deref().is_some_and(|by| {
-        !by.eq_ignore_ascii_case(owner) && judge_pr(pr, repos, ticket_repo, issue, by).is_ok()
+        judge_pr(pr, repos, ticket_repo, issue, owner).is_err()
+            && judge_pr(
+                pr,
+                repos,
+                ticket_repo,
+                issue,
+                &Group::new(by, Default::default()),
+            )
+            .is_ok()
     })
+}
+
+/// The merge of a maintainer other than the root owner counts only for a PR that changes no
+/// built-in protected path (spec/security-details#what-stays-with-the-root-owner). The root owner's
+/// merge reads nothing; another merge reads the files of the PR. `Err`: why the merge does not
+/// count.
+fn check_trust_root(ac: &AgentCtx, pr: &MergedPr, owner: &Group) -> CbResult<Result<(), String>> {
+    let Some(by) = pr.merged_by.as_deref() else {
+        return Ok(Ok(()));
+    };
+    if owner.is_root(by) {
+        return Ok(Ok(()));
+    }
+    let cannot = |why: String| {
+        format!(
+            "PR {}#{} was merged by the maintainer {by}, and its files cannot prove that it changes no trust-root path ({why})",
+            pr.repo, pr.number
+        )
+    };
+    let files = match fetch_pr_files_upto(ac, &pr.repo, pr.number, MAX_FILES + 1) {
+        Ok(f) => f,
+        Err(e) => return Ok(Err(cannot(e.to_string()))),
+    };
+    if files.over(MAX_FILES) {
+        return Ok(Err(cannot(format!("more than {MAX_FILES} files"))));
+    }
+    // the names and the old names of renamed files: a rename out of a trust-root path counts
+    let hits = crate::rules::protected::builtin_hits(&files.all(), &ac.ctx.cfg.authority);
+    if hits.is_empty() {
+        return Ok(Ok(()));
+    }
+    Ok(Err(format!(
+        "PR {}#{} changes {} and was merged by the maintainer {by}; only the root owner {} merges a PR that changes a trust-root path",
+        pr.repo,
+        pr.number,
+        hits.join(", "),
+        owner.root()
+    )))
 }
 
 /// Why a close found no owner merge.
@@ -259,7 +330,7 @@ impl NoOwnerMerge {
 fn find_merged_pr(
     ac: &AgentCtx,
     t: &Ticket,
-    owner: &str,
+    owner: &Group,
 ) -> CbResult<Result<MergedPr, NoOwnerMerge>> {
     let repos = &ac.ctx.cfg.repos;
     let mut merged: Option<MergedPr> = None;
@@ -311,7 +382,15 @@ fn find_merged_pr(
                 continue;
             };
             match judge_pr(&pr, repos, &t.repo, t.issue, owner) {
-                Ok(()) => return Ok(Ok(pr)),
+                Ok(()) => match check_trust_root(ac, &pr, owner)? {
+                    Ok(()) => return Ok(Ok(pr)),
+                    Err(w) => {
+                        why.push(w);
+                        if merged.is_none() {
+                            merged = Some(pr);
+                        }
+                    }
+                },
                 Err(w) => {
                     why.push(w);
                     if merged.is_none() && merged_by_another(&pr, repos, &t.repo, t.issue, owner) {
@@ -348,7 +427,7 @@ fn find_owner_route_merge(
     t: &Ticket,
     pr_url: &str,
     patch: &str,
-    owner: &str,
+    owner: &Group,
 ) -> CbResult<Result<MergedPr, String>> {
     let repos = &ac.ctx.cfg.repos;
     if let Err(w) = names_this_ticket(t.issue, patch) {
@@ -370,7 +449,13 @@ fn find_owner_route_merge(
     let Some(pr) = read_pr(&ac.ctx, &u.repo, u.number)? else {
         return Ok(Err(format!("PR {}#{} does not exist", u.repo, u.number)));
     };
-    if let Err(w) = judge_pr_with(&pr, repos, None, owner) {
+    // a workflow change is a trust-root change: the root owner's merge only
+    if let Err(w) = judge_pr_with(
+        &pr,
+        repos,
+        None,
+        &Group::new(owner.root(), Default::default()),
+    ) {
         return Ok(Err(w));
     }
     let files = fetch_pr_files(ac, &pr.repo, pr.number)?;
@@ -641,6 +726,11 @@ mod tests {
         REPOS.iter().map(|s| s.to_string()).collect()
     }
 
+    /// The group of a board where the root owner added nobody.
+    fn none() -> Group {
+        Group::new("the-owner", Default::default())
+    }
+
     fn pr() -> MergedPr {
         MergedPr {
             repo: "o/r".into(),
@@ -648,6 +738,8 @@ mod tests {
             merged: true,
             body: "Work.\n\nCloses #12\n".into(),
             merged_by: Some("the-owner".into()),
+            merged_by_id: None,
+            merged_at: None,
             merge_commit: Some("abc".into()),
             head_sha: Some("def".into()),
             base: None,
@@ -655,7 +747,7 @@ mod tests {
     }
 
     fn judge(p: &MergedPr) -> Result<(), String> {
-        judge_pr(p, &repos(), "o/r", 12, "the-owner")
+        judge_pr(p, &repos(), "o/r", 12, &none())
     }
 
     #[test]
@@ -739,8 +831,52 @@ mod tests {
     }
 
     #[test]
+    fn a_maintainer_merge_counts_inside_its_stretch_with_the_pinned_id() {
+        let (add, end) = (1_800_000_000, 1_800_000_100);
+        let mut list = crate::config::MaintainerList::default();
+        list.add("maint-a", 501, add, None).unwrap();
+        list.remove("maint-a", 501, end).unwrap();
+        let g = Group::new("the-owner", std::sync::Arc::new(list));
+        let by = |at: Option<i64>, id: Option<u64>| MergedPr {
+            merged_by: Some("Maint-A".into()),
+            merged_by_id: id,
+            merged_at: at,
+            ..pr()
+        };
+        assert!(judge_pr(&by(Some(end - 1), Some(501)), &repos(), "o/r", 12, &g).is_ok());
+        for (at, id) in [
+            (Some(end), Some(501)),
+            (Some(add - 1), Some(501)),
+            (Some(end - 1), Some(777)),
+            (Some(end - 1), None),
+            (None, Some(501)),
+        ] {
+            let e = judge_pr(&by(at, id), &repos(), "o/r", 12, &g).unwrap_err();
+            assert!(
+                e.contains("not by a maintainer (the root owner the-owner"),
+                "{e}"
+            );
+            // the drop records it as a merge of another account
+            assert!(merged_by_another(&by(at, id), &repos(), "o/r", 12, &g));
+        }
+        assert!(!merged_by_another(
+            &by(Some(end - 1), Some(501)),
+            &repos(),
+            "o/r",
+            12,
+            &g
+        ));
+        // control: where nobody was added the maintainer's merge does not count, with the old text
+        let e = judge(&by(Some(end - 1), Some(501))).unwrap_err();
+        assert!(
+            e.contains("merged by Maint-A, not by the owner (the-owner)"),
+            "{e}"
+        );
+    }
+
+    #[test]
     fn a_pr_that_another_account_merged_is_recorded_only_when_all_else_holds() {
-        let by = |p: &MergedPr| merged_by_another(p, &repos(), "o/r", 12, "the-owner");
+        let by = |p: &MergedPr| merged_by_another(p, &repos(), "o/r", 12, &none());
         let crew = MergedPr {
             merged_by: Some("crew-account".into()),
             ..pr()

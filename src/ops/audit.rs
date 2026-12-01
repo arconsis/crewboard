@@ -43,15 +43,23 @@ pub fn parse_since(s: &str, now: i64) -> CbResult<i64> {
 pub fn run(g: &Global, json_out: bool, since: Option<&str>) -> CbResult<String> {
     let cfg = resolve_board_config(g)?;
     let client = new_owner_client()?;
-    super::require_owner(&client, &cfg, "may run the audit")?;
     let now = now_epoch();
     let since = since.map(|s| parse_since(s, now)).transpose()?;
     let ctx = Ctx::load(client, cfg, g.dir()?)?;
     let world = load_world(&ctx, &[], &mut crate::state::StateCache::default())?;
+    super::require_maintainer(&ctx, "may run the audit")?;
     let mut comments = Vec::new();
     for repo in &ctx.cfg.repos {
-        comments
-            .extend(feed::feed_since(&ctx.client, repo, 0, None, &ctx.cfg.owner_login)?.comments);
+        comments.extend(
+            feed::feed_since(
+                &ctx.client,
+                repo,
+                0,
+                None,
+                &ctx.cfg.maintainers().named_set(),
+            )?
+            .comments,
+        );
     }
     let mut heartbeats: BTreeMap<String, i64> = BTreeMap::new();
     for e in world.reg.agents.values() {

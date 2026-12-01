@@ -479,15 +479,18 @@ fn event(c: &Comment, p: Parts<'_>) -> Event {
     }
 }
 
-/// A foreign comment: its author is neither the owner nor (for a comment with a crew header)
-/// the account of an approved agent (spec/messages#untrusted-input). A join request in the
+/// A foreign comment: its author is neither a maintainer (spec/security-details#maintainers: the
+/// root owner, or a person that the root owner added; a headerless comment counts only inside
+/// the stretch of its author) nor (for a comment with a crew header) the account of an approved agent
+/// (spec/messages#untrusted-input). A join request in the
 /// registry issue is never foreign: any account may ask to join, and the owner decides. Foreign
 /// comments are dropped and counted.
 pub fn is_foreign(c: &Comment, cfg: &BoardConfig, trust: &Trust) -> bool {
+    let group = cfg.maintainers();
     if c.body.starts_with(CREW_PREFIX) {
-        !c.by(&cfg.owner_login) && !trust.knows_login(&c.author) && !is_join_request(c, cfg)
+        !group.named(&c.author) && !trust.knows_login(&c.author) && !is_join_request(c, cfg)
     } else {
-        !c.by(&cfg.owner_login)
+        !crate::registry::standing_of(&group, c).grants()
     }
 }
 
@@ -624,7 +627,8 @@ fn classify_message(c: &Comment, env: &FilterEnv<'_>, in_registry: bool) -> Clas
 fn classify_owner(c: &Comment, env: &FilterEnv<'_>, in_registry: bool) -> Classified {
     // An owner comment is the owner's word only if nobody else edited it
     // (spec/security-details#edited-owner-comments).
-    if let Some(editor) = c.untrusted_owner_edit(&env.cfg.owner_login) {
+    // A maintainer comment counts only when its own author made every edit (spec/security-details#maintainers).
+    if let Some(editor) = c.untrusted_owner_edit(&c.author) {
         return security(
             c,
             Reason::Edited,

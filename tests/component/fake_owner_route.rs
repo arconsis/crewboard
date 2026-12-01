@@ -991,3 +991,22 @@ fn done_refuses_a_hostile_branch_name_on_both_routes_and_writes_nothing() {
         assert_eq!(questions(&fake, t, "owner-route:"), 0, "{branch}");
     }
 }
+
+#[test]
+fn on_the_owner_route_only_the_root_owner_s_merge_counts_also_with_a_maintainer_group() {
+    let (fake, c, b) = crew();
+    // the root owner added a maintainer, who merges the workflow change
+    fake.set_user_id("maint-a", 501);
+    let at = crewboard::clock::now_epoch() - 600;
+    fake.comment_at(
+        crate::support::board::REGISTRY,
+        crate::support::board::OWNER,
+        "/crew maintainer add maint-a id=501",
+        at,
+        at,
+    );
+    let o = delivered(&fake, &c, &b);
+    fake.pr_file(o.pr.number, ".github/workflows/ci.yml");
+    fake.merge_pr_by(o.pr.number, "maint-a");
+    close_refused(&fake, &c, &o, "not by the owner");
+}

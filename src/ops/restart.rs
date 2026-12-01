@@ -279,7 +279,7 @@ pub fn run(ac: &AgentCtx) -> CbResult<String> {
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;
     if me.state == Some(State::Paused) {
-        let cmds = owner_commands(&world.registry_comments, &ac.ctx.cfg.owner_login);
+        let cmds = owner_commands(&world.registry_comments, &ac.ctx.cfg);
         let (_, text) = super::lifecycle::resume(
             ac,
             &world,

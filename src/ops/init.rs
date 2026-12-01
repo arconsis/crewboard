@@ -655,6 +655,7 @@ pub fn run(g: &Global, a: InitArgs<'_>) -> CbResult<String> {
         stale: None,
         late: None,
         former_repos: Vec::new(),
+        maintainer_list: Default::default(),
     };
     write_board_config(&cd, &cfg, &mut rep)?;
 

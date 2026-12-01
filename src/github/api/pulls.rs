@@ -28,6 +28,10 @@ pub struct Pull {
     pub merged: bool,
     /// `merged_by.login`.
     pub merged_by: Option<String>,
+    /// `merged_by.id`.
+    pub merged_by_id: Option<u64>,
+    /// `merged_at`: when the PR was merged (ISO 8601, UTC).
+    pub merged_at: Option<String>,
     pub merge_commit_sha: Option<String>,
 }
 
@@ -47,6 +51,8 @@ impl Pull {
             merged: v.get("merged").and_then(Value::as_bool).unwrap_or(false)
                 || v.get("merged_at").is_some_and(|m| !m.is_null()),
             merged_by: s("/merged_by/login"),
+            merged_by_id: v.pointer("/merged_by/id").and_then(Value::as_u64),
+            merged_at: s("/merged_at"),
             merge_commit_sha: s("/merge_commit_sha"),
         }
     }

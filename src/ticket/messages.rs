@@ -56,6 +56,7 @@ pub fn verified_messages(comments: &[Comment], cfg: &BoardConfig, trust: &Trust)
     sorted.sort_by_key(|c| c.id);
     let mut out = Vec::new();
     let mut seen = Seen::default();
+    let group = cfg.maintainers();
     for c in sorted {
         if c.body.starts_with(CREW_PREFIX) {
             if c.edited() {
@@ -83,10 +84,11 @@ pub fn verified_messages(comments: &[Comment], cfg: &BoardConfig, trust: &Trust)
                 continue;
             }
             out.push(agent_msg(c, msg, sender));
-        } else if c.by(&cfg.owner_login) {
-            // An owner comment that anyone else edited is not the owner's word
-            // (spec/security-details#edited-owner-comments); `watch` reports it.
-            if c.untrusted_owner_edit(&cfg.owner_login).is_some() {
+        } else if crate::registry::standing_of(&group, c).grants() {
+            // A maintainer comment (spec/security-details#maintainers) is the owner's word for the group. One
+            // that anyone but its author edited is not (spec/security-details#edited-owner-comments);
+            // `watch` reports it.
+            if c.untrusted_owner_edit(&c.author).is_some() {
                 continue;
             }
             out.push(VMsg {

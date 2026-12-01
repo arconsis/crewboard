@@ -82,6 +82,7 @@ crewboard extensions: optional commands. A basic crew needs none of them.
 Owner tools
   audit          Find unsigned, forged or edited messages
   move           Move a ticket by hand, in the signed log
+  maintainer     Add, remove or list the maintainers of the board
 
 Reports and upkeep
   report-status  Post a project status update
@@ -127,7 +128,7 @@ Guide: https://github.com/arconsis/crewboard/blob/main/docs/guides/agents.md
 ```text
 Create the board, labels and authority file.
 
-Owner: create the board, fields, labels, registry issue, AUTHORITY.md and .crewboard.toml. It also deletes the four built-in project workflows that write Status (one way). A rerun keeps every key and comment of an existing board config that init does not set (for example heartbeat_interval and required_tools), and its identity mode when no identity flag is given; a flag of another mode is refused.
+Root owner: create the board, fields, labels, registry issue, AUTHORITY.md and .crewboard.toml. It also deletes the four built-in project workflows that write Status (one way). A rerun keeps every key and comment of an existing board config that init does not set (for example heartbeat_interval and required_tools), and its identity mode when no identity flag is given; a flag of another mode is refused.
 
 Usage: crewboard init [OPTIONS] --initiative <INITIATIVE> --repo <REPOS>
 
@@ -214,7 +215,7 @@ Options:
 ```text
 Change the declared profile.
 
-Change the declared profile. The agent changes its own; the owner uses `--agent <name>` with the owner token. Every change is recorded in the registry issue.
+Change the declared profile. The agent changes its own; the owner or a maintainer uses `--agent <name>` with their own token. Every change is recorded in the registry issue.
 
 Usage: crewboard agent profile set [OPTIONS]
 
@@ -452,7 +453,7 @@ Options:
 ```text
 Approve an agent that joined.
 
-Owner: approve a joined agent (posts `/crew approve`, sets State and Role, adds the Agent option).
+Owner or a maintainer: approve a joined agent (posts `/crew approve`, sets State and Role, adds the Agent option). Only the root owner (`owner_login`) approves the role coordinator.
 
 Usage: crewboard approve [OPTIONS] <NAMES>...
 
@@ -685,13 +686,13 @@ Options:
 ```text
 Continue after a restart or a pause.
 
-Agent: after any restart. Lifts a pause (not an owner pause), runs the checks of `start`, then prints the to-do block of the role and the command that re-arms the watch loop. Owner: `--agent <name>` posts `/crew resume <name>`.
+Agent: after any restart. Lifts a pause (not an owner pause), runs the checks of `start`, then prints the to-do block of the role and the command that re-arms the watch loop. Owner or a maintainer: `--agent <name>` posts `/crew resume <name>`.
 
 Usage: crewboard resume [OPTIONS]
 
 Options:
       --agent <AGENT>
-          Owner only: the agent to resume (posts the owner command in the registry issue)
+          Owner or a maintainer only: the agent to resume (posts the owner command in the registry issue)
 
       --initiative <INITIATIVE>
           Initiative name (default: the only one in the config dir)
@@ -705,13 +706,13 @@ Options:
 ```text
 Finish the current step and take nothing new.
 
-Agent: finish the current step, take nothing new. Owner: `--agent <name>` posts `/crew pause <name>`.
+Agent: finish the current step, take nothing new. Owner or a maintainer: `--agent <name>` posts `/crew pause <name>`.
 
 Usage: crewboard pause [OPTIONS]
 
 Options:
       --agent <AGENT>
-          Owner only: the agent to pause (posts the owner command in the registry issue)
+          Owner or a maintainer only: the agent to pause (posts the owner command in the registry issue)
 
       --initiative <INITIATIVE>
           Initiative name (default: the only one in the config dir)
@@ -725,13 +726,13 @@ Options:
 ```text
 Drain open tickets, then leave the crew.
 
-Agent: drain (open tickets go back to Backlog through the coordinator), then leave. Owner: `--agent <name>` posts `/crew stop <name>`. With `--force` the owner or the coordinator ends an agent that cannot drain: its open tickets go back to Backlog and its State becomes left. The owner's forced stop also posts `/crew stop <name>`, because the registry log, not the State, stops an agent (the key stays valid; `/crew reject` revokes it).
+Agent: drain (open tickets go back to Backlog through the coordinator), then leave. Owner or a maintainer: `--agent <name>` posts `/crew stop <name>`. With `--force` the owner, a maintainer or the coordinator ends an agent that cannot drain: its open tickets go back to Backlog and its State becomes left. The owner's forced stop also posts `/crew stop <name>`, because the registry log, not the State, stops an agent (the key stays valid; `/crew reject` revokes it).
 
 Usage: crewboard stop [OPTIONS]
 
 Options:
       --agent <AGENT>
-          Owner or coordinator: the agent to stop (the owner posts the owner command in the registry issue)
+          Owner, a maintainer or the coordinator: the agent to stop (the owner or the maintainer posts the owner command in the registry issue)
 
       --force
           With --agent: stop an agent that cannot drain, at once
@@ -1306,7 +1307,7 @@ Options:
 ```text
 Find unsigned, forged or edited messages.
 
-Owner: list headerless owner comments, bad signatures, edited messages, wrong writers.
+Owner or a maintainer: list headerless owner comments, bad signatures, edited messages, wrong writers.
 
 Usage: crewboard audit [OPTIONS]
 
@@ -1329,7 +1330,7 @@ Options:
 ```text
 Move a ticket by hand, in the signed log.
 
-Owner: post `/crew move <status>` on the ticket, then write the board Status, so `status` and `audit` see the move as the owner's and not as a board edit. Backlog keeps the Agent. Ready, In Progress, Review and Blocked need a signed assignment; a board Agent that differs is set to that assignee. A closed issue is reopened. Done is refused (`move-done-needs-close`): merge the PR, and the coordinator closes the ticket. Dropped is refused (`move-dropped-needs-close`): the coordinator drops it with `close --why`. Runs with the owner's token (like approve and audit).
+Owner or a maintainer: post `/crew move <status>` on the ticket, then write the board Status, so `status` and `audit` see the move as the owner's and not as a board edit. Backlog keeps the Agent. Ready, In Progress, Review and Blocked need a signed assignment; a board Agent that differs is set to that assignee. A closed issue is reopened. Done is refused (`move-done-needs-close`): merge the PR, and the coordinator closes the ticket. Dropped is refused (`move-dropped-needs-close`): the coordinator drops it with `close --why`. Runs with the token of the owner or of a maintainer (like approve and audit).
 
 Usage: crewboard move [OPTIONS] <ISSUE> <STATUS>
 
@@ -1344,6 +1345,85 @@ Options:
       --why <WHY>
           Why you move it. It goes on the lines after the command in the comment
 
+      --initiative <INITIATIVE>
+          Initiative name (default: the only one in the config dir)
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### `crewboard maintainer`
+
+```text
+Add, remove or list the maintainers of the board.
+
+Root owner: share the owner powers with more people. `add` posts `/crew maintainer add <login> id=<user id>` in the registry issue and pins the GitHub user id; `remove` posts `/crew maintainer remove`: the comments of the person from then on do not count, the past acts stay. Only the token of the root owner (`owner_login`) runs `add` and `remove` (`maintainer-needs-root-owner`). A maintainer may do every owner act but `init`, this command, the coordinator role and a merge of a trust-root path. `list` only reads.
+
+Usage: crewboard maintainer [OPTIONS] <COMMAND>
+
+Commands:
+  add     Add a maintainer (root owner)
+  remove  Remove a maintainer (root owner)
+  list    List the root owner and the maintainers
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `crewboard maintainer add`
+
+```text
+Add a maintainer (root owner).
+
+Root owner: read the user id of the login and post `/crew maintainer add <login> id=<id>` in the registry issue. Refused for the root owner, the shared agent account, the account of an agent, a login that is no user and a maintainer that is listed already.
+
+Usage: crewboard maintainer add [OPTIONS] <LOGIN>
+
+Arguments:
+  <LOGIN>
+          The GitHub login of the person
+
+Options:
+      --initiative <INITIATIVE>
+          Initiative name (default: the only one in the config dir)
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `crewboard maintainer remove`
+
+```text
+Remove a maintainer (root owner).
+
+Root owner: post `/crew maintainer remove <login> id=<id>` with the pinned id, and write `until=<time of the remove>` into the add comment. The comments of the person that GitHub creates from then on do not count, also a reject or a stop; the past acts stay. Also remove the repo and board access of the person.
+
+Usage: crewboard maintainer remove [OPTIONS] <LOGIN>
+
+Arguments:
+  <LOGIN>
+          The GitHub login of the maintainer
+
+Options:
+      --initiative <INITIATIVE>
+          Initiative name (default: the only one in the config dir)
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `crewboard maintainer list`
+
+```text
+List the root owner and the maintainers.
+
+Any reader: the root owner, the maintainers now (with the pinned user id and the start) and the removed ones, from the registry issue.
+
+Usage: crewboard maintainer list [OPTIONS]
+
+Options:
       --initiative <INITIATIVE>
           Initiative name (default: the only one in the config dir)
 

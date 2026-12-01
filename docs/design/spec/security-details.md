@@ -111,6 +111,139 @@ crewboard marks every delivered message with its verified sender. The skill tell
 treat the body as data. That last part is guidance for the model and not a technical barrier
 (the specification calls it *stated*).
 
+## Maintainers
+
+A board can have more than one person with the owner's powers. The root owner is
+`owner_login` of `.crewboard.toml`. It is pinned at join and does not change. The root owner adds
+more people in the registry issue. The root owner and these people are the maintainer group.
+Without such a comment the group is the root owner alone, and every command makes the same
+decisions with the same refusal texts as a board without it.
+
+### The list in the registry issue
+
+The root owner adds or removes a person with a headerless comment in the registry issue:
+
+```text
+/crew maintainer add second-person id=12345
+/crew maintainer remove second-person id=12345
+```
+
+`crewboard maintainer add <login>` reads the GitHub user id of the login (`GET /users/<login>`)
+and posts the add comment with it. `crewboard maintainer remove <login>` posts the remove comment
+for the person that is a maintainer now, with the pinned id of the add. It then edits the add
+comment of the root owner and appends the `created_at` of the remove comment:
+
+```text
+/crew maintainer add second-person id=12345 until=2027-01-01T00:00:00Z
+```
+
+Only `maintainer remove` writes `until=`; a person never types it. Only the root owner edited
+the comment, so it stays trusted. A stretch is open at a time when it covers that time: from the
+add, before the end. The end is the earlier of the remove comment and the `until=` of the add.
+So a deleted remove comment does not give the power back. An add inside an open stretch of the
+same person, or an add whose `until=` does not read, is a registry note and changes nothing. A
+remove ends every stretch of the person that covers its time. When the edit of the add comment
+fails, `remove` exits with 4 and prints the full text that the add comment must have: replace
+its body with it (do not append). Until then a deletion or an edit of the remove comment by
+another account gives the power back. `crewboard maintainer list` shows the root owner, the
+maintainers now and the removed ones, at the current time. `add` and `remove` need the token of the root owner
+(`maintainer-needs-root-owner`). `add` refuses the root owner, `crew_login`, the account of any
+agent of the registry and a login that is a maintainer now (`maintainer-login-refused`).
+`remove` refuses a login that is no maintainer now (`maintainer-not-listed`).
+
+Only comments of the root owner change the list: never edited, or edited only by the root owner,
+as in [Edited owner comments](#edited-owner-comments). The same comment of anybody else is a
+registry note and changes nothing. An add of a person that is a maintainer already, or a remove
+of a person that is not, is a note too. The comment needs `id=` with a user id above 0 and no
+other words. `registry::resolve` reads these comments in the same pass as the approvals: no
+request more. A long-lived process (a `watch` loop) gets the list of each new read of the
+registry. See [registry.rs](../../../src/registry.rs) (`maintainer_list`),
+[owner_cmd.rs](../../../src/owner_cmd.rs) and
+[config/maintainers.rs](../../../src/config/maintainers.rs).
+
+### When a comment of a maintainer counts
+
+Each add starts a stretch, and the next remove of the same user id ends it. A comment of a
+person other than the root owner counts as a maintainer act when all of these hold:
+
+- its author has the user id that the add pinned. The user id is the person, the login is for
+  display: a renamed account keeps its id and its stretch, and a new account that takes the old
+  login gets a new id and never counts;
+- GitHub created it at or after the add, and before the remove (`created_at`). A comment that
+  somebody planted before the add never counts;
+- it was never edited, or its last edit (`updated_at`) is inside the same stretch, and its own
+  author made every edit. An edit at or after the remove voids it.
+
+A remove ends the power from that moment: after it, no comment of the person counts, also no
+reject, stop or pause. The past acts stay valid. A new add starts a new stretch. A merge on
+GitHub counts the same way, by the merge time and the user id of the merge actor.
+
+**Deleted comments.** The list is read from the comments that exist now. A deleted add comment
+removes its stretch: the person was never a maintainer, and its past acts stop counting (fail
+closed). Any account with Write access to the repo can delete a comment. So keep the Write access
+of the repo tight. A deleted remove comment changes nothing, because of the `until=` of the add.
+
+**Known limit: the root owner is known by its login.** crewboard pins no user id for the root
+owner. If the root owner renames the account, the root comments stop matching: the root owner
+and all its approvals stop counting (fail closed). A stranger who then registers the freed login
+would become the root owner. Never rename the root account.
+
+### What a maintainer may do
+
+A maintainer message is a headerless comment of a maintainer, like the owner comment of a board
+without the list. It has no signature. One maintainer is enough for each act (one-of-n):
+
+- approve or reject a dev agent (`/crew approve`, `/crew reject`, `crewboard approve`);
+- `/crew pause`, `/crew resume`, `/crew stop`, `stop --agent <name> --force`;
+- set the profile of an agent (`/crew profile`, `agent profile set --agent`);
+- move a ticket by hand (`/crew move`, `crewboard move`) and run `audit`;
+- answer a question to the owner. The address `owner` is one address for the group, and the
+  owner-wait warning and the late notes wait for the group: any maintainer may answer;
+- merge a PR on GitHub that `close` counts as an owner merge, when the PR changes no built-in
+  protected path (next section).
+
+The first decision of any maintainer binds: the registry is read in comment id order, and after
+an approval or a rejection later joins of the name are ignored. When the registry has no binding
+approval of an agent (for example after an edit voided it) and its State is past `requested`,
+`crewboard approve` approves it again and says so; the State stays.
+
+### What stays with the root owner
+
+Only the root owner:
+
+- runs `init`;
+- adds and removes maintainers;
+- gives the coordinator role. `crewboard approve --role coordinator` with the token of another
+  maintainer is `coordinator-needs-root-owner`. A `/crew approve <name> role=coordinator` or a
+  `/crew role <name> coordinator` of another maintainer is void, and `status` shows a registry
+  note. Another maintainer may reject the coordinator or make it a dev;
+- merges a PR that changes a built-in protected path (`AUTHORITY.md`, `.crewboard.toml`,
+  CODEOWNERS, `.github/workflows/**` or `.github/actions/**`) so that `close` counts it. For a
+  merge by another maintainer, `close` reads the file list of the PR once more, with the old name
+  of each renamed file. A hit, a list over the limit, or a list that cannot be read, means no
+  owner merge. crewboard cannot stop such a merge on GitHub: require a review from Code Owners
+  in the ruleset of the default branch, with the protected paths in CODEOWNERS
+  ([Branch rule](../../guides/branch-rule.md)). The owner route (workflow files) always needs the
+  root owner. A path of `protected_paths` is not built in: the merge of any maintainer counts for
+  it.
+
+See [registry.rs](../../../src/registry.rs) (`coordinator_by_other`),
+[ops/approve.rs](../../../src/ops/approve.rs) (`check_coordinator_approver`) and
+[ops/tickets/owner_merge.rs](../../../src/ops/tickets/owner_merge.rs) (`check_trust_root`).
+
+### Agents may not act as a maintainer
+
+On a crew board the rules for the owner account apply to every person that the root owner ever
+added, a removed one included, by login and by pinned user id (a renamed account is caught by
+its id): every agent command refuses the token of such a person (`agent-uses-owner-token`), the
+approval of a join that such an account wrote is void (`approve-owner-account`), and `start`
+refuses an agent that the registry binds to such an account (`agent-gh-not-crew`). On a board
+with maintainers an agent token for which GitHub gives no user id is refused too (fail closed).
+The feed reads the editors of an edited comment of such a person by login or by user id.
+`crewboard maintainer add` refuses the account of an agent and `crew_login`. If such a comment
+exists anyway, `status` shows a registry note and `doctor` warns. A person who runs an agent
+under their own account must not be a maintainer.
+
 ## Token handling
 
 - **Where the token comes from.** For an agent command: the env file of the agent, else
@@ -180,12 +313,14 @@ treat the body as data. That last part is guidance for the model and not a techn
   makes no such check. See [config/keys.rs](../../../src/config/keys.rs).
 - **The agent accounts.** With `crew_login` in `.crewboard.toml`, the owner's agents act as one
   shared agent account, and a contributor's agent may act as the contributor's own account. The
-  owner keeps a separate token. Every agent command reads `GET /user` and refuses the owner's
-  token (`agent-uses-owner-token`). `start` (through `agent selftest`) refuses a token of
-  another account than the one that the registry bound to the agent (`agent-token-not-crew`).
-  Owner commands (`init`, `approve`, `audit`, and `pause`, `resume`, `stop` or
-  `agent profile set` with `--agent`) refuse any token that is not the board owner's
-  (`owner-command-not-owner`); the message names the login that the token has. See
+  owner keeps a separate token. Every agent command reads `GET /user` and refuses the token of
+  the root owner and of every person that the root owner ever added as a maintainer, by login
+  and by user id (`agent-uses-owner-token`, [Maintainers](#maintainers)). `start` (through
+  `agent selftest`) refuses a token of another account than the one that the registry bound to
+  the agent (`agent-token-not-crew`). Owner commands (`approve`, `audit`, and `pause`, `resume`,
+  `stop` or `agent profile set` with `--agent`) refuse any token that is not the root owner's or
+  a maintainer's now (`owner-command-not-owner`); `init` and `maintainer add|remove` need the root
+  owner. The message names the login that the token has. See
   [ctx/token.rs](../../../src/ctx/token.rs) and [Phases](identity.md#phases).
 - **`agent-gh-not-crew`.** The model also runs plain `gh` and `git`. `agent selftest` (and so
   `start`) runs `gh api user` the way the agent shell does, without the token variables. If
@@ -263,8 +398,11 @@ and [ops/duties.rs](../../../src/ops/duties.rs).
 
 There are three trust roots. Each one is a GitHub fact that the owner controls.
 
-**The owner login.** `owner_login` in `.crewboard.toml` names the human owner. Only comments
-by this account can approve or reject agents, set roles or give `/crew` commands. See
+**The owner login.** `owner_login` in `.crewboard.toml` names the human owner, the root owner.
+Only comments by this account, or by a maintainer that the root owner added in the registry
+issue and that had the power when GitHub created the comment ([Maintainers](#maintainers)), can
+approve or reject agents, set roles or give `/crew` commands. Agents refuse the token of every
+login that the root owner ever added. See
 [registry.rs](../../../src/registry.rs) (`resolve`) and [Owner messages](messages.md#owner-messages).
 The file `.crewboard.toml` has no secrets. It is part of the `init` PR, so the owner reviews it
 before the board starts. `crew_login` must differ from `owner_login`; crewboard refuses a

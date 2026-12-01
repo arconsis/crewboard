@@ -145,7 +145,7 @@ catalog! {
         APPROVE_AMBIGUOUS_JOIN = "approve-ambiguous-join" :
             "The agent has more than one undecided join request with different keys.";
         APPROVE_OWNER_ACCOUNT = "approve-owner-account" :
-            "The join came from the owner account, which an agent never uses on a crew board.";
+            "The join came from the account of a maintainer (the root owner included), which an agent never uses on a crew board.";
         AGENT_NOT_APPROVED = "agent-not-approved" :
             "The agent is not approved.";
         AGENT_APPROVAL_PENDING = "agent-approval-pending" :
@@ -157,15 +157,23 @@ catalog! {
         CREW_LOGIN_IS_OWNER = "crew-login-is-owner" :
             "The agent account of `init` is the owner account.";
         AGENT_GH_NOT_CREW = "agent-gh-not-crew" :
-            "The registry binds this agent to the owner account.";
+            "The registry binds this agent to the account of a maintainer (the root owner included).";
         AGENT_TOKEN_NOT_CREW = "agent-token-not-crew" :
             "The token belongs to another account than the one the registry binds to the agent.";
         AGENT_USES_OWNER_TOKEN = "agent-uses-owner-token" :
-            "The token is the owner's; an agent loads its own token.";
+            "The token is the owner's or another maintainer's; an agent loads its own token.";
         OWNER_TOKEN_IN_AGENT_DIR = "owner-token-in-agent-dir" :
             "An agent dir has no token of its own, so crewboard would use the owner's login.";
         OWNER_COMMAND_NOT_OWNER = "owner-command-not-owner" :
-            "An owner command was run with a token that is not the owner's.";
+            "An owner command was run with a token that is not the root owner's or a maintainer's.";
+        COORDINATOR_NEEDS_ROOT_OWNER = "coordinator-needs-root-owner" :
+            "Only the root owner (`owner_login`) approves the coordinator role; another maintainer cannot.";
+        MAINTAINER_NEEDS_ROOT_OWNER = "maintainer-needs-root-owner" :
+            "Only the root owner (`owner_login`) adds or removes a maintainer.";
+        MAINTAINER_LOGIN_REFUSED = "maintainer-login-refused" :
+            "The login cannot be a maintainer: it is unknown, not a user, the root owner, the shared agent account, the account of an agent, or a maintainer already.";
+        MAINTAINER_NOT_LISTED = "maintainer-not-listed" :
+            "`maintainer remove`: the login is not a maintainer now.";
         CREW_TOKEN_LOGIN = "crew-token-login" :
             "The token belongs to another account than the one that was named.";
         CREW_TOKEN_SCOPES = "crew-token-scopes" :

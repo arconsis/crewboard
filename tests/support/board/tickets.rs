@@ -921,7 +921,7 @@ fn pull_json(st: &State, p: &Pr) -> Value {
         "base": {"label": format!("{OWNER}:{}", p.base_ref), "ref": p.base_ref,
                  "sha": format!("{:040x}", 0xba5e_u64), "repo": base_repo},
         "merged": p.merged,
-        "merged_by": p.merged_by.as_ref().map(|l| json!({"login": l, "id": 3, "type": "User"})),
+        "merged_by": p.merged_by.as_ref().map(|l| json!({"login": l, "id": super::user_id_or(st, l, 3), "type": "User"})),
         "mergeable": !p.merged,
         "mergeable_state": p.mergeable_state,
         "comments": 0,

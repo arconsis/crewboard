@@ -625,6 +625,9 @@ pub fn judge_agent_gh(
         GhLogin::Login(l) if l.eq_ignore_ascii_case(&cfg.owner_login) => {
             format!("plain `gh` acts as the owner {l}, not as {crew}")
         }
+        GhLogin::Login(l) if cfg.maintainers().named(l) => {
+            format!("plain `gh` acts as the maintainer {l}, not as {crew}")
+        }
         GhLogin::Login(l) => format!("plain `gh` acts as {l}, not as {crew}"),
         GhLogin::Failed(why) => {
             format!("plain `gh` fails ({why}); the agent cannot open pull requests")
@@ -1236,6 +1239,22 @@ fn check_board_side(
     let mut tags = None;
     let v = match super::load_world(&ctx, std::slice::from_ref(&agent.item_id), &mut cache) {
         Ok(w) => {
+            // the group of this registry read (spec/security-details#maintainers): a token of a
+            // maintainer in an agent dir, and a maintainer that is an agent's account
+            if let Some(login) = account
+                && let Err(e) = super::judge_agent(login, &ctx.cfg)
+            {
+                rep.push(
+                    "maintainer token",
+                    fail(
+                        e.to_string(),
+                        "load the token of the agent's own account or of the shared agent account",
+                    ),
+                );
+            }
+            for c in crate::registry::maintainer_conflicts(&ctx.cfg, &w.reg) {
+                rep.warnings.push(format!("warning: {c}"));
+            }
             tags = Some(super::profile::caps_of(w.items.get(&agent.item_id)).declared);
             judge_registry(&w, &agent.name, &agent.item_id, cfg, &join_cmd, account)
         }
