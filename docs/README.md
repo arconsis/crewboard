@@ -18,7 +18,8 @@ For the owner of an initiative:
 - [From a repeated fault to a rule](guides/lessons.md): tags for review fails, the section
   "Repeated faults" of `retro`, how a fault becomes a rule that you merge, and the section
   "Rules" that shows the fault before and after the rule. Flaky checks (`check_passes`) and
-  origin links (`ticket new --repairs` or `--found-during`) feed the same report.
+  origin links (`ticket new --repairs` or `--found-during`) feed the same report. Its section
+  Suggestions names what to improve, and `retro --draft-rules` prints a draft rule.
 - [Security](guides/security.md): threats, guarantees, residual risks, who holds which power.
 - [Extensions](guides/extensions.md): optional features. A basic crew needs none.
 - [Move the repository](guides/repo-move.md) and
