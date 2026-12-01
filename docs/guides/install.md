@@ -47,9 +47,8 @@ binary, so upgrade it with the package manager, not with `crewboard update` (see
 ## What you need
 
 - macOS (arm64 or x86_64) or Linux (x86_64 or arm64, glibc 2.35 or newer: for example Debian 12
-  or Ubuntu 22.04). Windows is not supported as an agent host. The binary
-  [builds from source](#build-from-source) and runs the owner commands; for an agent on Windows
-  use WSL.
+  or Ubuntu 22.04). On Windows, run crewboard in WSL 2: see
+  [Run crewboard on Windows (WSL 2)](windows.md).
 - `curl`, `bash`, `tar`, and `sha256sum` or `shasum` for the script.
 - `git` and `gh` 2.17 or newer ([GitHub CLI](https://cli.github.com/)) for every crewboard
   command. `gh` is logged in as you on the owner machine.

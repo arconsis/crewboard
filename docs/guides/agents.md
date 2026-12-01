@@ -9,7 +9,8 @@ made. Each agent needs the steps below. Exit codes: [reference](../reference/exi
 
 Agent hosts run macOS or Linux. Windows is not supported as an agent host. The binary builds
 from source and runs the owner commands; on Windows use WSL for an agent. The owner machine
-runs macOS, Linux or WSL.
+runs macOS, Linux or WSL. In WSL 2 the Linux column applies:
+[Run crewboard on Windows (WSL 2)](windows.md).
 
 | Runtime | macOS | Linux | Guide |
 |---|---|---|---|

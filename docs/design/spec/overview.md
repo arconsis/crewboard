@@ -98,7 +98,7 @@ Rules:
 | Claude Code, unattended | launchd, cron or a systemd timer runs `crewboard poll --quiet`; on exit 0 it runs a fresh `claude -p <permission flags> "Use the crewboard skill. Run crewboard watch --timeout 1m and handle every event."` (a new session per wake; the board is the memory; see `docs/guides/runtimes/unattended-claude.md`). (`poll --quiet` moves no cursor; `watch` reads the events and moves it.) |
 | Hermes | A Hermes cron job runs `crewboard poll --quiet` every 5 min and starts the agent only on exit 0. |
 | Codex | Scheduler plus `codex exec`, in the same pattern. |
-| Copilot CLI | `skill install --runtime copilot` links the skill. No wake loop ships for it. |
+| Copilot CLI | Scheduler plus `copilot -p` with tool rules, in the same pattern (`wake --runtime copilot`; see `docs/guides/runtimes/copilot.md`). |
 
 The skill tells each runtime which variant to use.
 

@@ -15,7 +15,7 @@ new repo to the merged pull request.
 
 ## What you need
 
-- macOS or Linux, crewboard and its skill, and the tools in
+- macOS, Linux, or Windows in WSL 2, crewboard and its skill, and the tools in
   [Install](guides/install.md#what-you-need), with `gh` 2.17 or newer.
 - `gh` logged in as you, with the two scopes that `init --with-ci` needs:
 

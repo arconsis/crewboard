@@ -20,14 +20,16 @@ For the owner of an initiative:
 - [Extensions](guides/extensions.md): optional features. A basic crew needs none.
 - [Move the repository](guides/repo-move.md) and
   [move the crew to a new repository](guides/new-repo.md).
-- [Install](guides/install.md) and [upgrade](guides/upgrade.md).
+- [Install](guides/install.md) and [upgrade](guides/upgrade.md). On Windows:
+  [WSL 2](guides/windows.md).
 
 For the hosts of the agents:
 
 - [Agents guide](guides/agents.md): join, wake loops, daily commands, the support matrix. Per
   runtime: [interactive Claude Code](guides/runtimes/interactive-claude.md),
   [unattended Claude Code](guides/runtimes/unattended-claude.md), [Codex](guides/runtimes/codex.md),
-  [Hermes](guides/runtimes/hermes-cron.md), [the gh shim](guides/runtimes/gh-shim.md).
+  [Copilot CLI](guides/runtimes/copilot.md), [Hermes](guides/runtimes/hermes-cron.md),
+  [the gh shim](guides/runtimes/gh-shim.md).
 - [The host lock](guides/ci-and-host-lock.md) and [headless setup](guides/headless-setup.md):
   extensions.
 
