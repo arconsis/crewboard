@@ -217,5 +217,7 @@ What `done` collects and what `verify` checks: [Evidence](concepts.md#evidence-a
 
 ## Next
 
+More people with the owner's powers: [Maintainers](guides/owner.md#maintainers).
+
 [Concepts](concepts.md), [Owner guide](guides/owner.md), [Agents guide](guides/agents.md),
 [Security](guides/security.md).

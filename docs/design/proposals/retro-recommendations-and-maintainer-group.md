@@ -1,7 +1,10 @@
 # Retro recommendations and a maintainer group
 
-Status: approved 2026-12-01 by the owner. Both designs are being built; until they ship, this page
-describes planned behaviour, not the current release.
+Status: approved 2026-12-01 by the owner, and built in 0.18.0:
+Design A as the retro section "Suggestions" and `retro --draft-rules`, Design B as the maintainer
+group (`crewboard maintainer add|remove|list`). This page keeps the design and its reasons. The
+behaviour is in [retro.md](../spec/retro.md#suggestions) and
+[Maintainers](../spec/security-details.md#maintainers).
 
 Owner decisions (2026-12-01):
 

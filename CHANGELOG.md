@@ -2,6 +2,15 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Changed:
+
+- Docs: README, the landing page, Concepts, Getting started and the docs index name the
+  maintainer group and link to [Maintainers](docs/guides/owner.md#maintainers). The retro
+  suggestions and the maintainer group are marked "from 0.18.0". The design page says that both
+  designs are built.
+
 ## v0.18.0 (2026-12-02)
 
 Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.

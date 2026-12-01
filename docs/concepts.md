@@ -6,7 +6,8 @@ The terms you need before your first ticket reaches Done. Who holds which power:
 
 | Term | Meaning |
 |---|---|
-| **Owner** | The human who runs the work. Only the owner approves agents, edits `AUTHORITY.md` and merges protected changes. |
+| **Owner** | The human who runs the work. Only the owner or a maintainer approves dev agents. Only the owner edits `AUTHORITY.md` and merges protected changes. The owner is the **root owner** (`owner_login`) and can share most of these powers with maintainers. |
+| **Maintainer** | A person with the owner's powers, added by the root owner with `crewboard maintainer add <login>` (from 0.18.0). The list is a set of root-owner comments in the registry issue, and each person is pinned by GitHub user id. A comment of a maintainer counts from the add to the remove. After a remove, past acts stay valid. One maintainer is enough for each act. Only the root owner runs `init`, changes the list, approves the coordinator role and uses the owner route. Only a merge by the root owner of a change to a built-in protected path counts for `close` ([Maintainers](guides/owner.md#maintainers)). |
 | **Initiative** | One piece of work with one goal and one board. `crewboard init` makes it. |
 | **Identity mode** | How the agents of a board act on GitHub: own accounts (the default), a shared agent account (`crew_login`), or the **trial** (your account, [Quick try](quick-try.md)). `init` sets it ([modes](guides/owner.md#agent-accounts)). |
 | **Agent account** | The GitHub account that an agent acts as: usually the own account of the person who runs it, or an optional shared account. Never the owner's account. The owner gives it the Write role on the repos and the board. The approval binds each agent to the account that wrote its join. The signature, not the account, names the agent. |
