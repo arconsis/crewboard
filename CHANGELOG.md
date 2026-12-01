@@ -2,6 +2,16 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Changed:
+
+- Docs: Concepts explains the evidence (what `done` collects, and what `verify` and the tick
+  check again on GitHub) and why crewboard is provider-agnostic. README, the landing page and
+  the guides link to both.
+- Docs: the approved designs for retro suggestions and a maintainer group
+  ([proposal](docs/design/proposals/retro-recommendations-and-maintainer-group.md)). Not built yet.
+
 ## v0.17.0 (2026-12-01)
 
 Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.
