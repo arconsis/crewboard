@@ -36,6 +36,9 @@ Changed:
   ([proposal](docs/design/proposals/retro-recommendations-and-maintainer-group.md)). Not built yet.
 - The explainer video (30 min): chapter 3 explains the evidence and shows any model and any
   runtime; chapter 7 shows a real repair round. README and the landing page name the new length.
+- Docs: README, the landing page, Concepts and the guides name the 0.17.0 features (Linux
+  packages, the update guard, origin links, `check_passes`). The maintainer group design has a
+  revision note: the list lives in the registry issue, not in `AUTHORITY.md`.
 
 ## v0.17.0 (2026-12-01)
 
