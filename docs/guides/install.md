@@ -157,6 +157,9 @@ tarballs carry one from the first public release on. Check it with the GitHub CL
 gh attestation verify crewboard-$V-$TARGET.tar.gz --repo arconsis/crewboard
 ```
 
+The same command verifies a `.deb` or an `.rpm` of the release (from the first release with
+packages on): give its file name instead of the tarball.
+
 `install.sh` does not need `gh` and does not run this check. Releases that a private fork or
 mirror builds have no attestation.
 
@@ -180,10 +183,17 @@ crewboard skill install --runtime claude                 # prints the skill vers
 
 ## How a release is made
 
-A maintainer pushes a tag `vX.Y.Z`. `.github/workflows/release.yml` builds the tarballs, checks
-them against `SHA256SUMS`, attests the build provenance (public repository only, see
-[Verify a download](#verify-a-download)) and creates the GitHub release. If the macOS job fails,
-no release is created. The steps are in
+A maintainer pushes a tag `vX.Y.Z`. `.github/workflows/release.yml` builds the tarballs and the
+Linux packages, checks them against `SHA256SUMS`, attests the build provenance (public repository
+only, see [Verify a download](#verify-a-download)) and creates the GitHub release. The assets of
+a release:
+
+- `crewboard-X.Y.Z-<target>.tar.gz` for the four targets;
+- `crewboard_X.Y.Z_amd64.deb` and `crewboard_X.Y.Z_arm64.deb` (Debian, Ubuntu);
+- `crewboard-X.Y.Z-1.x86_64.rpm` and `crewboard-X.Y.Z-1.aarch64.rpm` (Fedora, RHEL and similar);
+- `SHA256SUMS`, with one line for each tarball and package.
+
+If the macOS job fails, no release is created. The steps are in
 [CONTRIBUTING.md](../../CONTRIBUTING.md#release-process).
 
 ### Builds of each commit
@@ -193,9 +203,10 @@ workflow reuses it for a tag. Each build checks that `crewboard --version` print
 `Cargo.toml` version and that the binary has the right CPU architecture, and packages
 `crewboard-<version>-<target>.tar.gz` (the binary, `README.md`, `LICENSE`, `NOTICE` and
 `THIRD-PARTY-LICENSES.md`; the skill files are inside the binary). A missing file of this list
-stops the build. The run keeps one artifact, `crewboard-build`, for 30 days: the tarballs,
-`SHA256SUMS` and `COMMIT` (the full sha of the built commit). A deployment downloads it instead
-of building on each machine:
+stops the build. Each Linux build also makes the `.deb` and the `.rpm` from its tarball and
+installs the `.deb` on its runner as a test. The run keeps one artifact, `crewboard-build`, for
+30 days: the tarballs, the packages, `SHA256SUMS` and `COMMIT` (the full sha of the built
+commit). A deployment downloads it instead of building on each machine:
 
 ```sh
 id=$(gh run list --repo arconsis/crewboard --workflow build.yml --branch main --status success \

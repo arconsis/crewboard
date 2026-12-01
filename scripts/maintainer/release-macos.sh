@@ -9,8 +9,9 @@
 # The release must exist (a draft is fine): the release workflow creates it from the Linux
 # tarballs. The script builds the tag with the stable toolchain in a temporary worktree for
 # aarch64-apple-darwin and x86_64-apple-darwin, checks and packages them as build.yml does,
-# keeps the Linux lines of SHA256SUMS, adds the two darwin lines, checks every line against the
-# assets, and uploads both tarballs and the new SHA256SUMS. A draft release is then published.
+# keeps the Linux lines of SHA256SUMS (tarballs, .deb and .rpm), adds the two darwin lines,
+# checks every line against the assets, and uploads both tarballs and the new SHA256SUMS. A draft
+# release is then published.
 # It refuses to replace darwin assets that the release already has, unless you give --force.
 # Environment: REPO (default arconsis/crewboard).
 set -euo pipefail
@@ -87,14 +88,14 @@ for spec in aarch64-apple-darwin:arm64 x86_64-apple-darwin:x86_64; do
   tar -tzf "$T/dist/$name.tar.gz"
 done
 
-# The release's other tarballs must be of the same version (the same tag).
+# The release's other tarballs and Linux packages must be of the same version (the same tag).
 mkdir -p "$T/check"
 gh release download "$TAG" --repo "$REPO" --dir "$T/check" --pattern SHA256SUMS || die "release $TAG has no SHA256SUMS"
 [ -s "$T/check/SHA256SUMS" ] || die "SHA256SUMS of $TAG is empty"
 while read -r _ f; do
   case "$f" in
-    "crewboard-$VERSION-"*.tar.gz) ;;
-    *) die "SHA256SUMS of $TAG lists '$f', not a tarball of version $VERSION" ;;
+    "crewboard-$VERSION-"*.tar.gz|"crewboard_${VERSION}_"*.deb|"crewboard-$VERSION-1."*.rpm) ;;
+    *) die "SHA256SUMS of $TAG lists '$f', not a tarball or package of version $VERSION" ;;
   esac
 done < "$T/check/SHA256SUMS"
 
@@ -107,7 +108,8 @@ cat "$T/dist/SHA256SUMS"
 # Check every line of the new SHA256SUMS against the assets: the Linux tarballs come from the
 # release, the darwin ones from this build.
 rm -f "$T/check/SHA256SUMS.new"
-gh release download "$TAG" --repo "$REPO" --dir "$T/check" --clobber --pattern 'crewboard-*-linux-gnu.tar.gz'
+gh release download "$TAG" --repo "$REPO" --dir "$T/check" --clobber --pattern 'crewboard-*-linux-gnu.tar.gz' \
+  --pattern 'crewboard_*.deb' --pattern 'crewboard-*.rpm'
 cp "$T"/dist/crewboard-*-apple-darwin.tar.gz "$T/dist/SHA256SUMS" "$T/check/"
 ( cd "$T/check" && shasum -a 256 -c SHA256SUMS )
 
@@ -116,6 +118,7 @@ cp "$T"/dist/crewboard-*-apple-darwin.tar.gz "$T/dist/SHA256SUMS" "$T/check/"
 if [ "$is_draft" = true ]; then
   gh release edit "$TAG" --repo "$REPO" --draft=false --latest
   echo "published $TAG"
+  echo "update the Homebrew formula: gh workflow run homebrew-tap.yml --repo \"$REPO\" -f tag=$TAG"
 fi
 echo "built from $commit"
 gh release view "$TAG" --repo "$REPO" --json assets,isDraft --jq '{draft: .isDraft, assets: [.assets[].name]}'

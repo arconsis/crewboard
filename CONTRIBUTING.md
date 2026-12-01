@@ -171,8 +171,9 @@ A release is a tag `vX.Y.Z` on a commit of `main`. The version in `Cargo.toml` (
    and merge the change.
 2. Push the tag. `.github/workflows/release.yml` calls `build.yml` for the tag. The build makes
    `crewboard-<version>-<target>.tar.gz` for each target (the binary, `README.md`, `LICENSE`,
-   `NOTICE` and `THIRD-PARTY-LICENSES.md`) and a `SHA256SUMS` file, and the release job creates the
-   GitHub release from them.
+   `NOTICE` and `THIRD-PARTY-LICENSES.md`), a `.deb` and an `.rpm` for each Linux target and a
+   `SHA256SUMS` file, and the release job creates the GitHub release from them. The job
+   `homebrew-tap` then updates the Homebrew formula (see below).
 3. If the macOS job failed, no release is created: the checksum and release jobs need all four
    tarballs. Fix the cause and rerun the failed jobs of the run (`gh run rerun <run id> --failed`).
    `scripts/maintainer/release-macos.sh vX.Y.Z` is only for a draft release that already holds the
@@ -182,6 +183,82 @@ A release is a tag `vX.Y.Z` on a commit of `main`. The version in `Cargo.toml` (
 Install and upgrade paths are in [docs/guides/install.md](docs/guides/install.md) and
 [docs/guides/upgrade.md](docs/guides/upgrade.md). The shell script `install.sh` and
 `scripts/install-release.sh` install from the release assets.
+
+### Linux packages and the Homebrew tap
+
+Each Linux build job makes two packages from its tarball with
+`scripts/maintainer/linux-packages.sh`: `crewboard_<version>_<amd64|arm64>.deb` (`dpkg-deb`) and
+`crewboard-<version>-1.<x86_64|aarch64>.rpm` (`rpmbuild`, Ubuntu package `rpm`). Both install
+`/usr/bin/crewboard` and the four documentation and license files. They depend on `git` and on
+glibc 2.35 or newer; the script stops when the binary needs a newer glibc or another library.
+They do not depend on `gh`, because not every distribution has it: the description says that
+crewboard needs gh 2.17 or newer. The job installs the `.deb` on its runner and runs
+`crewboard --version`; it only reads the `.rpm`. `SHA256SUMS`, the attestations and the release
+assets include the packages.
+
+The build of a tag needs `scripts/maintainer/linux-packages.sh` in the tree of that tag, so
+`release.yml` cannot rebuild a tag from before the packages (v0.16.0 and older).
+
+The workflow `homebrew-tap.yml` writes the Homebrew formula. `release.yml` calls it after the
+release is published, and a maintainer can start it for an existing release. It runs
+`scripts/maintainer/brew-formula.sh <X.Y.Z> SHA256SUMS` with the `SHA256SUMS` of the release and
+pushes `Formula/crewboard.rb` to `arconsis/homebrew-tap` (branch `main`, commit
+`crewboard <X.Y.Z>`). Users then run `brew install arconsis/tap/crewboard`. Without the secret
+`HOMEBREW_TAP_TOKEN` it prints a notice and pushes nothing. A start by hand for a tag without a
+published release fails. It never replaces the formula of a
+newer version. A failure does not change the release: fix the cause and start the workflow
+again. Runs of the workflow wait for each other, so two releases do not race; only a push to
+the tap from outside the workflow can make its push fail. For a draft release (no macOS
+tarballs yet), start it after `release-macos.sh` has published the release:
+
+```sh
+gh workflow run homebrew-tap.yml --repo arconsis/crewboard -f tag=vX.Y.Z
+```
+
+One-time setup by the owner:
+
+1. Create the public tap repository with a README:
+
+   ```sh
+   gh repo create arconsis/homebrew-tap --public --add-readme \
+     --description "Homebrew formulae of arconsis (crewboard)"
+   ```
+
+2. Create a fine-grained personal access token on GitHub (Settings, Developer settings,
+   Fine-grained tokens, Generate new token). Resource owner: `arconsis`. Repository access:
+   only `arconsis/homebrew-tap`. Repository permissions: Contents, read and write (Metadata,
+   read, is added automatically). Set an expiry date and note it. If the organization requires
+   approval of fine-grained tokens, approve the request in the organization settings.
+
+3. Create the environment `homebrew-tap` and let only `main` and the tags `v*` use it. The job
+   of `homebrew-tap.yml` names this environment, so a run from any other branch cannot read the
+   token:
+
+   ```sh
+   gh api -X PUT repos/arconsis/crewboard/environments/homebrew-tap \
+     -F 'deployment_branch_policy[protected_branches]=false' \
+     -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X POST repos/arconsis/crewboard/environments/homebrew-tap/deployment-branch-policies \
+     -f name=main -f type=branch
+   gh api -X POST repos/arconsis/crewboard/environments/homebrew-tap/deployment-branch-policies \
+     -f name='v*' -f type=tag
+   ```
+
+4. Store the token as a secret of that environment, not of the repository. The command asks for
+   the value, so it does not go into the shell history:
+
+   ```sh
+   gh secret set HOMEBREW_TAP_TOKEN --repo arconsis/crewboard --env homebrew-tap
+   ```
+
+5. Publish the formula of the current release, without a new build (the workflow runs on
+   `main`):
+
+   ```sh
+   gh workflow run homebrew-tap.yml --repo arconsis/crewboard -f tag=v0.16.0
+   ```
+
+Renew the token before it expires: create a new one and run step 4 again.
 
 ## Third-party licenses
 
