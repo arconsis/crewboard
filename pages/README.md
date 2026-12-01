@@ -4,7 +4,7 @@ The site at <https://arconsis.github.io/crewboard/> has three parts:
 
 | Part | Source | Where it is on the site |
 |---|---|---|
-| Landing page | `pages/landing/` (one HTML file and the poster image) | `/` |
+| Landing page | `pages/landing/` (one HTML file and the poster image; the logo is in `pages/theme/assets/`) | `/` |
 | Documentation | the Markdown files of [`docs/`](../docs/README.md), built by MkDocs Material ([`mkdocs.yml`](../mkdocs.yml)) | `/docs/` |
 | Explainer video | 13 chapter files, assets of one release | `/media/` |
 
@@ -32,6 +32,8 @@ there. To see the video, set `PAGES_MEDIA_DIR` to a directory with the 13 files 
 - **A new page** needs one line in the `nav` of `mkdocs.yml`. The build prints a page that the
   `nav` does not list.
 - **The landing page loads only its own files:** no web fonts, no scripts from other hosts.
+- **The theme files** (the arconsis logo and `extra.css`) live in `pages/theme/`, the `custom_dir`
+  of MkDocs, not in `docs/`. The landing page uses the same logo file from `docs/assets/`.
 
 ## A new cut of the video
 
