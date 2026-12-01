@@ -2,6 +2,19 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Added:
+
+- Linux packages for each release: `crewboard_<version>_amd64.deb`,
+  `crewboard_<version>_arm64.deb`, `crewboard-<version>-1.x86_64.rpm` and
+  `crewboard-<version>-1.aarch64.rpm`. They install `/usr/bin/crewboard` and depend on `git` and
+  glibc 2.35 or newer; crewboard still needs gh 2.17 or newer. `SHA256SUMS` lists them, and the
+  release attests them like the tarballs.
+- A Homebrew formula for macOS and Linux in the tap `arconsis/homebrew-tap`
+  (`brew install arconsis/tap/crewboard`). The release workflow updates it after each release
+  when the secret `HOMEBREW_TAP_TOKEN` is set.
+
 ## v0.16.0 (2026-12-01)
 
 Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.

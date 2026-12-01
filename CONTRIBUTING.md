@@ -171,8 +171,9 @@ A release is a tag `vX.Y.Z` on a commit of `main`. The version in `Cargo.toml` (
    and merge the change.
 2. Push the tag. `.github/workflows/release.yml` calls `build.yml` for the tag. The build makes
    `crewboard-<version>-<target>.tar.gz` for each target (the binary, `README.md`, `LICENSE`,
-   `NOTICE` and `THIRD-PARTY-LICENSES.md`) and a `SHA256SUMS` file, and the release job creates the
-   GitHub release from them.
+   `NOTICE` and `THIRD-PARTY-LICENSES.md`), a `.deb` and an `.rpm` for each Linux target and a
+   `SHA256SUMS` file, and the release job creates the GitHub release from them. The job
+   `homebrew-tap` then updates the Homebrew formula (see below).
 3. If the macOS job failed, no release is created: the checksum and release jobs need all four
    tarballs. Fix the cause and rerun the failed jobs of the run (`gh run rerun <run id> --failed`).
    `scripts/maintainer/release-macos.sh vX.Y.Z` is only for a draft release that already holds the
@@ -182,6 +183,60 @@ A release is a tag `vX.Y.Z` on a commit of `main`. The version in `Cargo.toml` (
 Install and upgrade paths are in [docs/guides/install.md](docs/guides/install.md) and
 [docs/guides/upgrade.md](docs/guides/upgrade.md). The shell script `install.sh` and
 `scripts/install-release.sh` install from the release assets.
+
+### Linux packages and the Homebrew tap
+
+Each Linux build job makes two packages from its tarball with
+`scripts/maintainer/linux-packages.sh`: `crewboard_<version>_<amd64|arm64>.deb` (`dpkg-deb`) and
+`crewboard-<version>-1.<x86_64|aarch64>.rpm` (`rpmbuild`, Ubuntu package `rpm`). Both install
+`/usr/bin/crewboard` and the four documentation and license files. They depend on `git` and on
+glibc 2.35 or newer; the script stops when the binary needs a newer glibc or another library.
+They do not depend on `gh`, because not every distribution has it: the description says that
+crewboard needs gh 2.17 or newer. The job installs the `.deb` on its runner and runs
+`crewboard --version`; it only reads the `.rpm`. `SHA256SUMS`, the attestations and the release
+assets include the packages.
+
+The job `homebrew-tap` of `release.yml` runs after the release is published. It runs
+`scripts/maintainer/brew-formula.sh <X.Y.Z> SHA256SUMS` and pushes `Formula/crewboard.rb` to
+`arconsis/homebrew-tap` (branch `main`, commit `crewboard <X.Y.Z>`). Users then run
+`brew install arconsis/tap/crewboard`. Without the secret `HOMEBREW_TAP_TOKEN` the job prints a
+notice and pushes nothing. A failure of this job does not change the release: fix the cause and
+rerun the job alone. For a draft release (no macOS tarballs yet), rerun it after
+`release-macos.sh` has published the release.
+
+One-time setup by the owner:
+
+1. Create the public tap repository with a README:
+
+   ```sh
+   gh repo create arconsis/homebrew-tap --public --add-readme \
+     --description "Homebrew formulae of arconsis (crewboard)"
+   ```
+
+2. Create a fine-grained personal access token on GitHub (Settings, Developer settings,
+   Fine-grained tokens, Generate new token). Resource owner: `arconsis`. Repository access:
+   only `arconsis/homebrew-tap`. Repository permissions: Contents, read and write (Metadata,
+   read, is added automatically). Set an expiry date and note it. If the organization requires
+   approval of fine-grained tokens, approve the request in the organization settings.
+
+3. Store the token as a repository secret of crewboard. The command asks for the value, so it
+   does not go into the shell history:
+
+   ```sh
+   gh secret set HOMEBREW_TAP_TOKEN --repo arconsis/crewboard
+   ```
+
+4. Optional: write the formula of the current release before the next tag. In a clone of the
+   tap:
+
+   ```sh
+   gh release download vX.Y.Z --repo arconsis/crewboard -p SHA256SUMS -D /tmp/sums
+   mkdir -p Formula
+   <crewboard clone>/scripts/maintainer/brew-formula.sh X.Y.Z /tmp/sums/SHA256SUMS > Formula/crewboard.rb
+   git add Formula/crewboard.rb && git commit -m "crewboard X.Y.Z" && git push origin main
+   ```
+
+Renew the token before it expires: create a new one and run step 3 again.
 
 ## Third-party licenses
 
