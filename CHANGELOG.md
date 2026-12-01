@@ -2,7 +2,18 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.16.0 (2026-12-01)
+
+Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.
+Nothing changes on the board. Behaviour that changes for existing setups:
+
+- Update every host before you add `owner_wait_days` or `max_writes_per_wake` to
+  `AUTHORITY.md`: an older crewboard refuses the whole front matter when it sees a key it does
+  not know.
+- `crewboard status` and the daily digest have a new line when an answer of the owner is 3
+  days or more overdue. Set `owner_wait_days` to change the limit.
+- `assign` can print a warning about a path that another ticket in work names too. The exit
+  and the board writes do not change.
 
 Added:
 
