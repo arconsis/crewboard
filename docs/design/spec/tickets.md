@@ -174,15 +174,31 @@ from the signed log, without a read of its own ([Outcome](retro.md#outcome)).
   A body file with the same line keeps it. A body file with another origin line is refused.
   `ticket new` and `ticket adopt` read the issue of `<n>` (one request): it must exist, have
   the label `crew:work` and be in a repo of the initiative.
-- **Refusals.** An empty value, a value that names no ticket, two different origin lines, an
-  origin that does not exist or is no ticket, and a ticket that names itself are
-  `ticket-origin-invalid`, before the first write. `ticket new`, `ticket adopt`,
-  `ticket split` and the first `assign` check the line. Only `ticket new` and `ticket adopt`
-  read the issue of `<n>`.
+- **Refusals.** All are `ticket-origin-invalid`, before the first write.
+  - `ticket new` and `ticket split` judge a body that the coordinator writes, strictly: an
+    empty value, a value that is no ticket reference, and two different origins are refused.
+  - The first `assign` and `ticket adopt` judge a body that a person may have written before
+    origin links existed. A line whose value is no ticket reference (`Found during: the
+    review`) is not refused: the command prints `warning: origin line not signed: '<line>' is
+    not a ticket reference` and signs no origin. A value that is a ticket reference is judged:
+    two different origins, an origin in a repo outside the initiative, and a ticket that names
+    itself are refused.
+  - Only `ticket new` and `ticket adopt` read the issue of `<n>` (one request): an origin that
+    does not exist or is no `crew:work` ticket is refused there. The first `assign` reads no
+    issue for it.
+  - Origins are compared after the repo is resolved: `#12` in `o/r` is `o/r#12`. A former
+    name of the main repo (`former_repos`) is the main repo, also for the check that a ticket
+    names itself.
+  - `ticket new` and `ticket split` cannot check a self-link before the new issue exists.
+    `ticket new` needs an origin issue that exists already, so the new ticket cannot name
+    itself. For `ticket split`, the check runs when the new issue is put on the board, after
+    the issue is created.
 - **The signed line.** The first assignment signs the line as `origin: repairs
   <owner>/<repo>#<n>` or `origin: found-during <owner>/<repo>#<n>`, always with the repo, after
-  the `guard:` lines. `assign` prints `signed from the body: origin <value>`. Every later
-  assignment copies the signed line, as for the guard ([Ticket content](#ticket-content)). A
+  the `guard:` lines, with the repo in its current name. `assign` prints
+  `signed from the body: origin <value>`. Every later assignment copies the signed line
+  verbatim, as for the guard ([Ticket content](#ticket-content)), also a value that this
+  version cannot read. A
   line that the body gets or changes after the first assignment is not signed, and a later
   assignment prints a warning. An assignment without an `origin:` line means no origin. No
   command changes the signed origin of a ticket.

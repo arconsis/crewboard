@@ -11,11 +11,11 @@ use crate::protocol::names::{AgentName, Kind, Re};
 use crate::rules::Role;
 use crate::rules::fields::{Field, WriteCtx};
 use crate::rules::limits::check_text_field;
-use crate::rules::origin::Origin;
+use crate::rules::origin::{BodyRead, Origin};
 use crate::services::ticket_loader::{IssueInfo, Ticket};
 use crate::ticket::{
     VMsg, declares_ci_none, gate_line_of, signed_assignment, signed_ci_none, signed_gate,
-    signed_guard, signed_origin,
+    signed_guard, signed_origin_value,
 };
 
 /// The pure part of [`check_assignable`]: role and State. `active` takes work at once, also
@@ -127,9 +127,9 @@ pub(super) struct SignedLines {
     pub ci_none: Option<bool>,
     /// The globs of the `guard:` lines (spec/tickets#guarded-paths). Empty: no guard.
     pub guard: Vec<String>,
-    /// The ticket that this one came from (spec/tickets#origin-links). `None`: no `origin:`
-    /// line.
-    pub origin: Option<Origin>,
+    /// The value of the `origin:` line (spec/tickets#origin-links), as it is signed: a copy
+    /// keeps the signed text verbatim. `None`: no `origin:` line.
+    pub origin: Option<String>,
     /// The lines for the answer of the command, each with its final newline: a warning for each
     /// signed value that differs from the body ([`copy_signed`]), or what the message signs from
     /// the body ([`first_from_body`]). Empty when a copy agrees with the body.
@@ -172,12 +172,21 @@ pub(super) fn copy_signed(key: &str, msgs: &[VMsg], body: &str) -> SignedLines {
             guard_text(&guard)
         ));
     }
-    // The origin, the same way as the guard: the signed line stays.
-    let origin = signed_origin(msgs);
-    if signed_assignment(msgs).is_some() && origin != body_origin(key, body) {
+    // The origin, the same way as the guard: the signed line stays as it is written. The value
+    // is read only to compare it with the body.
+    let origin = signed_origin_value(msgs);
+    let read = origin
+        .as_deref()
+        .and_then(crate::rules::origin::parse_signed);
+    let differs = match (&origin, &read) {
+        // a signed value that this version cannot read: it is copied, and not compared
+        (Some(_), None) => false,
+        _ => read != body_origin_of_key(key, body),
+    };
+    if signed_assignment(msgs).is_some() && differs {
         notes.push_str(&format!(
             "warning: the origin line in the body of {key} differs from the signed origin: the body was edited after the assignment. The signed origin stays: {}\n",
-            origin_text(origin.as_ref())
+            origin.as_deref().unwrap_or("none")
         ));
     }
     if gate.is_none() {
@@ -194,19 +203,62 @@ pub(super) fn copy_signed(key: &str, msgs: &[VMsg], body: &str) -> SignedLines {
     }
 }
 
-/// The origin of the body of the ticket `key` (`o/r#n`), or `None`: no line, or one that is not
-/// valid. The first assignment refuses a line that is not valid before it gets here
-/// ([`crate::rules::origin::of_ticket_body`]).
-fn body_origin(key: &str, body: &str) -> Option<Origin> {
+/// The origin of the body of the ticket `key` (`o/r#n`), for the warning of a copy only, or
+/// `None`: no line, or none that can be read.
+fn body_origin_of_key(key: &str, body: &str) -> Option<Origin> {
     let ticket = crate::base::TicketRef::parse(key)?;
-    crate::rules::origin::of_ticket_body(body, &ticket)
-        .ok()
-        .flatten()
+    crate::rules::origin::of_ticket_body(body, &ticket, &Clone::clone)
+        .ok()?
+        .origin
 }
 
-/// An origin for a line of the answer: `repairs o/r#12`, or `none`.
-fn origin_text(origin: Option<&Origin>) -> String {
-    origin.map_or_else(|| "none".to_string(), Origin::describe)
+/// The ticket `t` with its repo in the current name: a former name of the main repo
+/// (`former_repos`) is the main repo, and a repo of the initiative gets the spelling of the
+/// config.
+pub(super) fn current_ticket(
+    cfg: &crate::config::BoardConfig,
+    main: &str,
+    t: &crate::base::TicketRef,
+) -> crate::base::TicketRef {
+    let former = cfg
+        .former_for(main)
+        .iter()
+        .any(|f| crate::base::same_repo(&f.name, &t.repo));
+    let repo = if former {
+        main
+    } else {
+        cfg.repo_named(&t.repo).unwrap_or(&t.repo)
+    };
+    crate::base::TicketRef::new(repo, t.issue)
+}
+
+/// The origin of the body of the existing ticket `ticket`, lenient (the first `assign` and
+/// `ticket adopt`): a line whose value is no ticket reference is skipped with a warning. A
+/// reference to the ticket itself, two different origins, and an origin outside the
+/// initiative are refused. No request.
+pub(super) fn body_origin(
+    ac: &AgentCtx,
+    body: &str,
+    ticket: &crate::base::TicketRef,
+) -> CbResult<crate::rules::origin::BodyRead> {
+    let cfg = &ac.ctx.cfg;
+    let main = ac.ctx.main_repo();
+    let current = |t: &crate::base::TicketRef| current_ticket(cfg, main, t);
+    let read = crate::rules::origin::of_ticket_body(body, ticket, &current)?;
+    if let Some(o) = &read.origin
+        && cfg.repo_named(&o.ticket.repo).is_none()
+    {
+        return Err(CbError::refused(
+            ids::TICKET_ORIGIN_INVALID,
+            format!(
+                "the origin {} of {ticket} is in {}, which is not a repo of initiative {}: an origin names a ticket of the initiative. Nothing was written",
+                o.describe(),
+                o.ticket.repo,
+                cfg.initiative
+            ),
+        ));
+    }
+    Ok(read)
 }
 
 /// Do two guards name the same globs? The order does not count.
@@ -270,7 +322,6 @@ pub(super) fn first_from_body(
     let gate = gate_line_of(body).or(gate_field);
     let ci_none = declares_ci_none(body);
     let guard = crate::rules::guard::of_body(body);
-    let origin = body_origin(key, body);
     let mut notes = String::new();
     if assigned_on_board {
         notes.push_str(&format!(
@@ -286,16 +337,28 @@ pub(super) fn first_from_body(
         guard_text(&guard),
         ci_line(ci_none)
     ));
-    // The origin is named only when the body has one: most tickets have none.
-    if let Some(o) = &origin {
-        notes.push_str(&format!("signed from the body: origin {}\n", o.describe()));
-    }
     SignedLines {
         gate,
         ci_none: Some(ci_none),
         guard,
-        origin,
+        origin: None,
         notes,
+    }
+}
+
+impl SignedLines {
+    /// The lines of a first assignment with the origin that the caller read from the body
+    /// ([`crate::rules::origin::of_ticket_body`], with the repo in its current name). The answer
+    /// names the origin only when the body has one, and warns for each origin line that is not
+    /// a ticket reference (not signed).
+    pub(super) fn with_body_origin(mut self, read: &BodyRead) -> Self {
+        self.notes.push_str(&read.warnings());
+        if let Some(o) = &read.origin {
+            self.notes
+                .push_str(&format!("signed from the body: origin {}\n", o.describe()));
+            self.origin = Some(o.signed_value());
+        }
+        self
     }
 }
 
@@ -327,8 +390,8 @@ impl SignedLines {
     pub(super) fn message(&self, title: &str, key: &str, item_id: &str, extra: &str) -> String {
         let origin = self
             .origin
-            .as_ref()
-            .map(|o| crate::protocol::acts::origin_line(&o.signed_value()))
+            .as_deref()
+            .map(crate::protocol::acts::origin_line)
             .unwrap_or_default();
         crate::protocol::acts::guarded_assignment_body(
             title,
@@ -572,13 +635,14 @@ mod tests {
 
     #[test]
     fn the_first_assignment_signs_the_origin_line_of_the_body_and_a_later_one_copies_it() {
-        let l = first_from_body("o/r#5", "Gate: ci\nRepairs: #2\n", None, false);
-        assert_eq!(
-            l.origin
-                .as_ref()
-                .map(crate::rules::origin::Origin::describe),
-            Some("repairs o/r#2".to_string())
-        );
+        use crate::base::TicketRef;
+        let read = |body: &str| {
+            crate::rules::origin::of_ticket_body(body, &TicketRef::new("o/r", 5), &Clone::clone)
+                .unwrap()
+        };
+        let body = "Gate: ci\nRepairs: #2\n";
+        let l = first_from_body("o/r#5", body, None, false).with_body_origin(&read(body));
+        assert_eq!(l.origin.as_deref(), Some("repairs o/r#2"));
         assert!(
             l.notes
                 .ends_with("; ci: required\nsigned from the body: origin repairs o/r#2\n"),
@@ -591,9 +655,22 @@ mod tests {
             "Assigned to you: T\nticket: o/r#5\nitem=x\ngate: ci\nci: required\norigin: repairs o/r#2\norder: 1\n"
         );
         // no origin line: none is signed, and the answer has no origin line
-        let l = first_from_body("o/r#5", "Gate: ci\n", None, false);
+        let l = first_from_body("o/r#5", "Gate: ci\n", None, false)
+            .with_body_origin(&read("Gate: ci\n"));
         assert_eq!(l.origin, None);
         assert!(!l.notes.contains("origin"), "{}", l.notes);
+        assert!(!l.message("T", "o/r#5", "x", "").contains("origin"));
+        // a line of a person that is no ticket reference: a warning, nothing signed
+        let body = "Gate: ci\nFound during: the last review\n";
+        let l = first_from_body("o/r#5", body, None, false).with_body_origin(&read(body));
+        assert_eq!(l.origin, None);
+        assert!(
+            l.notes.ends_with(
+                "warning: origin line not signed: 'Found during: the last review' is not a ticket reference\n"
+            ),
+            "{}",
+            l.notes
+        );
         assert!(!l.message("T", "o/r#5", "x", "").contains("origin"));
 
         // a later assignment copies the signed origin; the body agrees: no warning
@@ -602,22 +679,30 @@ mod tests {
             "gate: ci\nci: required\norigin: found-during o/r#3\n",
         )];
         let l = copy_signed("o/r#1", &msgs, "Gate: ci\nFound during: #3\n");
-        assert_eq!(
-            l.origin
-                .as_ref()
-                .map(crate::rules::origin::Origin::describe),
-            Some("found-during o/r#3".to_string())
-        );
+        assert_eq!(l.origin.as_deref(), Some("found-during o/r#3"));
         assert!(l.notes.is_empty(), "{}", l.notes);
         // the body lost its line, or names another ticket: the signed origin stays, a warning
         for body in ["Gate: ci\n", "Gate: ci\nRepairs: #9\n"] {
             let l = copy_signed("o/r#1", &msgs, body);
-            assert_eq!(l.origin.as_ref().map(|o| o.ticket.issue), Some(3), "{body}");
+            assert_eq!(l.origin.as_deref(), Some("found-during o/r#3"), "{body}");
             assert_eq!(
                 l.notes,
                 "warning: the origin line in the body of o/r#1 differs from the signed origin: the body was edited after the assignment. The signed origin stays: found-during o/r#3\n"
             );
         }
+        // a signed value that this version cannot read is copied verbatim, with no warning
+        // that says "none"
+        let odd = [assigned(
+            1,
+            "gate: ci\nci: required\norigin: reverts o/r#3 later\n",
+        )];
+        let l = copy_signed("o/r#1", &odd, "Gate: ci\n");
+        assert_eq!(l.origin.as_deref(), Some("reverts o/r#3 later"));
+        assert!(!l.notes.contains("stays: none"), "{}", l.notes);
+        assert!(
+            l.message("T", "o/r#1", "x", "")
+                .ends_with("\norigin: reverts o/r#3 later\n")
+        );
         // a line that the body got after the assignment is not signed
         let plain = [assigned(1, "gate: ci\nci: required\n")];
         let l = copy_signed("o/r#1", &plain, "Gate: ci\nRepairs: #2\n");
@@ -627,5 +712,23 @@ mod tests {
             "{}",
             l.notes
         );
+    }
+
+    #[test]
+    fn a_former_name_of_the_main_repo_is_the_main_repo() {
+        let mut cfg = crate::config::BoardConfig::parse(
+            "initiative = \"demo\"\nproject_owner = \"example-org\"\nproject_number = 15\nrepos = [\"example-org/app\", \"example-org/lib\"]\nowner_login = \"owner-login\"\nregistry_issue = 2\n",
+        )
+        .unwrap();
+        cfg.former_repos = vec![
+            crate::protocol::former::FormerRepo::parse("old-org/app", "2030-01-01T00:00:00Z")
+                .unwrap(),
+        ];
+        let cur = |r: &str| {
+            current_ticket(&cfg, "example-org/app", &crate::base::TicketRef::new(r, 3)).repo
+        };
+        assert_eq!(cur("old-org/APP"), "example-org/app");
+        assert_eq!(cur("Example-Org/Lib"), "example-org/lib");
+        assert_eq!(cur("x/y"), "x/y");
     }
 }

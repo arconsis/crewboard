@@ -186,6 +186,8 @@ fn plan_split(
     let old_guard = old_guard(&old);
     let body = new_body(&file_body, old_gate(&old).as_deref(), &old_guard, &old_key);
     check_new_ticket(title, &body)?;
+    // the origin line of the file, strict as for `ticket new` (spec/tickets#origin-links)
+    super::new::origin_of(&body, &tref.repo)?;
     if let Some(a) = &agent {
         precheck_assign(ac, &world, a, title, &body)?;
     }

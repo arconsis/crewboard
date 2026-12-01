@@ -169,22 +169,22 @@ fn the_signed_origin_comes_from_the_latest_coordinator_assignment_and_never_from
             &format!("Assigned to you: T\nticket: o/r#5\nitem=x\ngate: ci\nci: required\n{lines}"),
         )
     };
-    let o = signed_origin(&[with(1, "origin: repairs o/r#2\norder: 1\n")]).unwrap();
+    let o = origin_of_log(&[with(1, "origin: repairs o/r#2\norder: 1\n")]).unwrap();
     assert_eq!(
         (o.kind, o.ticket.to_string()),
         (OriginKind::Repairs, "o/r#2".to_string())
     );
     // no line, a value that names no ticket, no assignment: no origin
-    assert_eq!(signed_origin(&[with(1, "order: 1\n")]), None);
-    assert_eq!(signed_origin(&[with(1, "origin: fixes o/r#2\n")]), None);
-    assert_eq!(signed_origin(&[]), None);
+    assert_eq!(origin_of_log(&[with(1, "order: 1\n")]), None);
+    assert_eq!(origin_of_log(&[with(1, "origin: fixes o/r#2\n")]), None);
+    assert_eq!(origin_of_log(&[]), None);
     // the latest assignment decides
     let later = [
         with(1, "origin: repairs o/r#2\n"),
         with(2, "origin: found-during o/r#3\n"),
     ];
     assert_eq!(
-        signed_origin(&later).map(|o| o.kind),
+        origin_of_log(&later).map(|o| o.kind),
         Some(OriginKind::FoundDuring)
     );
     // an `origin:` line of a dev, or in a message that is no assignment, signs nothing
@@ -197,5 +197,9 @@ fn the_signed_origin_comes_from_the_latest_coordinator_assignment_and_never_from
         ),
         msg(3, coordinator(), Kind::Info, "origin: repairs o/r#2\n"),
     ];
-    assert_eq!(signed_origin(&dev_line), None);
+    assert_eq!(origin_of_log(&dev_line), None);
+}
+
+fn origin_of_log(msgs: &[VMsg]) -> Option<crate::rules::origin::Origin> {
+    crate::rules::origin::parse_signed(&signed_origin_value(msgs)?)
 }

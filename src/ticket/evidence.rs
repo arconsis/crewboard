@@ -77,14 +77,14 @@ pub fn signed_guard(msgs: &[VMsg]) -> Vec<String> {
     }
 }
 
-/// The origin that the coordinator signed in the latest assignment message: the value of its
-/// `origin:` line, read by [`crate::rules::origin::parse_signed`]. It comes from the same
-/// message as [`signed_gate`]. The issue body is not signed, so no reader takes the origin from
-/// its `Found during:` or `Repairs:` line. `None`: no signed assignment, no `origin:` line, or a
-/// value that names no ticket.
-pub fn signed_origin(msgs: &[VMsg]) -> Option<crate::rules::origin::Origin> {
+/// The value of the signed `origin:` line of the latest assignment message, as it is written
+/// (spec/tickets#origin-links). It comes from the same message as [`signed_gate`]; the issue
+/// body is never read. A reader parses it with [`crate::rules::origin::parse_signed`];
+/// a later assignment copies it verbatim, also a value that this version cannot read. `None`:
+/// no signed assignment, or one without an `origin:` line.
+pub fn signed_origin_value(msgs: &[VMsg]) -> Option<String> {
     match signed_assignment(msgs)?.act() {
-        Act::Assignment { origin, .. } => crate::rules::origin::parse_signed(&origin?),
+        Act::Assignment { origin, .. } => origin,
         _ => None,
     }
 }

@@ -2579,3 +2579,40 @@ fn expected_and_received_counts_each_step_against_the_step_before_it() {
     assert_eq!(expect_counts(&x.verify), (2, 1, vec![11]));
     assert_eq!(x.verify.waiting[0].url, url(1103));
 }
+
+#[test]
+fn the_origin_links_count_the_signed_line_and_a_former_repo_name_is_the_current_repo() {
+    let with = |n: u64, line: &str| assign_gate(Log::new(n), 2, &format!("g\n{line}")).build();
+    let logs = [
+        // the merged ticket 1 and the open ticket 2
+        Log::new(1).assign(1).merged(1).build(),
+        Log::new(2).assign(1).build(),
+        // repairs of: the merged ticket under the former name, the open ticket, an issue that
+        // is no ticket of the report; work found during ticket 1
+        with(10, "origin: repairs old/b#1"),
+        with(11, "origin: repairs a/b#2"),
+        with(12, "origin: repairs a/c#9"),
+        with(13, "origin: found-during A/B#1"),
+        // a value that this version cannot read counts nowhere
+        with(14, "origin: reverts a/b#1"),
+    ];
+    let o = retro(&logs).outcome.origins;
+    let of = |ls: &[OriginLink]| {
+        ls.iter()
+            .map(|l| (l.event.ticket.issue, l.origin.issue, l.merged))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        of(&o.repairs),
+        vec![(10, 1, Some(true)), (11, 2, Some(false)), (12, 9, None)]
+    );
+    assert_eq!((o.repairs_merged(), o.repairs_unknown()), (1, 1));
+    assert_eq!(of(&o.found_during), vec![(13, 1, Some(true))]);
+    // control: without the former name the repair of ticket 1 is not known
+    let plain = RepoNames {
+        former: vec![],
+        ..names()
+    };
+    let o = fold(&logs).report(&plain, &[]).outcome.origins;
+    assert_eq!(o.repairs[0].merged, None);
+}

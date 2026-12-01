@@ -4,6 +4,11 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Upgrade: an existing issue body may have a `Found during:` or `Repairs:` line from before.
+When its value is no ticket reference, the first `assign` and `ticket adopt` print a warning
+and sign no origin; they do not refuse. A value that is a ticket reference is judged and can
+be refused (`ticket-origin-invalid`).
+
 Added:
 
 - Origin links for new tickets: `ticket new --found-during <n>` (the work was found while doing
@@ -14,9 +19,10 @@ Added:
   issue of `<n>`: it must exist and be a `crew:work` ticket of the initiative. The first
   assignment signs the line as `origin: found-during <owner>/<repo>#12` or
   `origin: repairs <owner>/<repo>#12`, and every later assignment copies the signed line, as
-  for the guard. An empty or bad value, two origin lines, an origin that is no ticket, and a
+  for the guard. Two different origins, an origin that is no ticket of the initiative, and a
   ticket that names itself are refused with the new id `ticket-origin-invalid` (exit 2),
-  before the first write. `retro` counts the signed lines in "Outcome": the tickets that
+  before the first write; `ticket new` also refuses an empty value or one that is no ticket
+  reference. `retro` counts the signed lines in "Outcome": the tickets that
   repair another ticket, how many of them repair a merged ticket of the report, how many repair
   a ticket outside the report, and the tickets found during other work. `--json` has
   `outcome.origins`. No new request. A crewboard without origin links ignores the line, and its

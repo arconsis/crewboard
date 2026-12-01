@@ -1319,14 +1319,21 @@ fn outcome(facts: &[TicketFacts], names: &RepoNames, lists: &[RepoCommits]) -> O
 }
 
 /// The tickets with a signed origin. Whether a repaired ticket is merged comes from the logs of
-/// this report: no read of its own. `tickets` and `facts` are in the same order.
-fn origins(tickets: &[&TicketLog], facts: &[TicketFacts]) -> Origins {
+/// this report: no read of its own. `tickets` and `facts` are in the same order. A repo is
+/// compared by its current name, so a former name of the main repo is the main repo.
+fn origins(tickets: &[&TicketLog], facts: &[TicketFacts], names: &RepoNames) -> Origins {
     use crate::rules::origin::OriginKind;
+    let current = |t: &TicketRef| {
+        names
+            .current(&t.repo)
+            .map_or_else(|| t.clone(), |r| TicketRef::new(r, t.issue))
+    };
     let merged = |t: &TicketRef| {
+        let want = current(t);
         tickets
             .iter()
             .zip(facts)
-            .find(|(l, _)| l.ticket == *t)
+            .find(|(l, _)| current(&l.ticket) == want)
             .map(|(_, f)| f.merged)
     };
     let mut out = Origins::default();
@@ -1679,7 +1686,7 @@ impl Folded<'_> {
                 .map(|m| m.created)
         };
         let mut outcome = outcome(facts, names, lists);
-        outcome.origins = origins(tickets, facts);
+        outcome.origins = origins(tickets, facts, names);
         Report {
             tickets: tickets.len(),
             delivered: facts.iter().filter(|f| !f.dones.is_empty()).count(),

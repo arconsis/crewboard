@@ -207,14 +207,19 @@ fn assign_and_adopt_refuse_a_ticket_that_names_itself_or_a_bad_origin() {
     );
     assert!(o.stderr.contains("names itself"), "{}", o.stderr);
     run_refused(&fake, &c, &["ticket", "adopt", &own.to_string()], INVALID);
-    // a value that names no ticket
-    let bad = issue(&fake, "IT origin bad", "Found during: the review\n");
-    run_refused(
-        &fake,
-        &c,
-        &["assign", &bad.to_string(), "--to", &b.name],
-        INVALID,
-    );
+    // two different ticket origins, and an origin in a repo outside the initiative
+    for line in [
+        format!("Repairs: #{}\nRepairs: #{}\n", next - 1, next + 50),
+        "Repairs: other/repo#3\n".to_string(),
+    ] {
+        let bad = issue(&fake, "IT origin bad", &line);
+        run_refused(
+            &fake,
+            &c,
+            &["assign", &bad.to_string(), "--to", &b.name],
+            INVALID,
+        );
+    }
     assert_eq!(writes(&fake), before, "a refusal wrote something");
     assert!(fake.item_of_issue(own).is_none());
 
@@ -271,6 +276,47 @@ fn every_later_assignment_copies_the_signed_origin_and_warns_about_a_body_edit()
         o.stdout
     );
     no_unhandled(&fake);
+}
+
+#[test]
+fn a_human_origin_line_that_is_no_ticket_reference_is_a_warning_and_signs_nothing() {
+    let (fake, c, b) = crew();
+    const WARN: &str = "warning: origin line not signed: 'Found during: the review of the API' is not a ticket reference\n";
+    let t = issue(
+        &fake,
+        "IT origin prose",
+        "Found during: the review of the API\n",
+    );
+    let o = run_ok(&fake, &c, &["ticket", "adopt", &t.to_string()]);
+    assert!(o.stdout.contains(WARN), "{}", o.stdout);
+    let o = run_ok(&fake, &c, &["assign", &t.to_string(), "--to", &b.name]);
+    assert!(o.stdout.contains(WARN), "{}", o.stdout);
+    assert!(origin_lines(&assignment(&fake, t)).is_empty());
+    // `ticket new` stays strict for the same line in a body file
+    let o = ticket_new(
+        &fake,
+        &c,
+        &body("Found during: the review of the API\n"),
+        &[],
+    );
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(o.stderr.contains(INVALID), "{}", o.all());
+    no_unhandled(&fake);
+}
+
+/// The GET requests for one issue (`.../issues/<n>`) since request `from`.
+fn issue_reads(fake: &FakeBoard, from: usize) -> Vec<String> {
+    fake.requests()[from..]
+        .iter()
+        .filter(|r| r.method == "GET")
+        .map(|r| r.path.split('?').next().unwrap_or("").to_string())
+        .filter(|p| {
+            p.rsplit('/')
+                .next()
+                .is_some_and(|n| n.parse::<u64>().is_ok())
+                && p.contains("/issues/")
+        })
+        .collect()
 }
 
 // ---- retro --------------------------------------------------------------------------------
@@ -337,19 +383,24 @@ fn retro_counts_the_signed_origin_lines_and_reads_nothing_more() {
     let o = fake.run(&c.dir, &["retro", "--initiative", INITIATIVE]);
     assert_eq!(o.code, 0, "{}", o.all());
     // no read of an issue: the counts come from the comments that retro reads anyway
-    let issue_reads: Vec<String> = fake.requests()[from..]
-        .iter()
-        .filter(|r| r.method == "GET")
-        .map(|r| r.path.clone())
-        .filter(|p| {
-            let p = p.split('?').next().unwrap_or("");
-            p.rsplit('/')
-                .next()
-                .is_some_and(|n| n.parse::<u64>().is_ok())
-                && p.contains("/issues/")
-        })
-        .collect();
-    assert!(issue_reads.is_empty(), "{issue_reads:?}");
+    assert!(
+        issue_reads(&fake, from).is_empty(),
+        "{:?}",
+        issue_reads(&fake, from)
+    );
+    // control: the same filter finds the issue read of a `ticket new --repairs`
+    let from = fake.requests().len();
+    let o = ticket_new(&fake, &c, &body(""), &["--repairs", &m.to_string()]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        issue_reads(&fake, from)
+            .iter()
+            .any(|p| p.ends_with(&format!("/issues/{m}"))),
+        "{:?}",
+        issue_reads(&fake, from)
+    );
+    let o = fake.run(&c.dir, &["retro", "--initiative", INITIATIVE]);
+    assert_eq!(o.code, 0, "{}", o.all());
     let text = &o.stdout;
     assert!(
         text.contains(

@@ -114,8 +114,10 @@ fn ticket_on_board(
     // so its body is not judged.
     if !crate::ticket::has_assignment(&msgs) {
         crate::rules::guard::check(&crate::rules::guard::of_body(&info.body))?;
-        // The origin line too (spec/tickets#origin-links): one line that names another ticket.
-        crate::rules::origin::of_ticket_body(&info.body, &crate::base::TicketRef::new(repo, n))?;
+        // The origin line too (spec/tickets#origin-links): a reference that names the ticket
+        // itself, a second origin, or a repo outside the initiative is refused. A line that is
+        // no ticket reference is a warning only (below).
+        super::assign_checks::body_origin(ac, &info.body, &crate::base::TicketRef::new(repo, n))?;
     }
     // The signed info comment is the trust anchor (spec/board#item-ids-are-the-source-of-truth);
     // board fields are not signed.
@@ -407,12 +409,14 @@ pub fn assign(
         copy_signed(&t.key(), &t.msgs, &t.info.body)
     } else {
         let assigned_on_board = status != Status::Backlog || t.agent().is_some();
+        let read = super::assign_checks::body_origin(ac, &t.info.body, &t.tref())?;
         let mut lines = first_from_body(
             &t.key(),
             &t.info.body,
             Some(gate.clone()),
             assigned_on_board,
-        );
+        )
+        .with_body_origin(&read);
         // A Backlog ticket without an Agent looks new on the board. Its log can still show that
         // it was assigned: then the assignment message is gone, and the body may be edited.
         if !assigned_on_board && assigned_before(&t.msgs) {

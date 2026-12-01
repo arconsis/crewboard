@@ -229,8 +229,9 @@ Known limits:
   as open, or its wait ends at a later comment of the owner.
 - A revert PR that was never merged is not counted. A later ticket that repairs the work counts
   under Origin links only when its assignment signs `origin: repairs <ticket>`.
-- A repaired ticket under a former repo name (`former_repos`) is compared by its name as the
-  line writes it.
+- A repaired ticket is compared by the current name of its repo: a former name of the main
+  repo (`former_repos`) is the main repo. A value of an `origin:` line that this version cannot
+  read counts nowhere.
 
 ### Review modes
 
