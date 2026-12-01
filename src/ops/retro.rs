@@ -30,6 +30,10 @@
 //! The section "Rules" reads `rules:` of the AUTHORITY.md text that the context read when it
 //! loaded, and the verify results in the comments above: no request of its own. It counts only
 //! what the read holds: with `--since`, a window that would start earlier starts at that time.
+//!
+//! The section "Suggestions" applies fixed thresholds to the numbers above, and reads
+//! `owner_wait_days` of the same AUTHORITY.md text: no request of its own, no model call.
+//! `--draft-rules` prints only the drafts of `rules:` of the suggestions `rule-candidate`.
 
 use super::audit::parse_since;
 use super::{Ctx, Global, load_world};
@@ -41,9 +45,11 @@ use crate::feed;
 use crate::github::GhError;
 use crate::github::paging::{MAX_PAGES, paged_once};
 use crate::registry::{CREW_PREFIX, Trust};
+use crate::retro::suggest::{Input as SuggestInput, Num, Suggestion, suggestions};
 use crate::retro::{
-    BaseCommit, Event, OriginLink, ReadFault, RepoCommits, RepoNames, Report, ReviewMode, RuleDef,
-    RuleWindow, Rules, Spread, TicketLog, Unread, Window, fold,
+    BaseCommit, Event, OriginLink, RULE_REVIEW_DAYS, ReadFault, RepoCommits, RepoNames, Report,
+    ReviewMode, RuleDef, RuleWindow, Rules, SUGGESTIONS_IN_TEXT, Spread, TicketLog, Unread, Window,
+    fold,
 };
 use crate::state::StateCache;
 use crate::ticket::{Sender, out_of_window_messages, verified_messages};
@@ -54,6 +60,8 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Out {
     pub text: String,
+    /// One line for stderr: `--draft-rules` could not read `rules:`. The exit code stays.
+    pub note: Option<String>,
     pub empty: bool,
 }
 
@@ -221,9 +229,11 @@ fn front_matter_has_rules(text: &str) -> bool {
 }
 
 /// `rules:` of the AUTHORITY.md text that the context read when it loaded: no new request.
-/// The section without its rows, and the entries.
-fn rule_defs(ctx: &Ctx) -> (Rules, Vec<RuleDef>) {
+/// The section without its rows, the entries, and `owner_wait_days` (the default without a
+/// file or without the key; `None` when the file is not read or is refused).
+fn rule_defs(ctx: &Ctx) -> (Rules, Vec<RuleDef>, Option<u32>) {
     let file = &ctx.cfg.authority;
+    let default_wait = Some(crate::authority::DEFAULT_OWNER_WAIT_DAYS);
     let unread = |reason: String, shown: bool| {
         (
             Rules {
@@ -232,16 +242,19 @@ fn rule_defs(ctx: &Ctx) -> (Rules, Vec<RuleDef>) {
                 rows: Vec::new(),
             },
             Vec::new(),
+            None,
         )
     };
     let text = match ctx.authority_text_cached() {
         Some(Some(t)) => t,
         // no file: no rule
-        Some(None) => return (Rules::default(), Vec::new()),
+        Some(None) => return (Rules::default(), Vec::new(), default_wait),
         None => return unread(format!("the read of {file} failed"), false),
     };
-    let entries = match crate::authority::parse(&text) {
-        Ok(a) => a.map(|a| a.rules).unwrap_or_default(),
+    let (entries, wait) = match crate::authority::parse(&text) {
+        Ok(a) => a.map_or((Vec::new(), default_wait), |a| {
+            (a.rules, Some(a.owner_wait_days))
+        }),
         Err(r) => {
             // the refusal text quotes the file: name only the rule id
             let has_rules = front_matter_has_rules(&text);
@@ -267,10 +280,19 @@ fn rule_defs(ctx: &Ctx) -> (Rules, Vec<RuleDef>) {
             })
         })
         .collect();
-    (Rules::default(), defs)
+    (Rules::default(), defs, wait)
 }
 
-pub fn run(g: &Global, json_out: bool, since: Option<&str>) -> CbResult<Out> {
+/// How `retro` prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Text,
+    Json,
+    /// Only the YAML of the drafts of `rules:` (`--draft-rules`).
+    DraftRules,
+}
+
+pub fn run(g: &Global, format: Format, since: Option<&str>) -> CbResult<Out> {
     // a bad `--since` is a usage error, before any read
     let now = now_epoch();
     let since = since.map(|s| parse_since(s, now)).transpose()?;
@@ -291,20 +313,40 @@ pub fn run(g: &Global, json_out: bool, since: Option<&str>) -> CbResult<Out> {
         })
         .collect();
     let mut report = folded.report(&names, &lists);
-    let (mut rules, defs) = rule_defs(&ctx);
+    let (mut rules, defs, owner_wait_days) = rule_defs(&ctx);
     rules.rows = folded.rules(&defs, since, now);
     report.rules = rules;
+    report.suggestions = suggestions(
+        &report,
+        &SuggestInput {
+            main_repo: ctx.main_repo(),
+            owner_wait_days,
+            today: day_of(now),
+            review_day: day_of(now + RULE_REVIEW_DAYS * 86400),
+            is_rule_tag: crate::authority::is_rule_tag,
+        },
+    );
     let view = View {
         initiative: &ctx.cfg.initiative,
         main_repo: ctx.main_repo(),
         since,
     };
-    Ok(Out {
-        empty: report.tickets == 0,
-        text: if json_out {
-            render_json(&view, &report).to_string() + "\n"
-        } else {
-            render(&view, &report)
+    Ok(match format {
+        Format::Text => Out {
+            empty: report.tickets == 0,
+            text: render(&view, &report),
+            note: None,
+        },
+        Format::Json => Out {
+            empty: report.tickets == 0,
+            text: render_json(&view, &report).to_string() + "\n",
+            note: None,
+        },
+        // no draft is no error: exit 0 with no output
+        Format::DraftRules => Out {
+            empty: false,
+            text: draft_rules(&report.suggestions),
+            note: draft_note(&report.rules),
         },
     })
 }
@@ -346,12 +388,18 @@ pub const TEXT_EVENTS: usize = 5;
 fn event_lines(v: &View, events: &[Event]) -> String {
     let mut latest: Vec<&Event> = events.iter().collect();
     latest.sort_by_key(|e| std::cmp::Reverse((e.at, e.comment_id)));
-    let mut s: String = latest
+    first_event_lines(v, &latest, events.len())
+}
+
+/// [`event_lines`] in the given order: the first [`TEXT_EVENTS`] of `events`, then how many it
+/// left out. A suggestion orders its own events (the longest wait first, for example).
+fn first_event_lines(v: &View, events: &[&Event], total: usize) -> String {
+    let mut s: String = events
         .iter()
         .take(TEXT_EVENTS)
         .map(|e| format!("    {} {}\n", v.ticket(&e.ticket), e.url))
         .collect();
-    if let Some(more) = events.len().checked_sub(TEXT_EVENTS).filter(|n| *n > 0) {
+    if let Some(more) = total.checked_sub(TEXT_EVENTS).filter(|n| *n > 0) {
         s.push_str(&format!("    ... and {more} more (--json lists all)\n"));
     }
     s
@@ -494,7 +542,144 @@ pub fn render(v: &View, r: &Report) -> String {
     render_flow(r, &mut s);
     render_outcome(v, r, &mut s);
     render_review_modes(r, &mut s);
+    render_suggestions(v, r, &mut s);
     s
+}
+
+/// A number of a suggestion in the text: a count, or hours with one decimal.
+fn num_text(n: Num) -> String {
+    match n {
+        Num::Count(c) => c.to_string(),
+        Num::Seconds(s) => format!("{:.1} h", hours(s)),
+    }
+}
+
+/// `name value, ...` for the text: `_` is a space, and the unit `_h` follows the value.
+fn nums_text(nums: &[(&str, Num)]) -> String {
+    nums.iter()
+        .map(|(k, n)| {
+            format!(
+                "{} {}",
+                k.strip_suffix("_h").unwrap_or(k).replace('_', " "),
+                num_text(*n)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The section "Suggestions", always the last one: at most [`SUGGESTIONS_IN_TEXT`] suggestions,
+/// the most evidence first. Each one names its kind, its subject, its counts and the threshold
+/// that fired, what it suggests, and its events as tickets and URLs. Never an agent, never note
+/// text.
+fn render_suggestions(v: &View, r: &Report, s: &mut String) {
+    s.push_str("\nSuggestions (fixed thresholds over the counts above, see docs/design/spec/retro.md#suggestions; the owner decides, retro changes nothing)\n");
+    if r.suggestions.is_empty() {
+        s.push_str("  none\n");
+    }
+    for x in r.suggestions.iter().take(SUGGESTIONS_IN_TEXT) {
+        let reasons = if x.reasons.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", x.reasons.join("; "))
+        };
+        let cut = if x.cut {
+            "; a window is cut at the start of the read (--since)"
+        } else {
+            ""
+        };
+        s.push_str(&format!(
+            "  {} {}{reasons}: {} (threshold: {}){cut}\n    {}\n",
+            x.kind.word(),
+            x.subject,
+            nums_text(&x.counts),
+            nums_text(&x.threshold),
+            x.kind.advice()
+        ));
+        let events: Vec<&Event> = x.events.iter().collect();
+        s.push_str(&first_event_lines(v, &events, events.len()));
+    }
+    if let Some(more) = r
+        .suggestions
+        .len()
+        .checked_sub(SUGGESTIONS_IN_TEXT)
+        .filter(|n| *n > 0)
+    {
+        s.push_str(&format!("  ... and {more} more (--json lists all)\n"));
+    }
+}
+
+/// The YAML of the drafts of `rules:` (`--draft-rules`): one entry per `rule-candidate`, in the
+/// order of the suggestions. Empty when there is none. The owner pastes it into the front
+/// matter of AUTHORITY.md in a PR, and writes the rule.
+pub fn draft_rules(list: &[Suggestion]) -> String {
+    let drafts: Vec<_> = list.iter().filter_map(|x| x.draft.as_ref()).collect();
+    if drafts.is_empty() {
+        return String::new();
+    }
+    let mut s = format!(
+        "# paste the entries under rules: in AUTHORITY.md; at most {} rules\nrules:\n",
+        crate::authority::MAX_RULES
+    );
+    for d in drafts {
+        s.push_str(&format!(
+            "  - tag: {}\n    since: {}  # the day of the report: write the day of the merge\n    review: {}  # since + {RULE_REVIEW_DAYS} days\n    evidence: \"{}\"\n    retire_when: \"{}\"\n    rule: \"{}\"\n",
+            d.tag, d.since, d.review, d.evidence, d.retire_when, d.rule
+        ));
+    }
+    s
+}
+
+/// The stderr line of `--draft-rules` when `rules:` was not read: no draft is made then, so an
+/// empty output must not look like "no candidate". `None` when `rules:` was read.
+pub fn draft_note(rules: &Rules) -> Option<String> {
+    rules.unread.as_ref().map(|why| {
+        format!(
+            "retro --draft-rules: rules: of AUTHORITY.md was not read ({why}), so no rule candidate is drafted"
+        )
+    })
+}
+
+/// An event of a suggestion in the JSON: the ticket and the comment, never the sender.
+fn suggestion_event_json(e: &Event) -> Value {
+    json!({"ticket": e.ticket.to_string(), "issue": e.ticket.issue, "url": e.url,
+           "at": format_ts(e.at)})
+}
+
+/// `name: value` pairs as a JSON object; a duration in hours with one decimal.
+fn nums_json(nums: &[(&str, Num)]) -> Value {
+    Value::Object(
+        nums.iter()
+            .map(|(k, n)| {
+                let v = match n {
+                    Num::Count(c) => json!(c),
+                    Num::Seconds(s) => json!(hours(*s)),
+                };
+                ((*k).to_string(), v)
+            })
+            .collect(),
+    )
+}
+
+/// `report.suggestions` of the JSON: every suggestion, in the order of the text (the text
+/// prints the first `in_text`).
+fn suggestions_json(r: &Report) -> Value {
+    json!({
+        "in_text": SUGGESTIONS_IN_TEXT,
+        "rows": r.suggestions.iter().map(|x| {
+            let mut row = json!({
+                "kind": x.kind.word(), "subject": x.subject,
+                "threshold": nums_json(&x.threshold), "counts": nums_json(&x.counts),
+                "reasons": x.reasons, "cut": x.cut, "advice": x.kind.advice(),
+                "events": x.events.iter().map(suggestion_event_json).collect::<Vec<_>>(),
+            });
+            if let Some(d) = &x.draft {
+                row["draft"] = json!({"tag": d.tag, "since": d.since, "review": d.review,
+                    "evidence": d.evidence, "retire_when": d.retire_when, "rule": d.rule});
+            }
+            row
+        }).collect::<Vec<_>>(),
+    })
 }
 
 /// The section "Expected and received": each step against the step before it. A gap on a
@@ -1104,6 +1289,7 @@ pub fn render_json(v: &View, r: &Report) -> Value {
             "checks": checks_json(r),
             "review_modes": review_modes_json(r),
             "rules": rules_json(r),
+            "suggestions": suggestions_json(r),
         },
     })
 }
@@ -1127,7 +1313,8 @@ fn review_modes_json(r: &Report) -> Value {
     json!({
         "rows": m.rows.iter().map(|x| json!({
             "mode": x.mode.word(), "passes": x.passes, "fails": x.fails, "merged": x.merged,
-            "came_back": x.came_back, "reverted": x.reverted})).collect::<Vec<_>>(),
+            "came_back": x.came_back, "reverted": x.reverted,
+            "came_back_or_reverted": x.came_back_or_reverted})).collect::<Vec<_>>(),
         "without_pass": {"merged": m.merged_without_pass,
                          "came_back": m.without_pass_came_back,
                          "reverted": m.without_pass_reverted},
@@ -1302,6 +1489,7 @@ mod tests {
                     median_s: 7200,
                     p90_s: 18000,
                 }),
+                owner_waited: Vec::new(),
                 origins: crate::retro::Origins {
                     repairs: vec![
                         crate::retro::OriginLink {
@@ -1325,6 +1513,8 @@ mod tests {
             checks: crate::retro::CheckRuns::default(),
             review_modes: crate::retro::ReviewModes::default(),
             rules: Rules::default(),
+            groups: Vec::new(),
+            suggestions: Vec::new(),
         }
     }
 
@@ -1440,6 +1630,7 @@ mod tests {
             merged,
             came_back,
             reverted,
+            came_back_or_reverted: came_back,
         };
         let with = Report {
             review_modes: ReviewModes {
@@ -1458,14 +1649,14 @@ mod tests {
         };
         let t = render(&VIEW, &with);
         assert!(
-            t.ends_with("\nReview modes (verify results by how they were judged; a merged ticket under the mode of its pass)\n  tool (the tool ran the checks): 3 pass(es), 1 fail(s); merged 2, came back 1 of 2 (50%), reverted 0\n  ci (the tick, Gate `ci`: CI alone decided): 0 pass(es), 0 fail(s); merged 0, came back 0 of 0, reverted 0\n  model (the unattended coordinator, stamped): 2 pass(es), 0 fail(s); merged 1, came back 0 of 1 (0%), reverted 1\n  attended (an attended coordinator: a person or an interactive model session): 1 pass(es), 2 fail(s); merged 0, came back 0 of 0, reverted 0\n  merged without a pass: merged 1, came back 0 of 1 (0%), reverted 0\n"),
+            t.contains("\nReview modes (verify results by how they were judged; a merged ticket under the mode of its pass)\n  tool (the tool ran the checks): 3 pass(es), 1 fail(s); merged 2, came back 1 of 2 (50%), reverted 0\n  ci (the tick, Gate `ci`: CI alone decided): 0 pass(es), 0 fail(s); merged 0, came back 0 of 0, reverted 0\n  model (the unattended coordinator, stamped): 2 pass(es), 0 fail(s); merged 1, came back 0 of 1 (0%), reverted 1\n  attended (an attended coordinator: a person or an interactive model session): 1 pass(es), 2 fail(s); merged 0, came back 0 of 0, reverted 0\n  merged without a pass: merged 1, came back 0 of 1 (0%), reverted 0\n\nSuggestions ("),
             "{t}"
         );
         let m = &render_json(&VIEW, &with)["report"]["review_modes"];
         assert_eq!(
             m["rows"][0],
             json!({"mode": "tool", "passes": 3, "fails": 1, "merged": 2, "came_back": 1,
-                   "reverted": 0})
+                   "reverted": 0, "came_back_or_reverted": 1})
         );
         assert_eq!(m["rows"][3]["mode"], "attended");
         assert_eq!(
@@ -1488,8 +1679,8 @@ mod tests {
             ..with
         };
         assert!(
-            render(&VIEW, &unread).ends_with(
-                "  reverted counts only the repos whose commits were read (see Outcome)\n"
+            render(&VIEW, &unread).contains(
+                "  reverted counts only the repos whose commits were read (see Outcome)\n\nSuggestions ("
             )
         );
         // a revert of a later merge: one line, only when it exists
@@ -1904,14 +2095,14 @@ mod tests {
         };
         let t = render(&VIEW, &none);
         assert!(
-            t.ends_with("\nOutcome\n  merged tickets: 0\n  came back after the merge: 0 of 0\n  reverted on the default branch: 0 of 0 (the merged tickets with a known PR or merge commit)\n  tickets with an owner comment: 0 of 4 (0%)\n  wait for the answer to a question to the owner: no answered question\n  tickets that repair another ticket: 0 of 4 (0%); 0 repair a merged ticket\n  tickets found during other work: 0 of 4 (0%)\n"),
+            t.contains("\nOutcome\n  merged tickets: 0\n  came back after the merge: 0 of 0\n  reverted on the default branch: 0 of 0 (the merged tickets with a known PR or merge commit)\n  tickets with an owner comment: 0 of 4 (0%)\n  wait for the answer to a question to the owner: no answered question\n  tickets that repair another ticket: 0 of 4 (0%); 0 repair a merged ticket\n  tickets found during other work: 0 of 4 (0%)\n\nSuggestions ("),
             "{t}"
         );
         // the origin links of the fixture: one repair of a merged ticket, one of a ticket
         // outside the report, one found during
         let t = render(&VIEW, &report());
         assert!(
-            t.ends_with("  tickets that repair another ticket: 2 of 4 (50%); 1 repair a merged ticket; 1 repair a ticket that is not in the report\n    #14 repairs a/c#1 https://github.com/a/b/issues/14#issuecomment-141\n    #13 repairs #7 (merged) https://github.com/a/b/issues/13#issuecomment-131\n  tickets found during other work: 1 of 4 (25%)\n    #15 found during #8 https://github.com/a/b/issues/15#issuecomment-151\n"),
+            t.contains("  tickets that repair another ticket: 2 of 4 (50%); 1 repair a merged ticket; 1 repair a ticket that is not in the report\n    #14 repairs a/c#1 https://github.com/a/b/issues/14#issuecomment-141\n    #13 repairs #7 (merged) https://github.com/a/b/issues/13#issuecomment-131\n  tickets found during other work: 1 of 4 (25%)\n    #15 found during #8 https://github.com/a/b/issues/15#issuecomment-151\n\nSuggestions ("),
             "{t}"
         );
         let og = &render_json(&VIEW, &report())["report"]["outcome"]["origins"];
@@ -2092,5 +2283,317 @@ mod tests {
         assert_eq!(percent(1, 3), " (33%)");
         assert_eq!(percent(2, 3), " (67%)");
         assert_eq!(percent(0, 0), "");
+    }
+
+    /// A suggestion of the kind `rule-candidate` for `tag`, with a draft, from fails on the
+    /// tickets `issues`.
+    fn candidate(tag: &str, issues: &[u64]) -> Suggestion {
+        use crate::retro::suggest::{Kind, RuleDraft};
+        let events: Vec<Event> = issues.iter().map(|n| event("a/b", *n, n * 10)).collect();
+        Suggestion {
+            kind: Kind::RuleCandidate,
+            subject: format!("tag {tag}"),
+            threshold: vec![("rework_fails", Num::Count(3)), ("tickets", Num::Count(2))],
+            counts: vec![
+                ("rework_fails", Num::Count(issues.len())),
+                ("tickets", Num::Count(issues.len())),
+            ],
+            reasons: Vec::new(),
+            events,
+            cut: false,
+            draft: Some(RuleDraft {
+                tag: tag.into(),
+                since: "2026-12-01".into(),
+                review: "2026-12-31".into(),
+                evidence: issues
+                    .iter()
+                    .map(|n| format!("#{n}"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                retire_when: format!("no {tag} fail in 30 days"),
+                rule: crate::retro::suggest::DRAFT_RULE,
+            }),
+        }
+    }
+
+    fn slow() -> Suggestion {
+        Suggestion {
+            kind: crate::retro::suggest::Kind::SlowStep,
+            subject: "step done to close".into(),
+            threshold: vec![
+                ("tickets", Num::Count(5)),
+                ("p90_over_h", Num::Seconds(24 * 3600)),
+            ],
+            counts: vec![
+                ("tickets_at_p90", Num::Count(2)),
+                ("p90_h", Num::Seconds(30 * 3600)),
+            ],
+            reasons: Vec::new(),
+            // the longest time first: not the order of the comments
+            events: vec![event("a/c", 3, 31), event("a/b", 9, 95)],
+            cut: false,
+            draft: None,
+        }
+    }
+
+    /// A `rule-review` that is due and rests on a window that `--since` cut.
+    fn review() -> Suggestion {
+        Suggestion {
+            kind: crate::retro::suggest::Kind::RuleReview,
+            subject: "tag scope".into(),
+            threshold: vec![("verified_per_window", Num::Count(5))],
+            counts: vec![("fails", Num::Count(0))],
+            reasons: vec!["review due"],
+            events: Vec::new(),
+            cut: true,
+            draft: None,
+        }
+    }
+
+    #[test]
+    fn the_suggestions_are_the_last_section_and_say_none_when_empty() {
+        let t = render(&VIEW, &report());
+        assert!(
+            t.ends_with("\nSuggestions (fixed thresholds over the counts above, see docs/design/spec/retro.md#suggestions; the owner decides, retro changes nothing)\n  none\n"),
+            "{t}"
+        );
+        let with = Report {
+            suggestions: vec![candidate("formatter", &[41, 44, 47]), review(), slow()],
+            ..report()
+        };
+        let t = render(&VIEW, &with);
+        let at = t.find("\nSuggestions (").unwrap();
+        assert_eq!(
+            &t[at..],
+            "\nSuggestions (fixed thresholds over the counts above, see docs/design/spec/retro.md#suggestions; the owner decides, retro changes nothing)\n  rule-candidate tag formatter: rework fails 3, tickets 3 (threshold: rework fails 3, tickets 2)\n    Make a rule from the table of docs/guides/lessons.md. `crewboard retro --draft-rules` prints a draft entry for `rules:`.\n    #41 https://github.com/a/b/issues/41#issuecomment-410\n    #44 https://github.com/a/b/issues/44#issuecomment-440\n    #47 https://github.com/a/b/issues/47#issuecomment-470\n  rule-review tag scope (review due): fails 0 (threshold: verified per window 5); a window is cut at the start of the read (--since)\n    Look at the rule again: retire it, or make it stricter.\n  slow-step step done to close: tickets at p90 2, p90 30.0 h (threshold: tickets 5, p90 over 24.0 h)\n    Make the tickets smaller, or look at the schedule of the coordinator.\n    a/c#3 https://github.com/a/c/issues/3#issuecomment-31\n    #9 https://github.com/a/b/issues/9#issuecomment-95\n"
+        );
+        // blameless: no agent in the section
+        assert!(!t[at..].contains("agent-"), "{t}");
+    }
+
+    #[test]
+    fn the_text_prints_ten_suggestions_and_the_json_lists_all() {
+        let list: Vec<Suggestion> = (0..12)
+            .map(|i| candidate(&format!("tag{i}"), &[1, 2, 3]))
+            .collect();
+        let with = Report {
+            suggestions: list,
+            ..report()
+        };
+        let t = render(&VIEW, &with);
+        assert_eq!(
+            t.matches("  rule-candidate tag").count(),
+            SUGGESTIONS_IN_TEXT
+        );
+        assert!(t.contains("tag tag9:") && !t.contains("tag tag10:"), "{t}");
+        assert!(
+            t.ends_with("\n  ... and 2 more (--json lists all)\n"),
+            "{t}"
+        );
+        let j = render_json(&VIEW, &with);
+        assert_eq!(
+            j["report"]["suggestions"]["rows"].as_array().unwrap().len(),
+            12
+        );
+        assert_eq!(j["report"]["suggestions"]["in_text"], 10);
+        // ten: no line about more
+        let ten = Report {
+            suggestions: with.suggestions[..10].to_vec(),
+            ..report()
+        };
+        assert!(!render(&VIEW, &ten).ends_with("more (--json lists all)\n"));
+    }
+
+    #[test]
+    fn a_suggestion_row_of_the_json_has_its_kind_subject_threshold_counts_events_and_draft() {
+        let with = Report {
+            suggestions: vec![candidate("formatter", &[41, 44, 47]), slow(), review()],
+            ..report()
+        };
+        let rows = &render_json(&VIEW, &with)["report"]["suggestions"]["rows"];
+        assert_eq!(
+            rows[0],
+            json!({
+                "kind": "rule-candidate", "subject": "tag formatter",
+                "threshold": {"rework_fails": 3, "tickets": 2},
+                "counts": {"rework_fails": 3, "tickets": 3},
+                "reasons": [], "cut": false,
+                "advice": crate::retro::suggest::Kind::RuleCandidate.advice(),
+                "events": [
+                    {"ticket": "a/b#41", "issue": 41,
+                     "url": "https://github.com/a/b/issues/41#issuecomment-410",
+                     "at": "1970-01-01T01:00:00Z"},
+                    {"ticket": "a/b#44", "issue": 44,
+                     "url": "https://github.com/a/b/issues/44#issuecomment-440",
+                     "at": "1970-01-01T01:00:00Z"},
+                    {"ticket": "a/b#47", "issue": 47,
+                     "url": "https://github.com/a/b/issues/47#issuecomment-470",
+                     "at": "1970-01-01T01:00:00Z"},
+                ],
+                "draft": {"tag": "formatter", "since": "2026-12-01", "review": "2026-12-31",
+                          "evidence": "#41, #44, #47",
+                          "retire_when": "no formatter fail in 30 days",
+                          "rule": "TODO: the owner writes the rule"},
+            })
+        );
+        // hours with one decimal, and no draft for another kind
+        assert_eq!(
+            rows[1]["counts"],
+            json!({"tickets_at_p90": 2, "p90_h": 30.0})
+        );
+        assert_eq!(rows[1]["threshold"]["p90_over_h"], 24.0);
+        assert_eq!(
+            (&rows[1]["reasons"], &rows[1]["cut"]),
+            (&json!([]), &json!(false))
+        );
+        assert!(rows[1].get("draft").is_none());
+        // the reasons and the cut of a rule-review
+        assert_eq!(
+            (&rows[2]["reasons"], &rows[2]["cut"]),
+            (&json!(["review due"]), &json!(true))
+        );
+        // the JSON of a suggestion names no agent, unlike the events of the other sections
+        let text = rows.to_string();
+        assert!(
+            !text.contains("agent-") && !text.contains("\"from\""),
+            "{text}"
+        );
+        // no suggestion: empty rows
+        assert_eq!(
+            render_json(&VIEW, &report())["report"]["suggestions"]["rows"],
+            json!([])
+        );
+    }
+
+    #[test]
+    fn the_draft_rules_parse_with_the_rules_parser_of_authority_md() {
+        let list = vec![
+            slow(),
+            candidate("formatter", &[41, 44, 47]),
+            candidate("check-tests", &[5, 6, 7]),
+        ];
+        let yaml = draft_rules(&list);
+        assert!(
+            yaml.starts_with("# paste the entries under rules: in AUTHORITY.md; at most 50 rules\nrules:\n  - tag: formatter\n"),
+            "{yaml}"
+        );
+        // the placeholder parses as it is: the owner replaces it in the PR
+        let text = format!("---\ninitiative: t\n{yaml}---\n");
+        let a = crate::authority::parse(&text).unwrap().unwrap();
+        assert_eq!(a.rules.len(), 2);
+        let r = &a.rules[0];
+        assert_eq!(
+            (r.tag.as_str(), r.since.as_str(), r.review.as_str()),
+            ("formatter", "2026-12-01", "2026-12-31")
+        );
+        assert_eq!(r.evidence, "#41, #44, #47");
+        assert_eq!(r.retire_when, "no formatter fail in 30 days");
+        assert_eq!(r.rule, crate::retro::suggest::DRAFT_RULE);
+        assert_eq!(a.rules[1].tag, "check-tests");
+        // and with the rule written by the owner
+        let owned = text.replace(
+            crate::retro::suggest::DRAFT_RULE,
+            "checks: fmt in every Gate",
+        );
+        let a = crate::authority::parse(&owned).unwrap().unwrap();
+        assert_eq!(a.rules[0].rule, "checks: fmt in every Gate");
+        // the longest evidence of a draft is the limit of the parser
+        assert_eq!(
+            crate::retro::suggest::DRAFT_EVIDENCE_MAX,
+            crate::authority::MAX_RULE_TEXT
+        );
+        // no rule candidate: no output
+        assert_eq!(draft_rules(&[slow()]), "");
+        assert_eq!(draft_rules(&[]), "");
+    }
+
+    #[test]
+    fn a_cut_draft_evidence_still_parses() {
+        let issues: Vec<u64> = (10_000..10_100).collect();
+        let r = Report {
+            tags: crate::retro::Tags {
+                rows: vec![crate::retro::TagRow {
+                    tag: "scope".into(),
+                    events: issues.iter().map(|n| event("a/b", *n, *n)).collect(),
+                }],
+                ..crate::retro::Tags::default()
+            },
+            verify: VerifyStats::default(),
+            ..report()
+        };
+        let list = suggestions(
+            &r,
+            &SuggestInput {
+                main_repo: "a/b",
+                owner_wait_days: Some(3),
+                today: day_of(0),
+                review_day: day_of(RULE_REVIEW_DAYS * 86400),
+                is_rule_tag: crate::authority::is_rule_tag,
+            },
+        );
+        let yaml = draft_rules(&list);
+        let a = crate::authority::parse(&format!("---\n{yaml}---\n"))
+            .unwrap()
+            .unwrap();
+        assert!(a.rules[0].evidence.ends_with(", ..."));
+        assert_eq!(
+            (a.rules[0].since.as_str(), a.rules[0].review.as_str()),
+            ("1970-01-01", "1970-01-31")
+        );
+    }
+
+    #[test]
+    fn many_checks_that_never_failed_do_not_push_a_rule_candidate_past_the_cap() {
+        let mut r = Report {
+            tags: crate::retro::Tags {
+                rows: vec![crate::retro::TagRow {
+                    tag: "formatter".into(),
+                    events: vec![
+                        event("a/b", 1, 11),
+                        event("a/b", 2, 21),
+                        event("a/b", 3, 31),
+                    ],
+                }],
+                ..crate::retro::Tags::default()
+            },
+            ..report()
+        };
+        r.checks = CheckRuns {
+            rows: (0..12)
+                .map(|i| check_row("a/b", &format!("check{i}"), 20 + i, 0, 0))
+                .collect(),
+            unnamed: 0,
+        };
+        r.suggestions = suggestions(
+            &r,
+            &SuggestInput {
+                main_repo: "a/b",
+                owner_wait_days: Some(3),
+                today: "2026-12-01".into(),
+                review_day: "2026-12-31".into(),
+                is_rule_tag: crate::authority::is_rule_tag,
+            },
+        );
+        assert_eq!(r.suggestions.len(), 13);
+        let t = render(&VIEW, &r);
+        let at = t.find("\nSuggestions (").unwrap();
+        assert!(t[at..].contains("  rule-candidate tag formatter:"), "{t}");
+        assert_eq!(t[at..].matches("  check-never-failed ").count(), 9, "{t}");
+        assert!(t.ends_with("  ... and 3 more (--json lists all)\n"), "{t}");
+    }
+
+    #[test]
+    fn draft_rules_says_on_stderr_when_rules_was_not_read() {
+        assert_eq!(draft_note(&Rules::default()), None);
+        let unread = Rules {
+            unread: Some("the read of AUTHORITY.md failed".into()),
+            ..Rules::default()
+        };
+        assert_eq!(
+            draft_note(&unread).as_deref(),
+            Some(
+                "retro --draft-rules: rules: of AUTHORITY.md was not read (the read of AUTHORITY.md failed), so no rule candidate is drafted"
+            )
+        );
     }
 }

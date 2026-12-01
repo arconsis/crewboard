@@ -112,6 +112,40 @@ pub struct GateStats {
 /// A tag has this many review fails that are rework, or more: a repeated fault.
 pub const REPEATED_FROM: usize = 3;
 
+// The thresholds of the section "Suggestions" (spec/retro#suggestions). Each is a threshold for
+// a look, not a statistical test, like `REPEATED_FROM`.
+
+/// A suggestion that rests on fails, questions or tickets that came back needs this many
+/// different tickets: one ticket that fails three times is a problem of the ticket, not of the
+/// line.
+pub const SUGGEST_TICKETS_FROM: usize = 2;
+/// A period with fewer tickets with a verify result gives no `rule-review`, `slow-step`,
+/// `comes-back` or `mode-holds-up-badly`.
+pub const SUGGEST_VERIFIED_FROM: usize = 5;
+/// `rule-review` compares the rate of fails before and after a rule only when each window has
+/// this many tickets with a verify result.
+pub const RULE_REVIEW_VERIFIED_FROM: usize = 5;
+/// The days from `since` to `review` in a draft of `rules:`.
+pub const RULE_REVIEW_DAYS: i64 = 30;
+/// `check-flaky`: a check with flaky fails on this many commits, or more.
+pub const FLAKY_FROM: usize = 2;
+/// `slow-step`: a spread of this many tickets, or more.
+pub const SLOW_SPREAD_FROM: usize = 5;
+/// `slow-step`: the 90th percentile of assignment to the first `done` is over this many hours.
+pub const SLOW_TO_DONE_HOURS: i64 = 48;
+/// `slow-step`: the 90th percentile of the first `done` to the close is over this many hours.
+pub const SLOW_TO_CLOSE_HOURS: i64 = 24;
+/// `comes-back` and `mode-holds-up-badly`: this percentage of the merged tickets of a group or
+/// a mode came back, or more.
+pub const BACK_PERCENT: usize = 20;
+/// `mode-holds-up-badly`: a review mode with this many merged tickets, or more.
+pub const MODE_MERGED_FROM: usize = 5;
+/// `untagged-fails`: this many review fails without a tag, or more (and half of all review
+/// fails that are rework, or more).
+pub const UNTAGGED_FROM: usize = 3;
+/// The text prints at most this many suggestions; `--json` lists all.
+pub const SUGGESTIONS_IN_TEXT: usize = 10;
+
 /// The review fails of one tag ([`crate::protocol::acts::review_tag`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagRow {
@@ -126,6 +160,8 @@ pub struct Tags {
     pub rows: Vec<TagRow>,
     /// Review fails that are rework and have no tag.
     pub untagged: usize,
+    /// Those fails, in ticket order and then comment order: `untagged` of them.
+    pub untagged_events: Vec<Event>,
 }
 
 /// One entry of `rules:` of AUTHORITY.md, as the caller passes it: plain data. crewboard
@@ -353,6 +389,8 @@ pub struct ModeRow {
     pub came_back: usize,
     /// Those of `merged` that a commit of the default branch reverts ([`Reverted::reverts`]).
     pub reverted: usize,
+    /// Those of `merged` that came back, or that a commit reverts, or both: each ticket once.
+    pub came_back_or_reverted: usize,
 }
 
 /// The verify results by review mode, and the merged tickets by the mode of the pass that the
@@ -486,6 +524,12 @@ pub struct Flow {
     pub assign_to_done: Option<Spread>,
     /// From the first `done` to the close that made the ticket Done.
     pub done_to_close: Option<Spread>,
+    /// The tickets at or above the 90th percentile of `assign_to_done`: the first `done` of
+    /// each, the longest time first.
+    pub assign_to_done_slow: Vec<Event>,
+    /// The tickets at or above the 90th percentile of `done_to_close`: the close of each, the
+    /// longest time first.
+    pub done_to_close_slow: Vec<Event>,
 }
 
 /// A merge that the signed log of a ticket records: the lines `pr:` and `merge-commit:` of the
@@ -629,6 +673,9 @@ pub struct Outcome {
     /// The seconds from a question to the owner to the first message that closes it. One value
     /// per answered question: `Spread::tickets` is the number of questions.
     pub owner_wait: Option<Spread>,
+    /// Each answered question to the owner, with the seconds of its wait: the values of
+    /// `owner_wait`, in ticket order and then comment order.
+    pub owner_waited: Vec<(Event, i64)>,
     /// The tickets with a signed origin line (spec/tickets#origin-links).
     pub origins: Origins,
 }
@@ -708,6 +755,53 @@ pub struct Report {
     /// The rules of AUTHORITY.md with their tag before and after: the section "Rules". The
     /// caller fills it with [`Folded::rules`].
     pub rules: Rules,
+    /// The merged tickets by the kind of their Gate and by their repo, with the tickets that
+    /// came back, were reverted or have a ticket that repairs them. The base of the suggestion
+    /// `comes-back`.
+    pub groups: Vec<GroupRow>,
+    /// The section "Suggestions". The caller fills it with [`suggest::suggestions`], after
+    /// `rules`.
+    pub suggestions: Vec<suggest::Suggestion>,
+}
+
+/// How the merged tickets are grouped for [`GroupRow`]: crewboard has no ticket type, so the
+/// kind of the signed Gate and the repo of the ticket are the groups.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    /// The kind of the Gate of the latest assignment: `ci`, `checks`, `other` or `unsigned`, as
+    /// in [`GateStats`].
+    Gate(&'static str),
+    /// The repo of the ticket, by its current name.
+    Repo(String),
+}
+
+impl Group {
+    /// The group in the words of the report: `Gate ci`, `repo a/b`.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Gate(kind) => format!("Gate {kind}"),
+            Self::Repo(repo) => format!("repo {repo}"),
+        }
+    }
+}
+
+/// One merged ticket of a group that came back, was reverted or has a ticket that repairs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackTicket {
+    pub ticket: TicketRef,
+    /// The message that opened it again ([`Outcome::came_back`]), the close note whose merge a
+    /// commit reverts, and the assignment of each ticket that repairs it, in this order.
+    pub events: Vec<Event>,
+}
+
+/// The merged tickets of one group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupRow {
+    pub group: Group,
+    /// The merged tickets of the group ([`Outcome::merged`]).
+    pub merged: usize,
+    /// Those that came back, were reverted or have a repair, in ticket order.
+    pub back: Vec<BackTicket>,
 }
 
 /// The word of a close kind in the report.
@@ -820,8 +914,9 @@ struct TicketFacts {
     first_merge: Option<(usize, u64)>,
     /// The headerless comments of the owner from the first assignment on.
     owner_comments: usize,
-    /// For each answered question to the owner: the seconds to the message that closed it.
-    owner_waits: Vec<i64>,
+    /// For each answered question to the owner: the question, and the seconds to the message
+    /// that closed it.
+    owner_waits: Vec<(Event, i64)>,
     /// The signed lines of the checks of the tool, in comment order.
     check_runs: Vec<CheckRun>,
 }
@@ -941,14 +1036,16 @@ fn facts_of(log: &TicketLog) -> TicketFacts {
     // later coordinator act opens it again.
     let mut closed = false;
     let mut steps: Vec<Step> = Vec::new();
-    // The creation times of the questions to the owner that no message has closed yet.
-    let mut asked: Vec<i64> = Vec::new();
+    // The questions to the owner that no message has closed yet.
+    let mut asked: Vec<Event> = Vec::new();
     // The latest `done` of the assignee so far: its creation time and its PR.
     let mut last_done: Option<Delivery> = None;
     for m in &log.msgs {
         if closes_question(m) {
-            f.owner_waits
-                .extend(asked.drain(..).map(|q| (m.created - q).max(0)));
+            f.owner_waits.extend(asked.drain(..).map(|q| {
+                let wait = (m.created - q.at).max(0);
+                (q, wait)
+            }));
         }
         // a message that opens the ticket again: after a merge, the work came back
         let opens = |f: &mut TicketFacts, closed: &mut bool| {
@@ -1060,7 +1157,7 @@ fn facts_of(log: &TicketLog) -> TicketFacts {
             (Some(Kind::Question), _) => match m.to.as_str() {
                 "owner" => {
                     f.questions_owner.push(ev());
-                    asked.push(m.created);
+                    asked.push(ev());
                     if coordinator && crate::protocol::acts::round_limit_rounds(&m.body).is_some() {
                         f.round_limit_stops.push(ev());
                     }
@@ -1269,7 +1366,8 @@ fn outcome(facts: &[TicketFacts], names: &RepoNames, lists: &[RepoCommits]) -> O
             out.owner_touched += 1;
             comments.push(f.owner_comments as i64);
         }
-        waits.extend(&f.owner_waits);
+        waits.extend(f.owner_waits.iter().map(|(_, w)| *w));
+        out.owner_waited.extend(f.owner_waits.iter().cloned());
         if !f.merged {
             continue;
         }
@@ -1433,14 +1531,14 @@ fn is_review_rework(v: &Verified) -> bool {
 /// The review fails that are rework, by tag.
 fn tag_rows(facts: &[TicketFacts]) -> Tags {
     let mut by: BTreeMap<String, Vec<Event>> = BTreeMap::new();
-    let mut untagged = 0;
+    let mut untagged_events = Vec::new();
     for v in facts.iter().flat_map(|f| &f.verifies) {
         if !is_review_rework(v) {
             continue;
         }
         match &v.tag {
             Some(t) => by.entry(t.clone()).or_default().push(v.event.clone()),
-            None => untagged += 1,
+            None => untagged_events.push(v.event.clone()),
         }
     }
     let mut rows: Vec<TagRow> = by
@@ -1448,7 +1546,11 @@ fn tag_rows(facts: &[TicketFacts]) -> Tags {
         .map(|(tag, events)| TagRow { tag, events })
         .collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r.events.len()));
-    Tags { rows, untagged }
+    Tags {
+        rows,
+        untagged: untagged_events.len(),
+        untagged_events,
+    }
 }
 
 fn verify_stats(facts: &[TicketFacts]) -> VerifyStats {
@@ -1608,18 +1710,29 @@ fn flow(logs: &[&TicketLog], facts: &[TicketFacts]) -> Flow {
         let (Some(assigned), Some(done)) = (f.assigned, f.dones.first().map(|d| d.at)) else {
             continue;
         };
-        to_done.push(done - assigned);
+        to_done.push((done - assigned, f.dones[0].clone()));
         if let Some((_, close)) = f
             .closes
             .iter()
             .find(|(k, ev)| *k != CloseKind::Dropped && ev.at >= done)
         {
-            to_close.push(close.at - done);
+            to_close.push((close.at - done, close.clone()));
         }
     }
-    out.assign_to_done = spread(&to_done);
-    out.done_to_close = spread(&to_close);
+    (out.assign_to_done, out.assign_to_done_slow) = spread_and_slow(to_done);
+    (out.done_to_close, out.done_to_close_slow) = spread_and_slow(to_close);
     out
+}
+
+/// The spread of the durations, and the events whose duration is at or above its 90th
+/// percentile, the longest first (ties in the order of `values`).
+fn spread_and_slow(values: Vec<(i64, Event)>) -> (Option<Spread>, Vec<Event>) {
+    let s = spread(&values.iter().map(|(d, _)| *d).collect::<Vec<_>>());
+    let mut slow: Vec<(i64, Event)> = s.map_or_else(Vec::new, |s| {
+        values.into_iter().filter(|(d, _)| *d >= s.p90_s).collect()
+    });
+    slow.sort_by_key(|(d, _)| std::cmp::Reverse(*d));
+    (s, slow.into_iter().map(|(_, e)| e).collect())
 }
 
 fn andon(logs: &[&TicketLog], facts: &[TicketFacts]) -> Andon {
@@ -1698,6 +1811,8 @@ impl Folded<'_> {
         let mut outcome = outcome(facts, names, lists);
         outcome.origins = origins(tickets, facts, names);
         Report {
+            groups: groups(tickets, facts, &outcome, names),
+            suggestions: Vec::new(),
             tickets: tickets.len(),
             delivered: facts.iter().filter(|f| !f.dones.is_empty()).count(),
             expected: expected_received(tickets, facts),
@@ -1767,6 +1882,94 @@ impl Folded<'_> {
     }
 }
 
+/// The word of the kind of a Gate in [`Group::Gate`], in the buckets of [`GateStats`].
+fn gate_kind(gate: Option<&crate::headless::Gate>) -> &'static str {
+    match gate {
+        Some(g) if g.is_ci_only() => "ci",
+        Some(crate::headless::Gate::Checks(_)) => "checks",
+        Some(_) => "other",
+        None => "unsigned",
+    }
+}
+
+/// The merged tickets by the kind of their Gate (in the order `ci`, `checks`, `other`,
+/// `unsigned`) and by their repo (in name order), each group with at least one merged ticket.
+/// A ticket is back when it came back after its merge, when a commit reverts one of its merges,
+/// or when a ticket of the report repairs it (`origin: repairs`, [`Origins::repairs`]). `tickets`
+/// and `facts` are in the same order. A repo counts by its current name.
+fn groups(
+    tickets: &[&TicketLog],
+    facts: &[TicketFacts],
+    outcome: &Outcome,
+    names: &RepoNames,
+) -> Vec<GroupRow> {
+    let current = |t: &TicketRef| {
+        names
+            .current(&t.repo)
+            .map_or_else(|| t.clone(), |r| TicketRef::new(r, t.issue))
+    };
+    // the merged tickets: (current ticket, gate kind, events that make it back)
+    let mut merged: Vec<(TicketRef, &'static str, Vec<Event>)> = tickets
+        .iter()
+        .zip(facts)
+        .filter(|(_, f)| f.merged)
+        .map(|(l, f)| (current(&l.ticket), gate_kind(f.gate.as_ref()), Vec::new()))
+        .collect();
+    let mut add = |t: &TicketRef, e: &Event| {
+        let t = current(t);
+        if let Some(m) = merged.iter_mut().find(|m| m.0 == t) {
+            m.2.push(e.clone());
+        }
+    };
+    for e in &outcome.came_back {
+        add(&e.ticket, e);
+    }
+    for r in &outcome.reverted.reverts {
+        add(&r.close.ticket, &r.close);
+    }
+    for l in outcome
+        .origins
+        .repairs
+        .iter()
+        .filter(|l| l.merged == Some(true))
+    {
+        add(&l.origin, &l.event);
+    }
+    let mut by: BTreeMap<Group, GroupRow> = BTreeMap::new();
+    for (t, kind, events) in &merged {
+        for g in [Group::Gate(kind), Group::Repo(t.repo.to_string())] {
+            let row = by.entry(g.clone()).or_insert_with(|| GroupRow {
+                group: g,
+                merged: 0,
+                back: Vec::new(),
+            });
+            row.merged += 1;
+            if !events.is_empty() {
+                row.back.push(BackTicket {
+                    ticket: t.clone(),
+                    events: events.clone(),
+                });
+            }
+        }
+    }
+    let order = |g: &Group| match g {
+        Group::Gate(k) => (
+            0,
+            ["ci", "checks", "other", "unsigned"]
+                .iter()
+                .position(|x| x == k),
+        ),
+        Group::Repo(_) => (1, None),
+    };
+    let mut rows: Vec<GroupRow> = by.into_values().collect();
+    // stable: the repos stay in name order
+    rows.sort_by_key(|r| order(&r.group));
+    for r in &mut rows {
+        r.back.sort_by(|a, b| a.ticket.cmp(&b.ticket));
+    }
+    rows
+}
+
 /// The mode of the pass that the merge of a ticket relied on: the latest verify result before
 /// the first merge close, when it is a pass. A fail that is [`ACCEPTED_AFTER_HEAD_MOVED`] is an
 /// artifact of the flow: the pass before it counts. `None`: the ticket has no merge, or its
@@ -1807,6 +2010,16 @@ fn review_modes(tickets: &[&TicketLog], facts: &[TicketFacts], outcome: &Outcome
         .iter()
         .filter_map(|r| by_ticket.get(&r.close.ticket).map(|x| (r, x)))
         .partition(|(r, (_, first))| *first == Some(r.close.comment_id));
+    // each ticket once: came back, reverted, or both
+    let back: Vec<Option<ReviewMode>> = outcome
+        .came_back
+        .iter()
+        .map(|e| &e.ticket)
+        .chain(reverted.iter().map(|(r, _)| &r.close.ticket))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|t| Some(by_ticket.get(t)?.0))
+        .collect();
     let reverted: Vec<Option<ReviewMode>> = reverted.iter().map(|(_, x)| x.0).collect();
     let count = |list: &[Option<ReviewMode>], m: Option<ReviewMode>| {
         list.iter().filter(|x| **x == m).count()
@@ -1822,6 +2035,7 @@ fn review_modes(tickets: &[&TicketLog], facts: &[TicketFacts], outcome: &Outcome
             merged: count(&merged, Some(mode)),
             came_back: count(&came_back, Some(mode)),
             reverted: count(&reverted, Some(mode)),
+            came_back_or_reverted: count(&back, Some(mode)),
         })
         .collect();
     out.merged_without_pass = count(&merged, None);
@@ -1872,6 +2086,8 @@ fn expected_received(tickets: &[&TicketLog], facts: &[TicketFacts]) -> ExpectedR
     }
     out
 }
+
+pub mod suggest;
 
 #[cfg(test)]
 #[path = "retro_tests.rs"]

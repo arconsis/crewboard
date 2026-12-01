@@ -120,19 +120,22 @@ pub(super) fn dispatch(cli: &Cli, c: &ReviewCmd) -> Outcome {
                     .and_then(|ac| ops::report_status::run(&ac, health, &t)),
             )
         }
-        ReviewCmd::Retro { json, since, sel } => {
-            match ops::retro::run(&global(cli, sel, false), *json, since.as_deref()) {
-                Ok(out) => {
-                    print!("{}", out.text);
-                    Outcome {
-                        // Exit 1 = no ticket in the period, as `mine` exit 1 = nothing to do
-                        exit: if out.empty { Exit::NoEvents } else { Exit::Ok },
-                        code: None,
-                        message: None,
-                    }
-                }
-                Err(e) => fail(e),
-            }
+        ReviewCmd::Retro {
+            json,
+            draft_rules,
+            since,
+            sel,
+        } => {
+            let format = match (*json, *draft_rules) {
+                (_, true) => ops::retro::Format::DraftRules,
+                (true, false) => ops::retro::Format::Json,
+                (false, false) => ops::retro::Format::Text,
+            };
+            retro(ops::retro::run(
+                &global(cli, sel, false),
+                format,
+                since.as_deref(),
+            ))
         }
         // The output first, then the reported deleted notes are forgotten (`TickOut::settle`).
         ReviewCmd::Tick { work_dir, sel } => match AgentCtx::load(&global(cli, sel, false))
@@ -155,5 +158,24 @@ pub(super) fn dispatch(cli: &Cli, c: &ReviewCmd) -> Outcome {
             }
             Err(e) => fail(e),
         },
+    }
+}
+
+/// The output of `retro`: the report on stdout, a note on stderr. Exit 1 = no ticket in the
+/// period, as `mine` exit 1 = nothing to do.
+fn retro(r: crate::error::CbResult<ops::retro::Out>) -> Outcome {
+    match r {
+        Ok(out) => {
+            print!("{}", out.text);
+            if let Some(note) = &out.note {
+                eprintln!("{note}");
+            }
+            Outcome {
+                exit: if out.empty { Exit::NoEvents } else { Exit::Ok },
+                code: None,
+                message: None,
+            }
+        }
+        Err(e) => fail(e),
     }
 }

@@ -2,16 +2,16 @@
 
 Part of the [crewboard specification](README.md).
 
-`crewboard retro [--since <time|duration>] [--json] [--initiative <name>]` reads the signed log
-of the tickets and prints a retrospective report. It is an [extension](../../guides/extensions.md):
+`crewboard retro [--since <time|duration>] [--json | --draft-rules] [--initiative <name>]` reads
+the signed log of the tickets and prints a retrospective report. It is an [extension](../../guides/extensions.md):
 no ticket needs it to reach Done, and the skill tells no agent to run it. The code is
 [retro.rs](../../../src/retro.rs) (what counts; pure) and [ops/retro.rs](../../../src/ops/retro.rs)
 (the reads and the output).
 
 ## Read-only
 
-`retro` writes nothing: no comment, no board field, no cursor and no state file. A headless
-coordinator may run it.
+`retro` writes nothing: no comment, no board field, no cursor and no state file. It makes no
+model call. A headless coordinator may run it.
 
 ## Who may run it
 
@@ -76,6 +76,7 @@ agent: a retrospective looks for classes of causes, and a ranking of agents hide
 | Flow | The reassigned tickets, the dropped tickets, the tickets [dropped with a merged PR](#dropped-with-a-merged-pr), the closes by kind, the late notes. The median and the 90th percentile of the hours from the first assignment to the first `done`, and from the first `done` to the close. |
 | Outcome | The merged tickets. How many of them came back after the merge, and how many a commit of the default branch reverts. The tickets with an owner comment, and the wait for the answer to a question to the owner. The tickets that repair another ticket, and the tickets found during other work. [Outcome](#outcome) has the definitions. |
 | Review modes | For each review mode (`tool`, `ci`, `model`, `attended`): the verify passes and the fails, and the merged tickets whose merge relied on a pass of that mode, with how many came back and how many were reverted. Then the merged tickets without such a pass. [Review modes](#review-modes) has the definitions. |
+| Suggestions | Always the last section. Fixed thresholds over the counts of the sections above: a rule candidate, a rule to look at again, a check that never failed or is flaky, a slow step, a long owner wait, a group whose merged work comes back, review fails without a tag, a review mode that holds up badly. `none` when no threshold fires. [Suggestions](#suggestions) has the definitions. |
 
 The median of an even number of values is the mean of the two middle values. The 90th
 percentile is the value at position `ceil(0.9 n)` of the sorted values. A close is counted for
@@ -286,7 +287,8 @@ For each mode, the text and `--json` give:
 
 The text names no agent and no message text. The section is left out when the period has no
 verify result. `--json` has `review_modes.rows` (one row per mode: `mode`, `passes`, `fails`,
-`merged`, `came_back`, `reverted`), `review_modes.without_pass` (`merged`, `came_back`,
+`merged`, `came_back`, `reverted`, and `came_back_or_reverted`: the merged tickets that came
+back, were reverted or both, each ticket once), `review_modes.without_pass` (`merged`, `came_back`,
 `reverted`) and `review_modes.reverted_later_merge`. Whether every repo was read is
 `outcome.reverted.read`.
 
@@ -432,6 +434,89 @@ Known limits:
 - A review fail with a typed tag such as `[check-tests]` is the text of a coordinator, not a run
   of the tool. It does not count here (it counts in Repeated faults).
 
+### Suggestions
+
+The section applies fixed thresholds to the numbers that the report already has. It sends no
+request, makes no model call and writes nothing. The owner decides what to do; a suggestion
+changes nothing by itself. The thresholds are constants of
+[retro.rs](../../../src/retro.rs), like the 3 of Repeated faults. The code of the rules is
+[retro/suggest.rs](../../../src/retro/suggest.rs).
+
+| Kind | Fires when | Evidence it cites | What it suggests |
+|---|---|---|---|
+| `rule-candidate` | A tag has 3 or more review fails that are rework, on 2 or more different tickets, `rules:` was read and has no entry for the tag, and a rule can name the tag. `flaky-check` is never a candidate: the check is the fault, not the work. | The tag, the fails, the tickets. | A rule from the table of [lessons.md](../../guides/lessons.md), and a draft entry of `rules:` (below). |
+| `rule-review` | An entry of `rules:` is `review due` (always, also below the sample floor of the period). Or, with 5 or more verified tickets in each window: its tag has no fail in both windows, or its rate of fails after is not lower than before. | The fails and the verified tickets of each window; the reasons. | Look at the rule again: retire it, or make it stricter. |
+| `check-never-failed` | A row of [Checks that never failed](#checks-that-never-failed) (5 commits or more). | The check, the commits, the latest run. | One red proof with `verify --run-check <name> --must-fail-at <sha>`, or a repair of the check. |
+| `check-flaky` | A check has flaky fails on 2 or more commits. | The check, the commits, the latest run. | A repair of the check or its host. |
+| `slow-step` | A spread of 5 or more tickets, and its 90th percentile is over 48 hours (assignment to the first `done`) or over 24 hours (first `done` to the close). | The spread, the tickets at or above the 90th percentile. | Smaller tickets, or a look at the schedule of the coordinator. |
+| `owner-wait` | The 90th percentile of the wait for an answer of the owner is over `owner_wait_days` of `AUTHORITY.md` (3 without the file or the key), and the questions that waited longer are on 2 or more tickets. When `AUTHORITY.md` cannot be read or its front matter is bad, the limit is not known, and this kind does not fire. | The questions over the limit, the longest wait first. | Answers in one pass per day, or a rule that removes the cause of the questions. |
+| `comes-back` | In one group, 2 or more merged tickets came back, were reverted or have a ticket that repairs them (`origin: repairs`), and that is 20 percent or more of the merged tickets of the group. A group is the kind of the Gate (`ci`, `checks`, `other`, `unsigned`, as in Gates) or the repo of the ticket. | The group, the tickets, the repairing tickets. | A check or a `protected_paths` glob for that group. |
+| `untagged-fails` | 3 or more review fails that are rework have no tag, they are half or more of all such review fails, and they are on 2 or more tickets. | The fails. | A tag on each review fail (step 1 of [lessons.md](../../guides/lessons.md)). |
+| `mode-holds-up-badly` | A review mode has 5 or more merged tickets, and 20 percent or more of them, and 2 tickets or more, came back or were reverted (each ticket once). | The counts of the row of Review modes; no event. | A check for the Gate, or a stricter mode (for example `unattended_coordinator: verify` instead of `verify-and-merge`). |
+
+A suggestion never suggests a permission: no `coordinator_may_merge: true`, no wider
+`unattended_coordinator`, no removed check, no lower `check_passes`, no removed protected path.
+
+How the noise stays low:
+
+- **Sample floors.** Each kind has the minimum counts of the table. A period with fewer than 5
+  tickets with a verify result gives no `slow-step`, `comes-back` or `mode-holds-up-badly`, and
+  a `rule-review` only when the review is due.
+- **Two tickets at least.** A suggestion that rests on fails, questions or tickets that came
+  back needs 2 or more different tickets. One ticket that fails three times is a problem of
+  the ticket; the section Rounds shows it.
+- **One suggestion per subject.** A tag with an entry in `rules:` gives `rule-review`, never
+  `rule-candidate`. A flaky check failed, so it is never `check-never-failed`.
+- **A read of `rules:`.** When `rules:` was not read ([Rules](#rules)), no `rule-candidate`
+  and no `rule-review`: a rule may exist.
+- **The order and the cap.** The order of the table first, so one kind with many rows cannot
+  push the other kinds past the cap. In a kind, the most evidence first (the first count of the
+  row: the fails, the commits, the tickets), then the order of the subjects.
+  The text prints at most 10 suggestions and then `... and N more (--json lists all)`. `--json`
+  lists all.
+- **The cut of `--since`.** A `rule-review` that rests on a window that the start of the read
+  cut says so: `a window is cut at the start of the read (--since)`, `cut: true` in JSON.
+- **No names.** A suggestion names tickets, tags, checks, repos, steps and modes, never an
+  agent and never the owner. It copies no note text.
+
+Each suggestion in the text is one line `<kind> <subject> (<reasons>): <counts> (threshold:
+<threshold>)`, then the fixed text of what it suggests, then its first 5 events (ticket and
+URL) in the order of the suggestion: for `owner-wait` and `slow-step` the longest time first. `--json` has `suggestions.in_text` (10) and `suggestions.rows`, one row per
+suggestion: `kind`, `subject`, `threshold` and `counts` (objects of numbers; a key that ends
+with `_h` is in hours), `reasons`, `cut`, `advice`, `events` (ticket, issue, URL and time; no
+sender and no addressee), and `draft` for a `rule-candidate`.
+
+The draft of a `rule-candidate` uses only values that `retro` can prove: the tag, the tickets
+and the UTC day of the report. The rule is a fixed placeholder, so no note text goes into it.
+`crewboard retro --draft-rules` prints only these drafts as YAML, to paste into the front matter
+of `AUTHORITY.md` in a PR:
+
+```yaml
+# paste the entries under rules: in AUTHORITY.md; at most 50 rules
+rules:
+  - tag: formatter
+    since: 2026-12-01  # the day of the report: write the day of the merge
+    review: 2026-12-31  # since + 30 days
+    evidence: "#41, #44, #47"
+    retire_when: "no formatter fail in 30 days"
+    rule: "TODO: the owner writes the rule"
+```
+
+`evidence` lists each ticket once, a ticket of another repo as `<owner>/<repo>#<n>`; a longer
+list is cut after a whole ticket and ends with `, ...`, at most 200 bytes. The draft parses with
+the parser of `rules:`. The placeholder parses too, so it does not stop a paste by itself: the
+owner writes the `rule` line in the PR. `--draft-rules` prints nothing and exits 0 when no
+draft exists, also with no ticket in the period. When `rules:` was not read ([Rules](#rules)),
+no draft is made, and one line on stderr says so, with the reason; the exit code stays 0. It cannot be used with `--json`. `retro`
+writes no file itself.
+
+Known limits:
+
+- A threshold is a rule for a look, not a statistical test. A wrong threshold makes noise, not
+  a wrong act.
+- The 90th percentile is a nearest rank, so the tickets "at or above" it are at least one.
+- A ticket that repairs a ticket outside the report counts for no group.
+
 ### Classes of a verify fail
 
 `verify` writes each `failed:` line, in the signed result and in its own answer, from a fixed
@@ -474,6 +559,7 @@ leave them out.
 ## Exit codes
 
 0 with a report. 1 when no ticket is in the period ([exit codes](../../reference/exit-codes.md)).
+`--draft-rules` exits 0, with or without a draft.
 A bad `--since` is a usage error (64), before any request. A comment list over the page limit
 is a usage error too ([Cost](#cost)).
 
@@ -500,7 +586,8 @@ Outcome: no request of its own. The section [Expected and received](#expected-an
 reads the messages in the same comments: no request of its own. The origin links of
 [Outcome](#outcome) read the assignments in the same comments: no request of its own. The section [Rules](#rules) reads `rules:` from the text of
 `AUTHORITY.md` that `retro` reads anyway, and the verify results in the same comments: no
-request of its own, with or without `rules:`.
+request of its own, with or without `rules:`. The section [Suggestions](#suggestions) reads
+only the numbers of the report and `owner_wait_days` of the same text: no request of its own.
 
 This read is soft, and each repo is judged on its own. When the read of a repo fails, or when
 the repo has more than 1000 commits in its window, the report prints without the tickets of
