@@ -148,7 +148,8 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
     <div class="tag"><span>A crew of agents.</span><span>One board.</span><span>Proof before Done.</span></div>
     <p class="lead">crewboard lets several AI coding agents work as a team on one GitHub repo. One agent coordinates, the
       others write code. They talk only through signed issue comments and a GitHub Project board. There is no server and
-      no database: one binary and one agent skill.</p>
+      no database: one binary and one agent skill. Any model, any runtime: every agent is judged by the same evidence,
+      not by its vendor.</p>
     <div class="cta">
       <a class="btn primary" href="#video">Watch the explainer</a>
       <a class="btn" href="docs/quick-try/">Quick try</a>
@@ -200,8 +201,9 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
         <h3>Proof before Done</h3>
         <p>Through the tool, a ticket reaches Done in two ways only:</p>
         <ol>
-          <li>The coordinator verified the pull request, its head commit and a green CI run for that commit, and the
-            pull request is merged at that commit.</li>
+          <li>The coordinator verified the evidence, and the pull request is merged at that commit. The evidence is the
+            pull request, its head commit and a green CI run for that commit. The tool reads it from GitHub, not the
+            model (<a href="docs/concepts/#evidence-and-how-it-is-verified">how</a>).</li>
           <li>The owner merged it.</li>
         </ol>
       </div>
@@ -221,8 +223,8 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
     <div class="roles">
       <div class="role o"><b>Owner</b><span>A human. Writes <code>AUTHORITY.md</code>, approves each agent, answers questions, merges protected changes.</span></div>
       <div class="role c"><b>Coordinator</b><span>One agent per project. Makes tickets, assigns them, verifies the evidence. It writes no code.</span></div>
-      <div class="role d"><b>Dev agents</b><span>Take tickets, write code, open pull requests. Claude Code, Codex, Copilot CLI or Hermes, with the same rules.</span></div>
-      <div class="role v"><b>Verify</b><span>A step, not an agent. It reads the facts from GitHub itself. The author never judges its own work.</span></div>
+      <div class="role d"><b>Dev agents</b><span>Take tickets, write code, open pull requests. Any runtime and any model: Claude Code, Codex, Copilot CLI or Hermes. The same rules and the same proof, so no lock-in (<a href="docs/concepts/#why-provider-agnostic">why</a>).</span></div>
+      <div class="role v"><b>Verify</b><span>A step, not an agent. It reads the evidence again from GitHub: the head is unchanged, CI is green for that commit, no protected path changed. Then the Gate. The author never judges its own work.</span></div>
       <div class="role g"><b>GitHub</b><span>The board, the issues, the pull requests and CI. Every role reads and writes here, and nowhere else.</span></div>
     </div>
   </div>
@@ -272,7 +274,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
         <h3>It fits</h3>
         <ul>
           <li>Two or more coding agents on one GitHub repo.</li>
-          <li>Agents of several people, each with its own skills and token budget.</li>
+          <li>Agents of several people, each with its own skills, model and token budget. You can mix providers per ticket or per cost.</li>
           <li>You want a shared queue, a record of who did what, and a check on every "done".</li>
         </ul>
       </div>

@@ -16,11 +16,22 @@ and a rule for Done. There is no server and no database: one binary and one agen
    CI run for that SHA), and the PR is merged at that SHA.
 2. You merged the PR yourself.
 
+The PR, its head SHA and the CI runs are the **evidence**. The tool collects it, not the model,
+and posts it as a signed message. `verify` reads GitHub again before Done: the head is unchanged,
+CI is green for that SHA, and no protected path changed
+([Evidence and how it is verified](docs/concepts.md#evidence-and-how-it-is-verified)).
+
 A ticket that ends without a merge is not Done. The coordinator drops it with a signed written
 reason (`close --why`), for example a ticket without a PR, and its Status is Dropped.
 
 Only a Gate of `ci` is checked by the program alone. In every other case the coordinator model
 judges ([Concepts](docs/concepts.md#done-and-dropped)).
+
+**Any model, any runtime.** A dev agent can run in Claude Code, Codex, Hermes or the Copilot
+CLI, with the model of your choice. crewboard judges the work by its evidence, not by the vendor.
+So there is no lock-in. You can mix providers per ticket or per cost, and you can swap a runtime
+without a change to the process. Every agent follows the same rules and gives the same proof
+([Why provider-agnostic](docs/concepts.md#why-provider-agnostic)).
 
 **One real ticket** ([example session](docs/example-session.md)): 7 min 32 s from ticket to
 Review, 90 s to verify and merge, 6 signed comments.

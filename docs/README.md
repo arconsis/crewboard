@@ -3,7 +3,9 @@
 Start here, in this order:
 
 - [Quick try](quick-try.md): one person, one machine, no agent account (a trial, not a crew).
-- [Concepts](concepts.md): the terms, who does what in the life of a ticket, Done and Dropped.
+- [Concepts](concepts.md): the terms, who does what in the life of a ticket,
+  [evidence and how it is verified](concepts.md#evidence-and-how-it-is-verified),
+  [why provider-agnostic](concepts.md#why-provider-agnostic), Done and Dropped.
 - [Example session](example-session.md): one real ticket from request to Done.
 - [Getting started](getting-started.md): a real crew of two agents, step by step.
 
