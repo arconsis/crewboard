@@ -274,12 +274,19 @@ pub const TOOL_CHECK_NOTE: &str = "the tool ran the checks of the Gate: check ";
 
 /// The tag of a review fail: what kind of fault it is, in one word. The coordinator starts the
 /// note of `verify --fail` with it in brackets (`[formatter] cargo fmt was not run`): lower-case
-/// letters, digits and `-`, at most 24. A failed check of the tool has the tag `check-<name>`.
+/// letters, digits and `-`, at most 24. A failed check of the tool has the tag `check-<name>`;
+/// a check that passed and then failed on the same commit has the tag [`FLAKY_TAG`].
 /// `None`: the fail is no review fail, or its note has no tag. `retro` counts by this word.
 pub fn review_tag(body: &str) -> Option<String> {
     let note = gate_check_note(body)?;
     if note.starts_with(TOOL_CHECK_NOTE) {
-        return tool_check_failed(body).map(|f| format!("check-{}", f.name));
+        return tool_check_failed(body).map(|f| {
+            if f.flaky {
+                FLAKY_TAG.to_string()
+            } else {
+                format!("check-{}", f.name)
+            }
+        });
     }
     let tag = note.strip_prefix('[')?.split_once(']')?.0;
     is_review_tag(tag).then(|| tag.to_string())
@@ -308,6 +315,21 @@ fn gate_check_note(body: &str) -> Option<&str> {
     )
 }
 
+/// The review-fail tag of a check of the tool that passed and then failed on the same commit
+/// (`check_passes` of AUTHORITY.md, spec/ci#a-check-that-must-pass-more-than-once). It does not
+/// start with `check-`, so no check name can make it.
+pub const FLAKY_TAG: &str = "flaky-check";
+
+/// The words in the failure text of a check of the tool that mark it as flaky: an earlier run on
+/// the same commit passed. They follow the brackets after the commit, before `. Log: `.
+pub const FLAKY_MARK: &str = ", flaky (";
+
+/// The flaky clause of the failure text of a check: `passed` runs passed of `of` that must pass,
+/// then the run `failed_at` failed. The one writer of [`FLAKY_MARK`].
+pub fn flaky_clause(passed: u32, of: u32, failed_at: u32) -> String {
+    format!("{FLAKY_MARK}passed {passed} of {of} runs, failed at run {failed_at})")
+}
+
 /// How a check of the tool ended on the tested commit, as the note of `tick` says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckEnd {
@@ -326,6 +348,9 @@ pub struct ToolCheckFail {
     /// The tested commit (`on a clean checkout of <sha>`), in lower case. `None`: the note has
     /// no such words.
     pub sha: Option<String>,
+    /// An earlier run of the check on the same commit passed ([`FLAKY_MARK`] after the commit).
+    /// A note of a tool before `check_passes` never has it.
+    pub flaky: bool,
 }
 
 impl ToolCheckFail {
@@ -373,13 +398,23 @@ pub fn tool_check_failed(body: &str) -> Option<ToolCheckFail> {
             code.parse().ok()
         })
         .map_or(CheckEnd::Stopped, CheckEnd::Exited);
-    let sha = after
-        .split_once(" on a clean checkout of ")
-        .and_then(|(_, t)| {
-            let sha: String = t.chars().take_while(char::is_ascii_hexdigit).collect();
-            (!sha.is_empty()).then(|| sha.to_ascii_lowercase())
+    let at_sha = after.split_once(" on a clean checkout of ").map(|(_, t)| t);
+    let sha = at_sha.and_then(|t| {
+        let sha: String = t.chars().take_while(char::is_ascii_hexdigit).collect();
+        (!sha.is_empty()).then(|| sha.to_ascii_lowercase())
+    });
+    // only the words between the commit and the log path: the path is no part of the result
+    let flaky = sha.is_some()
+        && at_sha.is_some_and(|t| {
+            let t = t.trim_start_matches(|c: char| c.is_ascii_hexdigit());
+            t.split(". Log: ").next().unwrap_or("").contains(FLAKY_MARK)
         });
-    Some(ToolCheckFail { name, end, sha })
+    Some(ToolCheckFail {
+        name,
+        end,
+        sha,
+        flaky,
+    })
 }
 
 /// The classes of a failed verify result, sorted and without duplicates. A result without a
@@ -500,6 +535,7 @@ mod tests {
                 name: "unit-tests".into(),
                 end: CheckEnd::Exited(1),
                 sha: Some("0123456789abcdef".into()),
+                flaky: false,
             }
         );
         assert!(exited.failed());
@@ -533,6 +569,40 @@ mod tests {
             );
             assert_eq!(failed(&note).unwrap().failed(), fails, "{rc}");
         }
+        // a pass and then a fail on the same commit: flaky, with its own tag; an older note
+        // without the clause reads as before
+        let flaky_note = format!(
+            "the tool ran the checks of the Gate: check unit-tests exited 1 on a clean checkout of abc (run 2 of 3, 4s){}. Log: x",
+            flaky_clause(1, 3, 2)
+        );
+        let flaky = failed(&flaky_note).unwrap();
+        assert_eq!(
+            flaky,
+            ToolCheckFail {
+                name: "unit-tests".into(),
+                end: CheckEnd::Exited(1),
+                sha: Some("abc".into()),
+                flaky: true,
+            }
+        );
+        assert!(flaky.failed());
+        assert_eq!(tag(&flaky_note).as_deref(), Some(FLAKY_TAG));
+        assert!(
+            flaky_note.contains(", flaky (passed 1 of 3 runs, failed at run 2). Log: x"),
+            "{flaky_note}"
+        );
+        let first_run = failed(
+            "the tool ran the checks of the Gate: check unit-tests exited 1 on a clean checkout of abc (run 1 of 3, 4s). Log: x",
+        )
+        .unwrap();
+        assert!(!first_run.flaky);
+        // the words in the log path are no clause of the result
+        let in_path = format!(
+            "the tool ran the checks of the Gate: check unit-tests exited 1 on a clean checkout of abc (4s). Log: /x{}y",
+            flaky_clause(1, 3, 2)
+        );
+        assert!(!failed(&in_path).unwrap().flaky);
+        assert_eq!(tag(&in_path).as_deref(), Some("check-unit-tests"));
         for note in [
             "[check-tests] the tests failed",
             "the tool ran the checks of the Gate: check ",

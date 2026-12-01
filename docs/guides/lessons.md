@@ -17,6 +17,8 @@ A tag is one word of lower-case letters, digits and `-` (at most 24). It names t
 fault, not the ticket: `formatter`, `scope`, `evidence`, `gate-part`, `stale-branch`. Keep the
 list short and stable; write it into the free text of `AUTHORITY.md`, so every coordinator
 uses the same words. A check of the tool that fails gets its tag by itself: `check-<name>`.
+A check that passes and then fails on the same commit (`check_passes`) gets `flaky-check`: the
+check is the fault, not the work.
 
 ## 2. Read the section "Repeated faults"
 

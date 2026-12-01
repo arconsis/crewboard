@@ -70,6 +70,16 @@ Added:
   names.
 - docs/guides/windows.md: run crewboard on Windows in WSL 2, with scheduled wakes from Windows
   Task Scheduler.
+- `check_passes: <n>` in `AUTHORITY.md` (1 to 10): each check of `checks` must pass `n` times
+  in a row on the same commit (default 1, as before). `verify --run-check`, `done --run-check`,
+  `check` and the headless `tick` use it. Before each later run the work tree goes back to the
+  commit (tracked files restored, untracked files removed; ignored files stay). The time limit
+  is for each run, and the first run that fails ends the check. A pass and then a failure exit
+  code on the same commit is a fail with the clause `, flaky (passed 1 of 3 runs, failed at
+  run 2)`; it is a failed verify and costs a repair round. `retro` counts such a fail under the
+  fault tag `flaky-check` and on a `flaky:` line in Checks that never failed (`--json`:
+  `checks.rows[].flaky`). The pass line of the tool has the clause `; <n> runs each`; older
+  readers skip it. The red run of `--must-fail-at` stays one run.
 
 Changed:
 

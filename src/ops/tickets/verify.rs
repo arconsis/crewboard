@@ -789,6 +789,7 @@ fn plan_verify(ac: &AgentCtx, l: &VerifyLoad, va: &VerifyArgs<'_>) -> CbResult<V
             guard: &ticket_guard,
             env: &pre.auth.check_env,
             timeout: pre.auth.check_timeout,
+            passes: pre.auth.check_passes,
             after_fail: &after_fail,
         };
         match super::run_checks::run(ac, &target, &checks, run) {

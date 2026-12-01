@@ -81,6 +81,8 @@ pub(super) struct Target<'a> {
     pub env: &'a [String],
     /// `check_timeout` of AUTHORITY.md, in seconds.
     pub timeout: u64,
+    /// `check_passes` of AUTHORITY.md: the runs in a row that each check must pass.
+    pub passes: u32,
     /// What the refusal of a failed check says after the log: the next step of the caller.
     pub after_fail: &'a str,
 }
@@ -100,8 +102,14 @@ pub(super) struct Job<'a> {
     pub guard: &'a [String],
     /// `check_env` of AUTHORITY.md: more variables that a check gets.
     pub env: &'a [String],
-    /// `check_timeout` of AUTHORITY.md, in seconds.
+    /// `check_timeout` of AUTHORITY.md, in seconds: the limit of each run.
     pub timeout: u64,
+    /// `check_passes` of AUTHORITY.md: each check runs this many times in a row on the commit of
+    /// the job, in the same checkout (reset to the commit before each later run: tracked files
+    /// restored, untracked files removed, ignored files kept), and passes only when every run
+    /// passes. The first run that
+    /// fails ends the check. The red run of `--must-fail-at` is one run.
+    pub passes: u32,
     /// See [`RunArgs::unattended`].
     pub unattended: bool,
     /// Fetch the commit from `origin` first, by its SHA or by the head ref of this PR.
@@ -127,9 +135,13 @@ pub(super) struct Passed {
 pub(super) struct Ran {
     pub name: String,
     pub rc: i32,
+    /// The seconds of all runs of the check together.
     pub secs: u64,
     /// The check did not exit by itself with a code.
     pub end: End,
+    /// The runs of the check: of a pass, every run (`check_passes`); of a fail, the number of
+    /// the run that failed, so the runs before it passed.
+    pub runs: u32,
 }
 
 /// The red run: the commit, as a full SHA, and the checks that failed on it.
@@ -199,18 +211,24 @@ pub(super) fn pick<'a>(checks: &'a [Check], names: &[String]) -> Result<Vec<&'a 
 
 /// The local-run line of a tool run in which every check passed. Pure. It fits [`MAX_TEXT`]: a
 /// line that is too long names the count of the checks, not each one. `red` is the commit of the
-/// red run: its clause stays in every form of the line.
+/// red run: its clause stays in every form of the line. `passes` is `check_passes`: from 2 on,
+/// the clause `; <n> runs each` stays in every form of the line too (a reader that does not know
+/// the clause skips it, as every clause that it does not read).
 pub(super) fn tool_text(
     host: &str,
     sha: &str,
     ran: &[Ran],
     red: Option<&str>,
+    passes: u32,
     log_dir: &Path,
 ) -> String {
     let short: String = sha.chars().take(12).collect();
-    let red = red.map_or_else(String::new, |r| {
+    let mut red = red.map_or_else(String::new, |r| {
         format!("; red at {}", r.chars().take(12).collect::<String>())
     });
+    if passes > 1 {
+        red.push_str(&format!("; {passes} runs each"));
+    }
     let each = ran
         .iter()
         .map(|r| format!("{} rc={} {}s", r.name, r.rc, r.secs))
@@ -419,6 +437,7 @@ fn run_one(tree: &Path, c: &Check, log: &Path, more_env: &[String], limit: u64) 
         rc,
         secs: start.elapsed().as_secs(),
         end,
+        runs: 1,
     }
 }
 
@@ -500,6 +519,7 @@ pub(super) fn run(
         guard: t.guard,
         env: t.env,
         timeout: t.timeout,
+        passes: t.passes,
         unattended: args.unattended,
         fetch_pr: Some(t.pr),
         after_fail: t.after_fail,
@@ -511,6 +531,7 @@ pub(super) fn run(
         t.sha,
         &passed.ran,
         passed.red.as_ref().map(|r| r.sha.as_str()),
+        job.passes,
         &passed.log_dir,
     );
     // the line goes into a signed message: the check of every note
@@ -714,48 +735,106 @@ fn run_on(
     for w in &open {
         eprintln!("{w}");
     }
+    // the red run is one run: a check that fails once there shows that it can fail
+    let passes = match want {
+        Want::Green => job.passes.max(1),
+        Want::Red => 1,
+    };
     let mut ran: Vec<Ran> = Vec::new();
     for c in checks {
-        // also between two checks, and between the red run and the green run
-        stopped_before_a_check()?;
-        let log = log_dir.join(format!("{}.{log_end}", c.name));
-        eprintln!("check {}: running on {}{note} ...", c.name, &sha[..12]);
-        let r = run_one(&tree.dir, c, &log, job.env, job.timeout);
-        eprintln!("check {}: rc={} after {}s", r.name, r.rc, r.secs);
-        if stop_signal().is_some() {
-            return Err(not_run(format!(
-                "a signal stopped the run of check {}",
-                r.name
-            )));
+        let start = started();
+        for run in 1..=passes {
+            // also between two checks, between two runs, and between the red run and the green run
+            stopped_before_a_check()?;
+            if run > 1 {
+                reset_tree(&tree.dir).map_err(not_run)?;
+            }
+            let (log, of) = if passes == 1 {
+                (log_dir.join(format!("{}.{log_end}", c.name)), String::new())
+            } else {
+                (
+                    log_dir.join(format!("{}.{run}.{log_end}", c.name)),
+                    format!(" (run {run} of {passes})"),
+                )
+            };
+            eprintln!("check {}: running on {}{note}{of} ...", c.name, &sha[..12]);
+            let mut r = run_one(&tree.dir, c, &log, job.env, job.timeout);
+            eprintln!("check {}: rc={} after {}s{of}", r.name, r.rc, r.secs);
+            r.runs = run;
+            if stop_signal().is_some() {
+                return Err(not_run(format!(
+                    "a signal stopped the run of check {}",
+                    r.name
+                )));
+            }
+            if r.end == End::NotStarted && want == Want::Red {
+                return Err(not_run(format!(
+                    "check {} cannot start on the commit {sha} of --must-fail-at (see {}), and that does not show that the check can fail: that commit may not have the program of the check. Name another commit, on which the check starts and fails",
+                    r.name,
+                    log.display()
+                )));
+            }
+            if r.end == End::NotStarted {
+                return Err(not_run(format!(
+                    "check {} cannot start on this host (see {}): the owner or the host setup repairs it, not the dev",
+                    r.name,
+                    log.display()
+                )));
+            }
+            match want {
+                Want::Green => green_end(job, &r, &log)?,
+                Want::Red => red_end(job, &r, sha, &log)?,
+            }
+            if run == passes {
+                r.secs = start.elapsed().as_secs();
+                ran.push(r);
+            }
         }
-        if r.end == End::NotStarted && want == Want::Red {
-            return Err(not_run(format!(
-                "check {} cannot start on the commit {sha} of --must-fail-at (see {}), and that does not show that the check can fail: that commit may not have the program of the check. Name another commit, on which the check starts and fails",
-                r.name,
-                log.display()
-            )));
-        }
-        if r.end == End::NotStarted {
-            return Err(not_run(format!(
-                "check {} cannot start on this host (see {}): the owner or the host setup repairs it, not the dev",
-                r.name,
-                log.display()
-            )));
-        }
-        match want {
-            Want::Green => green_end(job, &r, &log)?,
-            Want::Red => red_end(job, &r, sha, &log)?,
-        }
-        ran.push(r);
     }
     Ok(ran)
 }
 
-/// The end of a check on the tested commit: it exited 0, or the refusal `check-failed`.
+/// The start of the runs of one check: their seconds together are the time since.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "real elapsed time of child processes"
+)]
+fn started() -> std::time::Instant {
+    std::time::Instant::now()
+}
+
+/// Bring the work tree back to its commit before the next run of a check: the tracked files as
+/// the commit has them, and no untracked file. Ignored files (a build cache) stay, so a run after
+/// the first one stays fast.
+fn reset_tree(tree: &Path) -> Result<(), String> {
+    git(tree, &["checkout", "--quiet", "--force"])?;
+    git(tree, &["clean", "-ffdq"])?;
+    Ok(())
+}
+
+/// The end of one run of a check on the tested commit: it exited 0, or the refusal
+/// `check-failed`. With `check_passes` from 2, the brackets after the commit name the run, and a
+/// fail with an exit code after a run that passed carries the flaky clause
+/// ([`crate::protocol::acts::flaky_clause`]): the first line of the refusal is the note that
+/// `tick` signs, and `retro` reads the clause from there.
 fn green_end(job: &Job<'_>, r: &Ran, log: &Path) -> CbResult<()> {
     if r.rc == 0 && r.end != End::TimedOut {
         return Ok(());
     }
+    let passes = job.passes.max(1);
+    let (run, flaky) = if passes == 1 {
+        (String::new(), String::new())
+    } else {
+        // only an exit code that shows a failure: a time limit, a signal or a program that a
+        // shell could not run or find shows nothing about the commit
+        let failed = r.end == End::Exited && !killed_by_signal(r.rc) && !not_started_code(r.rc);
+        let flaky = if r.runs > 1 && failed {
+            crate::protocol::acts::flaky_clause(r.runs - 1, passes, r.runs)
+        } else {
+            String::new()
+        };
+        (format!("run {} of {passes}, ", r.runs), flaky)
+    };
     let how = if r.end == End::TimedOut {
         format!(
             "ran longer than its limit of {}s and was stopped",
@@ -768,7 +847,7 @@ fn green_end(job: &Job<'_>, r: &Ran, log: &Path) -> CbResult<()> {
     Err(Refusal::new(
         ids::CHECK_FAILED,
         format!(
-            "check {} {how} on a clean checkout of {} ({}s). Log: {}{tail}{}",
+            "check {} {how} on a clean checkout of {} ({run}{}s){flaky}. Log: {}{tail}{}",
             r.name,
             job.sha,
             r.secs,
@@ -897,19 +976,27 @@ mod tests {
                     rc: 0,
                     secs: 7,
                     end: End::Exited,
+                    runs: 1,
                 })
                 .collect()
         };
         let sha = "0123456789abcdef0123456789abcdef01234567";
-        let t = tool_text("host-a", sha, &ran(2), None, Path::new("/s/runs/x"));
+        let t = tool_text("host-a", sha, &ran(2), None, 1, Path::new("/s/runs/x"));
         assert!(t.starts_with("tool-run host-a: check-number-0 rc=0 7s, check-number-1 rc=0 7s; clean checkout of 0123456789ab; logs "), "{t}");
-        let long = tool_text("host-a", sha, &ran(40), None, Path::new("/s/runs/x"));
+        let long = tool_text("host-a", sha, &ran(40), None, 1, Path::new("/s/runs/x"));
         assert!(long.len() <= MAX_TEXT, "{}", long.len());
         assert!(long.contains("40 checks rc=0"), "{long}");
-        let odd = tool_text("host-a", sha, &ran(1), None, Path::new("/s/a\nfailed: x"));
+        let odd = tool_text(
+            "host-a",
+            sha,
+            &ran(1),
+            None,
+            1,
+            Path::new("/s/a\nfailed: x"),
+        );
         assert!(!odd.contains('\n') && !odd.contains("logs"), "{odd}");
         let deep = "/x".repeat(300);
-        let no_logs = tool_text("host-a", sha, &ran(40), None, Path::new(&deep));
+        let no_logs = tool_text("host-a", sha, &ran(40), None, 1, Path::new(&deep));
         assert!(
             no_logs.len() <= MAX_TEXT && !no_logs.contains("logs"),
             "{no_logs}"
@@ -925,6 +1012,7 @@ mod tests {
                     rc: 0,
                     secs: 12,
                     end: End::Exited,
+                    runs: 1,
                 })
                 .collect()
         };
@@ -935,26 +1023,27 @@ mod tests {
             rc: 0,
             secs: 12,
             end: End::Exited,
+            runs: 1,
         }];
         assert_eq!(
-            tool_text("host-a", sha, &one, red, Path::new("/s/runs/x")),
+            tool_text("host-a", sha, &one, red, 1, Path::new("/s/runs/x")),
             "tool-run host-a: tests rc=0 12s; red at 0123456789ab; clean checkout of fedcba987654; logs /s/runs/x"
         );
         // too long: the count of the checks, and the red clause stays
-        let long = tool_text("host-a", sha, &ran(40), red, Path::new("/s/runs/x"));
+        let long = tool_text("host-a", sha, &ran(40), red, 1, Path::new("/s/runs/x"));
         assert_eq!(
             long,
             "tool-run host-a: 40 checks rc=0; red at 0123456789ab; clean checkout of fedcba987654; logs /s/runs/x"
         );
         // still too long: the logs go first
         let deep = "/x".repeat(300);
-        let no_logs = tool_text("host-a", sha, &ran(40), red, Path::new(&deep));
+        let no_logs = tool_text("host-a", sha, &ran(40), red, 1, Path::new(&deep));
         assert_eq!(
             no_logs,
             "tool-run host-a: 40 checks rc=0; red at 0123456789ab; clean checkout of fedcba987654"
         );
         // a path that could read as a result: no logs, and the red clause stays
-        let odd = tool_text("host-a", sha, &one, red, Path::new("/s/a; b"));
+        let odd = tool_text("host-a", sha, &one, red, 1, Path::new("/s/a; b"));
         assert_eq!(
             odd,
             "tool-run host-a: tests rc=0 12s; red at 0123456789ab; clean checkout of fedcba987654"
@@ -972,13 +1061,21 @@ mod tests {
                     rc: 0,
                     secs: 3,
                     end: End::Exited,
+                    runs: 1,
                 })
                 .collect()
         };
         let sha = "fedcba9876543210fedcba9876543210fedcba98";
         let red = Some("0123456789abcdef0123456789abcdef01234567");
         let read = |names: &[&str], red: Option<&str>, logs: &str| {
-            parse_tool_run(&tool_text("host-a", sha, &ran(names), red, Path::new(logs)))
+            parse_tool_run(&tool_text(
+                "host-a",
+                sha,
+                &ran(names),
+                red,
+                1,
+                Path::new(logs),
+            ))
         };
         let want = |names: &[&str], red: bool| {
             Some(ToolRun {
@@ -1013,6 +1110,7 @@ mod tests {
             guard: &[],
             env: &[],
             timeout: 60,
+            passes: 1,
             unattended: true,
             fetch_pr: None,
             after_fail: "",
@@ -1025,6 +1123,7 @@ mod tests {
                 rc,
                 secs: 3,
                 end,
+                runs: 1,
             };
             let Err(CbError::Refused(refusal)) = green_end(&job, &r, Path::new("no-log")) else {
                 panic!("no refusal");
@@ -1063,6 +1162,131 @@ mod tests {
         );
         assert!(!stopped.failed());
         assert!(!note_of(143, End::Exited).failed());
+    }
+
+    /// The signed verify fail that `tick` writes for a failed run `r` of a check, with
+    /// `check_passes: passes`: the note as `verify` makes it from the refusal.
+    fn tick_fail_body(passes: u32, r: &Ran) -> String {
+        use crate::protocol::acts::{EvidenceMsg, TOOL_CHECK_NOTE, VerifyFailure, verify_body};
+        let sha = "fedcba9876543210fedcba9876543210fedcba98";
+        let job = Job {
+            key: "a/b#1",
+            sha,
+            authority: "AUTHORITY.md",
+            protected_paths: &[],
+            guard: &[],
+            env: &[],
+            timeout: 60,
+            passes,
+            unattended: true,
+            fetch_pr: None,
+            after_fail: "",
+            must_fail_at: None,
+        };
+        let Err(CbError::Refused(refusal)) = green_end(&job, r, Path::new("/s/x.2.log")) else {
+            panic!("no refusal");
+        };
+        let fact = refusal.message.lines().next().unwrap().to_string();
+        let note = format!("{TOOL_CHECK_NOTE}{}", fact.strip_prefix("check ").unwrap());
+        let e = EvidenceMsg {
+            pr: "https://github.com/a/b/pull/1".into(),
+            sha: sha.into(),
+            ci: "none".into(),
+            ci_sources: None,
+            ci_runs: None,
+            local_gate: None,
+        };
+        verify_body(
+            false,
+            &e,
+            sha,
+            &[VerifyFailure::GateCheck { note }],
+            "",
+            None,
+            None,
+        )
+    }
+
+    #[test]
+    fn a_fail_after_a_pass_on_the_same_commit_is_marked_flaky_and_tagged_so() {
+        use crate::protocol::acts::{CheckEnd, FLAKY_TAG, review_tag, tool_check_failed};
+        let ran = |rc: i32, end: End, runs: u32| Ran {
+            name: "unit-tests".into(),
+            rc,
+            secs: 4,
+            end,
+            runs,
+        };
+        // run 2 of 3 failed: run 1 passed, so the fail is flaky
+        let body = tick_fail_body(3, &ran(1, End::Exited, 2));
+        assert!(
+            body.contains("check unit-tests exited 1 on a clean checkout of fedcba9876543210fedcba9876543210fedcba98 (run 2 of 3, 4s), flaky (passed 1 of 3 runs, failed at run 2). Log: /s/x.2.log"),
+            "{body}"
+        );
+        let f = tool_check_failed(&body).unwrap();
+        assert!(f.flaky && f.failed(), "{f:?}");
+        assert_eq!(f.end, CheckEnd::Exited(1));
+        assert_eq!(review_tag(&body).as_deref(), Some(FLAKY_TAG));
+        // a time limit or a signal after a pass shows nothing about the commit: no flaky mark,
+        // and the tag of the check
+        for (rc, end) in [(124, End::TimedOut), (137, End::Exited), (127, End::Exited)] {
+            let body = tick_fail_body(3, &ran(rc, end, 3));
+            assert!(body.contains("(run 3 of 3, 4s). Log: "), "{body}");
+            assert!(!tool_check_failed(&body).unwrap().flaky, "{body}");
+            assert_eq!(review_tag(&body).as_deref(), Some("check-unit-tests"));
+        }
+        // the first run failed: a plain fail with the tag of the check
+        let body = tick_fail_body(3, &ran(1, End::Exited, 1));
+        assert!(body.contains("(run 1 of 3, 4s). Log: "), "{body}");
+        assert!(!tool_check_failed(&body).unwrap().flaky);
+        assert_eq!(review_tag(&body).as_deref(), Some("check-unit-tests"));
+        // one pass needed (the default): the text of before, without a run
+        let body = tick_fail_body(1, &ran(1, End::Exited, 1));
+        assert!(
+            body.contains("fedcba9876543210fedcba9876543210fedcba98 (4s). Log: "),
+            "{body}"
+        );
+        assert!(!tool_check_failed(&body).unwrap().flaky);
+    }
+
+    #[test]
+    fn the_pass_line_names_the_runs_of_each_check_and_older_readers_skip_the_clause() {
+        use crate::protocol::acts::parse_tool_run;
+        let sha = "fedcba9876543210fedcba9876543210fedcba98";
+        let red = Some("0123456789abcdef0123456789abcdef01234567");
+        let one = [Ran {
+            name: "tests".into(),
+            rc: 0,
+            secs: 36,
+            end: End::Exited,
+            runs: 3,
+        }];
+        let t = tool_text("host-a", sha, &one, red, 3, Path::new("/s/runs/x"));
+        assert_eq!(
+            t,
+            "tool-run host-a: tests rc=0 36s; red at 0123456789ab; 3 runs each; clean checkout of fedcba987654; logs /s/runs/x"
+        );
+        let run = parse_tool_run(&t).unwrap();
+        assert_eq!(run.names, ["tests"]);
+        assert!(run.red);
+        assert_eq!(run.sha.as_deref(), Some("fedcba987654"));
+        // the short form keeps the clause
+        let many: Vec<Ran> = (0..40)
+            .map(|i| Ran {
+                name: format!("check-number-{i}"),
+                rc: 0,
+                secs: 9,
+                end: End::Exited,
+                runs: 3,
+            })
+            .collect();
+        let deep = "/x".repeat(300);
+        assert_eq!(
+            tool_text("host-a", sha, &many, None, 3, Path::new(&deep)),
+            "tool-run host-a: 40 checks rc=0; 3 runs each; clean checkout of fedcba987654"
+        );
+        // one pass: no clause
+        assert!(!tool_text("host-a", sha, &one, None, 1, Path::new("/s")).contains("runs each"));
     }
 
     #[test]

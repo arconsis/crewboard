@@ -48,7 +48,12 @@ fn case() -> Case {
 
 /// [`case`] with the Gate line of the ticket.
 fn case_gate(gate: &str) -> Case {
-    let (k, b, url) = case_taken(gate);
+    case_gate_with(gate, CHECKS)
+}
+
+/// [`case_gate`] with these keys of AUTHORITY.md after the usual ones.
+fn case_gate_with(gate: &str, keys: &str) -> Case {
+    let (k, b, url) = case_taken_with(gate, keys);
     let o = k.fake.run(
         &b.dir,
         &[
@@ -69,6 +74,11 @@ fn case_gate(gate: &str) -> Case {
 /// A ticket In Progress with an open PR whose head is a real commit, before any `done`: the
 /// case, the dev agent and the URL of the PR.
 fn case_taken(gate: &str) -> (Case, Agent, String) {
+    case_taken_with(gate, CHECKS)
+}
+
+/// [`case_taken`] with these keys of AUTHORITY.md after the usual ones.
+fn case_taken_with(gate: &str, keys: &str) -> (Case, Agent, String) {
     let tmp = tempfile::tempdir().unwrap();
     let origin = tmp.path().join("origin").join(REPO);
     std::fs::create_dir_all(&origin).unwrap();
@@ -100,7 +110,7 @@ fn case_taken(gate: &str) -> (Case, Agent, String) {
     let b = fake.agent("hermes@fake-b", Role::Dev);
     fake.file(
         "AUTHORITY.md",
-        &authority_with("fake-owner", NEEDS_OWNER_ALL, CHECKS),
+        &authority_with("fake-owner", NEEDS_OWNER_ALL, keys),
     );
     let t = fake.ticket_issue(
         "IT run check",
@@ -1250,4 +1260,186 @@ fn a_guarded_file_that_differs_on_the_red_commit_is_no_red_proof() {
         o.all()
     );
     assert!(!ran.exists(), "{}", o.all());
+}
+
+/// A check that passes on its first run and fails on every later run: the file `once` in the
+/// directory `state` (outside the checkout, which the tool cleans between two runs) is left by
+/// the first run.
+fn sometimes(state: &Path) -> String {
+    format!(
+        "sh -c 'test ! -e {0}/once; s=$?; touch {0}/once; exit $s'",
+        state.display()
+    )
+}
+
+/// `check_passes` (spec/ci#a-check-that-must-pass-more-than-once): each check runs that many
+/// times in a row in the same checkout. All passes are a pass; a pass and then a fail is a fail
+/// marked flaky; a fail at the first run is a plain fail.
+#[test]
+fn check_passes_runs_each_check_that_often_and_a_pass_then_a_fail_is_flaky() {
+    let k = case();
+    let state = tempfile::tempdir().unwrap();
+    let st = state.path().display();
+    let draft = k.work.parent().unwrap().join("draft-passes.md");
+    // `out` and `edit` pass three times only when the tool cleans the work tree between two
+    // runs: `out` makes an untracked directory, `edit` removes a tracked file
+    std::fs::write(
+        &draft,
+        format!(
+            "---\nowner: fake-owner\ncheck_passes: 3\nchecks:\n  - count: sh -c 'echo x >> {st}/count'\n  - sometimes: {}\n  - red: sh -c 'exit 3'\n  - out: mkdir out\n  - edit: sh -c 'test -f marker && rm marker'\n---\n",
+            sometimes(state.path())
+        ),
+    )
+    .unwrap();
+    let empty = k.work.parent().unwrap().join("no-config");
+    std::fs::create_dir_all(&empty).unwrap();
+    let file = draft.to_string_lossy().into_owned();
+    let short = &k.sha[..12];
+    // three passes in a row: a pass, with one log per run
+    let o = check(&k, &empty, &["--authority-file", &file, "count"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(o.stdout.contains("ok    count: rc=0 "), "{}", o.all());
+    assert!(o.stdout.contains("s, 3 runs\n"), "{}", o.all());
+    for run in 1..=3 {
+        assert!(
+            o.stderr.contains(&format!(
+                "check count: running on {short} (run {run} of 3) ..."
+            )),
+            "{}",
+            o.all()
+        );
+    }
+    assert!(!o.stderr.contains("(run 4 of"), "{}", o.all());
+    assert_eq!(
+        std::fs::read_to_string(state.path().join("count")).unwrap(),
+        "x\nx\nx\n"
+    );
+    let runs = run_dirs(&k);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    for run in 1..=3 {
+        assert!(runs[0].join(format!("count.{run}.log")).is_file(), "{run}");
+    }
+    assert!(!runs[0].join("count.log").exists());
+    // a pass and then a fail on the same commit: a failed check, marked flaky
+    let o = check(&k, &empty, &["--authority-file", &file, "sometimes"]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(o.stderr.contains("rule=check-failed"), "{}", o.all());
+    assert!(
+        o.stderr.contains(&format!(
+            "check sometimes exited 1 on a clean checkout of {} (run 2 of 3, ",
+            k.sha
+        )) && o
+            .stderr
+            .contains("s), flaky (passed 1 of 3 runs, failed at run 2). Log: "),
+        "{}",
+        o.all()
+    );
+    assert!(!o.stderr.contains("(run 3 of 3)"), "{}", o.all());
+    // a fail at the first run: a plain fail, no flaky mark, no second run
+    let o = check(&k, &empty, &["--authority-file", &file, "red"]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(
+        o.stderr.contains(&format!(
+            "check red exited 3 on a clean checkout of {} (run 1 of 3, ",
+            k.sha
+        )),
+        "{}",
+        o.all()
+    );
+    assert!(!o.stderr.contains("flaky ("), "{}", o.all());
+    assert!(!o.stderr.contains("(run 2 of 3)"), "{}", o.all());
+    // the work tree is back at its commit before each run
+    let o = check(&k, &empty, &["--authority-file", &file, "out", "edit"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stdout.contains("ok    out: rc=0 ") && o.stdout.contains("ok    edit: rc=0 "),
+        "{}",
+        o.all()
+    );
+    assert_eq!(work_trees(&k), 1);
+}
+
+/// The red run of `--must-fail-at` is one run, whatever `check_passes` says; the tested commit
+/// gets every run.
+#[test]
+fn must_fail_at_runs_the_red_commit_once_and_the_tested_commit_check_passes_times() {
+    let (k, _b, _url, first) = case_fix();
+    let draft = k.work.parent().unwrap().join("draft-red.md");
+    std::fs::write(
+        &draft,
+        "---\nowner: fake-owner\ncheck_passes: 2\nchecks:\n  - fixed: sh -c 'test -f fixed'\n---\n",
+    )
+    .unwrap();
+    let empty = k.work.parent().unwrap().join("no-config");
+    std::fs::create_dir_all(&empty).unwrap();
+    let file = draft.to_string_lossy().into_owned();
+    let o = check(
+        &k,
+        &empty,
+        &["--authority-file", &file, "fixed", "--must-fail-at", &first],
+    );
+    assert_eq!(o.code, 0, "{}", o.all());
+    let red_runs = o
+        .stderr
+        .matches(&format!("running on {}", &first[..12]))
+        .count();
+    assert_eq!(red_runs, 1, "{}", o.all());
+    assert!(
+        o.stderr.contains(&format!(
+            "check fixed: running on {} (it must fail there) ...",
+            &first[..12]
+        )),
+        "{}",
+        o.all()
+    );
+    assert!(o.stdout.contains("ok    fixed: rc=0 "), "{}", o.all());
+    assert!(o.stdout.contains("s, 2 runs\n"), "{}", o.all());
+    let runs = run_dirs(&k);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert!(runs[0].join("fixed.red.log").is_file());
+    assert!(runs[0].join("fixed.1.log").is_file() && runs[0].join("fixed.2.log").is_file());
+    assert!(!runs[0].join("fixed.1.red.log").exists());
+}
+
+/// The headless `tick` signs the flaky mark in its fail note.
+#[test]
+fn the_tick_signs_a_flaky_check_as_a_fail_with_the_flaky_mark() {
+    let state = tempfile::tempdir().unwrap();
+    let keys = format!(
+        "ci_mode: local\ncheck_timeout: 20\ncheck_passes: 3\nchecks:\n  - sometimes: {}\n",
+        sometimes(state.path())
+    );
+    let k = case_gate_with("checks: sometimes", &keys);
+    let h = headless_of(&k);
+    let o = tick(&k, h.path(), true);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(o.stdout.contains("verify FAIL"), "{}", o.all());
+    let note = line_of(&k, "failed: ");
+    assert!(
+        note.contains(
+            "the tool ran the checks of the Gate: check sometimes exited 1 on a clean checkout of"
+        ) && note.contains("(run 2 of 3, ")
+            && note.contains(", flaky (passed 1 of 3 runs, failed at run 2). Log: "),
+        "{note}"
+    );
+}
+
+/// The headless `tick` signs a pass of every run: the line of the tool names the runs.
+#[test]
+fn the_tick_signs_a_pass_of_check_passes_runs_with_the_runs_clause() {
+    let keys = "ci_mode: local\ncheck_timeout: 20\ncheck_passes: 3\nchecks:\n  - out: mkdir out\n";
+    let k = case_gate_with("checks: out", keys);
+    let h = headless_of(&k);
+    let o = tick(&k, h.path(), true);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(o.stdout.contains("verify PASS"), "{}", o.all());
+    let line = line_of(&k, "coordinator-local-gate: ");
+    assert!(
+        line.starts_with("coordinator-local-gate: tool-run fake-c: out rc=0 ")
+            && line.contains(&format!(
+                "; 3 runs each; clean checkout of {}",
+                &k.sha[..12]
+            )),
+        "{line}"
+    );
 }

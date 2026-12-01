@@ -1706,6 +1706,60 @@ fn a_failed_run_or_a_red_proof_of_the_coordinator_takes_a_check_off_the_list() {
 }
 
 #[test]
+fn a_flaky_fail_of_a_check_counts_under_its_own_tag_and_in_the_row_of_the_check() {
+    use crate::protocol::acts::{FLAKY_TAG, flaky_clause};
+    // a pass and then a fail on the same commit (`check_passes`), on three tickets
+    let flaky = |n: u64| {
+        format!(
+            "tests exited 1 on a clean checkout of {} (run 2 of 3, 3s){}. Log: x",
+            head(n),
+            flaky_clause(1, 3, 2)
+        )
+    };
+    let plain = |n: u64| {
+        format!(
+            "tests exited 1 on a clean checkout of {} (run 1 of 3, 3s). Log: x",
+            head(n)
+        )
+    };
+    let logs = [
+        Log::new(1)
+            .assign(0)
+            .done(1)
+            .check_fail(2, "a/b", &flaky(1))
+            .build(),
+        Log::new(2)
+            .assign(0)
+            .done(1)
+            .check_fail(2, "a/b", &flaky(2))
+            .build(),
+        Log::new(3)
+            .assign(0)
+            .done(1)
+            .check_fail(2, "a/b", &flaky(3))
+            .build(),
+        // a fail at the first run is no flaky fail: the tag of the check
+        Log::new(4)
+            .assign(0)
+            .done(1)
+            .check_fail(2, "a/b", &plain(4))
+            .build(),
+    ];
+    let r = retro(&logs);
+    let rows: Vec<(&str, usize)> = r
+        .tags
+        .rows
+        .iter()
+        .map(|x| (x.tag.as_str(), x.events.len()))
+        .collect();
+    assert_eq!(rows, [(FLAKY_TAG, 3), ("check-tests", 1)]);
+    assert!(r.tags.rows[0].events.len() >= REPEATED_FROM);
+    // the row of the check: four failed commits, three of them flaky
+    assert_eq!(check_rows(&r), [row("a/b", "tests", 4, 4, 0, false)]);
+    assert_eq!(r.checks.rows[0].flaky, 3);
+}
+
+#[test]
 fn a_check_that_timed_out_or_that_a_signal_ended_is_no_run() {
     let five: Vec<String> = (1..=5).map(|n| tool_line(&["tests"], false, n)).collect();
     let stopped = |n: u64| {

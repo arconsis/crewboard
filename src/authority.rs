@@ -22,6 +22,10 @@
 //! - `ci_mode`: `ci` (default) or `local` (spec/ci#local-run-ci_mode-local). Read from the
 //!   default branch only, so a PR cannot switch it.
 //! - `coordinator_may_split_tickets`: `ticket split` is refused if false (`authority-split-not-allowed`).
+//! - `check_passes`: how many times in a row a check of `checks` must pass on the tested commit
+//!   (spec/ci#a-check-that-must-pass-more-than-once). A pass and then a fail on the same commit
+//!   is a fail that the tool marks as flaky. A whole number from 1 to [`MAX_CHECK_PASSES`], 1
+//!   without the key.
 //! - `max_rounds`: the round limit of repair (spec/tickets#round-limit). The failed verify that
 //!   spends the last round moves the ticket to Blocked with a question to the owner. Off without
 //!   the key.
@@ -56,7 +60,7 @@ use crate::protocol::former::FormerRepo;
 use crate::rules::{Refusal, Verdict};
 
 /// The keys that crewboard reads and enforces (spec/board#authority).
-pub const ENFORCED_KEYS: [&str; 22] = [
+pub const ENFORCED_KEYS: [&str; 23] = [
     "initiative",
     "owner",
     "coordinator_may_create_tickets",
@@ -71,6 +75,7 @@ pub const ENFORCED_KEYS: [&str; 22] = [
     "checks",
     "check_env",
     "check_timeout",
+    "check_passes",
     "daily_digest",
     "max_rounds",
     "owner_wait_days",
@@ -115,6 +120,9 @@ pub struct Authority {
     pub check_env: Vec<String>,
     /// The time limit of one check, in seconds ([`DEFAULT_CHECK_TIMEOUT`] without the key).
     pub check_timeout: u64,
+    /// How many times in a row each check must pass on the tested commit (1 without the key).
+    /// The time limit is for each run.
+    pub check_passes: u32,
     /// The headless `tick` posts one project status update per day (default: no).
     pub daily_digest: bool,
     /// The round limit: after this many failed verifies that count, a ticket goes to the owner
@@ -243,6 +251,7 @@ impl Default for Authority {
             checks: Vec::new(),
             check_env: Vec::new(),
             check_timeout: DEFAULT_CHECK_TIMEOUT,
+            check_passes: 1,
             daily_digest: false,
             max_rounds: None,
             owner_wait_days: DEFAULT_OWNER_WAIT_DAYS,
@@ -432,6 +441,9 @@ fn parse_time(v: &str) -> Option<u64> {
     }
     digits.parse::<u64>().ok()?.checked_mul(unit)
 }
+
+/// The most runs in a row that `check_passes` may ask for: each run can take `check_timeout`.
+pub const MAX_CHECK_PASSES: u32 = 10;
 
 /// The time limit of one check without `check_timeout`: one hour.
 pub const DEFAULT_CHECK_TIMEOUT: u64 = 3600;
@@ -712,7 +724,7 @@ fn rules_line(raw: &str, items: &mut Vec<String>) -> Result<bool, Refusal> {
 }
 
 /// The value of a key that is a whole number from 1 (`max_rounds`, `owner_wait_days`,
-/// `max_writes_per_wake`). `without` says what no key means.
+/// `max_writes_per_wake`, `check_passes`). `without` says what no key means.
 fn whole_from_one(k: &str, v: &str, without: &str) -> Result<u32, Refusal> {
     unquote(v)
         .parse::<u32>()
@@ -825,6 +837,15 @@ pub fn parse(text: &str) -> Result<Option<Authority>, Refusal> {
                         "check_timeout: '{v}' is not a time like 90s, 30m or 2h"
                     ))
                 })?;
+            }
+            "check_passes" => {
+                a.check_passes = Some(whole_from_one(k, v, "one pass")?)
+                    .filter(|n| *n <= MAX_CHECK_PASSES)
+                    .ok_or_else(|| {
+                        bad(format!(
+                            "check_passes: '{v}' is more than {MAX_CHECK_PASSES} (a whole number from 1 to {MAX_CHECK_PASSES})"
+                        ))
+                    })?
             }
             "max_rounds" => a.max_rounds = Some(whole_from_one(k, v, "no limit")?),
             "owner_wait_days" => {
@@ -1325,6 +1346,33 @@ needs_owner: [release, credentials, delete, new-scope, new-repo]\n\
     }
 
     #[test]
+    fn check_passes_is_a_whole_number_from_one_and_one_without_the_key() {
+        assert_eq!(parsed("---\ninitiative: x\n---\n").check_passes, 1);
+        assert_eq!(parsed(INIT_TEMPLATE).check_passes, 1);
+        assert_eq!(Authority::default().check_passes, 1);
+        assert_eq!(parsed("---\ncheck_passes: 3\n---\n").check_passes, 3);
+        assert_eq!(parsed("---\ncheck_passes: 10\n---\n").check_passes, 10);
+        let r = parse("---\ncheck_passes: 11\n---\n").unwrap_err();
+        assert_eq!(r.rule, "authority-bad-front-matter");
+        assert!(
+            r.message.contains("check_passes: '11' is more than 10"),
+            "{}",
+            r.message
+        );
+        assert_eq!(
+            parsed("---\ncheck_passes: \"2\" # two passes\n---\n").check_passes,
+            2
+        );
+        for v in ["0", "-1", "three", "2.5", "[3]", "true"] {
+            let r = parse(&format!("---\ncheck_passes: {v}\n---\n")).unwrap_err();
+            assert_eq!(r.rule, "authority-bad-front-matter", "{v}");
+            assert!(r.message.contains("check_passes"), "{v}: {}", r.message);
+        }
+        let r = parse("---\ncheck_passes:\n---\n").unwrap_err();
+        assert_eq!(r.rule, "authority-bad-front-matter");
+    }
+
+    #[test]
     fn max_rounds_is_a_whole_number_from_one_and_off_without_the_key() {
         assert_eq!(parsed("---\ninitiative: x\n---\n").max_rounds, None);
         assert_eq!(Authority::default().max_rounds, None);
@@ -1479,7 +1527,7 @@ needs_owner: [release, credentials, delete, new-scope, new-repo]\n\
                 "former_repos" | "checks" | "rules" => "[]",
                 "ci_mode" => "ci",
                 "check_timeout" => "30m",
-                "max_rounds" | "owner_wait_days" | "max_writes_per_wake" => "3",
+                "max_rounds" | "owner_wait_days" | "max_writes_per_wake" | "check_passes" => "3",
                 "unattended_coordinator" => "verify",
                 "unattended_budget" => "5",
                 _ => "x",

@@ -340,7 +340,8 @@ protected_paths: [Makefile]
    INT or HUP (the signal goes to the check, and nothing is written); the logs stay. A check
    has a time limit: `check_timeout` of `AUTHORITY.md` (`90s`, `30m`, `2h`; one hour without the
    key). At the limit the group of the check gets a TERM and, 5 seconds later, a KILL. The log
-   has no size limit.
+   has no size limit. With `check_passes` from 2, each check runs that many times in a row: see
+   [A check that must pass more than once](#a-check-that-must-pass-more-than-once).
 4. **A check that passes.** When every check exits 0, `verify` reads the head of the PR again
    and goes on as with `--local-run`. The `coordinator-local-gate:` line is `tool-run <host>:
    <name> rc=0 <seconds>s, ...; clean checkout of <sha, 12 digits>; logs <dir>`. The first word
@@ -384,7 +385,8 @@ protected_paths: [Makefile]
 
 `crewboard check [<name>...]` runs checks of `AUTHORITY.md` on a commit of the caller. It is the
 run of `verify --run-check` without a ticket: the same command lines, no shell, a new work tree
-of exactly one commit, the same environment, the same time limit, the same logs.
+of exactly one commit, the same environment, the same time limit, the same `check_passes`, the
+same logs.
 
 1. **What it is for.** A dev runs it before `done`. A fault of a machine check then costs
    minutes and not a round through Review. The owner runs it to try the `checks` of a draft
@@ -397,7 +399,8 @@ of exactly one commit, the same environment, the same time limit, the same logs.
    does not exit 0. A name that `checks` does not have is `check-unknown`, also a file without
    `checks`.
 4. **The source.** `AUTHORITY.md` on the default branch, read fresh. `--authority-file <file>`
-   reads `checks`, `check_env`, `check_timeout` and `protected_paths` from a local file, as a
+   reads `checks`, `check_env`, `check_timeout`, `check_passes` and `protected_paths` from a
+   local file, as a
    path from the current directory. No board and no token are read then, and no request is
    sent.
 5. **The result.** One line for each check that passed, then one line with the commit, the
@@ -525,3 +528,57 @@ commit.
     `check --must-fail-at` under a headless config dir, or in a wake that a scheduler started,
     follows the unattended rule for both runs
     ([Checks before a delivery](#checks-before-a-delivery), item 7).
+
+### A check that must pass more than once
+
+A flaky check passes on one run and fails on the next run of the same commit. One pass of such
+a check proves little. At a pass rate of 75 percent for each run, three passes in a row happen
+in about 42 percent of the cases. `check_passes: <n>` in `AUTHORITY.md` makes each check pass
+`n` times in a row before it counts as a pass.
+
+```yaml
+check_passes: 3
+```
+
+1. **The key.** A whole number from 1 to 10. Without the key the value is 1: one run, as
+   before. A bad value (`0`, `11`, a word, a fraction) is `authority-bad-front-matter`. The key applies to every
+   check of `checks`, on the default branch, like `check_timeout`. There is no form for one
+   check: a command line can have any words, so a suffix on an item is not clear.
+2. **Where.** `verify --run-check`, `done --run-check`, `check` and the headless `tick` use the
+   same count. `--authority-file` of `check` reads the key from the file.
+3. **The runs.** Each check runs `n` times in a row in the same work tree of the tested commit.
+   Before each run after the first, the tool brings the work tree back to the commit:
+   `git checkout --force` restores the tracked files, and `git clean -ffd` removes the untracked
+   files and directories. Ignored files stay between two runs (a build cache, a `target`
+   directory), so a later run stays fast; a check that depends on an ignored file that an
+   earlier run wrote is not tested from zero. The time limit of `check_timeout` is for each run. The output of the run lines
+   names the run: `check tests: running on <sha12> (run 2 of 3) ...`. The log of each run is
+   `<name>.<run>.log`. With one run the log is `<name>.log`, as before.
+4. **A pass.** Every run exits 0. Then the next check starts. The line of the tool has the
+   clause `; <n> runs each` before `clean checkout of`: `tool-run <host>: tests rc=0 36s; 3
+   runs each; clean checkout of <sha12>; logs <dir>`. The seconds are those of all runs of the
+   check. The clause stays in every short form of the line. A reader that does not know the
+   clause skips it, as it skips every clause that it does not read. The `ok` line of `check`
+   ends with `, <n> runs`.
+5. **A fail.** The first run that does not pass ends the check and the command
+   (`check-failed`). No later run starts. The text names the run in the brackets after the
+   commit: `check tests exited 1 on a clean checkout of <sha> (run 1 of 3, 4s). Log: <path>`.
+6. **A flaky fail.** The run that failed is not the first run, so the runs before it passed on
+   the same commit, and it exited with a code that shows a failure: not 0, not the code of a
+   signal (129 to 192), not 126 or 127. The fail then has the flaky clause after the brackets:
+   `check tests exited 1 on a clean checkout of <sha> (run 2 of 3, 4s), flaky (passed 1 of 3
+   runs, failed at run 2). Log: <path>`. A later run that the time limit stops, that a signal
+   ends or that exits 126 or 127 shows nothing about the commit: it has no flaky clause, and its
+   text and tag are those of a fail without `check_passes`. A flaky fail is a fail: the flaky
+   mark does not make it a pass. It is a failed verify like every other, so it sends the ticket
+   back and costs one repair round under `max_rounds` ([Round limit](tickets.md#round-limit)).
+   This is on purpose: no merge goes through on a check that is flaky. The owner repairs the
+   check. `tick` signs this text in the note of its failed verify. An older reader still reads
+   the name, the exit code and the commit from it. `retro` counts it under the fault tag
+   `flaky-check` (the section Repeated faults of [The report](retro.md#the-report)) and on a
+   line of its own in [Checks that never failed](retro.md#checks-that-never-failed). The tag
+   does not start with `check-`, so no check name can make it.
+7. **`--must-fail-at`.** The red run is one run. A check that fails once on the red commit shows
+   that it can fail. Only the green run repeats.
+8. **The cost.** Each check takes up to `n` times as long. Set `check_timeout` for one run, and
+   keep `n` small (2 or 3) for slow checks.
