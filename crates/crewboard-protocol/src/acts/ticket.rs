@@ -2,7 +2,7 @@
 //! board, the assignment, the reassign notice, the park, the answer that takes a question back.
 
 use super::{
-    ASSIGNED_PREFIX, BOARD_ANNOUNCE_PREFIX, GUARD_KEY, PARK_PREFIX, REASSIGNED_PREFIX,
+    ASSIGNED_PREFIX, BOARD_ANNOUNCE_PREFIX, GUARD_KEY, ORIGIN_KEY, PARK_PREFIX, REASSIGNED_PREFIX,
     WITHDRAWS_QUESTION_LINE,
 };
 
@@ -41,6 +41,14 @@ pub fn guarded_assignment_body(
     format!(
         "{ASSIGNED_PREFIX}: {title}\nticket: {ticket_key}\nitem={item_id}\n{gate}{ci}{guard}{extra}"
     )
+}
+
+/// The signed origin line of an assignment, with the final newline: `origin: <value>`, where
+/// the value is `repairs <owner>/<repo>#<n>` or `found-during <owner>/<repo>#<n>`. The writer
+/// puts it at the start of the `extra` of [`guarded_assignment_body`], after the guard lines.
+/// The caller checks the value: it is one line.
+pub fn origin_line(value: &str) -> String {
+    format!("{ORIGIN_KEY}: {value}\n")
 }
 
 /// The `ci:` line that `assign` signs (`declared`: the body has `CI: none`) and that `reassign`

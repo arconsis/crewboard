@@ -1038,6 +1038,12 @@ Options:
       --guard <GLOB>
           A path that the change of this ticket must not touch: a path glob as in `protected_paths` (`tests/**`, `scripts/ci-*.sh`, `golden/`). Repeat the flag for more paths. Each one becomes a `Guard:` line of the body, and the assignment signs them. `done`, a verify pass and `merge` then refuse a PR that changes such a file (`guarded-path-changed`); no flag overrides that. Use it for the test, the fixture or the check script of a ticket that says "make this pass"
 
+      --found-during <TICKET>
+          The ticket during whose work this work was found: `12`, `#12` or `<owner>/<repo>#12` (default repo: the repo of the new ticket). It becomes the body line `Found during: #12`, and the first assignment signs it. `retro` counts it
+
+      --repairs <TICKET>
+          The ticket whose change this ticket repairs (for example a merged ticket that turned out wrong): `12`, `#12` or `<owner>/<repo>#12`. It becomes the body line `Repairs: #12`, and the first assignment signs it. `retro` counts it
+
       --initiative <INITIATIVE>
           Initiative name (default: the only one in the config dir)
 

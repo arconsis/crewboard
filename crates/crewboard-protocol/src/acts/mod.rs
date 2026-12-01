@@ -74,10 +74,14 @@ pub enum Act {
     /// `ci: required`) are what the assignment carries; a line that is missing or unreadable is
     /// `None`. `guard` holds the value of every signed `guard:` line, in the order of the
     /// message: the path globs that the change of the ticket must not touch (empty: no guard).
+    /// `origin` is the value of the signed `origin:` line (`repairs <owner>/<repo>#<n>` or
+    /// `found-during <owner>/<repo>#<n>`): the ticket that this one came from (`None`: no
+    /// line). The caller reads the value.
     Assignment {
         gate: Option<String>,
         ci_none: Option<bool>,
         guard: Vec<String>,
+        origin: Option<String>,
     },
     /// `info`: the ticket went back to Ready (`reassign`).
     Reassigned,
@@ -118,6 +122,7 @@ pub fn parse(kind: Option<Kind>, body: &str) -> Act {
                 _ => None,
             },
             guard: kv_all(body, GUARD_KEY),
+            origin: kv(body, ORIGIN_KEY),
         },
         Kind::Info if first.starts_with(BOARD_ANNOUNCE_PREFIX) => Act::BoardAnnounce,
         Kind::Info if first.starts_with(REASSIGNED_PREFIX) => Act::Reassigned,
@@ -197,6 +202,9 @@ pub fn kv_all(body: &str, key: &str) -> Vec<String> {
 const ASSIGNED_PREFIX: &str = "Assigned to you";
 /// The key of a signed guard line of the assignment: `guard: <glob>`, one line per glob.
 const GUARD_KEY: &str = "guard";
+/// The key of the signed origin line of the assignment: `origin: <kind> <owner>/<repo>#<n>`,
+/// at most one line.
+const ORIGIN_KEY: &str = "origin";
 const BOARD_ANNOUNCE_PREFIX: &str = "Ticket is on the board";
 const REASSIGNED_PREFIX: &str = "Reassigned.";
 const CLOSED_VERIFIED: &str = "Closed after a passed verify";

@@ -74,7 +74,7 @@ agent: a retrospective looks for classes of causes, and a ranking of agents hide
 | Andon | The questions to the owner, to the coordinator and to another agent. The round-limit stops (text: `round-limit stops`, JSON: `andon.round_limit_stops`): the questions to the owner that a coordinator posted at the [round limit](tickets.md#round-limit), found by their fixed first line. Each stop is also a question to the owner. The `blocked` and the parked messages. The question to the owner that is still open, for each ticket that has not ended. |
 | Refusals mentioned | For each [refusal id](../../reference/refusals.md) that a dev agent names as a whole word in a `question`, `blocked` or `report` message: the count and the messages. A refusal of the CLI is not on the board, so this is its only trace. |
 | Flow | The reassigned tickets, the dropped tickets, the tickets [dropped with a merged PR](#dropped-with-a-merged-pr), the closes by kind, the late notes. The median and the 90th percentile of the hours from the first assignment to the first `done`, and from the first `done` to the close. |
-| Outcome | The merged tickets. How many of them came back after the merge, and how many a commit of the default branch reverts. The tickets with an owner comment, and the wait for the answer to a question to the owner. [Outcome](#outcome) has the definitions. |
+| Outcome | The merged tickets. How many of them came back after the merge, and how many a commit of the default branch reverts. The tickets with an owner comment, and the wait for the answer to a question to the owner. The tickets that repair another ticket, and the tickets found during other work. [Outcome](#outcome) has the definitions. |
 | Review modes | For each review mode (`tool`, `ci`, `model`, `attended`): the verify passes and the fails, and the merged tickets whose merge relied on a pass of that mode, with how many came back and how many were reverted. Then the merged tickets without such a pass. [Review modes](#review-modes) has the definitions. |
 
 The median of an even number of values is the mean of the two middle values. The 90th
@@ -201,6 +201,21 @@ PR. A merged ticket that was dropped later is still a merged ticket.
   of a coordinator with the line `withdraws: question`. The median and the 90th percentile are
   over the questions. A question that no message closed is left out; the section Andon lists
   the open ones.
+- **Origin links** (text: `tickets that repair another ticket` and `tickets found during other
+  work`, JSON: `outcome.origins`): the tickets by the signed `origin:` line of their latest
+  assignment ([Origin links](tickets.md#origin-links)). The issue body is never read.
+  - **Repairs** (JSON: `origins.repairs`): the tickets with `origin: repairs <ticket>`, of all
+    tickets of the report. Of these, the count that repair a merged ticket of this report
+    (`merged`), and the count that repair a ticket that is no ticket of the report
+    (`unknown`): its log is not in the read (for example before `--since`), or it has no
+    signed assignment. Such a repair counts in neither `merged` nor the rest. Each event is the
+    assignment that signs the line, with the ticket that it names (`origin`) and `merged`
+    (`true`, `false`, or `null` for unknown).
+  - **Found during** (JSON: `origins.found_during`): the tickets with
+    `origin: found-during <ticket>`, of all tickets of the report. Each event has `origin`.
+
+  The text lists each ticket as `#<n> repairs #<m>` (with ` (merged)` for a merged one) or
+  `#<n> found during #<m>`, with the URL of the assignment.
 
 Known limits:
 
@@ -212,7 +227,11 @@ Known limits:
   the ticket is a merged ticket, but it is not in the share.
 - An answer that the owner gives outside the ticket is not in the log. Such a question counts
   as open, or its wait ends at a later comment of the owner.
-- A revert PR that was never merged, and a later ticket that repairs the work, are not counted.
+- A revert PR that was never merged is not counted. A later ticket that repairs the work counts
+  under Origin links only when its assignment signs `origin: repairs <ticket>`.
+- A repaired ticket is compared by the current name of its repo: a former name of the main
+  repo (`former_repos`) is the main repo. A value of an `origin:` line that this version cannot
+  read counts nowhere.
 
 ### Review modes
 
@@ -469,7 +488,8 @@ no such request. The section [Checks that never failed](#checks-that-never-faile
 signed lines in the comments above and sends no request of its own. The section
 [Review modes](#review-modes) reads the verify results in the same comments and the numbers of
 Outcome: no request of its own. The section [Expected and received](#expected-and-received)
-reads the messages in the same comments: no request of its own. The section [Rules](#rules) reads `rules:` from the text of
+reads the messages in the same comments: no request of its own. The origin links of
+[Outcome](#outcome) read the assignments in the same comments: no request of its own. The section [Rules](#rules) reads `rules:` from the text of
 `AUTHORITY.md` that `retro` reads anyway, and the verify results in the same comments: no
 request of its own, with or without `rules:`.
 

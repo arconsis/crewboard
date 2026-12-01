@@ -533,7 +533,7 @@ fn the_outcome_counts_a_reverted_merge_and_a_ticket_that_came_back() {
     let o = retro(&fake, &c.dir, &[]);
     assert_eq!(o.code, 0, "{}", o.all());
     assert!(
-        o.stdout.contains("\nOutcome\n  merged tickets: 2\n  came back after the merge: 0 of 2 (0%)\n  reverted on the default branch: 0 of 2 (0%) (the merged tickets with a known PR or merge commit)\n  tickets with an owner comment: 0 of 2 (0%)\n  wait for the answer to a question to the owner: no answered question\n\nReview modes ("),
+        o.stdout.contains("\nOutcome\n  merged tickets: 2\n  came back after the merge: 0 of 2 (0%)\n  reverted on the default branch: 0 of 2 (0%) (the merged tickets with a known PR or merge commit)\n  tickets with an owner comment: 0 of 2 (0%)\n  wait for the answer to a question to the owner: no answered question\n  tickets that repair another ticket: 0 of 2 (0%); 0 repair a merged ticket\n  tickets found during other work: 0 of 2 (0%)\n\nReview modes ("),
         "{}",
         o.all()
     );

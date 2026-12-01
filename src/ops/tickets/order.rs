@@ -197,7 +197,12 @@ pub(super) fn move_queued(
     // The signed log takes the assignee only from an assignment message: post that one. A
     // queued ticket has a signed assignment, so the message keeps the signed Gate and CI line;
     // the body is not read again (spec/tickets#ticket-content). The field shows the signed Gate.
-    let lines = copy_signed(&t.key(), &t.msgs, &t.info.body);
+    let lines = copy_signed(
+        &t.key(),
+        &t.msgs,
+        &t.info.body,
+        &super::assign_checks::current_of(ac),
+    );
     let gate_field_line = match &lines.gate {
         Some(g) => sync_gate_field(
             ac,

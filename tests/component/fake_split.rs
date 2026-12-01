@@ -271,6 +271,41 @@ fn only_an_in_progress_ticket_is_split() {
     s.refused(&s.c, "split-not-in-progress");
 }
 
+#[test]
+fn a_split_with_an_origin_outside_the_initiative_writes_nothing() {
+    let s = in_progress();
+    let file = s.body_file("Flaky tests B and C.\nFound during: other-org/other#3\n");
+    let before = writes(&s.fake);
+    let issues = s.fake.open_titles("crew:work").len();
+    let o = s.split(&s.c, "Flaky tests B and C", &file);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(
+        o.stderr.contains("ticket-origin-invalid") && o.stderr.contains("not a repo of initiative"),
+        "{}",
+        o.all()
+    );
+    assert_eq!(writes(&s.fake), before, "a refusal wrote something");
+    assert_eq!(s.fake.open_titles("crew:work").len(), issues);
+    assert_eq!(s.fake.issue_text(s.old).unwrap().1, OLD_BODY);
+    // control: an origin in the repo of the initiative is split, and the new body keeps it
+    let file = s.body_file(&format!("Flaky tests B and C.\nFound during: #{}\n", s.old));
+    let o = ok(
+        &s.fake,
+        &s.c,
+        &[
+            "ticket",
+            "split",
+            &s.old.to_string(),
+            "--title",
+            "Flaky tests B and C",
+            "--body-file",
+            &file,
+        ],
+    );
+    assert!(o.stdout.contains("split:"), "{}", o.all());
+    assert!(s.fake.unhandled().is_empty());
+}
+
 /// One split breaks at the request `(method, path, body)`; the same command again repairs it.
 fn broken_split_is_repaired(
     s: Setup,

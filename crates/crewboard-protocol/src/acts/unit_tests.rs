@@ -5,6 +5,7 @@ fn assigned(gate: Option<&str>, ci: Option<bool>) -> Act {
         gate: gate.map(str::to_string),
         ci_none: ci,
         guard: Vec::new(),
+        origin: None,
     }
 }
 
@@ -132,6 +133,7 @@ fn an_assignment_carries_one_guard_line_for_each_glob() {
             gate: Some("g".into()),
             ci_none: Some(false),
             guard: guard.clone(),
+            origin: None,
         }
     );
     // the gate and the ci line read the same with and without guard lines: a reader that does
