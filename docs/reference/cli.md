@@ -1691,7 +1691,7 @@ Options:
           A git checkout of the repo (default: this directory)
 
       --authority-file <AUTHORITY_FILE>
-          Read `checks`, `check_env`, `check_timeout` and `protected_paths` from this file and not from AUTHORITY.md on the default branch. No board is read then
+          Read `checks`, `check_env`, `check_timeout`, `check_passes` and `protected_paths` from this file and not from AUTHORITY.md on the default branch. No board is read then
 
       --initiative <INITIATIVE>
           Initiative name (default: the only one in the config dir)

@@ -1,8 +1,9 @@
 //! `crewboard check`: run checks of AUTHORITY.md on a clean checkout of a commit of the caller
 //! (spec/ci#checks-before-a-delivery). It is the run of `verify --run-check` without a ticket:
 //! the same command lines, without a shell, in a new work tree of exactly one commit, with the
-//! same cut-down environment and the same time limit. It writes nothing: no comment, no board
-//! field, no state. The logs stay in the state dir of crewboard.
+//! same cut-down environment, the same time limit and the same count of passes in a row
+//! (`check_passes`). It writes nothing: no comment, no board field, no state. The logs stay in
+//! the state dir of crewboard.
 //!
 //! Two uses. A dev runs it before `done`, so that a fault of a machine check costs minutes and
 //! not a round through Review. The owner runs it with `--authority-file` to try the `checks` of
@@ -132,7 +133,16 @@ fn report(
         first = format!(" and failed first on {at}");
     }
     for r in ran {
-        out.push_str(&format!("ok    {}: rc={} {}s\n", r.name, r.rc, r.secs));
+        // `check_passes` from 2: the seconds are those of all runs
+        let runs = if r.runs > 1 {
+            format!(", {} runs", r.runs)
+        } else {
+            String::new()
+        };
+        out.push_str(&format!(
+            "ok    {}: rc={} {}s{runs}\n",
+            r.name, r.rc, r.secs
+        ));
     }
     let short = twelve(sha);
     let n = ran.len();
@@ -192,6 +202,7 @@ pub fn check(g: &Global, a: &CheckArgs<'_>) -> CbResult<String> {
         guard: &[],
         env: &auth.check_env,
         timeout: auth.check_timeout,
+        passes: auth.check_passes,
         unattended: a.unattended,
         fetch_pr: None,
         after_fail: "",
@@ -261,6 +272,7 @@ mod tests {
             rc: 0,
             secs: 2,
             end: run_checks::End::Exited,
+            runs: 1,
         }];
         let sha = "0123456789abcdef0123456789abcdef01234567";
         let t = report(&ran, None, sha, "the file A.md", Path::new("/s/logs"));
@@ -276,6 +288,7 @@ mod tests {
                 rc: 1,
                 secs: 3,
                 end: run_checks::End::Exited,
+                runs: 1,
             }],
         };
         let t = report(&ran, Some(&red), sha, "the file A.md", Path::new("/s/logs"));

@@ -322,7 +322,9 @@ the tickets that need a judgment, when `AUTHORITY.md` allows it
      `done` that was tested (one read of the ticket serves the run and the result). Its failure
      text is `the tool ran the checks of the Gate: check <name> exited <rc> on a clean checkout
      of <sha> (<n>s). Log: <path>`; a check that ran longer than `check_timeout` reads "ran
-     longer than its limit". The output of the check is text of the PR and stays in the log.
+     longer than its limit". With `check_passes` from 2 the brackets name the run, and a fail
+     after a pass on the same commit has the flaky clause
+     ([A check that must pass more than once](ci.md#a-check-that-must-pass-more-than-once)). The output of the check is text of the PR and stays in the log.
      The ticket goes back to its agent.
    - **Once per `done`, five times per ticket.** The tick notes the `done` in its state cache
      before it starts the checks. It does not start them again for that `done`, also when the

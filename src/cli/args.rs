@@ -1122,7 +1122,7 @@ pub enum HostCmd {
         /// A git checkout of the repo (default: this directory).
         #[arg(long = "work-dir")]
         work_dir: Option<PathBuf>,
-        /// Read `checks`, `check_env`, `check_timeout` and `protected_paths` from this file
+        /// Read `checks`, `check_env`, `check_timeout`, `check_passes` and `protected_paths` from this file
         /// and not from AUTHORITY.md on the default branch. No board is read then.
         #[arg(long = "authority-file")]
         authority_file: Option<PathBuf>,

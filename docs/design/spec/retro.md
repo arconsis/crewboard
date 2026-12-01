@@ -67,7 +67,7 @@ agent: a retrospective looks for classes of causes, and a ranking of agents hide
 | Verify | The tickets with a verify result. The tickets whose first result is a pass, with their share; when accepted fails exist (below), a second figure counts a ticket whose first result is an accepted fail as passed. The tickets with a fail and the number of fails, each with and without the accepted fails. The tickets that went back two times or more (two or more fails that are rework). The passes whose local-run line the tool wrote (`verify --run-check`), against all passes: how much of the verify work a machine decides. |
 | Gates | The tickets by the kind of their signed Gate: the `gate:` line of the latest assignment, never the issue body. `ci` is the typed CI-only Gate that the [headless coordinator](agents.md#headless-coordinator) can verify and merge; every other text is "another Gate". For each kind: the tickets and the share whose first verify passed. The share of `ci` tickets says how much of the work CI alone can decide. |
 | Verify fails by class | For each class: the count and the fails (ticket and URL). The text lists the latest 5 fails of a class and then the line `... and N more (--json lists all)`. The same limit holds for every list of the text. `--json` lists all. |
-| Repeated faults | The review fails that are rework, by the tag of their note. A tag is the word in brackets at the start of the note of `verify --fail` (`[formatter] ...`: lower-case letters, digits and `-`, at most 24); a failed check of the tool has the tag `check-<name>`. The text lists each tag with 3 fails or more with its fails, then the tags below 3 with their counts, then the number of review fails without a tag. `--json` has `tags.rows` (every tag) and `tags.untagged`. The section is left out when no review fail exists. [From a repeated fault to a rule](../../guides/lessons.md) says what the owner does with it. |
+| Repeated faults | The review fails that are rework, by the tag of their note. A tag is the word in brackets at the start of the note of `verify --fail` (`[formatter] ...`: lower-case letters, digits and `-`, at most 24); a failed check of the tool has the tag `check-<name>`, and a flaky fail of a check of the tool (a pass, then a fail on the same commit, [`check_passes`](ci.md#a-check-that-must-pass-more-than-once)) has the tag `flaky-check` (a later run that exited with a code that shows a failure; a time limit, a signal, 126 or 127 keep the tag `check-<name>`). The text lists each tag with 3 fails or more with its fails, then the tags below 3 with their counts, then the number of review fails without a tag. `--json` has `tags.rows` (every tag) and `tags.untagged`. The section is left out when no review fail exists. [From a repeated fault to a rule](../../guides/lessons.md) says what the owner does with it. |
 | Rules | For each entry of `rules:` of `AUTHORITY.md`: the review fails of its tag that are rework before and after the day of the rule, with the tickets with a verify result in each window, `review due` from the review day on, and the owner text as quoted data. The section is left out when `rules:` has no entry. [Rules](#rules) has the definitions. |
 | Checks that never failed | The checks of the tool with signed runs on 5 or more commits, no failed run and no red proof, the most commits first. Such a check may test nothing. [Checks that never failed](#checks-that-never-failed) has the definitions. |
 | Rounds | The 5 tickets with the most fails that are rework. |
@@ -404,8 +404,17 @@ another repo than the main repo has `in <repo>` after its name. The section is l
 the period has no signed line of a check run, like the section Repeated faults. When it has
 such lines and no check is listed, it has one line `none`, as the sections Rounds and Refusals
 mentioned have, with the reason in brackets: no line named a check, or no check met the rule.
+
+A **flaky fail** is a failed run whose note has the flaky clause of
+[`check_passes`](ci.md#a-check-that-must-pass-more-than-once): a run of the check passed, and a
+later run on the same commit exited with a code that shows a failure. The tool writes the
+clause only for such a code, so a flaky fail is always a failed run. For each check with flaky fails
+the section has one more line: `flaky: <name> passed and then failed on <n> commit(s)`, with the
+URL of its latest run. The same fails count under the tag `flaky-check` in Repeated faults, and each one cost the
+ticket a repair round. A
+check is the problem there, not the work of the dev: the owner repairs the check or its host.
 `--json` has `checks.rows` (every check with a run in a repo of the initiative: `repo`,
-`check`, `commits`, `failed`, `red`, `never_failed` and the `latest` event),
+`check`, `commits`, `failed`, `red`, `flaky`, `never_failed` and the `latest` event),
 `checks.never_failed_from` and `checks.unnamed`.
 
 Known limits:

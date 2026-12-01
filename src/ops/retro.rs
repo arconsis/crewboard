@@ -741,6 +741,17 @@ fn render_never_failed(r: &Report, v: &View, s: &mut String) {
             "  none (every check failed at least once, has a red proof, or ran on fewer than {from} commits)\n"
         ));
     }
+    for x in c.rows.iter().filter(|x| x.flaky > 0) {
+        let repo = if x.repo.eq_ignore_ascii_case(v.main_repo) {
+            String::new()
+        } else {
+            format!(" in {}", x.repo)
+        };
+        s.push_str(&format!(
+            "  flaky: {}{repo} passed and then failed on {} commit(s) (check_passes; fault tag flaky-check) {}\n",
+            x.name, x.flaky, x.latest.url
+        ));
+    }
     if c.unnamed > 0 {
         s.push_str(&format!(
             "  lines of the tool that name only the count of their checks: {} (they count for no check)\n",
@@ -1160,7 +1171,7 @@ fn checks_json(r: &Report) -> Value {
         "unnamed": c.unnamed,
         "rows": c.rows.iter().map(|x| json!({
             "repo": x.repo, "check": x.name, "commits": x.commits, "failed": x.failed,
-            "red": x.red, "never_failed": x.never_failed(),
+            "red": x.red, "flaky": x.flaky, "never_failed": x.never_failed(),
             "latest": event_json(&x.latest)})).collect::<Vec<_>>(),
     })
 }
@@ -1324,6 +1335,7 @@ mod tests {
             commits,
             failed,
             red,
+            flaky: 0,
             latest: event(repo, 5, commits as u64),
         }
     }
@@ -1379,6 +1391,26 @@ mod tests {
         };
         assert!(
             render(&VIEW, &none).contains("proves that a check can fail)\n  none (every check failed at least once, has a red proof, or ran on fewer than 5 commits)\n\nRounds"),
+        );
+        // a flaky check gets a line of its own, after the rows of the rule
+        let flaky = Report {
+            checks: CheckRuns {
+                rows: vec![CheckRow {
+                    flaky: 2,
+                    ..check_row("a/b", "tests", 9, 3, 0)
+                }],
+                unnamed: 0,
+            },
+            ..report()
+        };
+        let t = render(&VIEW, &flaky);
+        assert!(
+            t.contains("or ran on fewer than 5 commits)\n  flaky: tests passed and then failed on 2 commit(s) (check_passes; fault tag flaky-check) https://github.com/a/b/issues/5#issuecomment-9\n\nRounds"),
+            "{t}"
+        );
+        assert_eq!(
+            render_json(&VIEW, &flaky)["report"]["checks"]["rows"][0]["flaky"],
+            2
         );
         // only lines that name no check: the line says that, not the rule
         let unnamed = Report {

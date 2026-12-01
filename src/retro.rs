@@ -242,6 +242,9 @@ pub struct CheckRow {
     /// The commits with a red proof: a line of a coordinator with the clause `; red at
     /// <sha12>`. The check failed on that commit first.
     pub red: usize,
+    /// The commits with a flaky fail: the note of `tick` says that a run of the check passed
+    /// and a later run on the same commit failed (`check_passes`). Each is also in `failed`.
+    pub flaky: usize,
     /// The latest message with a run of this check.
     pub latest: Event,
 }
@@ -834,6 +837,8 @@ struct CheckRun {
     sha: Option<String>,
     /// A failed run (the note of `tick`); else every check of the line passed.
     failed: bool,
+    /// The failed run came after a run that passed on the same commit.
+    flaky: bool,
     /// A red proof that counts: the clause `; red at <sha12>` in a line of a coordinator.
     red: bool,
     event: Event,
@@ -878,6 +883,7 @@ fn check_runs_of(
             names: run.names,
             sha: run.sha.as_deref().map(sha12),
             failed: false,
+            flaky: false,
             red: red_counts && run.red,
             event: event_of(log, m),
         });
@@ -892,6 +898,7 @@ fn check_runs_of(
             names: vec![f.name],
             sha: f.sha.as_deref().map(sha12),
             failed: true,
+            flaky: f.flaky,
             red: false,
             event: event_of(log, m),
         });
@@ -1496,6 +1503,7 @@ fn check_runs(facts: &[TicketFacts], names: &RepoNames) -> CheckRuns {
     struct OnCommit {
         failed: bool,
         red: bool,
+        flaky: bool,
     }
     let mut out = CheckRuns::default();
     // (repo, name) -> (the runs by commit, the latest event)
@@ -1521,6 +1529,7 @@ fn check_runs(facts: &[TicketFacts], names: &RepoNames) -> CheckRuns {
             let c = commits.entry(commit.clone()).or_default();
             c.failed |= run.failed;
             c.red |= run.red;
+            c.flaky |= run.flaky;
             if (run.event.at, run.event.comment_id) >= (latest.at, latest.comment_id) {
                 *latest = run.event.clone();
             }
@@ -1534,6 +1543,7 @@ fn check_runs(facts: &[TicketFacts], names: &RepoNames) -> CheckRuns {
             commits: commits.len(),
             failed: commits.values().filter(|c| c.failed).count(),
             red: commits.values().filter(|c| c.red).count(),
+            flaky: commits.values().filter(|c| c.flaky).count(),
             latest,
         })
         .collect();

@@ -152,7 +152,8 @@ such a ticket: you or the interactive coordinator do.
 
 This runs code of a PR as `cb-headless` with nobody watching. Give that user no other access.
 The tick runs no check whose command line names a file of the repo that is not in
-`protected_paths`, it stops a check at `check_timeout`, and it starts the checks once per
+`protected_paths`, it stops a check at `check_timeout`, it runs each check `check_passes`
+times, and it starts the checks once per
 `done` and at most five times per ticket
 ([details](../design/spec/agents.md#headless-coordinator), 5a).
 
