@@ -1,0 +1,123 @@
+# The documentation site (GitHub Pages). The pages are the Markdown files of docs/, unchanged.
+# Build: pages/build.sh (the workflow .github/workflows/pages.yml runs it).
+site_name: crewboard docs
+site_description: A crew of agents. One board. Proof before Done.
+site_url: https://arconsis.github.io/crewboard/docs/
+repo_url: https://github.com/arconsis/crewboard
+repo_name: arconsis/crewboard
+edit_uri: edit/main/docs/
+docs_dir: docs
+site_dir: _site/docs
+copyright: Apache-2.0
+
+hooks:
+  - pages/hooks.py
+
+theme:
+  name: material
+  # No web fonts: the site loads nothing from a font service.
+  font: false
+  icon:
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: teal
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: black
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+extra:
+  # The logo and the site name lead to the landing page, one level above the docs.
+  homepage: https://arconsis.github.io/crewboard/
+
+markdown_extensions:
+  - tables
+  - attr_list
+  - admonition
+  - toc:
+      permalink: true
+      # Anchors as GitHub makes them, so the links of the Markdown files work on both.
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+validation:
+  links:
+    anchors: warn
+
+nav:
+  - Start:
+      - Documentation: README.md
+      - Quick try: quick-try.md
+      - Concepts: concepts.md
+      - Example session: example-session.md
+      - Getting started: getting-started.md
+  - Guides:
+      - Install: guides/install.md
+      - Owner guide: guides/owner.md
+      - Agents guide: guides/agents.md
+      - A new repo: guides/new-repo.md
+      - Branch rule: guides/branch-rule.md
+      - CI for crew pull requests: guides/ci-for-crew-prs.md
+      - CI and the host lock: guides/ci-and-host-lock.md
+      - Headless setup: guides/headless-setup.md
+      - Liveness and late work: guides/liveness.md
+      - From a repeated fault to a rule: guides/lessons.md
+      - Security: guides/security.md
+      - Extensions: guides/extensions.md
+      - Upgrade: guides/upgrade.md
+      - Move a repo: guides/repo-move.md
+  - Runtimes:
+      - Interactive Claude Code: guides/runtimes/interactive-claude.md
+      - Unattended Claude Code: guides/runtimes/unattended-claude.md
+      - Codex: guides/runtimes/codex.md
+      - Hermes cron: guides/runtimes/hermes-cron.md
+      - The gh shim: guides/runtimes/gh-shim.md
+  - Reference:
+      - CLI: reference/cli.md
+      - Refusals: reference/refusals.md
+      - Exit codes: reference/exit-codes.md
+  - Design:
+      - Overview: design/README.md
+      - Architecture: design/architecture.md
+      - Crates: design/crates-plan.md
+      - GitHub API notes: design/github-api-notes.md
+      - The port of the shell suites: design/testing-shell-suite-port.md
+      - Specification:
+          - Index: design/spec/README.md
+          - Overview: design/spec/overview.md
+          - Identity: design/spec/identity.md
+          - Messages: design/spec/messages.md
+          - Board: design/spec/board.md
+          - Tickets: design/spec/tickets.md
+          - Agents: design/spec/agents.md
+          - Events: design/spec/events.md
+          - CI: design/spec/ci.md
+          - CLI: design/spec/cli.md
+          - Host lock: design/spec/host-lock.md
+          - Profiles: design/spec/profiles.md
+          - Retro: design/spec/retro.md
+          - Security details: design/spec/security-details.md

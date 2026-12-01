@@ -1,0 +1,72 @@
+name: pages
+
+# The GitHub Pages site: the landing page (pages/landing/), the documentation (MkDocs Material,
+# from docs/) and the chapter files of the explainer video (assets of the release MEDIA_TAG).
+# A pull request only builds; a push to main builds and deploys.
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**", "mkdocs.yml", "pages/**", ".github/workflows/pages.yml"]
+  pull_request:
+    paths: ["docs/**", "mkdocs.yml", "pages/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time. A newer run waits for the running deploy and replaces a pending one.
+concurrency:
+  group: pages-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The release that holds the chapter files (S00Title.mp4 ... S12Outro.mp4). It is a media
+  # release, not a version of crewboard. A new cut of the video gets a new tag here.
+  MEDIA_TAG: explainer-media-1
+
+jobs:
+  build:
+    # ubuntu-24.04 has Python 3.12, which the pinned packages of pages/requirements.txt need.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install MkDocs Material (pinned, with hashes)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes -r pages/requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Download the video chapters
+        # A pull request builds without them: the page then says that the video is not there.
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/media"
+          gh release download "$MEDIA_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'S*.mp4' --dir "$RUNNER_TEMP/media"
+          test "$(ls "$RUNNER_TEMP/media" | wc -l)" -eq 13
+          echo "PAGES_MEDIA_DIR=$RUNNER_TEMP/media" >> "$GITHUB_ENV"
+      - name: Build the site
+        run: pages/build.sh
+      - name: Upload the site
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
