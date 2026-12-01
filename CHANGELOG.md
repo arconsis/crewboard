@@ -19,6 +19,13 @@ Added:
 - Install and Upgrade guides: sections for Homebrew and for the `.deb` and `.rpm` files. These
   channels start with the first release that ships them.
 
+Changed:
+
+- A Homebrew install: the gh shim of `agent add` and `agent shim`, and a `wake install` job
+  that runs crewboard by its own path, record `<prefix>/opt/crewboard/bin/crewboard` instead
+  of the versioned `Cellar` path. The `Cellar` path goes away with `brew upgrade` and `brew
+  cleanup`. Only when the `opt` link resolves to the same file; else the path stays as before.
+
 ## v0.16.0 (2026-12-01)
 
 Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.

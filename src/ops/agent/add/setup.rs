@@ -267,7 +267,9 @@ pub(super) fn step_shim(p: &Plan, run: &mut Run) -> Result<Ok_, Fail> {
             "run crewboard by its full path".into(),
         )
     })?;
-    let text = stub_text(&p.agent_dir, &absolute(&me), &env_link, &real);
+    // a Homebrew keg path goes away with the next upgrade: record the `opt` link
+    let me = crate::base::install_path::stable_exe(&absolute(&me));
+    let text = stub_text(&p.agent_dir, &me, &env_link, &real);
     write_stub(&bin_dir, &text).map_err(|e| {
         fail(
             strip_prefix(&e),

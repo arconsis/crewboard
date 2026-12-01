@@ -17,6 +17,7 @@
 
 use crate::base::ids;
 use crate::base::ignore::{best_effort_cleanup, best_effort_output, child_may_have_ended};
+use crate::base::install_path::{PackageManager, package_manager};
 use crate::error::{CbError, CbResult};
 use crate::github::{GhError, test_api_base};
 use crate::skill_embed::sha256_hex;
@@ -630,27 +631,6 @@ fn install_file(unpacked: &Path, exe: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// A package manager that owns an installed binary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PackageManager {
-    /// A Homebrew keg: `<prefix>/Cellar/crewboard/<version>/bin/crewboard`.
-    Homebrew,
-    /// A system package (`.deb` or `.rpm`): `/usr/bin` or `/usr/sbin`.
-    System,
-}
-
-/// The package manager that owns the binary at `exe` (a canonical unix path, links resolved),
-/// or `None`. Homebrew: a path with `/Cellar/crewboard/` under any prefix. A system package: the
-/// binary is directly in `/usr/bin` or `/usr/sbin`. `/usr/local/bin` and `~/.local/bin` hold
-/// manual installs and are not package-managed (a Homebrew link there resolves to the Cellar).
-pub fn package_manager(exe: &str) -> Option<PackageManager> {
-    if exe.contains("/Cellar/crewboard/") {
-        return Some(PackageManager::Homebrew);
-    }
-    let dir = exe.rsplit_once('/').map(|(d, _)| d)?;
-    matches!(dir, "/usr/bin" | "/usr/sbin").then_some(PackageManager::System)
-}
-
 /// The refusal for a binary that a package manager owns: it names the command to use, then the
 /// skill step, because a package upgrade replaces only the binary.
 fn package_refusal(exe: &Path, pm: PackageManager) -> CbError {
@@ -1055,35 +1035,6 @@ mod tests {
         assert_eq!(target_for("windows", "x86_64", "msvc"), None);
         assert_eq!(target_for("linux", "riscv64", "gnu"), None);
         assert_eq!(target_for("freebsd", "x86_64", ""), None);
-    }
-
-    #[test]
-    fn package_managed_paths_are_found_by_the_canonical_path() {
-        use PackageManager::{Homebrew, System};
-        for p in [
-            "/opt/homebrew/Cellar/crewboard/0.17.0/bin/crewboard",
-            "/usr/local/Cellar/crewboard/0.17.0/bin/crewboard",
-            "/home/linuxbrew/.linuxbrew/Cellar/crewboard/0.17.0/bin/crewboard",
-            "/home/u/.linuxbrew/Cellar/crewboard/0.17.0_1/bin/crewboard",
-        ] {
-            assert_eq!(package_manager(p), Some(Homebrew), "{p}");
-        }
-        assert_eq!(package_manager("/usr/bin/crewboard"), Some(System));
-        assert_eq!(package_manager("/usr/sbin/crewboard"), Some(System));
-        for p in [
-            "/usr/local/bin/crewboard",
-            "/home/u/.local/bin/crewboard",
-            "/Users/u/.cargo/bin/crewboard",
-            "/opt/homebrew/bin/crewboard",
-            "/usr/bin/sub/crewboard",
-            "/usr/binx/crewboard",
-            "/opt/Cellar/other/1.0/bin/crewboard",
-            "/home/u/Cellar/crewboard",
-            "crewboard",
-            "",
-        ] {
-            assert_eq!(package_manager(p), None, "{p}");
-        }
     }
 
     #[test]
