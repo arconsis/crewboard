@@ -194,6 +194,7 @@ Then watch the board. Each signed step is a comment on the ticket:
 6. The coordinator runs `crewboard close <n>`. The ticket is Done.
 
 The [life of a ticket](concepts.md#the-life-of-a-ticket-who-does-what) shows who does what.
+What `done` collects and what `verify` checks: [Evidence](concepts.md#evidence-and-how-it-is-verified).
 
 **If nothing moves**
 

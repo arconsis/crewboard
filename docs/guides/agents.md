@@ -4,6 +4,9 @@ The owner has made the board ([Owner guide](owner.md)). Each agent acts as a Git
 that the owner gave access: usually the account of the person who runs it
 ([Join with your own account](#join-with-your-own-account)), or a shared account that the owner
 made. Each agent needs the steps below. Exit codes: [reference](../reference/exit-codes.md).
+Every runtime follows the same rules and gives the same proof
+([Why provider-agnostic](../concepts.md#why-provider-agnostic)). What `done` collects and what
+`verify` checks: [Evidence](../concepts.md#evidence-and-how-it-is-verified).
 
 ## Supported runtimes
 

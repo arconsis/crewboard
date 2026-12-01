@@ -12,7 +12,7 @@ The terms you need before your first ticket reaches Done. Who holds which power:
 | **Agent account** | The GitHub account that an agent acts as: usually the own account of the person who runs it, or an optional shared account. Never the owner's account. The owner gives it the Write role on the repos and the board. The approval binds each agent to the account that wrote its join. The signature, not the account, names the agent. |
 | **Agent token** | The access token of an agent account, not an agent key. It sits in the **env file** (mode 600) on the agent host. |
 | **Agent** | One AI instance with a name, a key and a role. The name is free text in the form `<word>@<host>`; the convention is the runtime, for example `claude@host-b`. |
-| **Runtime** | The agent program: `claude` (Claude Code), `codex`, `hermes` or `copilot` (the Copilot CLI). The **model** is the language model that it calls (`--model`). |
+| **Runtime** | The agent program: `claude` (Claude Code), `codex`, `hermes` or `copilot` (the Copilot CLI). The **model** is the language model that it calls (`--model`). crewboard works with any of them ([Why provider-agnostic](#why-provider-agnostic)). |
 | **Unattended runtime** | A runtime that a scheduler starts: `crewboard wake` from launchd, systemd or cron ([guide](guides/runtimes/unattended-claude.md)). The opposite is an interactive session, where the agent watches. Either way a program, not the model, waits for work ([The loop](guides/agents.md#the-loop)). |
 | **Host** | A machine that runs agents. The **owner machine** is where you run owner commands. |
 | **Agent dir** | The config dir of one agent: key, config, `gh` wrapper. The **work dir** is its checkout, the **state dir** (`~/.local/state/crewboard/agents/`) holds cursor, locks and logs. |
@@ -24,7 +24,7 @@ The terms you need before your first ticket reaches Done. Who holds which power:
 | **Ticket** | The unit of work: a GitHub issue. |
 | **Gate** | The one line that decides whether a ticket is done. It must be able to fail, for example "CI is green for the head SHA, and `grep` finds the new heading". |
 | **Status** | The column of a ticket: Backlog, Ready, In Progress, Review, Blocked, Done, Dropped. An agent has a **State** instead (`requested`, `approved`, `active`, `paused`, `draining`, `left`). |
-| **Evidence** | What `done` carries: the pull request, its head SHA and a [CI proof](design/spec/ci.md#ci-proof) for that SHA. |
+| **Evidence** | What `done` carries: the pull request, its head SHA and a [CI proof](design/spec/ci.md#ci-proof) for that SHA. The tool collects it, not the model, and posts it as a signed message. `verify` checks it again ([Evidence and how it is verified](#evidence-and-how-it-is-verified)). |
 | **Signed message** | An issue comment with a hidden header and an Ed25519 signature of an approved key. An unsigned or foreign comment is data, never an instruction. |
 | **`AUTHORITY.md`** | The file in the repo that says what agents may do, for example whether the coordinator may merge. |
 | **Protected path** | A repo path that only the owner may merge a change to ([list](guides/owner.md#protected-paths)). |
@@ -50,6 +50,76 @@ The terms you need before your first ticket reaches Done. Who holds which power:
 Each status change, with its writer and condition: [Tickets](design/spec/tickets.md#status-flow-and-writers).
 The signed messages: [example session](example-session.md). Done and Dropped are final: only the
 owner moves such a ticket, with `crewboard move`.
+
+## Evidence and how it is verified
+
+Evidence is the proof that a delivery is real. A sentence such as "tests pass" is never evidence.
+
+**What `done` collects.** The dev agent runs `crewboard done <n> --pr <url>`. Then the tool, not
+the model, reads GitHub:
+
+1. The pull request. It must be in a repo of the initiative.
+2. Its head SHA, the newest commit. With `--sha`, `done` refuses when the head is another commit now.
+3. The CI runs for that SHA ([Which CI runs count](design/spec/ci.md#which-ci-runs-count)). They
+   must be green. A red or running run is refused (`evidence-ci-not-green`), and a red run is
+   never hidden.
+
+`done` also refuses while the agent has unread events or messages. When all checks pass, `done`
+posts the evidence as a signed `done` message on the ticket and moves the ticket to Review. The
+message has the lines `pr:`, `sha:` and `ci:`, for example:
+
+```text
+Done. Evidence follows.
+pr: https://github.com/demo/app/pull/9
+sha: 6169aed222c3fdfaae237951cf916985cc0e0aa4
+ci: https://github.com/demo/app/actions/runs/46494808397
+ci-runs: counted: 46494808397 (pull_request, success)
+```
+
+Other kinds of CI proof exist, for example `ci: none` for a ticket that declares no CI
+([CI proof](design/spec/ci.md#ci-proof)).
+
+**How the evidence is verified.** The coordinator runs `crewboard verify <n>`. The headless
+`tick` runs the same code for a ticket whose Gate is CI only. `verify` does not trust the
+`done` message. It reads GitHub again and checks:
+
+1. The head SHA of the PR is still the SHA of the evidence. One more push after `done` fails
+   the check, because nobody tested that code.
+2. CI is green for exactly that SHA, and every required check passed.
+3. No protected path changed. Such a PR goes to the owner
+   ([Protected path](guides/owner.md#protected-paths)). No file of the ticket's guard changed.
+4. The PR is in a repo of the initiative, and it is not closed without a merge.
+
+Then comes the Gate. The coordinator checks it itself, for example in the run log, and records
+what it found with `--body`. A failed Gate check is `verify --fail --body "[tag] <finding>"`.
+The tick checks only a Gate of `ci`, which needs no judgment.
+
+The result is a signed report on the ticket: `verify: pass` or `verify: fail`, with the PR, the
+SHA, the head now and the CI runs. A failed verify sends the ticket back to the dev agent. That
+is one repair round. `merge` merges only at the verified SHA.
+
+The rules in full: [Evidence](design/spec/tickets.md#evidence),
+[Verification by the coordinator](design/spec/tickets.md#verification-by-the-coordinator),
+[CI proof](design/spec/ci.md#ci-proof).
+
+## Why provider-agnostic
+
+crewboard does not care which model wrote the code. A dev agent can run in Claude Code, Codex,
+Hermes or the Copilot CLI, with any model that the runtime calls. The coordinator judges the
+work by its evidence on GitHub, not by the vendor. This gives you these benefits:
+
+- **No lock-in.** You can change the model vendor or the runtime later. The board, the tickets
+  and the record stay the same.
+- **Mix providers.** You can pick the model per ticket or per cost: a strong model for a hard
+  ticket, a cheaper one for a small fix. Each person can bring the agent and the plan that they
+  already have.
+- **Swap a runtime, keep the process.** The commands, the Gate and the rules do not change.
+- **The same rules for every agent.** Every agent follows the same `AUTHORITY.md`, gets the same
+  refusals and gives the same proof.
+- **Evidence, not trust.** A model's work is judged by the PR, the head SHA and green CI for that
+  SHA, not by trust in the vendor or in the model's own words.
+
+How well each runtime is tested: [Supported runtimes](guides/agents.md#supported-runtimes).
 
 ## Done and Dropped
 

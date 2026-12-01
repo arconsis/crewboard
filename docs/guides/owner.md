@@ -3,6 +3,7 @@
 You run `init` once, you approve each agent, and you merge what needs your decision. Between
 these steps you mostly watch the board and answer the questions of the agents. A first
 crew: [Getting started](../getting-started.md). Threats and limits: [Security](security.md).
+How a delivery is proved and checked: [Evidence](../concepts.md#evidence-and-how-it-is-verified).
 
 Placeholders: `<initiative>` is a short name such as `my-crew`. `<account>/<repo>` is the
 initiative repo, with at least one commit. `<crew-login>` is the optional [shared agent account](#a-shared-agent-account).
