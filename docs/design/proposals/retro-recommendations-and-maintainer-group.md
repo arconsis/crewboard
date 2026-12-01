@@ -7,9 +7,10 @@ Owner decisions (2026-12-01):
 
 - Design A: options A1 and A2, with the recommended defaults (thresholds as code constants;
   "comes back" grouped by Gate kind and repo). No model summary (A3).
-- Design B: option B1. The root owner (`owner_login`) keeps `init`, the `maintainers:` list, the
-  merges of the trust root files and the coordinator role. A deleted entry fails closed. No keys
-  per maintainer.
+- Design B: option B1. The root owner (`owner_login`) keeps `init`, the maintainer list, the
+  merges of the trust root files and the coordinator role. No keys per maintainer. After a
+  security review the list moved from `AUTHORITY.md` to comments in the registry issue (see the
+  revision at the top of Design B).
 
 The questions at the end of the page record the choices that the owner had.
 
@@ -157,7 +158,7 @@ and `/crew maintainer remove <login>` (CLI: `crewboard maintainer add|remove|lis
 user id of each maintainer is pinned. A maintainer's acts count from the add to the remove. A
 restriction by a former maintainer (reject, stop, pause) still counts. Only the root owner may
 run `init`, change the maintainer list, merge the trust root files and approve the coordinator
-role. The text below shows the first version (a list in `AUTHORITY.md`) and stays as the record
+role. The rest of this page shows the first version (a list in `AUTHORITY.md`) and stays as the record
 of the decision; where it differs, this note wins.
 
 ### Today: one owner, one login
