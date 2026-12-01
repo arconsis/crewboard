@@ -16,10 +16,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 impl AgentRuntime {
-    fn all() -> [AgentRuntime; 3] {
+    fn all() -> [AgentRuntime; 4] {
         [
             AgentRuntime::Claude,
             AgentRuntime::Codex,
+            AgentRuntime::Copilot,
             AgentRuntime::Hermes,
         ]
     }
@@ -293,7 +294,7 @@ pub(super) fn derive(
     let runtime = match a.runtime {
         Some(r) => r,
         None => first_runtime(&facts.path).ok_or(
-            "no runtime found: none of claude, codex or hermes is on the PATH; install one, or pass --runtime",
+            "no runtime found: none of claude, codex, copilot or hermes is on the PATH; install one, or pass --runtime",
         )?,
     };
     let name = match &a.name {

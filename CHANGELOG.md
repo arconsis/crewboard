@@ -2,6 +2,22 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Added:
+
+- The GitHub Copilot CLI as a wake runtime, equal to claude, codex and hermes:
+  `crewboard wake --runtime copilot`, `wake install --runtime copilot` (also with `--tick` for
+  the model of the unattended coordinator) and `agent add --runtime copilot`. A wake runs
+  `copilot -p` with an allow list (`--allow-tool`, not `--allow-all`), `--no-ask-user`,
+  `--disable-builtin-mcps` and `--secret-env-vars=COPILOT_GITHUB_TOKEN`; the coordinator gets a
+  shorter list with no `gh` rule and `--deny-tool=write`. `--allow` takes Copilot rules such as
+  `shell(npm:*)`. The Copilot CLI reads `GH_TOKEN` as its model login when
+  `COPILOT_GITHUB_TOKEN` is not set: a Copilot wake whose env file sets `GH_TOKEN` does not
+  start without `COPILOT_GITHUB_TOKEN`, so the board token of an agent never becomes the model
+  login without a word. The wake sets `COPILOT_ALLOW_ALL=false`. No events hook (as for Codex).
+  Documented, not tested on a real host: [copilot.md](docs/guides/runtimes/copilot.md).
+
 ## v0.16.0 (2026-12-01)
 
 Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.

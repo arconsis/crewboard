@@ -112,10 +112,10 @@ fn a6_a7_hw4_a_wrong_option_of_the_dev_agent_is_a_config_error_exit_4() {
         (e.code, e.text)
     };
     // A6: an unknown runtime, a missing work dir, a shim dir without a shim
-    let (c, t) = code(dev("copilot", &[], wds));
+    let (c, t) = code(dev("gemini", &[], wds));
     assert_eq!(c, 4, "{t}");
     assert!(
-        t.contains("--runtime must be claude, codex or hermes"),
+        t.contains("--runtime must be claude, codex, copilot or hermes"),
         "{t}"
     );
     let (c, t) = code(dev("claude", &[], nope.to_str().unwrap()));

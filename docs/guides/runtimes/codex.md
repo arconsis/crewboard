@@ -80,7 +80,7 @@ config dir.
 
 Do not use `--sandbox read-only`: the agent cannot edit or push. Pass your own flags with
 `--runtime-flags '...'`; the `--add-dir` flags are added in both cases. `--allow` is for Claude
-Code only. `--model <id>` picks the model (it works for every runtime). Other flag: `--ephemeral` keeps
+Code and the Copilot CLI only. `--model <id>` picks the model (it works for every runtime). Other flag: `--ephemeral` keeps
 no session file.
 
 ## Session: a fresh `codex exec` per wake

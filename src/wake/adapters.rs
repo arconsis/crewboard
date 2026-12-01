@@ -1,43 +1,56 @@
-//! The wake command of a dev agent for each runtime (Claude Code, Codex, Hermes): the argument
-//! vector, the wake prompt and the settings of the events hook. One template for all runtimes;
+//! The wake command of a dev agent for each runtime (Claude Code, Codex, Copilot CLI, Hermes): the
+//! argument vector, the wake prompt and the settings of the events hook. One template for all runtimes;
 //! the runtime is a row of a table. The model wake of the unattended coordinator
 //! (`--tick --runtime`) uses the same table with its own prompt ([`coordinator_prompt`]) and no
 //! events hook; where a runtime has a list of tools, the coordinator gets a narrower one. No `sh -c` and no quoting happen here: the result is a
 //! vector of words that `Command` runs as it is. `--print-cmd` shows it as a shell line.
 
 use super::words;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// A runtime that can run a wake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Runtime {
     Claude,
     Codex,
+    Copilot,
     Hermes,
 }
 
 impl Runtime {
+    /// Every runtime, in the order of the messages.
+    pub const ALL: [Runtime; 4] = [
+        Runtime::Claude,
+        Runtime::Codex,
+        Runtime::Copilot,
+        Runtime::Hermes,
+    ];
+
     pub fn parse(s: &str) -> Option<Runtime> {
-        match s {
-            "claude" => Some(Runtime::Claude),
-            "codex" => Some(Runtime::Codex),
-            "hermes" => Some(Runtime::Hermes),
-            _ => None,
-        }
+        Runtime::ALL.into_iter().find(|r| r.name() == s)
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Runtime::Claude => "claude",
             Runtime::Codex => "codex",
+            Runtime::Copilot => "copilot",
             Runtime::Hermes => "hermes",
         }
     }
 
+    /// Has the runtime a list of tools that `--allow` can extend?
+    pub fn has_tool_list(self) -> bool {
+        matches!(self, Runtime::Claude | Runtime::Copilot)
+    }
+
     /// The permission flags of a wake when `--runtime-flags` is not given. Claude's list of
     /// tools is in [`claude_tools`], or in [`claude_coordinator_tools`] for the model wake of the
-    /// unattended coordinator. Codex and Hermes have no list of tools: their flags are the same
-    /// for both.
+    /// unattended coordinator; the Copilot CLI's in [`copilot_tools`] and
+    /// [`copilot_coordinator_tools`]. Codex and Hermes have no list of tools: their flags are the
+    /// same for both.
     fn default_flags(self, allow: &[String], coordinator: bool) -> Vec<String> {
         match self {
             Runtime::Claude => vec![
@@ -56,6 +69,11 @@ impl Runtime {
                 "-c".into(),
                 "sandbox_workspace_write.network_access=true".into(),
             ],
+            Runtime::Copilot if coordinator => vec![
+                format!("--allow-tool={}", copilot_coordinator_tools(allow)),
+                "--deny-tool=write".into(),
+            ],
+            Runtime::Copilot => vec![format!("--allow-tool={}", copilot_tools(allow))],
             Runtime::Hermes => vec!["-Q".into(), "-s".into(), "crewboard".into()],
         }
     }
@@ -90,6 +108,67 @@ pub fn claude_coordinator_tools(allow: &[String]) -> String {
     t
 }
 
+/// The shell helpers of compound commands in the rule syntax of the Copilot CLI: the same
+/// commands as the helpers of [`claude_tools`].
+const COPILOT_HELPERS: &str = "shell(echo:*),shell(printf:*),shell(pwd),shell(test:*),shell(true),shell(ls:*),shell(cat:*),shell(head:*),shell(tail:*),shell(grep:*),shell(wc:*)";
+
+/// The tools that a Copilot CLI wake may use, as one comma list for `--allow-tool`: `crewboard`,
+/// `git`, `gh`, every file write and the shell helpers, then each `--allow` entry (a rule of the
+/// Copilot CLI, for example `shell(npm:*)`). The same rights as [`claude_tools`]. In a `-p` run
+/// the Copilot CLI denies each request that no rule allows.
+pub fn copilot_tools(allow: &[String]) -> String {
+    let mut t = format!("shell(crewboard:*),shell(git:*),shell(gh:*),write,{COPILOT_HELPERS}");
+    for a in allow {
+        t.push(',');
+        t.push_str(a);
+    }
+    t
+}
+
+/// The tools that the model wake of the unattended coordinator may use on the Copilot CLI:
+/// `crewboard`, the forms of `git` that only read and the shell helpers, then each `--allow`
+/// entry; `--deny-tool=write` comes with it. No rule for `gh`: a rule of the Copilot CLI names
+/// only the first subcommand, so `shell(gh pr)` also allows `gh pr merge`. The model reads a
+/// pull request through `crewboard mine` and `git`.
+pub fn copilot_coordinator_tools(allow: &[String]) -> String {
+    let mut t = format!(
+        "shell(crewboard:*),shell(git log),shell(git show),shell(git diff),shell(git status),{COPILOT_HELPERS}"
+    );
+    for a in allow {
+        t.push(',');
+        t.push_str(a);
+    }
+    t
+}
+
+/// The variable that holds the model login of the Copilot CLI. The CLI reads it before
+/// `GH_TOKEN` and `GITHUB_TOKEN`.
+pub const COPILOT_TOKEN_VAR: &str = "COPILOT_GITHUB_TOKEN";
+
+/// Why a Copilot CLI wake must not start with this environment, or `None`. The Copilot CLI takes
+/// `COPILOT_GITHUB_TOKEN`, else `GH_TOKEN`, else `GITHUB_TOKEN` as its model login. A wake with an
+/// env file sets `GH_TOKEN` to the board token of the agent; without `COPILOT_GITHUB_TOKEN` that
+/// token would silently become the model login. `caller` is the value of `COPILOT_GITHUB_TOKEN`
+/// in the environment of the wake, which the child inherits when the command does not set it.
+pub fn copilot_login_conflict(c: &Command, caller: Option<&OsStr>) -> Option<String> {
+    let set = |v: Option<&OsStr>| v.is_some_and(|v| !v.is_empty());
+    let mut board = false;
+    let mut login: Option<bool> = None;
+    for (k, v) in c.get_envs() {
+        if k == "GH_TOKEN" || k == "GITHUB_TOKEN" {
+            board |= set(v);
+        } else if k == COPILOT_TOKEN_VAR {
+            login = Some(set(v));
+        }
+    }
+    let login = login.unwrap_or_else(|| set(caller));
+    (board && !login).then(|| {
+        format!(
+            "the copilot runtime takes GH_TOKEN of the env file (the board account of the agent) as its model login when {COPILOT_TOKEN_VAR} is not set; put {COPILOT_TOKEN_VAR}=<token of the account with the Copilot seat> into the env file (the same token as GH_TOKEN only if the agent account has the seat)"
+        )
+    })
+}
+
 /// What the argument vector depends on.
 pub struct Spec<'a> {
     pub runtime: Runtime,
@@ -107,7 +186,8 @@ pub struct Spec<'a> {
     pub config_dir: Option<&'a Path>,
     /// The parent dir of each host lock: heavy jobs write their logs there.
     pub host_lock_parents: &'a [PathBuf],
-    /// The dirs of the installed skill (see `skill_read_dirs`); a Claude wake may read there.
+    /// The dirs of the installed skill (see `skill_read_dirs`); a Claude or Copilot CLI wake may
+    /// read there.
     pub skill_dirs: &'a [PathBuf],
     /// The `--settings` JSON of a Claude wake (the events hook); none: no hook.
     pub settings_json: Option<&'a str>,
@@ -117,10 +197,8 @@ pub struct Spec<'a> {
 /// The argument vector, the binary first. An error is a wrong combination of options.
 pub fn argv(s: &Spec) -> Result<Vec<String>, String> {
     if !s.allow.is_empty() {
-        if s.runtime != Runtime::Claude {
-            return Err(
-                "--allow is for --runtime claude (Codex and Hermes have no tool list)".to_string(),
-            );
+        if !s.runtime.has_tool_list() {
+            return Err(ALLOW_REFUSAL.to_string());
         }
         if s.flags.is_some() {
             return Err(
@@ -187,14 +265,42 @@ pub fn argv(s: &Spec) -> Result<Vec<String>, String> {
             v.push("-q".into());
             v.push(s.prompt.to_string());
         }
+        Runtime::Copilot => {
+            model(&mut v);
+            v.extend(flags);
+            // not part of the permission flags, so `--runtime-flags` keeps them: nobody answers
+            // a question; the built-in GitHub MCP server would act on GitHub with the model
+            // login, past the gh shim and the board identity; the model login never reaches the
+            // shell of the model
+            v.push("--no-ask-user".into());
+            v.push("--disable-builtin-mcps".into());
+            v.push(format!("--secret-env-vars={COPILOT_TOKEN_VAR}"));
+            // the file access of a -p run is the work dir and the temp dir; the state dir holds
+            // the events file and the message files, the lock parents the logs of heavy jobs,
+            // the skill dirs the files that the prompt names
+            add(&mut v, s.state_dir);
+            for p in s.host_lock_parents {
+                add(&mut v, p);
+            }
+            for p in s.skill_dirs {
+                add(&mut v, p);
+            }
+            v.push("-p".into());
+            v.push(s.prompt.to_string());
+        }
     }
     Ok(v)
 }
 
-/// The dirs of the installed crewboard skill that a headless Claude must read: the shared copy
-/// resolved through its symlinks (`--link` points into a clone), and the link dir of Claude that
-/// the prompt names. Only dirs that exist; none without a home.
-pub fn skill_read_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+/// The refusal of `--allow` for a runtime without a list of tools.
+pub const ALLOW_REFUSAL: &str =
+    "--allow is for --runtime claude or copilot (Codex and Hermes have no tool list)";
+
+/// The dirs of the installed crewboard skill that a headless Claude or Copilot CLI must read: the
+/// shared copy resolved through its symlinks (`--link` points into a clone), and the link dir of
+/// the runtime (Claude's for every runtime but the Copilot CLI). Only dirs that exist; none
+/// without a home.
+pub fn skill_read_dirs(home: Option<&Path>, runtime: Runtime) -> Vec<PathBuf> {
     let Some(home) = home else {
         return Vec::new();
     };
@@ -208,7 +314,10 @@ pub fn skill_read_dirs(home: Option<&Path>) -> Vec<PathBuf> {
     if let Ok(real) = shared.canonicalize() {
         push(real);
     }
-    let link = home.join(".claude/skills/crewboard");
+    let link = home.join(match runtime {
+        Runtime::Copilot => ".copilot/skills/crewboard",
+        _ => ".claude/skills/crewboard",
+    });
     if let Ok(real) = link.canonicalize() {
         push(link);
         push(real);
@@ -460,6 +569,140 @@ mod tests {
     }
 
     #[test]
+    fn every_runtime_reads_back_from_its_name() {
+        let names: Vec<&str> = Runtime::ALL.iter().map(|r| r.name()).collect();
+        assert_eq!(names, ["claude", "codex", "copilot", "hermes"]);
+        for rt in Runtime::ALL {
+            assert_eq!(Runtime::parse(rt.name()), Some(rt));
+        }
+        for bad in ["", "Copilot", "gh-copilot", "claude-code", "gemini"] {
+            assert_eq!(Runtime::parse(bad), None, "{bad}");
+        }
+        assert!(Runtime::Claude.has_tool_list() && Runtime::Copilot.has_tool_list());
+        assert!(!Runtime::Codex.has_tool_list() && !Runtime::Hermes.has_tool_list());
+    }
+
+    #[test]
+    fn a2c_copilot_argv_one_prompt_run_with_an_allow_list() {
+        let st = Path::new("/s");
+        let mut s = spec(Runtime::Copilot, st);
+        assert_eq!(
+            argv(&s).unwrap(),
+            strs(&[
+                "rt",
+                &format!("--allow-tool={}", copilot_tools(&[])),
+                "--no-ask-user",
+                "--disable-builtin-mcps",
+                "--secret-env-vars=COPILOT_GITHUB_TOKEN",
+                "--add-dir",
+                "/s",
+                "-p",
+                "P"
+            ])
+        );
+        s.model = Some("m");
+        assert_eq!(argv(&s).unwrap()[..3], strs(&["rt", "--model", "m"])[..]);
+        // the rights of the Claude list, in the rule syntax of the Copilot CLI; no allow-all
+        let t = copilot_tools(&[]);
+        assert!(
+            t.starts_with("shell(crewboard:*),shell(git:*),shell(gh:*),write,shell(echo:*),"),
+            "{t}"
+        );
+        assert!(t.ends_with("shell(wc:*)") && !t.contains(' '), "{t}");
+        let v = argv(&s).unwrap();
+        for no in [
+            "--allow-all",
+            "--allow-all-tools",
+            "--allow-all-paths",
+            "--yolo",
+        ] {
+            assert!(!v.contains(&no.to_string()), "{no}");
+        }
+        // --allow appends a rule; --runtime-flags replaces only the tool rules
+        let allow = strs(&["shell(npm:*)"]);
+        let mut a = spec(Runtime::Copilot, st);
+        a.allow = &allow;
+        assert!(
+            argv(&a)
+                .unwrap()
+                .iter()
+                .any(|w| w.ends_with(",shell(wc:*),shell(npm:*)"))
+        );
+        let mut f = spec(Runtime::Copilot, st);
+        f.flags = Some(strs(&["--allow-tool=write"]));
+        assert_eq!(
+            argv(&f).unwrap(),
+            strs(&[
+                "rt",
+                "--allow-tool=write",
+                "--no-ask-user",
+                "--disable-builtin-mcps",
+                "--secret-env-vars=COPILOT_GITHUB_TOKEN",
+                "--add-dir",
+                "/s",
+                "-p",
+                "P"
+            ])
+        );
+        // the add-dirs of a Claude wake: the state dir, the lock parents and the skill dirs
+        let parents = [PathBuf::from("/locks")];
+        let skill = [PathBuf::from("/real/skill")];
+        let mut d = spec(Runtime::Copilot, st);
+        d.host_lock_parents = &parents;
+        d.skill_dirs = &skill;
+        d.config_dir = Some(Path::new("/cfg"));
+        let adds: Vec<String> = argv(&d)
+            .unwrap()
+            .windows(2)
+            .filter(|w| w[0] == "--add-dir")
+            .map(|w| w[1].clone())
+            .collect();
+        assert_eq!(adds, ["/s", "/locks", "/real/skill"]);
+        // no hook settings: the Copilot CLI has no flag for them
+        let mut h = spec(Runtime::Copilot, st);
+        h.settings_json = Some("{}");
+        assert!(!argv(&h).unwrap().contains(&"--settings".to_string()));
+    }
+
+    #[test]
+    fn a2d_a_copilot_wake_never_takes_the_board_token_as_its_model_login() {
+        let tok = Some(OsStr::new("x"));
+        // an env file sets GH_TOKEN, and nothing sets COPILOT_GITHUB_TOKEN: refused
+        let mut c = Command::new("copilot");
+        c.env("GH_TOKEN", "tok-value-1");
+        let e = copilot_login_conflict(&c, None).unwrap();
+        // the text names the variable, never the value of a token
+        assert!(
+            e.contains("COPILOT_GITHUB_TOKEN") && !e.contains("tok-value-1"),
+            "{e}"
+        );
+        let mut c = Command::new("copilot");
+        c.env("GITHUB_TOKEN", "board");
+        assert!(copilot_login_conflict(&c, None).is_some());
+        // a login of its own, from the env file or from the caller: no conflict
+        let mut c = Command::new("copilot");
+        c.env("GH_TOKEN", "board")
+            .env("COPILOT_GITHUB_TOKEN", "seat");
+        assert_eq!(copilot_login_conflict(&c, None), None);
+        let mut c = Command::new("copilot");
+        c.env("GH_TOKEN", "board");
+        assert_eq!(copilot_login_conflict(&c, tok), None);
+        // an empty or removed login does not count
+        let mut c = Command::new("copilot");
+        c.env("GH_TOKEN", "board").env("COPILOT_GITHUB_TOKEN", "");
+        assert!(copilot_login_conflict(&c, tok).is_some());
+        let mut c = Command::new("copilot");
+        c.env("GH_TOKEN", "board")
+            .env_remove("COPILOT_GITHUB_TOKEN");
+        assert!(copilot_login_conflict(&c, tok).is_some());
+        // no board token in the command (no env file): the stored login of the CLI is used
+        let mut c = Command::new("copilot");
+        c.env_remove("GH_TOKEN").env("GH_TOKEN", "");
+        assert_eq!(copilot_login_conflict(&c, None), None);
+        assert_eq!(copilot_login_conflict(&Command::new("copilot"), None), None);
+    }
+
+    #[test]
     fn a5_runtime_flags_replace_the_defaults() {
         let st = Path::new("/s");
         let mut s = spec(Runtime::Claude, st);
@@ -482,10 +725,17 @@ mod tests {
         );
         let mut x = spec(Runtime::Codex, st);
         x.allow = &allow;
+        assert_eq!(argv(&x).unwrap_err(), ALLOW_REFUSAL);
+        let mut h = spec(Runtime::Hermes, st);
+        h.allow = &allow;
+        assert_eq!(argv(&h).unwrap_err(), ALLOW_REFUSAL);
+        let mut cp = spec(Runtime::Copilot, st);
+        cp.allow = &allow;
+        cp.flags = Some(vec![]);
         assert!(
-            argv(&x)
+            argv(&cp)
                 .unwrap_err()
-                .contains("--allow is for --runtime claude")
+                .contains("with --runtime-flags write the whole list there")
         );
         s.flags = Some(vec![]);
         assert!(
@@ -556,22 +806,40 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a8c_skill_read_dirs_resolve_the_symlinks_and_skip_what_is_missing() {
-        assert!(skill_read_dirs(None).is_empty());
+        assert!(skill_read_dirs(None, Runtime::Claude).is_empty());
         let t = std::env::temp_dir().join(format!("cb-skilldirs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&t);
         std::fs::create_dir_all(&t).unwrap();
-        assert!(skill_read_dirs(Some(&t)).is_empty(), "no skill installed");
+        assert!(
+            skill_read_dirs(Some(&t), Runtime::Claude).is_empty(),
+            "no skill installed"
+        );
         let clone = t.join("clone/skill");
         std::fs::create_dir_all(&clone).unwrap();
         let shared = t.join(".config/agent-skills/crewboard");
         std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&clone, &shared).unwrap();
         let real = clone.canonicalize().unwrap();
-        assert_eq!(skill_read_dirs(Some(&t)), vec![real.clone()]);
+        assert_eq!(
+            skill_read_dirs(Some(&t), Runtime::Claude),
+            vec![real.clone()]
+        );
         let link = t.join(".claude/skills/crewboard");
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&shared, &link).unwrap();
-        assert_eq!(skill_read_dirs(Some(&t)), [real, link]);
+        assert_eq!(
+            skill_read_dirs(Some(&t), Runtime::Claude),
+            [real.clone(), link]
+        );
+        // the Copilot CLI has its own link dir; Claude's is not named for it
+        assert_eq!(
+            skill_read_dirs(Some(&t), Runtime::Copilot),
+            vec![real.clone()]
+        );
+        let cop = t.join(".copilot/skills/crewboard");
+        std::fs::create_dir_all(cop.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&shared, &cop).unwrap();
+        assert_eq!(skill_read_dirs(Some(&t), Runtime::Copilot), [real, cop]);
         let _ = std::fs::remove_dir_all(&t);
     }
 
@@ -758,14 +1026,64 @@ mod coordinator_tests {
         assert!(v.iter().any(|w| w.ends_with(",Bash(wc *),Bash(gh api *)")));
         let mut x = spec(Runtime::Codex, st, cfg);
         x.allow = &allow;
-        assert!(
-            argv(&x)
-                .unwrap_err()
-                .contains("--allow is for --runtime claude")
-        );
+        assert_eq!(argv(&x).unwrap_err(), ALLOW_REFUSAL);
         let mut h = spec(Runtime::Hermes, st, cfg);
         h.flags = Some(strs(&["-Q"]));
         assert_eq!(argv(&h).unwrap(), strs(&["rt", "chat", "-Q", "-q", "P"]));
+        // the Copilot CLI: the narrower list, every write denied; the state dir is readable
+        assert_eq!(
+            argv(&spec(Runtime::Copilot, st, cfg)).unwrap(),
+            strs(&[
+                "rt",
+                &format!("--allow-tool={}", copilot_coordinator_tools(&[])),
+                "--deny-tool=write",
+                "--no-ask-user",
+                "--disable-builtin-mcps",
+                "--secret-env-vars=COPILOT_GITHUB_TOKEN",
+                "--add-dir",
+                "/s",
+                "-p",
+                "P"
+            ])
+        );
+        let mut cp = spec(Runtime::Copilot, st, cfg);
+        let allow = strs(&["shell(gh pr)"]);
+        cp.allow = &allow;
+        assert!(
+            argv(&cp)
+                .unwrap()
+                .iter()
+                .any(|w| w.ends_with(",shell(wc:*),shell(gh pr)"))
+        );
+    }
+
+    #[test]
+    fn the_copilot_coordinator_list_has_no_write_no_gh_and_only_reading_forms_of_git() {
+        let t = copilot_coordinator_tools(&[]);
+        let tools: Vec<&str> = t.split(',').collect();
+        assert_eq!(tools[0], "shell(crewboard:*)");
+        for no in ["write", "shell(git:*)", "shell(gh:*)"] {
+            assert!(!tools.contains(&no), "{no} in {t}");
+        }
+        assert!(!tools.iter().any(|x| x.starts_with("shell(gh")), "{t}");
+        let git: Vec<&&str> = tools
+            .iter()
+            .filter(|x| x.starts_with("shell(git "))
+            .collect();
+        assert_eq!(
+            git,
+            [
+                &"shell(git log)",
+                &"shell(git show)",
+                &"shell(git diff)",
+                &"shell(git status)"
+            ]
+        );
+        // every other tool is a tool of the dev list
+        let dev = copilot_tools(&[]);
+        for tool in tools.iter().filter(|x| !x.starts_with("shell(git ")) {
+            assert!(dev.split(',').any(|d| d == *tool), "{tool}");
+        }
     }
 
     #[test]

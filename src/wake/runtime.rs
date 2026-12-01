@@ -102,6 +102,20 @@ impl Flow<'_, '_> {
     fn spawn_wake(&self, cmd: &str, reason: Reason) -> std::io::Result<Child> {
         let broken = self.reset_write_count();
         let mut c = self.wake_child(cmd, reason, crate::agent_env::current());
+        // the Copilot CLI takes GH_TOKEN as its model login when it has no login of its own:
+        // the board token of the agent must not become it without a word
+        if self
+            .s
+            .direct
+            .as_ref()
+            .is_some_and(|d| d.runtime == super::adapters::Runtime::Copilot.name())
+            && let Some(why) = super::adapters::copilot_login_conflict(
+                &c,
+                std::env::var_os(super::adapters::COPILOT_TOKEN_VAR).as_deref(),
+            )
+        {
+            return Err(std::io::Error::other(why));
+        }
         if let Some(why) = broken {
             c.env(
                 crate::ctx::WAKE_WRITES_ENV,

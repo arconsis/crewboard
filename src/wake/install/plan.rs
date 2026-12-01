@@ -292,16 +292,16 @@ fn check_model(a: &WakeArgs, t: &Target, sys: &dyn Sys) -> Result<String, String
         None => return Err("--work-dir must be an existing directory: ".into()),
     }
     let runtime = j.runtime.clone().unwrap_or_default();
-    if !["claude", "codex", "hermes"].contains(&runtime.as_str()) {
-        return Err("--runtime must be claude, codex or hermes".into());
-    }
+    let Some(rt) = crate::wake::adapters::Runtime::parse(&runtime) else {
+        return Err(crate::wake::job::RUNTIME_REFUSAL.into());
+    };
     if let Some(e) = &j.events_every
         && (e.is_empty() || !e.bytes().all(|b| b.is_ascii_digit()))
     {
         return Err(format!("--events-every needs whole seconds, got '{e}'"));
     }
-    if !j.allow.is_empty() && runtime != "claude" {
-        return Err("--allow is for --runtime claude (Codex and Hermes have no tool list)".into());
+    if !j.allow.is_empty() && !rt.has_tool_list() {
+        return Err(crate::wake::adapters::ALLOW_REFUSAL.into());
     }
     Ok(runtime)
 }

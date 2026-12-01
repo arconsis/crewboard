@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 /// The options that make the wake command of a dev agent. All of them need `--runtime`.
 #[derive(Debug, Args, Clone, Default)]
 pub struct AgentArgs {
-    /// The runtime of the wake: claude, codex or hermes. The wake command, its prompt and its
+    /// The runtime of the wake: claude, codex, copilot or hermes. The wake command, its prompt and its
     /// permission flags come from it (`--print-cmd` shows them). With `--tick`: the model of the
     /// unattended coordinator, which starts after the tick only when a ticket needs a judgment
     /// and `unattended_coordinator` of AUTHORITY.md is not `off`.
@@ -176,6 +176,15 @@ fn wake_env(
     Ok((path, env))
 }
 
+/// What the runtime itself needs in the environment of the wake. The Copilot CLI: a
+/// `COPILOT_ALLOW_ALL` of the caller or of the env file (`true` allows every tool and trusts the
+/// work dir) must not lift the allow list, so the wake turns it off.
+fn runtime_env(runtime: Runtime, env: &mut Vec<(String, String)>) {
+    if runtime == Runtime::Copilot {
+        env.push(("COPILOT_ALLOW_ALL".into(), "false".into()));
+    }
+}
+
 /// The program of the runtime: its name, or the binary that `--runtime-bin` gives.
 fn runtime_bin(a: &AgentArgs, runtime: Runtime, path: Option<&str>) -> Result<String, String> {
     // a given binary is a path, or a name that is looked up on the PATH of the wake; the wake
@@ -228,6 +237,9 @@ fn events_hook_settings(
     })
 }
 
+/// The refusal of a `--runtime` that is no runtime of the table.
+pub const RUNTIME_REFUSAL: &str = "--runtime must be claude, codex, copilot or hermes";
+
 /// The wake command of the dev agent; `None` when `--runtime` is not given. An error is the text
 /// of a wrong option (exit 4).
 pub fn build(i: &Inputs) -> Result<Option<Direct>, String> {
@@ -244,7 +256,7 @@ pub fn build(i: &Inputs) -> Result<Option<Direct>, String> {
         return Err("--runtime and --wake-cmd exclude each other".to_string());
     }
     let Some(runtime) = Runtime::parse(rt_name) else {
-        return Err("--runtime must be claude, codex or hermes".to_string());
+        return Err(RUNTIME_REFUSAL.to_string());
     };
     if i.tick {
         return build_coordinator(i, runtime).map(Some);
@@ -293,7 +305,8 @@ pub fn build(i: &Inputs) -> Result<Option<Direct>, String> {
         .filter(|p| !p.as_os_str().is_empty())
         .collect();
 
-    let (path, env) = wake_env(a, i.path_env, &host_locks)?;
+    let (path, mut env) = wake_env(a, i.path_env, &host_locks)?;
+    runtime_env(runtime, &mut env);
     let bin = runtime_bin(a, runtime, path.as_deref())?;
     let config_dir = i.config_dir.map(abs);
     let prompt = adapters::prompt(
@@ -315,7 +328,7 @@ pub fn build(i: &Inputs) -> Result<Option<Direct>, String> {
         state_dir: &i.paths.dir,
         config_dir: config_dir.as_deref(),
         host_lock_parents: &parents,
-        skill_dirs: &adapters::skill_read_dirs(i.home),
+        skill_dirs: &adapters::skill_read_dirs(i.home, runtime),
         settings_json: settings.as_deref(),
         prompt: &prompt,
         coordinator: false,
@@ -381,7 +394,8 @@ fn build_coordinator(i: &Inputs, runtime: Runtime) -> Result<Direct, String> {
         None => None,
         Some(s) => Some(words::split(s).map_err(|e| format!("--runtime-flags: {e}"))?),
     };
-    let (path, env) = wake_env(a, i.path_env, &[])?;
+    let (path, mut env) = wake_env(a, i.path_env, &[])?;
+    runtime_env(runtime, &mut env);
     let bin = runtime_bin(a, runtime, path.as_deref())?;
     let config_dir = i.config_dir.map(abs);
     let prompt = adapters::coordinator_prompt(
@@ -399,7 +413,7 @@ fn build_coordinator(i: &Inputs, runtime: Runtime) -> Result<Direct, String> {
         state_dir: &i.paths.dir,
         config_dir: config_dir.as_deref(),
         host_lock_parents: &[],
-        skill_dirs: &adapters::skill_read_dirs(i.home),
+        skill_dirs: &adapters::skill_read_dirs(i.home, runtime),
         settings_json: None,
         prompt: &prompt,
         coordinator: true,
@@ -552,7 +566,18 @@ mod tests {
     fn a6_refusals() {
         let rig = Rig::new();
         let e = |a: &AgentArgs| rig.build(a).unwrap_err();
-        assert!(e(&rig.args("copilot")).contains("--runtime must be claude, codex or hermes"));
+        for bad in ["gemini", "Copilot", "claude-code"] {
+            assert_eq!(e(&rig.args(bad)), RUNTIME_REFUSAL, "{bad}");
+        }
+        // every runtime of the table is accepted; only the Copilot CLI turns COPILOT_ALLOW_ALL off
+        for rt in Runtime::ALL {
+            let d = rig.build(&rig.args(rt.name())).unwrap().unwrap();
+            let off = d
+                .env
+                .iter()
+                .any(|(k, v)| k == "COPILOT_ALLOW_ALL" && v == "false");
+            assert_eq!(off, rt == Runtime::Copilot, "{rt:?}");
+        }
         let mut a = rig.args("claude");
         a.work_dir = Some(rig.p("nope"));
         assert!(e(&a).contains("--work-dir must be an existing directory"));
@@ -967,7 +992,7 @@ mod tests {
                     .argv
                     .contains(&"--settings".to_string())
             );
-            for rt in ["codex", "hermes"] {
+            for rt in ["codex", "copilot", "hermes"] {
                 let d = rig.build(&rig.args(rt)).unwrap().unwrap();
                 assert!(!d.argv.contains(&"--settings".to_string()), "{rt}");
             }
@@ -1078,6 +1103,20 @@ mod coordinator_tests {
                 ],
             ),
             (
+                "copilot",
+                vec![
+                    "copilot".to_string(),
+                    format!("--allow-tool={}", adapters::copilot_coordinator_tools(&[])),
+                    "--deny-tool=write".into(),
+                    "--no-ask-user".into(),
+                    "--disable-builtin-mcps".into(),
+                    "--secret-env-vars=COPILOT_GITHUB_TOKEN".into(),
+                    "--add-dir".into(),
+                    state.clone(),
+                    "-p".into(),
+                ],
+            ),
+            (
                 "hermes",
                 vec![
                     "hermes".to_string(),
@@ -1111,6 +1150,9 @@ mod coordinator_tests {
             let env = |k: &str| d.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
             assert_eq!(env("CREWBOARD_WAKE"), Some("1"));
             assert_eq!(env("CREWBOARD_LOCK_RUN_DIRS"), Some(""));
+            // the Copilot CLI cannot lift its allow list through the environment
+            let allow_all = (rt == "copilot").then_some("false");
+            assert_eq!(env("COPILOT_ALLOW_ALL"), allow_all, "{rt}");
         }
         // the prompt names the judgment file of the state dir, and no events file
         assert!(
@@ -1124,13 +1166,13 @@ mod coordinator_tests {
     fn the_options_that_cannot_work_with_a_coordinator_job_are_refused_with_their_reason() {
         let r = rig();
         let e = |a: &AgentArgs| build_tick(&r, a).unwrap_err();
-        assert!(e(&args(&r, "copilot")).contains("--runtime must be claude, codex or hermes"));
+        assert_eq!(e(&args(&r, "gemini")), RUNTIME_REFUSAL);
         let mut a = args(&r, "codex");
         a.work_dir = None;
         assert!(e(&a).contains("--work-dir is required with --tick --runtime"));
         a.work_dir = Some(r.dir.path().join("nope"));
         assert!(e(&a).contains("--work-dir must be an existing directory"));
-        for rt in ["claude", "codex", "hermes"] {
+        for rt in ["claude", "codex", "copilot", "hermes"] {
             let mut a = args(&r, rt);
             a.events_every = Some("60".into());
             assert!(e(&a).contains("--events-every is for a dev agent"), "{rt}");

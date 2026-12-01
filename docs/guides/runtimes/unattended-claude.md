@@ -137,12 +137,12 @@ call; `--no-events-hook` turns the hook off). The cursor moves with the poll, as
 
 ## The wake command (`crewboard wake --runtime`)
 
-The hidden `crewboard wake --runtime claude|codex|hermes --agent A --initiative I --work-dir D`
+The hidden `crewboard wake --runtime claude|codex|copilot|hermes --agent A --initiative I --work-dir D`
 builds the wake command itself: the runtime, its permission flags, the writable
 dirs, the prompt and (Claude) the events hook. It starts the runtime as a program with an argument
 list, in the work dir, with no `sh -c` and no quoting. `--print-cmd` prints the command and starts
 nothing: `cd <work dir> && <words>`, each word quoted only when a shell needs it. The options are
-those of `wake install`: `--model`, `--allow` (claude), `--runtime-flags`, `--runtime-bin`,
+those of `wake install`: `--model`, `--allow` (claude, copilot), `--runtime-flags`, `--runtime-bin`,
 `--prompt-extra`, `--host-lock`, `--shim-dir`, `--no-events-hook`, `--events-every`. The events
 file is `<state dir>/events.txt`. The wake gets `CREWBOARD_WAKE=1` and
 `CREWBOARD_LOCK_RUN_DIRS` (the `--host-lock` dirs). The prompt names `crewboard lock run`, not
@@ -233,7 +233,8 @@ writes message text with the Write tool and passes `--body-file` or `git commit 
 
 Model: `--model <id>` sets the model of the wake (for example a small model for routine dev
 tickets). Without it the runtime's default applies. `wake install` stores it in the wrapper, so a
-later change is one `wake install` again. The same option works for Codex and Hermes.
+later change is one `wake install` again. The same option works for Codex, the Copilot CLI and
+Hermes.
 
 ## Time budget of a wake
 
@@ -297,8 +298,8 @@ Its log is `~/.local/state/crewboard/agents/<initiative>-<agent-dir>-headless/wa
 A model for the tickets that the tick leaves for a judgment is optional and off by default.
 `crewboard wake install --tick --runtime claude --work-dir <dir> --agent-dir <headless dir>`
 makes Claude Code that model: the flags of a dev wake with a shorter list of tools, another
-prompt and no events hook. Codex and Hermes work the same way (`--runtime codex`, `--runtime
-hermes`). The steps and the limits are in
+prompt and no events hook. Codex, the Copilot CLI and Hermes work the same way (`--runtime
+codex`, `--runtime copilot`, `--runtime hermes`). The steps and the limits are in
 [headless-setup.md](../headless-setup.md#a-model-for-the-tickets-that-need-a-judgment-optional).
 
 ## Stop, pause, remove
