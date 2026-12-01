@@ -2,6 +2,8 @@
 //! directory), then run `skill install` of the new binary.
 //!
 //! Steps, in this order, and nothing on the host changes before step 4 has passed:
+//! 0. refuse a binary that a package manager owns (Homebrew, or `/usr/bin` of a deb or rpm),
+//!    also for `--check`: that manager upgrades it;
 //! 1. pick the source: the latest release, `--release vX.Y.Z`, or `--from DIR` (no network);
 //! 2. get `SHA256SUMS` and `crewboard-<version>-<target>.tar.gz`;
 //! 3. verify: the sums list the tarball once and match, the tarball has one top directory named
@@ -628,15 +630,61 @@ fn install_file(unpacked: &Path, exe: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// A package manager that owns an installed binary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageManager {
+    /// A Homebrew keg: `<prefix>/Cellar/crewboard/<version>/bin/crewboard`.
+    Homebrew,
+    /// A system package (`.deb` or `.rpm`): `/usr/bin` or `/usr/sbin`.
+    System,
+}
+
+/// The package manager that owns the binary at `exe` (a canonical unix path, links resolved),
+/// or `None`. Homebrew: a path with `/Cellar/crewboard/` under any prefix. A system package: the
+/// binary is directly in `/usr/bin` or `/usr/sbin`. `/usr/local/bin` and `~/.local/bin` hold
+/// manual installs and are not package-managed (a Homebrew link there resolves to the Cellar).
+pub fn package_manager(exe: &str) -> Option<PackageManager> {
+    if exe.contains("/Cellar/crewboard/") {
+        return Some(PackageManager::Homebrew);
+    }
+    let dir = exe.rsplit_once('/').map(|(d, _)| d)?;
+    matches!(dir, "/usr/bin" | "/usr/sbin").then_some(PackageManager::System)
+}
+
+/// The refusal for a binary that a package manager owns: it names the command to use, then the
+/// skill step, because a package upgrade replaces only the binary.
+fn package_refusal(exe: &Path, pm: PackageManager) -> CbError {
+    let how = match pm {
+        PackageManager::Homebrew => {
+            "Homebrew owns it: upgrade with `brew upgrade crewboard`".to_string()
+        }
+        PackageManager::System => {
+            "a system package (deb or rpm) owns it: upgrade with `sudo apt install --only-upgrade crewboard` or `sudo dnf upgrade crewboard`, or install the new package file of the release".to_string()
+        }
+    };
+    CbError::refused(
+        ids::UPDATE_PACKAGE_MANAGED,
+        format!(
+            "{} is package-managed; {how}, then run `crewboard skill install`. Nothing was changed",
+            exe.display()
+        ),
+    )
+}
+
 /// `crewboard update`. The result is the exit code: 0, or 3 (a `FAILED:` step). A rule that
-/// says no (a bad checksum, tarball or version, an unknown target, a missing release) is an
-/// error with exit 2, a GitHub or network failure 3 or 4 (a refused token).
+/// says no (a package-managed binary, a bad checksum, tarball or version, an unknown target, a
+/// missing release) is an error with exit 2, a GitHub or network failure 3 or 4 (a refused
+/// token).
 pub fn update(
     a: &UpdateArgs,
     exe: &Path,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> CbResult<u8> {
+    // before any download or write, also for `--check`
+    if let Some(pm) = package_manager(&exe.to_string_lossy()) {
+        return Err(package_refusal(exe, pm));
+    }
     let target = target_triple().ok_or_else(|| {
         CbError::refused(
             ids::UPDATE_TARGET,
@@ -1007,6 +1055,68 @@ mod tests {
         assert_eq!(target_for("windows", "x86_64", "msvc"), None);
         assert_eq!(target_for("linux", "riscv64", "gnu"), None);
         assert_eq!(target_for("freebsd", "x86_64", ""), None);
+    }
+
+    #[test]
+    fn package_managed_paths_are_found_by_the_canonical_path() {
+        use PackageManager::{Homebrew, System};
+        for p in [
+            "/opt/homebrew/Cellar/crewboard/0.17.0/bin/crewboard",
+            "/usr/local/Cellar/crewboard/0.17.0/bin/crewboard",
+            "/home/linuxbrew/.linuxbrew/Cellar/crewboard/0.17.0/bin/crewboard",
+            "/home/u/.linuxbrew/Cellar/crewboard/0.17.0_1/bin/crewboard",
+        ] {
+            assert_eq!(package_manager(p), Some(Homebrew), "{p}");
+        }
+        assert_eq!(package_manager("/usr/bin/crewboard"), Some(System));
+        assert_eq!(package_manager("/usr/sbin/crewboard"), Some(System));
+        for p in [
+            "/usr/local/bin/crewboard",
+            "/home/u/.local/bin/crewboard",
+            "/Users/u/.cargo/bin/crewboard",
+            "/opt/homebrew/bin/crewboard",
+            "/usr/bin/sub/crewboard",
+            "/usr/binx/crewboard",
+            "/opt/Cellar/other/1.0/bin/crewboard",
+            "/home/u/Cellar/crewboard",
+            "crewboard",
+            "",
+        ] {
+            assert_eq!(package_manager(p), None, "{p}");
+        }
+    }
+
+    #[test]
+    fn update_refuses_a_package_managed_binary_and_writes_nothing() {
+        let a = UpdateArgs {
+            release: None,
+            from: Some(PathBuf::from("/nonexistent-cb-update-source")),
+            repo: DEFAULT_REPO.to_string(),
+            check: false,
+        };
+        for (exe, want) in [
+            (
+                "/opt/homebrew/Cellar/crewboard/0.17.0/bin/crewboard",
+                "brew upgrade crewboard",
+            ),
+            ("/usr/bin/crewboard", "sudo apt install --only-upgrade"),
+        ] {
+            for check in [false, true] {
+                let a = UpdateArgs { check, ..a.clone() };
+                let (mut out, mut err) = (Vec::new(), Vec::new());
+                let e = update(&a, Path::new(exe), &mut out, &mut err).unwrap_err();
+                assert_eq!(e.exit(), crate::exit::Exit::Refused, "{e}");
+                let CbError::Refused(r) = &e else {
+                    panic!("{e}")
+                };
+                assert_eq!(r.rule, ids::UPDATE_PACKAGE_MANAGED);
+                let m = e.to_string();
+                assert!(m.contains(want), "{m}");
+                assert!(m.contains("crewboard skill install"), "{m}");
+                // refused before the first line, the source or any write
+                assert!(out.is_empty() && err.is_empty(), "{out:?} {err:?}");
+            }
+        }
     }
 
     #[test]

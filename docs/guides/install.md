@@ -12,9 +12,36 @@ checksum, installs the binary to `~/.local/bin`, and runs `crewboard skill insta
 and the skill come from one release, so they have the same version. Upgrade with
 `crewboard update` (see [Upgrade](upgrade.md)).
 
-Other ways: [the manual download](#manual-download) (the same steps by hand), and
+Other ways: [a package manager](#install-with-a-package-manager),
+[the manual download](#manual-download) (the same steps by hand), and
 [build from source](#build-from-source) (for contributors, and for a platform without a prebuilt
 binary).
+
+## Install with a package manager
+
+These channels start with the first release that ships them. An earlier release has no
+formula and no package file.
+
+Homebrew (macOS and Linux):
+
+```sh
+brew install arconsis/tap/crewboard
+crewboard skill install
+```
+
+A `.deb` or `.rpm` file from the release (Linux). Download the file for your version and CPU
+from the release page, then install it:
+
+```sh
+sudo apt install ./crewboard_<version>_<arch>.deb        # Debian, Ubuntu
+sudo dnf install ./crewboard-<version>-1.<arch>.rpm      # Fedora, RHEL
+crewboard skill install
+```
+
+The package installs only the binary (`/usr/bin/crewboard`). The skill is inside the binary.
+Run `crewboard skill install` as each user that runs an agent. The package manager owns the
+binary, so upgrade it with the package manager, not with `crewboard update` (see
+[Upgrade a package install](upgrade.md#upgrade-a-package-install)).
 
 ## What you need
 
