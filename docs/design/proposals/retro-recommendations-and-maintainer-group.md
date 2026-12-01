@@ -149,6 +149,17 @@ a model would say, and a model would add a path from comment text into owner adv
 
 ## Design B: from one owner to a maintainer group
 
+**Revision 2026-12-01.** A security review changed where the list lives. The check "the root
+owner merged the last change of `AUTHORITY.md`" reads the git history, and any account with
+Write could spoof it. So the list is no longer in `AUTHORITY.md`. The root owner (`owner_login`)
+adds and removes maintainers with comments in the registry issue: `/crew maintainer add <login>`
+and `/crew maintainer remove <login>` (CLI: `crewboard maintainer add|remove|list`). The GitHub
+user id of each maintainer is pinned. A maintainer's acts count from the add to the remove. A
+restriction by a former maintainer (reject, stop, pause) still counts. Only the root owner may
+run `init`, change the maintainer list, merge the trust root files and approve the coordinator
+role. The text below shows the first version (a list in `AUTHORITY.md`) and stays as the record
+of the decision; where it differs, this note wins.
+
 ### Today: one owner, one login
 
 The owner is one GitHub login, `owner_login` in `.crewboard.toml`

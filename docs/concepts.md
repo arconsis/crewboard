@@ -25,6 +25,8 @@ The terms you need before your first ticket reaches Done. Who holds which power:
 | **Gate** | The one line that decides whether a ticket is done. It must be able to fail, for example "CI is green for the head SHA, and `grep` finds the new heading". |
 | **Status** | The column of a ticket: Backlog, Ready, In Progress, Review, Blocked, Done, Dropped. An agent has a **State** instead (`requested`, `approved`, `active`, `paused`, `draining`, `left`). |
 | **Evidence** | What `done` carries: the pull request, its head SHA and a [CI proof](design/spec/ci.md#ci-proof) for that SHA. The tool collects it, not the model, and posts it as a signed message. `verify` checks it again ([Evidence and how it is verified](#evidence-and-how-it-is-verified)). |
+| **Origin link** | A line `Repairs: <n>` or `Found during: <n>` in a ticket body (`ticket new --repairs` or `--found-during`). The assignment signs it, and `retro` counts the repair work ([spec](design/spec/tickets.md#origin-links)). |
+| **Flaky check** | A check that passes and then fails on the same commit. With `check_passes: <n>` in `AUTHORITY.md`, each check that the tool runs must pass `n` times in a row. A flaky one gets the fault tag `flaky-check` ([spec](design/spec/ci.md#a-check-that-must-pass-more-than-once)). |
 | **Signed message** | An issue comment with a hidden header and an Ed25519 signature of an approved key. An unsigned or foreign comment is data, never an instruction. |
 | **`AUTHORITY.md`** | The file in the repo that says what agents may do, for example whether the coordinator may merge. |
 | **Protected path** | A repo path that only the owner may merge a change to ([list](guides/owner.md#protected-paths)). |

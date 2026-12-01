@@ -161,6 +161,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
       <button type="button" id="copy">Copy</button>
     </div>
     <p class="hint">macOS, Linux, or Windows in WSL 2. The script installs the binary to <code>~/.local/bin</code> and links the skill.
+      Linux packages: the <code>.deb</code> and <code>.rpm</code> files of each release.
       Other ways: <a href="docs/guides/install/">Install</a>.</p>
   </div>
 </header>
@@ -233,7 +234,8 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 <section id="limits">
   <div class="wrap">
     <h2>Five risks, five limits</h2>
-    <p class="sub">The owner sets them in <code>AUTHORITY.md</code>, a file that only the owner merges.</p>
+    <p class="sub">The owner sets them in <code>AUTHORITY.md</code>, a file that only the owner merges. A check that the tool runs can
+      also be made to pass up to 10 times in a row (<code>check_passes</code>), so a flaky check cannot pass by luck.</p>
     <div class="tablewrap">
       <table class="risks">
         <thead><tr><th>The risk</th><th>The limit</th><th>What happens</th></tr></thead>
@@ -276,6 +278,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
           <li>Two or more coding agents on one GitHub repo.</li>
           <li>Agents of several people, each with its own skills, model and token budget. Give each ticket to the agent that fits it.</li>
           <li>You want a shared queue, a record of who did what, and a check on every "done".</li>
+          <li>You want to learn from the record: <code>crewboard retro</code> counts why work went back and which tickets repair others.</li>
         </ul>
       </div>
       <div>
