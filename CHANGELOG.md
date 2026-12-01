@@ -50,6 +50,24 @@ Added:
   `outcome.origins`. No new request. A crewboard without origin links ignores the line, and its
   later assignment drops it: update every host that runs a coordinator first. Spec:
   `docs/design/spec/tickets.md#origin-links`.
+- The GitHub Copilot CLI as a wake runtime, equal to claude, codex and hermes:
+  `crewboard wake --runtime copilot`, `wake install --runtime copilot` (also with `--tick` for
+  the model of the unattended coordinator) and `agent add --runtime copilot`. A wake runs
+  `copilot -p` with an allow list (`--allow-tool`, not `--allow-all`), a `--deny-tool` list for
+  the config files of the CLI (`.github/hooks/**`, `.github/copilot/**`, `.claude/**`,
+  `.mcp.json`), `--no-ask-user`, `--disable-builtin-mcps`,
+  `--secret-env-vars=COPILOT_GITHUB_TOKEN` and `--disallow-temp-dir`; the coordinator gets a
+  shorter list with `git fetch`, no `gh` rule and no write. `--allow` takes Copilot rules such
+  as `shell(npm:*)`, one rule each (no comma). The Copilot CLI reads `GH_TOKEN` as its model
+  login when `COPILOT_GITHUB_TOKEN` is not set: a Copilot wake whose command would get
+  `GH_TOKEN` or `GITHUB_TOKEN` (from the env file or inherited) does not start without
+  `COPILOT_GITHUB_TOKEN`, so the board token never becomes the model login without a word;
+  `wake install` warns about it. The wake sets `COPILOT_ALLOW_ALL=false` and
+  `COPILOT_DISABLE_LOGIN_SHELL_ENV=1`. No events hook (as for Codex). `agent add` without
+  `--runtime` tries copilot last. Documented, not tested on a real host:
+  [copilot.md](docs/guides/runtimes/copilot.md).
+- The wake prompt says "shell command" and "file write tool" instead of the Claude Code tool
+  names.
 
 Changed:
 

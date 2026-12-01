@@ -190,7 +190,7 @@ things must be on before a model starts: the key in `AUTHORITY.md`, and a unit w
    /usr/local/bin/crewboard wake --tick --initiative <initiative> \
      --env-file /Users/cb-headless/.config/crewboard/<initiative>.env \
      --config-dir /Users/cb-headless/.config/crewboard/agents/<agent-dir> \
-     --runtime <claude|codex|hermes> --work-dir <a dir of cb-headless> --max-wake 20m
+     --runtime <claude|codex|copilot|hermes> --work-dir <a dir of cb-headless> --max-wake 20m
    ```
 
    Without a separate OS user, `crewboard wake install --tick --runtime <runtime> --work-dir
@@ -323,14 +323,19 @@ for each runtime. The runtimes differ in what else the model can do on the host:
   write in `--work-dir` and in the config dir. The config dir holds the local counts, the
   marks of the unread check and the `headless` key, so such a model can change them. The
   verdict budget still holds: its count comes from the signed messages on GitHub.
+- **Copilot CLI** (`--runtime copilot`). A list of rules for `--allow-tool`: `crewboard`,
+  `git log`, `git show`, `git diff`, `git status`, `git fetch` and the shell helpers, with
+  `write` in `--deny-tool`. It has no `gh` rule: a rule names only the first subcommand, so
+  `shell(gh pr)` also allows `gh pr merge`. The env file needs `COPILOT_GITHUB_TOKEN` for the
+  model login ([copilot.md](runtimes/copilot.md#two-logins-the-board-and-the-model)).
 - **Hermes** (`--runtime hermes`). Hermes has no list of tools and crewboard passes no sandbox
   flag: the model can run every program as the OS user. `wake install` uses the Hermes
   scheduler for it by default; pass `--scheduler` for another one.
 
 For Codex and Hermes this means: the model can call `git`, `gh` and the GitHub API with the
 token of the coordinator account. crewboard does not see such a call and puts no stamp on it.
-For Claude Code the list of tools makes that harder, but a list of a runtime is not a boundary
-either. In each case the token rights above are the limit. `--runtime-flags "<flags>"` replaces
+For Claude Code and the Copilot CLI the list of tools makes that harder, but a list of a runtime
+is not a boundary either. In each case the token rights above are the limit. `--runtime-flags "<flags>"` replaces
 the flags that crewboard passes, when you want a stricter setting of your runtime.
 
 **Inside a wake.** crewboard sets `CREWBOARD_WAKE` for the model. With it set, `crewboard wake`

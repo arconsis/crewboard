@@ -73,7 +73,8 @@ pub(in crate::ops::agent) fn scheduler_for(rt: AgentRuntime) -> &'static str {
 }
 
 /// The first prompt of an interactive session of this agent, as one shell word. Claude Code and
-/// Codex take it as the argument; Hermes runs from its cron job and gets none.
+/// Codex take it as the argument, the Copilot CLI after `-i`; Hermes runs from its cron job and
+/// gets none.
 pub(super) fn first_prompt(p: &Plan, initiative: &str) -> Option<String> {
     if p.runtime == AgentRuntime::Hermes {
         return None;
@@ -83,17 +84,30 @@ pub(super) fn first_prompt(p: &Plan, initiative: &str) -> Option<String> {
     } else {
         format!("a dev agent of {initiative}")
     };
+    // Monitor is a tool of Claude Code; Codex gets the same text, as before
+    let watch = if p.runtime == AgentRuntime::Copilot {
+        "Then run the watch command that it prints."
+    } else {
+        "Then start the watch command that it prints under Monitor (persistent)."
+    };
     Some(sq(&format!(
-        "Use the crewboard skill. You are {}, {role}. Run `crewboard resume`. Then start the watch command that it prints under Monitor (persistent).",
+        "Use the crewboard skill. You are {}, {role}. Run `crewboard resume`. {watch}",
         p.name
     )))
 }
 
 /// The runtime command of the paste line: the executable and its first prompt.
 fn runtime_words(p: &Plan, initiative: &str) -> String {
-    match first_prompt(p, initiative) {
-        Some(prompt) => format!("{} {prompt}", p.runtime.bin()),
-        None => p.runtime.bin().to_string(),
+    runtime_command(p.runtime, first_prompt(p, initiative))
+}
+
+/// The executable and the first prompt (one shell word). The Copilot CLI starts an interactive
+/// session with a prompt only after `-i`; a bare word would be a subcommand. Pure.
+fn runtime_command(rt: AgentRuntime, prompt: Option<String>) -> String {
+    match prompt {
+        Some(prompt) if rt == AgentRuntime::Copilot => format!("{} -i {prompt}", rt.bin()),
+        Some(prompt) => format!("{} {prompt}", rt.bin()),
+        None => rt.bin().to_string(),
     }
 }
 
@@ -171,4 +185,40 @@ pub(super) fn owner_approve_command(p: &Plan, initiative: &str) -> String {
         "crewboard approve {} --initiative {initiative}{role}",
         p.name
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_paste_line_starts_each_runtime_with_its_first_prompt() {
+        let p = || Some("'Use the skill.'".to_string());
+        assert_eq!(
+            runtime_command(AgentRuntime::Claude, p()),
+            "claude 'Use the skill.'"
+        );
+        assert_eq!(
+            runtime_command(AgentRuntime::Codex, p()),
+            "codex 'Use the skill.'"
+        );
+        assert_eq!(
+            runtime_command(AgentRuntime::Copilot, p()),
+            "copilot -i 'Use the skill.'"
+        );
+        assert_eq!(runtime_command(AgentRuntime::Hermes, None), "hermes");
+    }
+
+    #[test]
+    fn agent_add_without_runtime_keeps_the_old_pick_and_tries_copilot_last() {
+        assert_eq!(
+            AgentRuntime::all(),
+            [
+                AgentRuntime::Claude,
+                AgentRuntime::Codex,
+                AgentRuntime::Hermes,
+                AgentRuntime::Copilot
+            ]
+        );
+    }
 }

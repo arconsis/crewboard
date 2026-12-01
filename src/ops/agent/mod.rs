@@ -50,6 +50,7 @@ pub fn run_add(a: &AddArgs) -> u8 {
 pub enum AgentRuntime {
     Claude,
     Codex,
+    Copilot,
     Hermes,
 }
 
@@ -59,6 +60,7 @@ impl AgentRuntime {
         match self {
             AgentRuntime::Claude => "claude",
             AgentRuntime::Codex => "codex",
+            AgentRuntime::Copilot => "copilot",
             AgentRuntime::Hermes => "hermes",
         }
     }
@@ -68,6 +70,7 @@ impl AgentRuntime {
         match self {
             AgentRuntime::Claude => "claude-code",
             AgentRuntime::Codex => "codex",
+            AgentRuntime::Copilot => "copilot",
             AgentRuntime::Hermes => "hermes",
         }
     }
@@ -92,6 +95,7 @@ impl AgentRuntime {
         let rt = match word.trim() {
             "claude-code" | "claude" => AgentRuntime::Claude,
             "codex" => AgentRuntime::Codex,
+            "copilot" => AgentRuntime::Copilot,
             "hermes" | "hermes-agent" => AgentRuntime::Hermes,
             _ => return None,
         };
@@ -104,12 +108,12 @@ impl AgentRuntime {
 pub fn parse_runtime(s: &str) -> Result<AgentRuntime, String> {
     if s.contains('/') {
         return Err(format!(
-            "--runtime takes the runtime only (claude, codex or hermes), not <runtime>/<model>; use: {}",
+            "--runtime takes the runtime only (claude, codex, copilot or hermes), not <runtime>/<model>; use: {}",
             join_options(s)
         ));
     }
     <AgentRuntime as clap::ValueEnum>::from_str(s, false)
-        .map_err(|_| "--runtime must be claude, codex or hermes".to_string())
+        .map_err(|_| "--runtime must be claude, codex, copilot or hermes".to_string())
 }
 
 /// The `--runtime` and `--model` options of `join` that write this runtime label. A label whose
@@ -118,7 +122,7 @@ pub fn join_options(label: &str) -> String {
     match AgentRuntime::from_label(label) {
         Some((rt, Some(m))) => format!("--runtime {} --model {m}", rt.bin()),
         Some((rt, None)) => format!("--runtime {}", rt.bin()),
-        None => "--runtime <claude|codex|hermes> --model <model>".to_string(),
+        None => "--runtime <claude|codex|copilot|hermes> --model <model>".to_string(),
     }
 }
 
@@ -207,6 +211,7 @@ mod tests {
         let all = [
             (AgentRuntime::Claude, "claude", "claude-code"),
             (AgentRuntime::Codex, "codex", "codex"),
+            (AgentRuntime::Copilot, "copilot", "copilot"),
             (AgentRuntime::Hermes, "hermes", "hermes"),
         ];
         for (rt, bin, word) in all {
@@ -255,13 +260,13 @@ mod tests {
         assert!(
             parse_runtime("fake/it")
                 .unwrap_err()
-                .ends_with("use: --runtime <claude|codex|hermes> --model <model>")
+                .ends_with("use: --runtime <claude|codex|copilot|hermes> --model <model>")
         );
         // no alias: the label word and an unknown name are no runtime
-        for bad in ["claude-code", "copilot", "", "Claude"] {
+        for bad in ["claude-code", "gh-copilot", "", "Claude"] {
             assert_eq!(
                 parse_runtime(bad),
-                Err("--runtime must be claude, codex or hermes".to_string()),
+                Err("--runtime must be claude, codex, copilot or hermes".to_string()),
                 "{bad}"
             );
         }
