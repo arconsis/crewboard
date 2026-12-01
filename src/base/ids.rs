@@ -538,6 +538,8 @@ catalog! {
             "The release archive cannot be unpacked.";
         UPDATE_VERSION = "update-version" :
             "The new binary does not print the expected version.";
+        UPDATE_PACKAGE_MANAGED = "update-package-managed" :
+            "A package manager owns the binary, so `update` does not replace it.";
     }
 }
 

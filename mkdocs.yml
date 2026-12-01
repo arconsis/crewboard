@@ -15,6 +15,9 @@ hooks:
 
 theme:
   name: material
+  # The logo and the style file live here, not in docs/: docs/ stays plain Markdown.
+  custom_dir: pages/theme
+  logo: assets/arconsis-logo.png
   # No web fonts: the site loads nothing from a font service.
   font: false
   icon:
@@ -46,6 +49,9 @@ theme:
 extra:
   # The logo and the site name lead to the landing page, one level above the docs.
   homepage: https://arconsis.github.io/crewboard/
+
+extra_css:
+  - assets/extra.css
 
 markdown_extensions:
   - tables

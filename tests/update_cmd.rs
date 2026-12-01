@@ -62,10 +62,15 @@ struct Host {
 
 impl Host {
     fn new() -> Host {
+        Host::with_bindir("bin")
+    }
+
+    /// A host whose executable is in `<root>/<bindir>/crewboard`.
+    fn with_bindir(bindir: &str) -> Host {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().canonicalize().unwrap();
         let home = root.join("home");
-        let bindir = root.join("bin");
+        let bindir = root.join(bindir);
         fs::create_dir_all(&home).unwrap();
         fs::create_dir_all(&bindir).unwrap();
         let exe = bindir.join("crewboard");
@@ -91,7 +96,12 @@ impl Host {
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Run {
-        let mut c = Command::new(&self.exe);
+        self.run_as(&self.exe, args, env)
+    }
+
+    /// Run `update` by `program`: the executable or a link to it.
+    fn run_as(&self, program: &Path, args: &[&str], env: &[(&str, &str)]) -> Run {
+        let mut c = Command::new(program);
         c.arg("update")
             .args(args)
             .env("HOME", &self.home)
@@ -260,6 +270,31 @@ fn the_binary_of_the_tarball_may_be_older_than_the_installed_one() {
     let r = run_from(&h, &d);
     assert_eq!(r.code, 0, "{}", r.all());
     assert_eq!(fs::read(&h.exe).unwrap(), script("0.0.1", 0));
+}
+
+#[test]
+fn a_binary_in_a_homebrew_cellar_is_refused_and_nothing_changes() {
+    // the executable lives in a Cellar and runs by a link, as `<prefix>/bin/crewboard` does
+    let h = Host::with_bindir("Cellar/crewboard/9.9.8/bin");
+    let link_dir = h.scratch("bin");
+    let link = link_dir.join("crewboard");
+    std::os::unix::fs::symlink(&h.exe, &link).unwrap();
+    let d = release_dir(&h, "9.9.9", &good_tarball("9.9.9", &script("9.9.9", 0)));
+    for check in [false, true] {
+        let mut a = from_args(&d);
+        if check {
+            a.push("--check".into());
+        }
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        let r = h.run_as(&link, &a, &[]);
+        assert_eq!(r.code, 2, "{}", r.all());
+        assert!(r.err.contains("update-package-managed"), "{}", r.all());
+        assert!(r.err.contains("brew upgrade crewboard"), "{}", r.all());
+        assert!(r.err.contains("crewboard skill install"), "{}", r.all());
+        assert!(!r.out.contains("mode:"), "{}", r.all());
+        h.unchanged();
+        assert_eq!(fs::read_link(&link).unwrap(), h.exe);
+    }
 }
 
 #[test]

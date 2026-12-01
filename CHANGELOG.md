@@ -28,6 +28,29 @@ Added:
   `outcome.origins`. No new request. A crewboard without origin links ignores the line, and its
   later assignment drops it: update every host that runs a coordinator first. Spec:
   `docs/design/spec/tickets.md#origin-links`.
+Added:
+
+- `crewboard update` refuses a binary that a package manager owns, with the new id
+  `update-package-managed` (exit 2). It finds one by the real path of the binary: a Homebrew
+  `Cellar` path, or a binary in `/usr/bin` that a deb or rpm package installed (the dpkg file
+  list of crewboard names it, or `rpm -qf` finds its package). A binary that you copied to
+  `/usr/bin` is updated as before. The message names the command to use (`brew upgrade
+  crewboard`, `sudo apt install --only-upgrade crewboard` or `sudo dnf upgrade crewboard`),
+  then `crewboard skill install`. `--check` refuses the same way. Nothing is downloaded or
+  written. A binary in `/usr/local/bin` or `~/.local/bin` is not refused.
+- `crewboard doctor` warns when the shared skill copy has another version than the binary:
+  `skill copy <x> differs from crewboard <y>: run crewboard skill install`. A package upgrade
+  replaces only the binary, so the copy can be stale. A warning only; the result does not
+  change.
+- Install and Upgrade guides: sections for Homebrew and for the `.deb` and `.rpm` files. These
+  channels start with the first release that ships them.
+
+Changed:
+
+- A Homebrew install: the gh shim of `agent add` and `agent shim`, a `wake install` job and a
+  wake record `<prefix>/opt/crewboard/bin/crewboard` instead of the versioned `Cellar` path.
+  The `Cellar` path goes away with `brew upgrade` and `brew cleanup`. This happens only when
+  the `opt` link resolves to a crewboard keg of the same prefix. Else the path stays as before.
 
 ## v0.16.0 (2026-12-01)
 
