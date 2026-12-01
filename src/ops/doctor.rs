@@ -87,8 +87,14 @@ pub fn git_line(version: Option<&str>) -> String {
 }
 
 /// The skill line: informational. `installed`: the version and the shared copy of the skill.
-pub fn skill_line(installed: Option<(&str, &Path)>) -> String {
+/// `binary`: the version of this crewboard. A copy of another version gets a warning line: a
+/// package manager upgrades the binary only, so the shared copy can be stale.
+pub fn skill_line(installed: Option<(&str, &Path)>, binary: &str) -> String {
     match installed {
+        Some((v, dir)) if v != binary => format!(
+            "skill: {v} at {}\nwarning: skill copy {v} differs from crewboard {binary}: run crewboard skill install",
+            dir.display()
+        ),
         Some((v, dir)) => format!("skill: {v} at {}", dir.display()),
         None => "skill: not installed (run crewboard skill install)".to_string(),
     }
@@ -170,7 +176,10 @@ pub fn host_report(host: &Host) -> (String, CbResult<()>) {
     let out = format!(
         "{gh}\n{}\n{}\n",
         git_line(host.git.as_deref()),
-        skill_line(host.skill.as_ref().map(|(v, p)| (v.as_str(), p.as_path())))
+        skill_line(
+            host.skill.as_ref().map(|(v, p)| (v.as_str(), p.as_path())),
+            env!("CARGO_PKG_VERSION")
+        )
     );
     let result = if gh_ok {
         Ok(())
@@ -1343,7 +1352,7 @@ mod tests {
             gh: Some("gh version 2.40.1 (2024-01-01)".into()),
             git: Some("git version 2.39.5 (Apple Git-154)".into()),
             skill: Some((
-                "0.7.1".into(),
+                env!("CARGO_PKG_VERSION").into(),
                 PathBuf::from("/home/u/.config/agent-skills/crewboard"),
             )),
         }
@@ -1355,7 +1364,24 @@ mod tests {
         assert!(r.is_ok(), "{text}");
         assert_eq!(
             text,
-            "gh: 2.40.1 ok\ngit: 2.39.5 ok\nskill: 0.7.1 at /home/u/.config/agent-skills/crewboard\n"
+            format!(
+                "gh: 2.40.1 ok\ngit: 2.39.5 ok\nskill: {} at /home/u/.config/agent-skills/crewboard\n",
+                env!("CARGO_PKG_VERSION")
+            )
+        );
+        // a stale shared copy (a package upgrade replaced only the binary): a warning, no failure
+        let stale = Host {
+            skill: Some(("0.0.1".into(), PathBuf::from("/h/s"))),
+            ..full_host()
+        };
+        let (text, r) = host_report(&stale);
+        assert!(r.is_ok(), "{text}");
+        assert!(
+            text.ends_with(&format!(
+                "\nskill: 0.0.1 at /h/s\nwarning: skill copy 0.0.1 differs from crewboard {}: run crewboard skill install\n",
+                env!("CARGO_PKG_VERSION")
+            )),
+            "{text}"
         );
     }
 
@@ -1458,14 +1484,18 @@ mod tests {
         assert_eq!(git_line(Some("git version 2.43.0")), "git: 2.43.0 ok");
         assert_eq!(git_line(None), "git: not found");
         assert_eq!(
-            skill_line(Some((
-                "0.7.1",
-                Path::new("/h/.config/agent-skills/crewboard")
-            ))),
+            skill_line(
+                Some(("0.7.1", Path::new("/h/.config/agent-skills/crewboard"))),
+                "0.7.1"
+            ),
             "skill: 0.7.1 at /h/.config/agent-skills/crewboard"
         );
         assert_eq!(
-            skill_line(None),
+            skill_line(Some(("0.7.1", Path::new("/h/s"))), "0.8.0"),
+            "skill: 0.7.1 at /h/s\nwarning: skill copy 0.7.1 differs from crewboard 0.8.0: run crewboard skill install"
+        );
+        assert_eq!(
+            skill_line(None, "0.8.0"),
             "skill: not installed (run crewboard skill install)"
         );
     }

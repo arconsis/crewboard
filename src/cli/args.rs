@@ -1037,8 +1037,9 @@ pub enum HostCmd {
     /// then run `skill install` with the new binary. Nothing changes on the host until the
     /// checksum, the tarball paths and `--version` of the new binary have passed. Keeps no
     /// backup: the way back is `--release <old tag>`. Exit codes: 0 (also "already installed" and
-    /// "latest is older, not downgrading"), 2 (refused: no release for this platform, release
-    /// missing or not readable, checksum, tarball or version check failed), 3 (a failed step:
+    /// "latest is older, not downgrading"), 2 (refused: a binary that a package manager owns, in
+    /// a Homebrew Cellar or in /usr/bin; no release for this platform, release missing or not
+    /// readable, checksum, tarball or version check failed), 3 (a failed step:
     /// a write or the download), 4 (a token that GitHub refuses), 64 (usage). When the binary is
     /// updated but `skill install` fails, the exit code is that of `skill install` (1: a SKIP,
     /// 3: a failed step).

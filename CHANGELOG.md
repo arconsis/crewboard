@@ -2,6 +2,23 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Added:
+
+- `crewboard update` refuses a binary that a package manager owns, with the new id
+  `update-package-managed` (exit 2). It finds one by the real path of the binary: a Homebrew
+  `Cellar` path, or `/usr/bin` or `/usr/sbin` (a `.deb` or `.rpm`). The message names the
+  command to use (`brew upgrade crewboard`, `sudo apt install --only-upgrade crewboard` or
+  `sudo dnf upgrade crewboard`), then `crewboard skill install`. `--check` refuses the same way.
+  Nothing is downloaded or written. `/usr/local/bin` and `~/.local/bin` do not change.
+- `crewboard doctor` warns when the shared skill copy has another version than the binary:
+  `skill copy <x> differs from crewboard <y>: run crewboard skill install`. A package upgrade
+  replaces only the binary, so the copy can be stale. A warning only; the result does not
+  change.
+- Install and Upgrade guides: sections for Homebrew and for the `.deb` and `.rpm` files. These
+  channels start with the first release that ships them.
+
 ## v0.16.0 (2026-12-01)
 
 Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.

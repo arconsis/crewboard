@@ -26,7 +26,9 @@ upgrade both.
 
    The checksum in `SHA256SUMS` protects against a corrupted or wrong download. It does not
    prove who built the file: the trust comes from the repository and the token holder. The
-   command replaces the file in place; do not use it for a binary that a package manager owns.
+   command replaces the file in place. For a binary that a package manager owns, it refuses
+   with `update-package-managed` and changes nothing (see
+   [Upgrade a package install](#upgrade-a-package-install)).
 
    For a private fork or mirror, GitHub needs a token with read access to the repo. Pass it for the
    run: `GH_TOKEN=$(gh auth token) crewboard update`. `crewboard update` reads `GH_TOKEN`, else
@@ -61,6 +63,31 @@ upgrade both.
 To upgrade several hosts and accounts, run the steps above on each one, for example over `ssh`
 from a script of your own: the install is idempotent, so a repeated run is safe.
 
+## Upgrade a package install
+
+Stop the loops first and start them again after, as in steps 1 and 3 above. Then upgrade with
+the package manager that installed crewboard:
+
+```sh
+brew upgrade crewboard                          # Homebrew
+sudo apt install --only-upgrade crewboard       # a .deb from an apt repository
+sudo dnf upgrade crewboard                      # an .rpm from a dnf repository
+crewboard skill install                         # always, as each user that runs an agent
+```
+
+For a package file that you downloaded, install the new file of the release:
+`sudo apt install ./crewboard_<version>_<arch>.deb` or
+`sudo dnf install ./crewboard-<version>-1.<arch>.rpm`.
+
+The package manager replaces only the binary. The shared skill copy in
+`~/.config/agent-skills/crewboard/` keeps the old version until you run
+`crewboard skill install`. `crewboard doctor` warns when the two versions differ.
+
+`crewboard update` refuses a package install with `update-package-managed`. It finds one by the
+real path of the binary: a path in a Homebrew `Cellar`, or `/usr/bin` or `/usr/sbin`. A binary
+in `/usr/local/bin` or `~/.local/bin` counts as a manual install. These channels start with the
+first release that ships them.
+
 ## Boards of earlier builds
 
 Release 0.6.0 is the first public release. A board that an earlier private build made is not
@@ -85,6 +112,8 @@ identity mode and every key of the board config (see
 - `crewboard skill install` prints `skill version:` (the one in the binary) and
   `installed skill version:` (the copy in `~/.config/agent-skills/crewboard/`). Or run
   `grep -m1 '  version:' ~/.config/agent-skills/crewboard/SKILL.md`.
+- `crewboard doctor` prints the version of the copy and a warning when it differs from the
+  binary: `skill copy <x> differs from crewboard <y>: run crewboard skill install`.
 - The binary and the skill of one commit have the same version (a test checks it). The
   version of the [specification](../design/spec/README.md) (0.3) is a different number: it counts
   changes of the protocol, not releases.
