@@ -324,8 +324,8 @@ for each runtime. The runtimes differ in what else the model can do on the host:
   marks of the unread check and the `headless` key, so such a model can change them. The
   verdict budget still holds: its count comes from the signed messages on GitHub.
 - **Copilot CLI** (`--runtime copilot`). A list of rules for `--allow-tool`: `crewboard`,
-  `git log`, `git show`, `git diff`, `git status` and the shell helpers, with
-  `--deny-tool=write`. It has no `gh` rule: a rule names only the first subcommand, so
+  `git log`, `git show`, `git diff`, `git status`, `git fetch` and the shell helpers, with
+  `write` in `--deny-tool`. It has no `gh` rule: a rule names only the first subcommand, so
   `shell(gh pr)` also allows `gh pr merge`. The env file needs `COPILOT_GITHUB_TOKEN` for the
   model login ([copilot.md](runtimes/copilot.md#two-logins-the-board-and-the-model)).
 - **Hermes** (`--runtime hermes`). Hermes has no list of tools and crewboard passes no sandbox

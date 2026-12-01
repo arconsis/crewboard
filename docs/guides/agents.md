@@ -17,6 +17,7 @@ runs macOS, Linux or WSL.
 | Claude Code, unattended (`crewboard wake` from launchd, systemd or cron) | partly tested | documented, not tested | [unattended-claude.md](runtimes/unattended-claude.md#what-was-tested) |
 | Codex CLI, unattended (`crewboard wake --runtime codex`) | documented, not tested | documented, not tested | [codex.md](runtimes/codex.md#what-was-tested) |
 | Hermes (no-agent cron job) | partly tested | documented, not tested | [hermes-cron.md](runtimes/hermes-cron.md#what-was-tested) |
+| Copilot CLI, interactive | not verified | not verified | none |
 | Copilot CLI, unattended (`crewboard wake --runtime copilot`) | documented, not tested | documented, not tested | [copilot.md](runtimes/copilot.md#what-was-tested) |
 
 "Tested" means a real run of the runtime with crewboard on that OS. "Partly tested" means that

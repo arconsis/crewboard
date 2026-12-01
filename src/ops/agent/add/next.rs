@@ -84,8 +84,14 @@ pub(super) fn first_prompt(p: &Plan, initiative: &str) -> Option<String> {
     } else {
         format!("a dev agent of {initiative}")
     };
+    // Monitor is a tool of Claude Code; Codex gets the same text, as before
+    let watch = if p.runtime == AgentRuntime::Copilot {
+        "Then run the watch command that it prints."
+    } else {
+        "Then start the watch command that it prints under Monitor (persistent)."
+    };
     Some(sq(&format!(
-        "Use the crewboard skill. You are {}, {role}. Run `crewboard resume`. Then start the watch command that it prints under Monitor (persistent).",
+        "Use the crewboard skill. You are {}, {role}. Run `crewboard resume`. {watch}",
         p.name
     )))
 }
@@ -201,5 +207,18 @@ mod tests {
             "copilot -i 'Use the skill.'"
         );
         assert_eq!(runtime_command(AgentRuntime::Hermes, None), "hermes");
+    }
+
+    #[test]
+    fn agent_add_without_runtime_keeps_the_old_pick_and_tries_copilot_last() {
+        assert_eq!(
+            AgentRuntime::all(),
+            [
+                AgentRuntime::Claude,
+                AgentRuntime::Codex,
+                AgentRuntime::Hermes,
+                AgentRuntime::Copilot
+            ]
+        );
     }
 }

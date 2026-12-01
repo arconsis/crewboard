@@ -39,8 +39,9 @@ command and the log path. Run the enable command. After the first run, read the 
 ## The wake command
 
 ```
-copilot [--model <id>] --allow-tool=<rules> --no-ask-user --disable-builtin-mcps \
-  --secret-env-vars=COPILOT_GITHUB_TOKEN --add-dir <state dir> [--add-dir <dir>...] -p <prompt>
+copilot [--model <id>] --allow-tool=<rules> --deny-tool=<rules> --no-ask-user \
+  --disable-builtin-mcps --secret-env-vars=COPILOT_GITHUB_TOKEN --disallow-temp-dir \
+  --add-dir <state dir> [--add-dir <dir>...] -p <prompt>
 ```
 
 - `-p` runs one prompt and exits. The docs say: a nonzero exit when the run is interrupted or
@@ -51,18 +52,45 @@ copilot [--model <id>] --allow-tool=<rules> --no-ask-user --disable-builtin-mcps
   (`shell(echo:*)`, `shell(printf:*)`, `shell(pwd)`, `shell(test:*)`, `shell(true)`,
   `shell(ls:*)`, `shell(cat:*)`, `shell(head:*)`, `shell(tail:*)`, `shell(grep:*)`,
   `shell(wc:*)`).
+- The Copilot CLI also runs a command that it recognizes as read-only without a rule. The allow
+  list does not limit those commands.
 - `--allow '<rule>'` adds one rule in the syntax of the Copilot CLI, for example
-  `--allow 'shell(npm:*)'`. `--runtime-flags '...'` replaces the rules only.
+  `--allow 'shell(npm:*)'`. A rule must not have a comma: repeat `--allow` for more rules.
+  `--runtime-flags '...'` replaces the allow list only. Do not put a `--deny-tool` there: the
+  wake passes its own.
+- `--deny-tool` blocks writes to the files that configure the Copilot CLI itself:
+  `write(.github/hooks/**)`, `write(.github/copilot/**)`, `write(.claude/**)` and
+  `write(.mcp.json)`. A later wake would load hooks or MCP servers that a model wrote there.
+  Deny rules win over every allow rule. The coordinator also gets `write`: it may write no file.
 - `--no-ask-user`: nobody answers a question.
 - `--disable-builtin-mcps`: the built-in GitHub MCP server would act on GitHub with the model
   login, past the gh shim. crewboard turns it off.
 - `--secret-env-vars=COPILOT_GITHUB_TOKEN`: the model login does not reach the shell commands
   of the model.
-- `--add-dir`: a `-p` run may use files in the work dir and the temp dir only. The wake adds the
-  state dir (the events file and the message files), the parent of each `--host-lock` dir (the
-  logs of heavy jobs) and the installed skill (the shared copy and `~/.copilot/skills/crewboard`).
+- `--disallow-temp-dir`: a `-p` run may use files in the work dir and the temp dir. Other
+  programs of the user share the temp dir, so the wake removes it.
+- `--add-dir`: the wake adds the state dir (the events file and the message files), the parent
+  of each `--host-lock` dir (the logs of heavy jobs) and the installed skill (the shared copy and
+  `~/.copilot/skills/crewboard`).
 - The wake sets `COPILOT_ALLOW_ALL=false`. A value `true` in the environment would allow every
   tool and trust the work dir.
+- The wake sets `COPILOT_DISABLE_LOGIN_SHELL_ENV=1`. Without it, the Copilot CLI reads the login
+  shell of the user once and gives its `PATH` and exported variables to the commands of the
+  model. A profile that exports a token or puts another `gh` first would undo the wake
+  environment.
+
+## Never trust the work dir
+
+A `-p` run in a folder that is not trusted skips the repository hooks and the workspace MCP
+servers. Keep it so:
+
+- Never mark the work dir (or a parent dir) as trusted in an interactive Copilot session.
+- Never save an approval for the work dir ("Yes, and don't ask again"). Saved approvals go to
+  `~/.copilot/permissions-config.json` and apply to later wakes too.
+- Do not pass `--trust-folder` in `--runtime-flags`.
+
+A trusted work dir makes every later wake load the hooks and the MCP config of the checkout,
+which the model or a pull request can change.
 
 ## Two logins: the board and the model
 
@@ -71,9 +99,16 @@ The Copilot CLI reads its model login from `COPILOT_GITHUB_TOKEN`, else `GH_TOKE
 `GH_TOKEN` to the board token of the agent. Without `COPILOT_GITHUB_TOKEN`, that token would
 silently become the model login.
 
-So crewboard refuses this case. A Copilot wake does not start when its environment has
-`GH_TOKEN` or `GITHUB_TOKEN` and no `COPILOT_GITHUB_TOKEN`. The log has the line
-`cannot start the wake command: the copilot runtime takes GH_TOKEN ...`.
+So crewboard refuses this case. A Copilot wake does not start when the wake command would get
+`GH_TOKEN` or `GITHUB_TOKEN` and no `COPILOT_GITHUB_TOKEN`. Each variable counts with the value
+that the command really gets: the value of the env file, else the value that the wake inherits
+from its own environment. So a wake without an env file is refused too when the unit exports
+`GH_TOKEN`. The log has the line
+`cannot start the wake command: the copilot runtime takes GH_TOKEN ...`, and the wake ends with
+exit 127. The same check applies to a `--wake-cmd` whose first word is `copilot`; a shell line
+that starts `copilot` later (for example after `cd`) is not checked.
+`crewboard wake install --runtime copilot` prints a warning when the env file has no
+`COPILOT_GITHUB_TOKEN`.
 
 Do this once per agent:
 
@@ -117,9 +152,11 @@ Then:
 `crewboard wake install --tick --runtime copilot --work-dir <dir> --agent-dir <headless dir>`
 makes the Copilot CLI the scheduled model of a headless coordinator, for the tickets that need a
 judgment. It is optional and off by default. The model gets a shorter list:
-`shell(crewboard:*)`, `shell(git log)`, `shell(git show)`, `shell(git diff)`, `shell(git status)`
-and the shell helpers, plus `--deny-tool=write`. It gets no `gh` rule, so it reads a pull request
-through `crewboard mine` and `git`. The other flags are those of a dev wake, with another prompt.
+`shell(crewboard:*)`, `shell(git log)`, `shell(git show)`, `shell(git diff)`, `shell(git status)`,
+`shell(git fetch)` (for the commit of a pull request) and the shell helpers. Its `--deny-tool`
+list also has `write`. It gets no `gh` rule, so it reads a pull request through `crewboard mine`
+and `git`, and its prompt names no `gh`. The other flags are those of a dev wake, with another
+prompt.
 The steps and the limits are in
 [headless-setup.md](../headless-setup.md#a-model-for-the-tickets-that-need-a-judgment-optional).
 

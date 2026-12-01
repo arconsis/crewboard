@@ -178,10 +178,14 @@ fn wake_env(
 
 /// What the runtime itself needs in the environment of the wake. The Copilot CLI: a
 /// `COPILOT_ALLOW_ALL` of the caller or of the env file (`true` allows every tool and trusts the
-/// work dir) must not lift the allow list, so the wake turns it off.
+/// work dir) must not lift the allow list, so the wake turns it off. The CLI also reads the
+/// login shell of the user once and applies the PATH and the variables that it exports to the
+/// commands of the model: a profile that exports a token or puts another `gh` first would undo
+/// the wake environment, so the wake turns that off too.
 fn runtime_env(runtime: Runtime, env: &mut Vec<(String, String)>) {
     if runtime == Runtime::Copilot {
         env.push(("COPILOT_ALLOW_ALL".into(), "false".into()));
+        env.push(("COPILOT_DISABLE_LOGIN_SHELL_ENV".into(), "1".into()));
     }
 }
 
@@ -399,6 +403,7 @@ fn build_coordinator(i: &Inputs, runtime: Runtime) -> Result<Direct, String> {
     let bin = runtime_bin(a, runtime, path.as_deref())?;
     let config_dir = i.config_dir.map(abs);
     let prompt = adapters::coordinator_prompt(
+        runtime,
         initiative,
         &i.paths.judgment,
         config_dir.as_deref(),
@@ -569,14 +574,21 @@ mod tests {
         for bad in ["gemini", "Copilot", "claude-code"] {
             assert_eq!(e(&rig.args(bad)), RUNTIME_REFUSAL, "{bad}");
         }
-        // every runtime of the table is accepted; only the Copilot CLI turns COPILOT_ALLOW_ALL off
+        // every runtime of the table is accepted; only the Copilot CLI turns COPILOT_ALLOW_ALL
+        // and the login shell environment off
         for rt in Runtime::ALL {
             let d = rig.build(&rig.args(rt.name())).unwrap().unwrap();
-            let off = d
-                .env
-                .iter()
-                .any(|(k, v)| k == "COPILOT_ALLOW_ALL" && v == "false");
-            assert_eq!(off, rt == Runtime::Copilot, "{rt:?}");
+            let has = |key: &str, val: &str| d.env.iter().any(|(k, v)| k == key && v == val);
+            assert_eq!(
+                has("COPILOT_ALLOW_ALL", "false"),
+                rt == Runtime::Copilot,
+                "{rt:?}"
+            );
+            assert_eq!(
+                has("COPILOT_DISABLE_LOGIN_SHELL_ENV", "1"),
+                rt == Runtime::Copilot,
+                "{rt:?}"
+            );
         }
         let mut a = rig.args("claude");
         a.work_dir = Some(rig.p("nope"));
@@ -1069,6 +1081,7 @@ mod coordinator_tests {
         let r = rig();
         let state = r.paths.dir.display().to_string();
         let prompt = adapters::coordinator_prompt(
+            Runtime::Claude,
             "demo",
             &r.paths.judgment,
             Some(Path::new("/cfg/coord")),
@@ -1107,10 +1120,11 @@ mod coordinator_tests {
                 vec![
                     "copilot".to_string(),
                     format!("--allow-tool={}", adapters::copilot_coordinator_tools(&[])),
-                    "--deny-tool=write".into(),
+                    format!("--deny-tool={}", adapters::copilot_deny(true)),
                     "--no-ask-user".into(),
                     "--disable-builtin-mcps".into(),
                     "--secret-env-vars=COPILOT_GITHUB_TOKEN".into(),
+                    "--disallow-temp-dir".into(),
                     "--add-dir".into(),
                     state.clone(),
                     "-p".into(),
@@ -1130,7 +1144,14 @@ mod coordinator_tests {
         ] {
             let d = build_tick(&r, &args(&r, rt)).unwrap().unwrap();
             let mut want = head;
-            want.push(prompt.clone());
+            // the prompt of each runtime names the commands of its list
+            want.push(adapters::coordinator_prompt(
+                Runtime::parse(rt).unwrap(),
+                "demo",
+                &r.paths.judgment,
+                Some(Path::new("/cfg/coord")),
+                None,
+            ));
             assert_eq!(d.argv, want, "{rt}");
             assert_eq!(d.runtime, rt);
             assert_eq!(d.cwd, r.dir.path().join("wd"), "{rt}");
@@ -1153,6 +1174,12 @@ mod coordinator_tests {
             // the Copilot CLI cannot lift its allow list through the environment
             let allow_all = (rt == "copilot").then_some("false");
             assert_eq!(env("COPILOT_ALLOW_ALL"), allow_all, "{rt}");
+            let no_login_shell = (rt == "copilot").then_some("1");
+            assert_eq!(
+                env("COPILOT_DISABLE_LOGIN_SHELL_ENV"),
+                no_login_shell,
+                "{rt}"
+            );
         }
         // the prompt names the judgment file of the state dir, and no events file
         assert!(
@@ -1185,7 +1212,7 @@ mod coordinator_tests {
         }
         let mut a = args(&r, "hermes");
         a.allow = vec!["x".into()];
-        assert!(e(&a).contains("--allow is for --runtime claude"));
+        assert_eq!(e(&a), adapters::ALLOW_REFUSAL);
         // no grant for `lock run` and no gh shim for the model of a coordinator
         let mut a = args(&r, "codex");
         a.host_lock = vec!["/l/heavy.lock.d".into()];

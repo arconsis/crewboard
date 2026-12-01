@@ -300,8 +300,8 @@ fn check_model(a: &WakeArgs, t: &Target, sys: &dyn Sys) -> Result<String, String
     {
         return Err(format!("--events-every needs whole seconds, got '{e}'"));
     }
-    if !j.allow.is_empty() && !rt.has_tool_list() {
-        return Err(crate::wake::adapters::ALLOW_REFUSAL.into());
+    if let Some(e) = crate::wake::adapters::allow_refusal(rt, &j.allow) {
+        return Err(e.into());
     }
     Ok(runtime)
 }
@@ -424,6 +424,39 @@ fn pick_name(host: &Host, t: &Target, sys: &dyn Sys, s: Scheduler) -> (String, O
     (n.current, None)
 }
 
+/// The warning of a Copilot CLI unit whose env file has no `COPILOT_GITHUB_TOKEN`: each wake
+/// would refuse to start (see `adapters::copilot_login_conflict`). The env file is `--env-file`,
+/// else `agent.env` of the config dir. No env file, or one that does not parse: no warning
+/// (the wake says what is wrong).
+fn copilot_login_note(i: &InstallIn, runtime: Option<&str>, sys: &dyn Sys) -> Option<String> {
+    use crate::wake::adapters::{COPILOT_TOKEN_VAR, Runtime};
+    if runtime != Some(Runtime::Copilot.name()) {
+        return None;
+    }
+    let file = i
+        .env_file
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| i.target.config_dir.join("agent.env"));
+    let pairs = crate::agent_env::parse_dotenv(&sys.read_text(&file)?).ok()?;
+    let has = pairs
+        .iter()
+        .any(|(k, v)| k == COPILOT_TOKEN_VAR && !v.trim().is_empty());
+    (!has).then(|| {
+        format!(
+            "warning: {} has no {COPILOT_TOKEN_VAR}: each copilot wake refuses to start, because the Copilot CLI would take the board token GH_TOKEN as its model login; add {COPILOT_TOKEN_VAR}=<token of the account with the Copilot seat>",
+            file.display()
+        )
+    })
+}
+
+/// Two lines for standard error as one.
+fn join_notes(a: Option<String>, b: Option<String>) -> Option<String> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+        (a, b) => a.or(b),
+    }
+}
+
 /// Make the plan of an install, or say what is wrong with the options (exit 4).
 pub fn plan_install(host: &Host, sys: &dyn Sys, i: &InstallIn) -> Result<InstallPlan, String> {
     let a = i.run;
@@ -449,6 +482,7 @@ pub fn plan_install(host: &Host, sys: &dyn Sys, i: &InstallIn) -> Result<Install
         None => None,
     };
     let (name, note) = pick_name(host, i.target, sys, sched);
+    let note = join_notes(note, copilot_login_note(i, runtime.as_deref(), sys));
     let w = wrapper_path(host, i.target, sched, &name);
     let path = job::with_install_dirs(&host.path, host.home.to_str(), &|d| sys.is_dir(d));
     let script = units::wrapper(

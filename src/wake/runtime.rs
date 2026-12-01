@@ -72,7 +72,22 @@ impl Flow<'_, '_> {
     /// results dir, the events file, the config dir, what the agent options add (the `gh` shim,
     /// the grant for `lock run`) and the settings of the env file.
     pub(super) fn run_wake_command(&self, cmd: &str, reason: Reason) -> Ended {
-        let mut child = match self.spawn_wake(cmd, reason) {
+        self.run_wake_command_with(cmd, reason, crate::agent_env::current(), &|k| {
+            std::env::var_os(k)
+        })
+    }
+
+    /// [`Self::run_wake_command`] with the env file and the environment of this process given
+    /// (`inherited`: the value of a variable that the child inherits when the command does not set
+    /// it). A test passes its own.
+    pub(super) fn run_wake_command_with(
+        &self,
+        cmd: &str,
+        reason: Reason,
+        env_file: Option<&crate::agent_env::AgentEnv>,
+        inherited: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> Ended {
+        let mut child = match self.spawn_wake(cmd, reason, env_file, inherited) {
             Ok(c) => c,
             Err(e) => {
                 self.log
@@ -99,23 +114,36 @@ impl Flow<'_, '_> {
         Some(why)
     }
 
-    fn spawn_wake(&self, cmd: &str, reason: Reason) -> std::io::Result<Child> {
-        let broken = self.reset_write_count();
-        let mut c = self.wake_child(cmd, reason, crate::agent_env::current());
+    /// Does the wake start the Copilot CLI: `--runtime copilot`, or a `--wake-cmd` whose first
+    /// word is `copilot` (a name or a path)? A `--wake-cmd` that starts it later in a shell line
+    /// is not seen.
+    pub(in crate::wake) fn starts_copilot(&self, cmd: &str) -> bool {
+        let copilot = super::adapters::Runtime::Copilot.name();
+        match &self.s.direct {
+            Some(d) => d.runtime == copilot,
+            None => super::words::split(cmd)
+                .ok()
+                .and_then(|w| w.into_iter().next())
+                .is_some_and(|w| w.rsplit('/').next() == Some(copilot)),
+        }
+    }
+
+    fn spawn_wake(
+        &self,
+        cmd: &str,
+        reason: Reason,
+        env_file: Option<&crate::agent_env::AgentEnv>,
+        inherited: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> std::io::Result<Child> {
+        let mut c = self.wake_child(cmd, reason, env_file);
         // the Copilot CLI takes GH_TOKEN as its model login when it has no login of its own:
-        // the board token of the agent must not become it without a word
-        if self
-            .s
-            .direct
-            .as_ref()
-            .is_some_and(|d| d.runtime == super::adapters::Runtime::Copilot.name())
-            && let Some(why) = super::adapters::copilot_login_conflict(
-                &c,
-                std::env::var_os(super::adapters::COPILOT_TOKEN_VAR).as_deref(),
-            )
+        // the board token must not become it without a word
+        if self.starts_copilot(cmd)
+            && let Some(why) = super::adapters::copilot_login_conflict(&c, inherited)
         {
             return Err(std::io::Error::other(why));
         }
+        let broken = self.reset_write_count();
         if let Some(why) = broken {
             c.env(
                 crate::ctx::WAKE_WRITES_ENV,
