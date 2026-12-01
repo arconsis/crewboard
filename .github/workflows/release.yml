@@ -7,11 +7,16 @@ name: release
 # Assets of the release vX.Y.Z:
 #   crewboard-X.Y.Z-<target>.tar.gz   the binary (it holds the skill files), README.md, LICENSE,
 #                                     NOTICE and THIRD-PARTY-LICENSES.md, for each target
-#   SHA256SUMS                        the sha256 of each tarball (sha256sum format)
+#   crewboard_X.Y.Z_<amd64|arm64>.deb       the Linux tarballs as Debian/Ubuntu packages
+#   crewboard-X.Y.Z-1.<x86_64|aarch64>.rpm  the Linux tarballs as RPM packages
+#   SHA256SUMS                        the sha256 of each tarball and package (sha256sum format)
 # The build (build.yml) makes all four tarballs: two Linux and two macOS. It builds macOS on a
 # GitHub-hosted runner in the public repo. If the macOS job fails, build.yml skips the checksum
 # job and no release is created: rerun the failed jobs. A release with Linux tarballs only is
 # created as a draft, and scripts/maintainer/release-macos.sh adds the macOS assets and publishes it.
+# After the release, the job homebrew-tap (homebrew-tap.yml) writes Formula/crewboard.rb to the
+# tap repository (scripts/maintainer/brew-formula.sh). It needs the secret HOMEBREW_TAP_TOKEN;
+# without it the job only prints a notice (CONTRIBUTING.md, "Linux packages and the Homebrew tap").
 
 on:
   push:
@@ -53,8 +58,9 @@ jobs:
     with:
       ref: refs/tags/${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
 
-  # The only job with write access. It runs no code of the repo: it downloads the built
-  # tarballs, checks them and creates (or completes) the release of the existing tag.
+  # The only job with write access to this repository. It runs no code of the repo: it downloads
+  # the built tarballs and packages, checks them and creates (or completes) the release of the
+  # existing tag.
   release:
     name: github release
     needs: [check-tag, build]
@@ -76,40 +82,46 @@ jobs:
         run: |
           /bin/ls -l
           VERSION=${TAG#v}
-          # Exactly the expected tarballs: both Linux, and both macOS or none. Nothing else.
+          # Exactly the expected files: both Linux tarballs, both macOS tarballs or none, and the
+          # four Linux packages. Nothing else.
           want="crewboard-$VERSION-aarch64-unknown-linux-gnu.tar.gz crewboard-$VERSION-x86_64-unknown-linux-gnu.tar.gz"
           if /bin/ls crewboard-*-apple-darwin.tar.gz >/dev/null 2>&1; then
             want="crewboard-$VERSION-aarch64-apple-darwin.tar.gz crewboard-$VERSION-x86_64-apple-darwin.tar.gz $want"
           fi
+          want="$want crewboard_${VERSION}_amd64.deb crewboard_${VERSION}_arm64.deb"
+          want="$want crewboard-$VERSION-1.x86_64.rpm crewboard-$VERSION-1.aarch64.rpm"
           # shellcheck disable=SC2086 # the names have no spaces; split on purpose
           want=$(printf '%s\n' $want | sort)
-          have=$(/bin/ls | grep -E '\.tar\.gz$' | sort)
+          have=$(/bin/ls | grep -E '\.(tar\.gz|deb|rpm)$' | sort)
           if [ "$want" != "$have" ]; then
-            first=$(printf '%s\n' "$have" | head -n 1)
-            echo "::error::tag $TAG, first tarball of the build is ${first#crewboard-} (the Cargo.toml version differs from the tag, or a tarball is missing or extra)"
+            first=$(printf '%s\n' "$have" | grep -E '\.tar\.gz$' | head -n 1)
+            echo "::error::tag $TAG, first tarball of the build is ${first#crewboard-} (the Cargo.toml version differs from the tag, or a file is missing or extra)"
             printf 'expected:\n%s\nfound:\n%s\n' "$want" "$have"
             exit 1
           fi
-          [ "$(grep -c . SHA256SUMS)" -eq "$(printf '%s\n' "$have" | grep -c .)" ] || { echo "::error::SHA256SUMS does not list exactly the tarballs"; exit 1; }
-          [ "$(awk '{print $2}' SHA256SUMS | sort)" = "$have" ] || { echo "::error::the names in SHA256SUMS are not the tarball names"; exit 1; }
+          [ "$(grep -c . SHA256SUMS)" -eq "$(printf '%s\n' "$have" | grep -c .)" ] || { echo "::error::SHA256SUMS does not list exactly the tarballs and packages"; exit 1; }
+          [ "$(awk '{print $2}' SHA256SUMS | sort)" = "$have" ] || { echo "::error::the names in SHA256SUMS are not the tarball and package names"; exit 1; }
           sha256sum -c SHA256SUMS
           # The build is of the commit that the tag points to now.
           built=$(tr -d '[:space:]' < COMMIT)
           tagged=$(gh api "repos/$REPO/commits/refs/tags/$TAG" --jq .sha)
           [ "$built" = "$tagged" ] || { echo "::error::built commit $built, tag $TAG is at $tagged"; exit 1; }
-      # Build provenance for each tarball: it ties the file to this repository, this workflow and
-      # this commit. Users check it with `gh attestation verify` (docs/guides/install.md).
+      # Build provenance for each tarball and package: it ties the file to this repository, this
+      # workflow and this commit. Users check it with `gh attestation verify` (docs/guides/install.md).
       # GitHub stores attestations only for a public repository (or on Enterprise), so a run in a
       # private fork skips the step instead of failing.
-      - name: Attest the tarballs
+      - name: Attest the tarballs and packages
         if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/crewboard-*.tar.gz
+          subject-path: |
+            dist/crewboard-*.tar.gz
+            dist/crewboard_*.deb
+            dist/crewboard-*.rpm
       # A published asset is never replaced (a pinned hash stays true). A rerun keeps the assets
       # of the release, checks their hashes against the old SHA256SUMS, uploads only the missing
-      # tarballs and writes the merged SHA256SUMS. A new release with 4 tarballs is public; with
-      # Linux only it is a draft that scripts/maintainer/release-macos.sh completes and publishes.
+      # tarballs and packages and writes the merged SHA256SUMS. A new release with 4 tarballs is
+      # public; with Linux only it is a draft that scripts/maintainer/release-macos.sh completes and publishes.
       - name: Create or complete the release
         working-directory: dist
         env:
@@ -123,11 +135,12 @@ jobs:
             # shellcheck disable=SC2086 # $draft is one flag or nothing
             gh release create "$TAG" --repo "$REPO" --verify-tag --title "crewboard $TAG" $draft \
               --notes "Install: docs/guides/install.md. Changes: CHANGELOG.md." \
-              crewboard-*.tar.gz SHA256SUMS
+              crewboard-*.tar.gz crewboard_*.deb crewboard-*.rpm SHA256SUMS
           else
             mkdir -p ../old
             gh release download "$TAG" --repo "$REPO" --dir ../old --clobber \
-              --pattern 'crewboard-*.tar.gz' --pattern SHA256SUMS || true
+              --pattern 'crewboard-*.tar.gz' --pattern 'crewboard_*.deb' --pattern 'crewboard-*.rpm' \
+              --pattern SHA256SUMS || true
             : > ../keep.sums
             if [ -s ../old/SHA256SUMS ]; then
               while read -r h f; do
@@ -136,14 +149,14 @@ jobs:
               done < ../old/SHA256SUMS
               (cd ../old && sha256sum -c ../keep.sums)
             fi
-            for f in ../old/crewboard-*.tar.gz; do
+            for f in ../old/crewboard-*.tar.gz ../old/crewboard_*.deb ../old/crewboard-*.rpm; do
               [ -e "$f" ] || continue
               grep -q " $(basename "$f")\$" ../keep.sums || { echo "::error::$(basename "$f") has no line in the old SHA256SUMS"; exit 1; }
             done
-            # Lines of the assets the release has, then the lines of the tarballs it lacks.
+            # Lines of the assets the release has, then the lines of the files it lacks.
             cp ../keep.sums ../merged.sums
             new=()
-            for f in crewboard-*.tar.gz; do
+            for f in crewboard-*.tar.gz crewboard_*.deb crewboard-*.rpm; do
               if [ ! -f "../old/$f" ]; then new+=("$f"); grep " $f\$" SHA256SUMS >> ../merged.sums; fi
             done
             sort -k2 ../merged.sums > SHA256SUMS
@@ -153,8 +166,22 @@ jobs:
             fi
             gh release upload "$TAG" --repo "$REPO" --clobber SHA256SUMS
             # Four tarballs on a draft: the release is complete.
-            if [ "$(grep -c . SHA256SUMS)" -eq 4 ] && [ "$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)" = true ]; then
+            if [ "$(grep -c '\.tar\.gz$' SHA256SUMS)" -eq 4 ] && [ "$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)" = true ]; then
               gh release edit "$TAG" --repo "$REPO" --draft=false --latest
             fi
           fi
           gh release view "$TAG" --repo "$REPO" --json assets,isDraft --jq '{draft: .isDraft, assets: [.assets[].name]}'
+
+  # The Homebrew formula of the published release (homebrew-tap.yml). It runs after the release
+  # job, so a failure fails only this job and never the release. The token is a secret of the
+  # environment homebrew-tap, which the called job names: no secret is passed from here. Without
+  # it the job prints a notice and succeeds.
+  homebrew-tap:
+    name: homebrew tap
+    needs: [release]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/homebrew-tap.yml
+    with:
+      tag: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      called: true

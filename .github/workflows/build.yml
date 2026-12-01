@@ -6,13 +6,18 @@ name: build
 #
 #   crewboard-<version>-<target>.tar.gz   the binary, README.md, LICENSE, NOTICE and
 #                                         THIRD-PARTY-LICENSES.md
-#   SHA256SUMS                            the sha256 of each tarball (sha256sum format)
+#   crewboard_<version>_<amd64|arm64>.deb       the Linux tarball as a Debian/Ubuntu package
+#   crewboard-<version>-1.<x86_64|aarch64>.rpm  the Linux tarball as an RPM package
+#   SHA256SUMS                            the sha256 of each tarball and package (sha256sum format)
 #   COMMIT                                the full sha of the built commit
 #
 # Linux targets build on GitHub-hosted runners. The macOS targets build on one Apple Silicon
 # runner: the GitHub-hosted `macos-15` in the public repository, a self-hosted macOS runner in a
 # private fork or mirror. A build of a push or a tag needs all four tarballs. A pull request that
 # changes the build runs the Linux jobs only.
+#
+# Each Linux job also makes the .deb and the .rpm from its tarball
+# (scripts/maintainer/linux-packages.sh), installs the .deb on its own runner and runs it.
 
 on:
   push:
@@ -83,9 +88,13 @@ jobs:
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             arch: "x86-64"
+            deb_arch: amd64
+            rpm_arch: x86_64
           - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             arch: "aarch64"
+            deb_arch: arm64
+            rpm_arch: aarch64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,10 +136,50 @@ jobs:
           done
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           tar -tzf "dist/$name.tar.gz"
+      # rpmbuild comes from the Ubuntu archive (package `rpm`); dpkg-deb and objdump are on the
+      # runner. No third-party packaging tool.
+      - name: Install rpmbuild
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends rpm
+          rpmbuild --version
+      # The packages hold the files of the tarball, so they are made from it, not from target/.
+      - name: Make the .deb and the .rpm
+        env:
+          TARGET: ${{ matrix.target }}
+        run: scripts/maintainer/linux-packages.sh "dist/crewboard-$VERSION-$TARGET.tar.gz" dist
+      # The .deb is installed on this runner (the same arch) with its dependencies, and the
+      # installed binary must print the version. The .rpm is only read: an Ubuntu runner cannot
+      # install it with its dependencies.
+      - name: Check the packages
+        env:
+          DEB_ARCH: ${{ matrix.deb_arch }}
+          RPM_ARCH: ${{ matrix.rpm_arch }}
+        run: |
+          deb="dist/crewboard_${VERSION}_${DEB_ARCH}.deb"
+          rpm="dist/crewboard-$VERSION-1.$RPM_ARCH.rpm"
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+          [ "$(dpkg-deb --field "$deb" Version)" = "$VERSION" ] || { echo "::error::$deb has the wrong version"; exit 1; }
+          rpm -qpi "$rpm"
+          rpm -qpl "$rpm"
+          rpm -qpR "$rpm"
+          rpm -qpR "$rpm" | grep -Eqx 'glibc >= 2\.35 *' || { echo "::error::$rpm does not require glibc >= 2.35"; exit 1; }
+          [ "$(rpm -qp --qf '%{VERSION} %{ARCH}' "$rpm")" = "$VERSION $RPM_ARCH" ] || { echo "::error::$rpm has the wrong version or arch"; exit 1; }
+          [ ! -e /usr/bin/crewboard ] || { echo "::error::/usr/bin/crewboard exists before the install"; exit 1; }
+          sudo apt-get install -y -q "./$deb"
+          out=$(/usr/bin/crewboard --version)
+          echo "$out"
+          [ "$out" = "crewboard $VERSION" ] || { echo "::error::/usr/bin/crewboard --version prints '$out', expected 'crewboard $VERSION'"; exit 1; }
+          sudo apt-get remove -y -q crewboard
+          [ ! -e /usr/bin/crewboard ] || { echo "::error::/usr/bin/crewboard is still there after the remove"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bin-${{ matrix.target }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
           if-no-files-found: error
           overwrite: true
           retention-days: 7
@@ -249,8 +298,11 @@ jobs:
           MACOS: ${{ needs.macos.result }}
         run: |
           /bin/ls -l
-          # Exactly the expected tarballs: 4. Only a pull request, which skips the macOS job, has 2.
+          # Exactly the expected files: 4 tarballs and 4 Linux packages. Only a pull request, which
+          # skips the macOS job, has 2 tarballs (and the 4 packages).
           expected="crewboard-$VERSION-aarch64-unknown-linux-gnu.tar.gz crewboard-$VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          expected="$expected crewboard_${VERSION}_amd64.deb crewboard_${VERSION}_arm64.deb"
+          expected="$expected crewboard-$VERSION-1.x86_64.rpm crewboard-$VERSION-1.aarch64.rpm"
           if [ "$MACOS" = success ]; then
             expected="crewboard-$VERSION-aarch64-apple-darwin.tar.gz crewboard-$VERSION-x86_64-apple-darwin.tar.gz $expected"
           elif [ "$MACOS" != skipped ]; then
@@ -258,9 +310,10 @@ jobs:
           fi
           # shellcheck disable=SC2086 # the names have no spaces; split on purpose
           want=$(printf '%s\n' $expected | sort)
-          have=$(/bin/ls | grep -E '\.tar\.gz$' | sort)
-          [ "$want" = "$have" ] || { echo "::error::expected these tarballs:"; echo "$want"; echo "found:"; echo "$have"; exit 1; }
-          sha256sum crewboard-*.tar.gz > SHA256SUMS
+          have=$(/bin/ls | grep -E '\.(tar\.gz|deb|rpm)$' | sort)
+          [ "$want" = "$have" ] || { echo "::error::expected these files:"; echo "$want"; echo "found:"; echo "$have"; exit 1; }
+          # shellcheck disable=SC2086 # the names have no spaces; split on purpose
+          sha256sum $have > SHA256SUMS
           cat SHA256SUMS
           printf '%s\n' "$SHA" > COMMIT
           cat COMMIT
@@ -269,6 +322,8 @@ jobs:
           name: crewboard-build
           path: |
             dist/crewboard-*.tar.gz
+            dist/crewboard_*.deb
+            dist/crewboard-*.rpm
             dist/SHA256SUMS
             dist/COMMIT
           if-no-files-found: error
