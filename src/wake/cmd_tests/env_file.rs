@@ -319,3 +319,98 @@ fn an_env_file_that_cannot_be_loaded_is_exit_4_each_run_and_leaves_no_stop_file(
     assert_eq!(rig.run(&mut st, &[]), 4);
     assert!(rig.state_text("stopped").is_some());
 }
+
+/// A Copilot CLI wake whose env file sets the board token and no model login does not start:
+/// the log says why, and the wake ends with 127, as for a runtime that cannot start. A
+/// `--wake-cmd` that starts `copilot` gets the same check.
+#[test]
+fn a_copilot_wake_with_the_board_token_and_no_model_login_cannot_start() {
+    let rig = Rig::new();
+    let wd = rig.p("wd");
+    std::fs::create_dir_all(&wd).unwrap();
+    let write_env = |name: &str, text: &str| {
+        let f = rig.p(name);
+        std::fs::write(&f, text).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        crate::agent_env::load(&rig.p("cfg"), Some(&f)).unwrap()
+    };
+    let board = write_env("board.env", "GH_TOKEN=tok-board-1\n");
+    let both = write_env(
+        "both.env",
+        "GH_TOKEN=tok-board-1\nCOPILOT_GITHUB_TOKEN=tok-seat-1\n",
+    );
+    let s = rig
+        .settings(
+            &[
+                "--runtime",
+                "copilot",
+                "--runtime-bin",
+                "/bin/sh",
+                "--agent",
+                "dev@host-a",
+                "--initiative",
+                "demo",
+                "--work-dir",
+                wd.to_str().unwrap(),
+            ],
+            &[("PATH", "/usr/bin:/bin")],
+        )
+        .unwrap();
+    std::fs::create_dir_all(&s.paths.dir).unwrap();
+    let log = Log::with_err(s.paths.log.clone(), &rig.clock, Box::new(rig.err.clone()));
+    let mut st = Scripted::new(&[]);
+    let flow = Flow {
+        s: &s,
+        steps: &mut st,
+        clock: &rig.clock,
+        pids: &SystemProcs,
+        log: &log,
+        host: "testhost",
+        sig: Cell::new(None),
+        signals: &|| None,
+        heartbeat_steps: None,
+    };
+    let none = |_: &str| None;
+    let ended = flow.run_wake_command_with("", Reason::Events, Some(&board), &none);
+    assert!(matches!(ended, crate::wake::runtime::Ended::Exit(127)));
+    let text = std::fs::read_to_string(&s.paths.log).unwrap();
+    assert!(
+        text.contains("cannot start the wake command: the copilot runtime takes GH_TOKEN"),
+        "{text}"
+    );
+    assert!(!text.contains("tok-board-1"), "no token value in the log");
+    // a caller that exported COPILOT_GITHUB_TOKEN gives the model login: the check passes
+    let seat = |k: &str| (k == "COPILOT_GITHUB_TOKEN").then(|| "tok-seat-2".into());
+    let c = flow.wake_child("", Reason::Events, Some(&board));
+    assert_eq!(
+        crate::wake::adapters::copilot_login_conflict(&c, &seat),
+        None
+    );
+    let c = flow.wake_child("", Reason::Events, Some(&both));
+    assert_eq!(
+        crate::wake::adapters::copilot_login_conflict(&c, &none),
+        None
+    );
+    assert!(flow.starts_copilot(""));
+    // `--wake-cmd`: the first word names copilot (a name or a path), or not
+    let s2 = rig.settings(&[], &[]).unwrap();
+    let mut st2 = Scripted::new(&[]);
+    let flow2 = Flow {
+        s: &s2,
+        steps: &mut st2,
+        clock: &rig.clock,
+        pids: &SystemProcs,
+        log: &log,
+        host: "testhost",
+        sig: Cell::new(None),
+        signals: &|| None,
+        heartbeat_steps: None,
+    };
+    assert!(flow2.starts_copilot("copilot -p 'Use the skill.'"));
+    assert!(flow2.starts_copilot("/opt/bin/copilot -p hi"));
+    assert!(!flow2.starts_copilot("claude -p hi"));
+    assert!(!flow2.starts_copilot("copilot-x -p hi"));
+    let ended = flow2.run_wake_command_with("copilot -p hi", Reason::Events, Some(&board), &none);
+    assert!(matches!(ended, crate::wake::runtime::Ended::Exit(127)));
+}

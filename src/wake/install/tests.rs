@@ -67,7 +67,7 @@ fn host(os: Os) -> Host {
 fn fake() -> Fake {
     let mut f = Fake::default();
     f.dirs.insert("/w".into());
-    for r in ["codex", "claude", "hermes"] {
+    for r in ["codex", "claude", "copilot", "hermes"] {
         f.execs.insert(format!("/nvm/{r}").into());
     }
     f.execs.insert("/cb/crewboard".into());
@@ -482,13 +482,19 @@ fn refusals_name_the_wrong_option() {
     assert!(go(&bad, Scheduler::Systemd, &h).contains("codex is not on the PATH of this shell"));
     let mut bad = dev("codex");
     bad.agent_job.runtime = Some("vim".into());
-    assert!(go(&bad, Scheduler::Systemd, &h).contains("--runtime must be claude, codex or hermes"));
+    assert!(
+        go(&bad, Scheduler::Systemd, &h)
+            .contains("--runtime must be claude, codex, copilot or hermes")
+    );
     let mut bad = dev("codex");
     bad.agent_job.work_dir = Some("/missing".into());
     assert!(go(&bad, Scheduler::Systemd, &h).contains("--work-dir must be an existing directory"));
     let mut bad = dev("codex");
     bad.agent_job.allow = vec!["x".into()];
-    assert!(go(&bad, Scheduler::Systemd, &h).contains("--allow is for --runtime claude"));
+    assert_eq!(
+        go(&bad, Scheduler::Systemd, &h),
+        crate::wake::adapters::ALLOW_REFUSAL
+    );
     let mut bad = dev("claude");
     bad.agent_job.events_every = Some("5m".into());
     assert!(go(&bad, Scheduler::Systemd, &h).contains("--events-every needs whole seconds"));
@@ -512,7 +518,7 @@ fn headless_target() -> Target {
 #[test]
 fn a_coordinator_with_a_runtime_gets_the_tick_and_the_options_of_its_model_for_each_runtime() {
     let t = headless_target();
-    for rt in ["claude", "codex", "hermes"] {
+    for rt in ["claude", "codex", "copilot", "hermes"] {
         let mut run = coordinator(rt);
         run.agent_job.model = Some("m 1".into());
         run.max_wake = Some("20m".into());
@@ -532,7 +538,17 @@ fn a_coordinator_with_a_runtime_gets_the_tick_and_the_options_of_its_model_for_e
             "{rt}"
         );
     }
-    // `--allow` is a word of the wrapper for the runtime that has a list of tools
+    // `--allow` is a word of the wrapper for a runtime that has a list of tools
+    let mut run = coordinator("copilot");
+    run.agent_job.allow = vec!["shell(npm:*)".into()];
+    let p = make(&host(Os::Mac), &fake(), &run, &t, Scheduler::Launchd, 300).unwrap();
+    assert!(
+        p.files[0]
+            .content
+            .contains("'--runtime' 'copilot' '--work-dir' '/w' '--allow' 'shell(npm:*)'"),
+        "{}",
+        p.files[0].content
+    );
     let mut run = coordinator("claude");
     run.agent_job.allow = vec!["Bash(gh api *)".into()];
     run.agent_job.prompt_extra = Some("Answer in English.".into());
@@ -551,7 +567,7 @@ fn a_coordinator_with_a_runtime_installs_on_each_scheduler_that_its_runtime_can_
     let t = headless_target();
     let sys = fake();
     let words = "'wake' '--tick' '--initiative' 'demo'";
-    for rt in ["claude", "codex", "hermes"] {
+    for rt in ["claude", "codex", "copilot", "hermes"] {
         let run = coordinator(rt);
         for (os, sched, file) in [
             (Os::Linux, Scheduler::Systemd, ".timer"),
@@ -605,7 +621,10 @@ fn a_coordinator_with_a_runtime_refuses_what_cannot_work() {
             .contains("launchd is the scheduler of macOS")
     );
     let mut bad = coordinator("vim");
-    assert!(go(&bad, Scheduler::Systemd, &h).contains("--runtime must be claude, codex or hermes"));
+    assert!(
+        go(&bad, Scheduler::Systemd, &h)
+            .contains("--runtime must be claude, codex, copilot or hermes")
+    );
     bad = coordinator("hermes");
     bad.agent_job.runtime_bin = Some("/nope/hermes".into());
     assert!(go(&bad, Scheduler::Systemd, &h).contains("hermes is not on the PATH of this shell"));
@@ -619,7 +638,10 @@ fn a_coordinator_with_a_runtime_refuses_what_cannot_work() {
     assert!(go(&bad, Scheduler::Systemd, &h).contains("--work-dir must be an existing directory"));
     bad = coordinator("hermes");
     bad.agent_job.allow = vec!["x".into()];
-    assert!(go(&bad, Scheduler::Systemd, &h).contains("--allow is for --runtime claude"));
+    assert_eq!(
+        go(&bad, Scheduler::Systemd, &h),
+        crate::wake::adapters::ALLOW_REFUSAL
+    );
     bad = coordinator("claude");
     bad.agent_job.host_lock = vec!["/hl".into()];
     assert!(
@@ -633,7 +655,7 @@ fn a_coordinator_with_a_runtime_refuses_what_cannot_work() {
             .contains("--shim-dir is not for a unit with --tick --runtime")
     );
     // the options of the events of a dev agent
-    for rt in ["claude", "codex", "hermes"] {
+    for rt in ["claude", "codex", "copilot", "hermes"] {
         bad = coordinator(rt);
         bad.agent_job.events_every = Some("60".into());
         assert!(
@@ -882,4 +904,45 @@ fn replace_unloads_backs_up_and_removes() {
         )]
     );
     assert_eq!(r.remove.len(), 1);
+}
+
+#[test]
+fn a_copilot_unit_warns_when_the_env_file_has_no_copilot_login() {
+    let t = target("dev1");
+    let h = host(Os::Linux);
+    let mut sys = fake();
+    // no env file to read: no warning (the wake says what is wrong)
+    let p = make(&h, &sys, &dev("copilot"), &t, Scheduler::Systemd, 300).unwrap();
+    assert_eq!(p.note, None);
+    // a board token and no model login: a warning that names the key, never a value
+    sys.files
+        .insert("/e/demo.env".into(), "GH_TOKEN=tok-value-2\n".into());
+    let p = make(&h, &sys, &dev("copilot"), &t, Scheduler::Systemd, 300).unwrap();
+    let n = p.note.unwrap();
+    assert!(
+        n.starts_with(
+            "warning: /e/demo.env has no COPILOT_GITHUB_TOKEN: each copilot wake refuses to start"
+        ),
+        "{n}"
+    );
+    assert!(!n.contains("tok-value-2"), "{n}");
+    // the same file for another runtime: no warning
+    for rt in ["claude", "codex", "hermes"] {
+        let p = make(&h, &sys, &dev(rt), &t, Scheduler::Systemd, 300).unwrap();
+        assert_eq!(p.note, None, "{rt}");
+    }
+    // with the model login: no warning
+    sys.files.insert(
+        "/e/demo.env".into(),
+        "GH_TOKEN=tok-value-2\nCOPILOT_GITHUB_TOKEN=tok-value-3\n".into(),
+    );
+    let p = make(&h, &sys, &dev("copilot"), &t, Scheduler::Systemd, 300).unwrap();
+    assert_eq!(p.note, None);
+    // an --allow rule with a comma is refused for copilot
+    let mut bad = dev("copilot");
+    bad.agent_job.allow = vec!["shell(npm:*),shell(rm:*)".into()];
+    assert_eq!(
+        make(&h, &sys, &bad, &t, Scheduler::Systemd, 300).unwrap_err(),
+        crate::wake::adapters::ALLOW_COMMA_REFUSAL
+    );
 }

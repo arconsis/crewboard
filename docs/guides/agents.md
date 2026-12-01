@@ -17,7 +17,8 @@ runs macOS, Linux or WSL.
 | Claude Code, unattended (`crewboard wake` from launchd, systemd or cron) | partly tested | documented, not tested | [unattended-claude.md](runtimes/unattended-claude.md#what-was-tested) |
 | Codex CLI, unattended (`crewboard wake --runtime codex`) | documented, not tested | documented, not tested | [codex.md](runtimes/codex.md#what-was-tested) |
 | Hermes (no-agent cron job) | partly tested | documented, not tested | [hermes-cron.md](runtimes/hermes-cron.md#what-was-tested) |
-| Copilot CLI | not verified (the skill installs, there is no wake loop) | not verified | none |
+| Copilot CLI, interactive | not verified | not verified | none |
+| Copilot CLI, unattended (`crewboard wake --runtime copilot`) | documented, not tested | documented, not tested | [copilot.md](runtimes/copilot.md#what-was-tested) |
 
 "Tested" means a real run of the runtime with crewboard on that OS. "Partly tested" means that
 the commands and flags ran, but a full unattended wake on a real board did not. CI has no macOS
@@ -34,7 +35,7 @@ You need the merged init pull request, the agent token
 1. Run `crewboard agent add`. On a host without the env file, `--token-stdin` reads the crew
    token and stores it; without it, `agent add` uses `~/.config/crewboard/<initiative>.env` (or
    `--env-file`). Never put the token on a command line. `--runtime` is
-   `claude`, `codex` or `hermes`. `--wait-approval` prints the approve command for the owner and
+   `claude`, `codex`, `copilot` or `hermes`. `--wait-approval` prints the approve command for the owner and
    waits for the approval (a check every 15 seconds, at most 30 minutes; Ctrl-C is safe):
 
    ```sh

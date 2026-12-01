@@ -939,7 +939,7 @@ fn load_setup_agent(
                 fail(
                     without_join_hint(&e.to_string()),
                     format!(
-                        "crewboard agent add <owner>/<repo> --env-file <initiative>.env --agent-dir {dir} --agent <agent> --runtime <claude|codex|hermes> --work-dir <work-dir>"
+                        "crewboard agent add <owner>/<repo> --env-file <initiative>.env --agent-dir {dir} --agent <agent> --runtime <claude|codex|copilot|hermes> --work-dir <work-dir>"
                     ),
                 ),
             );

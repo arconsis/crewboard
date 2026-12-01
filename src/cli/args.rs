@@ -184,9 +184,9 @@ pub enum CrewCmd {
         /// The agent name, <runtime>@<host>, for example claude@host-a.
         #[arg(long)]
         agent: String,
-        /// claude, codex or hermes, as `agent add --runtime` takes it. With `--model`, join writes
-        /// the runtime label `claude-code/<model>` for claude, else `codex/<model>` or
-        /// `hermes/<model>`; without it, the label is the first word alone (`claude-code`). The
+        /// claude, codex, copilot or hermes, as `agent add --runtime` takes it. With `--model`, join writes
+        /// the runtime label `claude-code/<model>` for claude, else `codex/<model>`,
+        /// `copilot/<model>` or `hermes/<model>`; without it, the label is the first word alone (`claude-code`). The
         /// old form `<runtime>/<model>` is refused.
         #[arg(long, value_parser = ops::agent::parse_runtime)]
         runtime: ops::agent::AgentRuntime,
@@ -1309,7 +1309,7 @@ pub enum AgentAction {
         /// The agent name (default: <runtime>@<short host name>).
         #[arg(long)]
         agent: Option<String>,
-        /// claude, codex or hermes (default: the first of them on the PATH).
+        /// claude, codex, copilot or hermes (default: the first of them on the PATH).
         #[arg(long, value_enum)]
         runtime: Option<ops::agent::AgentRuntime>,
         /// The checkout of the repo (default: ~/crew/<initiative>-<agent dir name>).

@@ -370,9 +370,9 @@ Options:
           The agent name (default: <runtime>@<short host name>)
 
       --runtime <RUNTIME>
-          claude, codex or hermes (default: the first of them on the PATH)
+          claude, codex, copilot or hermes (default: the first of them on the PATH)
           
-          [possible values: claude, codex, hermes]
+          [possible values: claude, codex, copilot, hermes]
 
       --work-dir <WORK_DIR>
           The checkout of the repo (default: ~/crew/<initiative>-<agent dir name>)
@@ -636,7 +636,7 @@ Options:
           The agent name, <runtime>@<host>, for example claude@host-a
 
       --runtime <RUNTIME>
-          claude, codex or hermes, as `agent add --runtime` takes it. With `--model`, join writes the runtime label `claude-code/<model>` for claude, else `codex/<model>` or `hermes/<model>`; without it, the label is the first word alone (`claude-code`). The old form `<runtime>/<model>` is refused
+          claude, codex, copilot or hermes, as `agent add --runtime` takes it. With `--model`, join writes the runtime label `claude-code/<model>` for claude, else `codex/<model>`, `copilot/<model>` or `hermes/<model>`; without it, the label is the first word alone (`claude-code`). The old form `<runtime>/<model>` is refused
 
       --model <MODEL>
           The model, for example sonnet: the second part of the runtime label
@@ -1732,7 +1732,7 @@ Options:
           The agent name
 
       --runtime <RUNTIME>
-          The runtime of the wake: claude, codex or hermes. The wake command, its prompt and its permission flags come from it (`--print-cmd` shows them). With `--tick`: the model of the unattended coordinator, which starts after the tick only when a ticket needs a judgment and `unattended_coordinator` of AUTHORITY.md is not `off`
+          The runtime of the wake: claude, codex, copilot or hermes. The wake command, its prompt and its permission flags come from it (`--print-cmd` shows them). With `--tick`: the model of the unattended coordinator, which starts after the tick only when a ticket needs a judgment and `unattended_coordinator` of AUTHORITY.md is not `off`
 
       --work-dir <WORK_DIR>
           The checkout of the agent. The wake command starts there. With `--tick` and no `--runtime`: the checkout where the tick runs the checks of a `checks:` Gate
@@ -1790,7 +1790,7 @@ Options:
           The agent name
 
       --runtime <RUNTIME>
-          The runtime of the wake: claude, codex or hermes. The wake command, its prompt and its permission flags come from it (`--print-cmd` shows them). With `--tick`: the model of the unattended coordinator, which starts after the tick only when a ticket needs a judgment and `unattended_coordinator` of AUTHORITY.md is not `off`
+          The runtime of the wake: claude, codex, copilot or hermes. The wake command, its prompt and its permission flags come from it (`--print-cmd` shows them). With `--tick`: the model of the unattended coordinator, which starts after the tick only when a ticket needs a judgment and `unattended_coordinator` of AUTHORITY.md is not `off`
 
       --work-dir <WORK_DIR>
           The checkout of the agent. The wake command starts there. With `--tick` and no `--runtime`: the checkout where the tick runs the checks of a `checks:` Gate
