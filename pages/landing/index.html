@@ -32,11 +32,13 @@ nav.top { position: sticky; top: 0; z-index: 5; background: rgba(15, 20, 25, 0.9
   border-bottom: 1px solid var(--line); }
 nav.top .wrap { display: flex; align-items: center; gap: 22px; height: 56px; }
 nav.top .name { font-weight: 650; font-size: 17px; color: var(--fg); letter-spacing: -0.01em; }
+nav.top .org { display: flex; align-items: center; padding-right: 18px; border-right: 1px solid var(--line); }
+nav.top .org img { display: block; height: 40px; width: auto; }
 nav.top .links { display: flex; gap: 18px; margin-left: auto; font-size: 14.5px; flex-wrap: wrap; }
 nav.top .links a { color: var(--muted); }
 nav.top .links a:hover { color: var(--fg); text-decoration: none; }
 @media (max-width: 560px) { .install { flex-wrap: wrap; } .install code { white-space: normal; word-break: break-all; flex-basis: 100%; } }
-@media (max-width: 560px) { nav.top .links { gap: 14px; flex-wrap: nowrap; } nav.top .links .wide { display: none; } }
+@media (max-width: 560px) { nav.top .wrap { gap: 14px; } nav.top .org { padding-right: 14px; } nav.top .links { gap: 14px; flex-wrap: nowrap; } nav.top .links .wide { display: none; } }
 
 header.hero { padding: 72px 0 40px; }
 h1 { font-size: clamp(44px, 9vw, 84px); line-height: 1; margin: 0 0 18px; letter-spacing: -0.03em; font-weight: 700; }
@@ -128,13 +130,14 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 
 <nav class="top" aria-label="Site">
   <div class="wrap">
+    <a class="org" href="https://www.arconsis.com/" aria-label="arconsis"><img src="arconsis-logo.png" width="86" height="40" alt="arconsis"></a>
     <a class="name" href="./">crewboard</a>
     <div class="links">
       <a href="#video">Video</a>
       <a class="wide" href="#how">How it works</a>
       <a class="wide" href="#start">Start</a>
       <a href="docs/">Docs</a>
-      <a href="https://github.com/arconsis/crewboard">GitHub</a>
+      <a class="wide" href="https://github.com/arconsis/crewboard">GitHub</a>
     </div>
   </div>
 </nav>
