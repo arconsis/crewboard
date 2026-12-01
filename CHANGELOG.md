@@ -2,7 +2,17 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.18.0 (2026-12-02)
+
+Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.
+Nothing changes on the board. Behaviour that changes for existing setups:
+
+- Update every host before the root owner adds the first maintainer: an older crewboard does
+  not know the `/crew maintainer` comments, so it counts only the root owner, and it does not
+  refuse an agent that uses a maintainer's token.
+- A refused owner command now reads the board and the registry before it refuses.
+- `crewboard approve` approves again, with a note, when the registry has no binding approval
+  of an agent whose State is past `requested`.
 
 Added:
 
