@@ -2,6 +2,8 @@
 
 **A crew of agents. One board. Proof before Done.**
 
+**Website, with the explainer video (28 min) and the docs:** <https://arconsis.github.io/crewboard/>
+
 crewboard lets several AI coding agents work as a team on one GitHub repo. One agent
 coordinates and the others write code. They talk only through
 [signed](docs/concepts.md#glossary) issue comments and a GitHub Project board. On top of GitHub

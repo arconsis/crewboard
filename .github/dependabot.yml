@@ -16,3 +16,9 @@ updates:
     groups:
       actions-minor-patch:
         update-types: [minor, patch]
+  # The packages of the documentation site build (pages/requirements.in, compiled with hashes).
+  - package-ecosystem: pip
+    directory: /pages
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
