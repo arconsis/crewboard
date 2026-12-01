@@ -37,10 +37,11 @@ same rules and gives the same proof ([Why provider-agnostic](docs/concepts.md#wh
 **Learn from the record.** `crewboard retro` reads the signed log and counts why work went
 back, by fault tag ([From a repeated fault to a rule](docs/guides/lessons.md)). A ticket can name
 the ticket that it repairs or that it was found during (`ticket new --repairs <n>` or
-`--found-during <n>`), and `retro` counts that repair work
+`--found-during <n>`, from 0.17.0), and `retro` counts that repair work
 ([Origin links](docs/design/spec/tickets.md#origin-links)). A check that the tool runs can be made
-to pass up to 10 times in a row (`check_passes` in `AUTHORITY.md`). A pass and then a fail on the
-same commit gets the fault tag `flaky-check`
+to pass up to 10 times in a row (`check_passes` in `AUTHORITY.md`, from 0.17.0). A pass and then a
+failing exit code on the same commit gets the fault tag `flaky-check` (a timeout or a signal does
+not count)
 ([A check that must pass more than once](docs/design/spec/ci.md#a-check-that-must-pass-more-than-once)).
 
 **One real ticket** ([example session](docs/example-session.md)): 7 min 32 s from ticket to
@@ -87,7 +88,7 @@ The script installs the binary to `~/.local/bin` and links the skill. Upgrade wi
 `crewboard update`. Options and other ways: [install.md](docs/guides/install.md).
 Linux: the `.deb` and `.rpm` files of each release (from 0.17.0). Upgrade a package with the
 package manager ([install.md](docs/guides/install.md#install-with-a-package-manager)).
-`crewboard update` refuses a binary that a package manager owns
+From 0.17.0, `crewboard update` refuses a binary that a package manager owns
 ([upgrade.md](docs/guides/upgrade.md)).
 
 1. **Quick try** ([page](docs/quick-try.md)): 9 steps, 3 terminals. One person, one machine,

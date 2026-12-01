@@ -122,11 +122,12 @@ entry in `rules:` in the same PR.
 
 A fault that no verify found shows up after the merge. The section "Outcome" of `retro` counts
 the merged tickets that came back and the merged tickets that a commit of the default branch
-reverts. Read the tickets of both lists: each one is a fault that the Gate did not catch, and
-a candidate for a check. A ticket that names its origin (`ticket new --repairs <n>` or
+reverts. Read the tickets of both lists: each one is a fault that the Gate did not catch, and a
+candidate for a check. A ticket that names its origin (`ticket new --repairs <n>` or
 `--found-during <n>`, [Origin links](../design/spec/tickets.md#origin-links)) is listed there
-too, so repair work shows up even when nothing was reverted. The owner numbers say how often you had to step in and how long a
-question waited for you; a long wait is a cost of the line, not of an agent.
+too, so repair work shows up even when nothing was reverted. The owner numbers say how often
+you had to step in and how long a question waited for you; a long wait is a cost of the line,
+not of an agent.
 
 ## What this does not do
 
