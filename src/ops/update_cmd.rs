@@ -17,7 +17,7 @@
 
 use crate::base::ids;
 use crate::base::ignore::{best_effort_cleanup, best_effort_output, child_may_have_ended};
-use crate::base::install_path::{PackageManager, package_manager};
+use crate::base::install_path::{DPKG_INFO, PackageManager, dpkg_lists, package_manager};
 use crate::error::{CbError, CbResult};
 use crate::github::{GhError, test_api_base};
 use crate::skill_embed::sha256_hex;
@@ -39,6 +39,8 @@ const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
 const MAX_SUMS: u64 = 1024 * 1024;
 /// How long the unpacked binary has for `--version`.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long `rpm -qf` has to say whether a package owns the binary.
+const RPM_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The options of `update`.
 #[derive(Debug, Clone)]
@@ -639,7 +641,7 @@ fn package_refusal(exe: &Path, pm: PackageManager) -> CbError {
             "Homebrew owns it: upgrade with `brew upgrade crewboard`".to_string()
         }
         PackageManager::System => {
-            "a system package (deb or rpm) owns it: upgrade with `sudo apt install --only-upgrade crewboard` or `sudo dnf upgrade crewboard`, or install the new package file of the release".to_string()
+            "a deb or rpm package installed it. Upgrade with `sudo apt install --only-upgrade crewboard` or `sudo dnf upgrade crewboard`, or install the new package file of the release".to_string()
         }
     };
     CbError::refused(
@@ -651,18 +653,64 @@ fn package_refusal(exe: &Path, pm: PackageManager) -> CbError {
     )
 }
 
+/// Did a deb or rpm package install `exe`? A dpkg file list of crewboard names it, or
+/// `rpm -qf --quiet <exe>` exits 0 (when `rpm` is on the PATH). Any error counts as no.
+fn system_package_owns(exe: &str) -> bool {
+    dpkg_lists(Path::new(DPKG_INFO), exe) || rpm_owns(exe)
+}
+
+/// `rpm -qf --quiet <exe>` exits 0 within [`RPM_TIMEOUT`].
+#[allow(
+    clippy::disallowed_methods,
+    reason = "real elapsed time of a child process"
+)]
+fn rpm_owns(exe: &str) -> bool {
+    let Some(rpm) = std::env::var_os("PATH").and_then(|p| {
+        std::env::split_paths(&p)
+            .map(|d| d.join("rpm"))
+            .find(|f| f.is_file())
+    }) else {
+        return false;
+    };
+    let Ok(mut child) = crate::spawn::spawn_retrying(
+        Command::new(rpm)
+            .args(["-qf", "--quiet", exe])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    ) else {
+        return false;
+    };
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => return s.success(),
+            Ok(None) if start.elapsed() < RPM_TIMEOUT => {
+                crate::clock::pause(Duration::from_millis(10));
+            }
+            _ => {
+                child_may_have_ended(child.kill());
+                child_may_have_ended(child.wait());
+                return false;
+            }
+        }
+    }
+}
+
 /// `crewboard update`. The result is the exit code: 0, or 3 (a `FAILED:` step). A rule that
 /// says no (a package-managed binary, a bad checksum, tarball or version, an unknown target, a
 /// missing release) is an error with exit 2, a GitHub or network failure 3 or 4 (a refused
-/// token).
+/// token). `owned`: did a deb or rpm package install the binary (the probe of the host, or a
+/// fake in a test).
 pub fn update(
     a: &UpdateArgs,
     exe: &Path,
+    owned: &dyn Fn(&str) -> bool,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> CbResult<u8> {
     // before any download or write, also for `--check`
-    if let Some(pm) = package_manager(&exe.to_string_lossy()) {
+    if let Some(pm) = package_manager(&exe.to_string_lossy(), owned) {
         return Err(package_refusal(exe, pm));
     }
     let target = target_triple().ok_or_else(|| {
@@ -1000,7 +1048,13 @@ fn current_exe() -> CbResult<PathBuf> {
 
 pub fn run_update(a: &UpdateArgs) -> CbResult<u8> {
     let exe = current_exe()?;
-    update(a, &exe, &mut io::stdout().lock(), &mut io::stderr().lock())
+    update(
+        a,
+        &exe,
+        &system_package_owns,
+        &mut io::stdout().lock(),
+        &mut io::stderr().lock(),
+    )
 }
 
 #[cfg(test)]
@@ -1055,7 +1109,7 @@ mod tests {
             for check in [false, true] {
                 let a = UpdateArgs { check, ..a.clone() };
                 let (mut out, mut err) = (Vec::new(), Vec::new());
-                let e = update(&a, Path::new(exe), &mut out, &mut err).unwrap_err();
+                let e = update(&a, Path::new(exe), &|_| true, &mut out, &mut err).unwrap_err();
                 assert_eq!(e.exit(), crate::exit::Exit::Refused, "{e}");
                 let CbError::Refused(r) = &e else {
                     panic!("{e}")
@@ -1068,6 +1122,33 @@ mod tests {
                 assert!(out.is_empty() && err.is_empty(), "{out:?} {err:?}");
             }
         }
+        // a /usr/bin binary that no package installed (a copy by hand, `install.sh --prefix
+        // /usr`) is updated as before: here the missing source stops it, after the mode line
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let r = update(
+            &a,
+            Path::new("/usr/bin/crewboard"),
+            &|_| false,
+            &mut out,
+            &mut err,
+        );
+        if let Err(CbError::Refused(r)) = &r {
+            assert_ne!(r.rule, ids::UPDATE_PACKAGE_MANAGED);
+        }
+        if target_triple().is_some() {
+            assert!(
+                String::from_utf8_lossy(&out).contains("mode: apply"),
+                "{r:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_package_owns_a_path_that_is_not_installed() {
+        // the real probe on any host: a path that does not exist is in no dpkg list or rpm
+        assert!(!system_package_owns(
+            "/usr/bin/crewboard-no-such-binary-for-a-test"
+        ));
     }
 
     #[test]

@@ -76,17 +76,19 @@ crewboard skill install                         # always, as each user that runs
 ```
 
 For a package file that you downloaded, install the new file of the release:
-`sudo apt install ./crewboard_<version>_<arch>.deb` or
-`sudo dnf install ./crewboard-<version>-1.<arch>.rpm`.
+`sudo apt install ./crewboard_<version>_<arch>.deb` (`<arch>`: `amd64` or `arm64`) or
+`sudo dnf install ./crewboard-<version>-1.<arch>.rpm` (`<arch>`: `x86_64` or `aarch64`).
 
 The package manager replaces only the binary. The shared skill copy in
 `~/.config/agent-skills/crewboard/` keeps the old version until you run
 `crewboard skill install`. `crewboard doctor` warns when the two versions differ.
 
 `crewboard update` refuses a package install with `update-package-managed`. It finds one by the
-real path of the binary: a path in a Homebrew `Cellar`, or `/usr/bin` or `/usr/sbin`. A binary
-in `/usr/local/bin` or `~/.local/bin` counts as a manual install. These channels start with the
-first release that ships them.
+real path of the binary. A path in a Homebrew `Cellar` is a package install. A binary in
+`/usr/bin` is one only when a deb or rpm package installed it: the dpkg file list of crewboard
+names the path, or `rpm -qf` finds its package. A binary that you copied to `/usr/bin` is
+updated as before. A binary in `/usr/local/bin` or `~/.local/bin` counts as a manual install.
+These channels start with the first release that ships them.
 
 ## Boards of earlier builds
 
