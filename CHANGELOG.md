@@ -11,6 +11,8 @@ Changed:
   the guides link to both.
 - Docs: the approved designs for retro suggestions and a maintainer group
   ([proposal](docs/design/proposals/retro-recommendations-and-maintainer-group.md)). Not built yet.
+- The explainer video (30 min): chapter 3 explains the evidence and shows any model and any
+  runtime; chapter 7 shows a real repair round. README and the landing page name the new length.
 
 ## v0.17.0 (2026-12-01)
 
