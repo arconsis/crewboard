@@ -80,23 +80,30 @@ Other kinds of CI proof exist, for example `ci: none` for a ticket that declares
 ([CI proof](design/spec/ci.md#ci-proof)).
 
 **How the evidence is verified.** The coordinator runs `crewboard verify <n>`. The headless
-`tick` runs the same code for a ticket whose Gate is CI only. `verify` does not trust the
-`done` message. It reads GitHub again and checks:
+`tick` runs the same code for a ticket whose Gate is CI only. With `ci_mode: local`, the tick
+also runs the checks of a `checks:` Gate itself. `verify` does not trust the `done` message. It
+reads GitHub again and checks:
 
 1. The head SHA of the PR is still the SHA of the evidence. One more push after `done` fails
    the check, because nobody tested that code.
-2. CI is green for exactly that SHA, and every required check passed.
-3. No protected path changed. Such a PR goes to the owner
-   ([Protected path](guides/owner.md#protected-paths)). No file of the ticket's guard changed.
-4. The PR is in a repo of the initiative, and it is not closed without a merge.
+2. CI is green for exactly that SHA ([Which CI runs count](design/spec/ci.md#which-ci-runs-count)).
+   In `ci_mode: local`, the coordinator records its own check of the local run instead.
+3. The PR is in a repo of the initiative, and it is not closed without a merge.
+
+Before a pass, `verify` also reads the file list of the PR. A change to a protected path is
+refused (`protected-path-owner-merge`), and the owner merges the PR
+([Protected path](guides/owner.md#protected-paths)). A change to a file of the ticket's guard is
+refused (`guarded-path-changed`). A refusal posts nothing. `verify --fail` skips this check.
 
 Then comes the Gate. The coordinator checks it itself, for example in the run log, and records
 what it found with `--body`. A failed Gate check is `verify --fail --body "[tag] <finding>"`.
-The tick checks only a Gate of `ci`, which needs no judgment.
+The tick judges only a Gate that needs no judgment: `ci`, or the `checks:` that it runs itself.
+It merges only a ticket whose Gate is `ci`.
 
 The result is a signed report on the ticket: `verify: pass` or `verify: fail`, with the PR, the
 SHA, the head now and the CI runs. A failed verify sends the ticket back to the dev agent. That
-is one repair round. `merge` merges only at the verified SHA.
+is one repair round. At the [round limit](design/spec/tickets.md#round-limit), the ticket goes to
+the owner instead. `merge` merges only at the verified SHA.
 
 The rules in full: [Evidence](design/spec/tickets.md#evidence),
 [Verification by the coordinator](design/spec/tickets.md#verification-by-the-coordinator),
@@ -110,9 +117,9 @@ work by its evidence on GitHub, not by the vendor. This gives you these benefits
 
 - **No lock-in.** You can change the model vendor or the runtime later. The board, the tickets
   and the record stay the same.
-- **Mix providers.** You can pick the model per ticket or per cost: a strong model for a hard
-  ticket, a cheaper one for a small fix. Each person can bring the agent and the plan that they
-  already have.
+- **Mix providers.** Each agent has its own runtime and model. Assign a hard ticket to an agent
+  with a strong model, and a small fix to an agent with a cheaper one. Each person can bring the
+  agent and the plan that they already have.
 - **Swap a runtime, keep the process.** The commands, the Gate and the rules do not change.
 - **The same rules for every agent.** Every agent follows the same `AUTHORITY.md`, gets the same
   refusals and gives the same proof.

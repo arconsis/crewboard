@@ -271,7 +271,7 @@ and the coordinator role. Leave quorum to GitHub rulesets (required approvals an
 review on the protected paths), not to crewboard, and do not build B2, because a team changes
 outside the reviewed history and needs an org scope on every agent token.
 
-## Questions for the owner
+## Questions for the owner (answered above)
 
 1. Design A: which option? (a) A1 only, (b) A1 and A2 (recommended), (c) A1, A2 and A3.
 2. Design A: are the thresholds of the table right for a first release? (a) yes, as constants
