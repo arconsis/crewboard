@@ -359,7 +359,8 @@ pub fn run_shim(a: &ShimArgs, config_dir_flag: Option<&Path>) -> CbResult<()> {
         }
         let crewboard = std::env::current_exe()
             .map_err(|e| CbError::config(format!("cannot find the crewboard binary: {e}")))?;
-        let crewboard = absolute(&crewboard);
+        // a Homebrew keg path goes away with the next upgrade: record the `opt` link
+        let crewboard = crate::base::install_path::stable_exe(&absolute(&crewboard));
         let text = stub_text(&agent_dir, &crewboard, &env_file, &real_gh);
         let same = std::fs::read_to_string(&shim).is_ok_and(|t| t == text) && empty.is_dir();
         if !same {

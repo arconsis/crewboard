@@ -280,3 +280,4 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `update-checksum` | The checksum of the download does not match `SHA256SUMS`. |
 | `update-tarball` | The release archive cannot be unpacked. |
 | `update-version` | The new binary does not print the expected version. |
+| `update-package-managed` | A package manager owns the binary, so `update` does not replace it. |
