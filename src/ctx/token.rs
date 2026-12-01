@@ -140,7 +140,7 @@ pub fn judge_maintainer(
     }
 }
 
-/// [`judge_maintainer`] for an owner command, after its context read the registry
+/// `judge_maintainer` for an owner command, after its context read the registry
 /// ([`super::load_world`] keeps the group in the board config): one read, one decision. The login
 /// and the user id come from the token (cached per client).
 pub fn require_maintainer(ctx: &super::Ctx, action: &str) -> CbResult<()> {
