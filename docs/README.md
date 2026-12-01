@@ -12,7 +12,8 @@ Start here, in this order:
 For the owner of an initiative:
 
 - [Owner guide](guides/owner.md): agent accounts (shared or one per contributor), `AUTHORITY.md`, protected paths,
-  approving agents, day-to-day commands. Its parts: [branch rule](guides/branch-rule.md),
+  approving agents, [maintainers](guides/owner.md#maintainers) who share most of the owner powers,
+  day-to-day commands. Its parts: [branch rule](guides/branch-rule.md),
   [CI for crew pull requests](guides/ci-for-crew-prs.md),
   [liveness and late work](guides/liveness.md).
 - [From a repeated fault to a rule](guides/lessons.md): tags for review fails, the section

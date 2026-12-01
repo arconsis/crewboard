@@ -36,7 +36,7 @@ same rules and gives the same proof ([Why provider-agnostic](docs/concepts.md#wh
 
 **Learn from the record.** `crewboard retro` reads the signed log and counts why work went
 back, by fault tag ([From a repeated fault to a rule](docs/guides/lessons.md)). Its last
-section, Suggestions (after 0.17.0, not released yet), applies fixed thresholds and names what to
+section, Suggestions (from 0.18.0), applies fixed thresholds and names what to
 improve, for example a repeated tag that could become a rule, or a flaky check. A suggestion may
 add a check, never a permission. `retro --draft-rules` prints a draft `rules:` entry for the
 owner's PR ([Suggestions](docs/design/spec/retro.md#suggestions)). A ticket can name
@@ -47,6 +47,14 @@ to pass up to 10 times in a row (`check_passes` in `AUTHORITY.md`, from 0.17.0).
 failing exit code on the same commit gets the fault tag `flaky-check` (a timeout or a signal does
 not count)
 ([A check that must pass more than once](docs/design/spec/ci.md#a-check-that-must-pass-more-than-once)).
+
+**One owner or a group.** The root owner can share most of the owner powers with maintainers
+(from 0.18.0: `crewboard maintainer add <login>`). One maintainer is enough to approve
+a dev agent, answer a question or stop an agent. A maintainer's comments count from the add to the
+remove. Only the root owner runs `init`, changes the maintainer list and approves the coordinator
+role. Only a merge by the root owner of a change to a built-in protected path (`AUTHORITY.md`,
+`.crewboard.toml`, CODEOWNERS, workflows, actions) counts for `close`
+([Maintainers](docs/guides/owner.md#maintainers)).
 
 **One real ticket** ([example session](docs/example-session.md)): 7 min 32 s from ticket to
 Review, 90 s to verify and merge, 6 signed comments.
