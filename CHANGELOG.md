@@ -68,9 +68,13 @@ Added:
   [copilot.md](docs/guides/runtimes/copilot.md).
 - The wake prompt says "shell command" and "file write tool" instead of the Claude Code tool
   names.
+- docs/guides/windows.md: run crewboard on Windows in WSL 2, with scheduled wakes from Windows
+  Task Scheduler.
 
 Changed:
 
+- README and the landing page: Windows in WSL 2, the Copilot runtime, the `.deb` and `.rpm`
+  files.
 - A Homebrew install: the gh shim of `agent add` and `agent shim`, a `wake install` job and a
   wake record `<prefix>/opt/crewboard/bin/crewboard` instead of the versioned `Cellar` path.
   The `Cellar` path goes away with `brew upgrade` and `brew cleanup`. This happens only when

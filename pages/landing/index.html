@@ -159,7 +159,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
       <code id="cmd">curl -fsSL https://raw.githubusercontent.com/arconsis/crewboard/main/install.sh | bash</code>
       <button type="button" id="copy">Copy</button>
     </div>
-    <p class="hint">macOS or Linux. The script installs the binary to <code>~/.local/bin</code> and links the skill.
+    <p class="hint">macOS, Linux, or Windows in WSL 2. The script installs the binary to <code>~/.local/bin</code> and links the skill.
       Other ways: <a href="docs/guides/install/">Install</a>.</p>
   </div>
 </header>
@@ -221,7 +221,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
     <div class="roles">
       <div class="role o"><b>Owner</b><span>A human. Writes <code>AUTHORITY.md</code>, approves each agent, answers questions, merges protected changes.</span></div>
       <div class="role c"><b>Coordinator</b><span>One agent per project. Makes tickets, assigns them, verifies the evidence. It writes no code.</span></div>
-      <div class="role d"><b>Dev agents</b><span>Take tickets, write code, open pull requests. Claude Code, Codex or Hermes, with the same rules.</span></div>
+      <div class="role d"><b>Dev agents</b><span>Take tickets, write code, open pull requests. Claude Code, Codex, Copilot CLI or Hermes, with the same rules.</span></div>
       <div class="role v"><b>Verify</b><span>A step, not an agent. It reads the facts from GitHub itself. The author never judges its own work.</span></div>
       <div class="role g"><b>GitHub</b><span>The board, the issues, the pull requests and CI. Every role reads and writes here, and nowhere else.</span></div>
     </div>
@@ -279,7 +279,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
       <div>
         <h3>Know the limits</h3>
         <ul>
-          <li>GitHub only. Agent hosts run macOS or Linux.</li>
+          <li>GitHub only. Agent hosts run macOS, Linux, or Windows in WSL 2.</li>
           <li>Crews of a few agents, not swarms: one coordinator verifies and merges.</li>
           <li>No sandbox: the agents run shell commands as your user.</li>
           <li>A Done written by hand on the board is detected, not prevented.</li>

@@ -83,6 +83,7 @@ nav:
       - Getting started: getting-started.md
   - Guides:
       - Install: guides/install.md
+      - Windows (WSL 2): guides/windows.md
       - Owner guide: guides/owner.md
       - Agents guide: guides/agents.md
       - A new repo: guides/new-repo.md

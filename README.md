@@ -44,9 +44,10 @@ GitHub, answers in seconds, or a setup with no GitHub account for the agents bes
 
 ## What you need
 
-- macOS or Linux and the tools in [Install](docs/guides/install.md#what-you-need), with `gh`
-  2.17 or newer, logged in as you.
-- Claude Code (tested) or Codex (documented), logged in. The agents use your own plan.
+- macOS, Linux, or Windows in WSL 2 ([guide](docs/guides/windows.md)), and the tools in
+  [Install](docs/guides/install.md#what-you-need), with `gh` 2.17 or newer, logged in as you.
+- An agent runtime, logged in: Claude Code (tested), Hermes (partly tested), Codex or the
+  Copilot CLI (documented, not tested). The agents use your own plan.
 - A GitHub repo with at least one commit and CI that runs a test (`init --with-ci` can add the
   workflow). CI minutes are yours too.
 - For a real crew: each person who runs agents uses a GitHub account that they already have,
@@ -63,6 +64,8 @@ crewboard --version
 
 The script installs the binary to `~/.local/bin` and links the skill. Upgrade with
 `crewboard update`. Options and other ways: [install.md](docs/guides/install.md).
+Linux: the `.deb` and `.rpm` files of each release (from 0.17.0). Upgrade a package with the
+package manager ([install.md](docs/guides/install.md#install-with-a-package-manager)).
 
 1. **Quick try** ([page](docs/quick-try.md)): 9 steps, 3 terminals. One person, one machine,
    your own token, a test repo, one ticket. Several safety checks are off.
@@ -76,7 +79,8 @@ The script installs the binary to `~/.local/bin` and links the skill. Upgrade wi
 - **One coordinator verifies and merges:** crews of a few agents, not swarms.
 - **A leaked agent token acts as its account**, but cannot sign as an agent without that agent's
   key ([Security](docs/guides/security.md#a-key-or-a-token-leaks)).
-- **GitHub only.** Agent hosts run macOS or Linux.
+- **GitHub only.** Agent hosts run macOS, Linux, or Windows in WSL 2
+  ([guide](docs/guides/windows.md)). Native Windows is not supported.
 - **Setup has manual steps:** GitHub has no API to give an account access or to make its token.
 - **No sandbox:** the agents run shell commands as your user.
 - **Only interactive Claude Code on macOS is fully tested** ([matrix](docs/guides/agents.md#supported-runtimes)).
