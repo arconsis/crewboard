@@ -142,8 +142,14 @@ pub(super) struct SignedLines {
 /// ([`crate::ticket::has_assignment`]) keeps its signed lines on every later assignment message:
 /// `reassign --to`, a move of a queued ticket, an `assign` after a `reassign`. A line that the
 /// log does not have is not added from the body. `body` is read only for the warning: one line
-/// for each signed value that differs from it. Pure.
-pub(super) fn copy_signed(key: &str, msgs: &[VMsg], body: &str) -> SignedLines {
+/// for each signed value that differs from it. `current` maps a ticket to the current name of
+/// its repo ([`current_of`]), so a body line under a former repo name is no edit. Pure.
+pub(super) fn copy_signed(
+    key: &str,
+    msgs: &[VMsg],
+    body: &str,
+    current: &dyn Fn(&crate::base::TicketRef) -> crate::base::TicketRef,
+) -> SignedLines {
     let gate = signed_gate(msgs);
     let ci_none = signed_ci_none(msgs);
     let mut notes = String::new();
@@ -181,7 +187,7 @@ pub(super) fn copy_signed(key: &str, msgs: &[VMsg], body: &str) -> SignedLines {
     let differs = match (&origin, &read) {
         // a signed value that this version cannot read: it is copied, and not compared
         (Some(_), None) => false,
-        _ => read != body_origin_of_key(key, body),
+        _ => read != body_origin_of_key(key, body, current),
     };
     if signed_assignment(msgs).is_some() && differs {
         notes.push_str(&format!(
@@ -205,11 +211,22 @@ pub(super) fn copy_signed(key: &str, msgs: &[VMsg], body: &str) -> SignedLines {
 
 /// The origin of the body of the ticket `key` (`o/r#n`), for the warning of a copy only, or
 /// `None`: no line, or none that can be read.
-fn body_origin_of_key(key: &str, body: &str) -> Option<Origin> {
+fn body_origin_of_key(
+    key: &str,
+    body: &str,
+    current: &dyn Fn(&crate::base::TicketRef) -> crate::base::TicketRef,
+) -> Option<Origin> {
     let ticket = crate::base::TicketRef::parse(key)?;
-    crate::rules::origin::of_ticket_body(body, &ticket, &Clone::clone)
+    crate::rules::origin::of_ticket_body(body, &ticket, current)
         .ok()?
         .origin
+}
+
+/// The map of [`current_ticket`] for the config of `ac`.
+pub(super) fn current_of(
+    ac: &AgentCtx,
+) -> impl Fn(&crate::base::TicketRef) -> crate::base::TicketRef + '_ {
+    |t| current_ticket(&ac.ctx.cfg, ac.ctx.main_repo(), t)
 }
 
 /// The ticket `t` with its repo in the current name: a former name of the main repo
@@ -245,20 +262,28 @@ pub(super) fn body_origin(
     let main = ac.ctx.main_repo();
     let current = |t: &crate::base::TicketRef| current_ticket(cfg, main, t);
     let read = crate::rules::origin::of_ticket_body(body, ticket, &current)?;
-    if let Some(o) = &read.origin
-        && cfg.repo_named(&o.ticket.repo).is_none()
-    {
-        return Err(CbError::refused(
-            ids::TICKET_ORIGIN_INVALID,
-            format!(
-                "the origin {} of {ticket} is in {}, which is not a repo of initiative {}: an origin names a ticket of the initiative. Nothing was written",
-                o.describe(),
-                o.ticket.repo,
-                cfg.initiative
-            ),
-        ));
+    if let Some(o) = &read.origin {
+        check_origin_inside(ac, o, &ticket.to_string())?;
     }
     Ok(read)
+}
+
+/// The origin `o` (its repo in the current name) of the ticket `of` is in a repo of the
+/// initiative. No request.
+pub(super) fn check_origin_inside(ac: &AgentCtx, o: &Origin, of: &str) -> CbResult<()> {
+    let cfg = &ac.ctx.cfg;
+    if cfg.repo_named(&o.ticket.repo).is_some() {
+        return Ok(());
+    }
+    Err(CbError::refused(
+        ids::TICKET_ORIGIN_INVALID,
+        format!(
+            "the origin {} of {of} is in {}, which is not a repo of initiative {}: an origin names a ticket of the initiative. Nothing was written",
+            o.describe(),
+            o.ticket.repo,
+            cfg.initiative
+        ),
+    ))
 }
 
 /// Do two guards name the same globs? The order does not count.
@@ -409,6 +434,11 @@ impl SignedLines {
 mod tests {
     use super::*;
 
+    /// [`copy_signed`] for a config without a former repo name.
+    fn copy_plain(key: &str, msgs: &[VMsg], body: &str) -> SignedLines {
+        copy_signed(key, msgs, body, &Clone::clone)
+    }
+
     #[test]
     fn a_working_dev_agent_can_be_assigned_to_and_the_others_are_refused() {
         // pass: active takes work at once, working takes it into the queue
@@ -493,12 +523,12 @@ mod tests {
     fn a_later_assignment_copies_the_signed_lines_and_warns_about_the_body() {
         let msgs = [assigned(1, "gate: checks: a, b\nci: required\n")];
         // the body agrees: the same lines, no warning
-        let l = copy_signed("o/r#1", &msgs, "Gate: checks: a, b\n");
+        let l = copy_plain("o/r#1", &msgs, "Gate: checks: a, b\n");
         assert_eq!(l.gate.as_deref(), Some("checks: a, b"));
         assert_eq!(l.ci_none, Some(false));
         assert!(l.notes.is_empty(), "{}", l.notes);
         // the body has a weaker Gate and `CI: none`: the signed lines stay, two warnings
-        let l = copy_signed("o/r#1", &msgs, "Gate: ci\nCI: none\n");
+        let l = copy_plain("o/r#1", &msgs, "Gate: ci\nCI: none\n");
         assert_eq!(l.gate.as_deref(), Some("checks: a, b"));
         assert_eq!(l.ci_none, Some(false));
         let w: Vec<&str> = l.notes.lines().collect();
@@ -516,24 +546,24 @@ mod tests {
             w[1]
         );
         // the body lost its Gate line: the signed Gate stays too
-        let l = copy_signed("o/r#1", &msgs, "Goal\n");
+        let l = copy_plain("o/r#1", &msgs, "Goal\n");
         assert_eq!(l.gate.as_deref(), Some("checks: a, b"));
         assert!(l.notes.starts_with("warning: the Gate line"), "{}", l.notes);
         // two Gate lines of the body are one signed line: no warning
         let joined = [assigned(1, "gate: a | b\nci: required\n")];
-        let l = copy_signed("o/r#1", &joined, "Gate: a\n- **Gate:** b\n");
+        let l = copy_plain("o/r#1", &joined, "Gate: a\n- **Gate:** b\n");
         assert!(l.notes.is_empty(), "{}", l.notes);
         // a signed assignment without a `ci:` line: none is added, and the CI line gives no
         // warning (the body still decides for that ticket)
         let no_ci = [assigned(1, "gate: g\n")];
-        let l = copy_signed("o/r#1", &no_ci, "Gate: g\nCI: none\n");
+        let l = copy_plain("o/r#1", &no_ci, "Gate: g\nCI: none\n");
         assert_eq!((l.gate.as_deref(), l.ci_none), (Some("g"), None));
         assert!(l.notes.is_empty(), "{}", l.notes);
         // an assignment without a `gate:` line: the copy has no line either, whatever the body
         // says, and nothing is compared
         let old = [assigned(1, "")];
         assert!(crate::ticket::has_assignment(&old));
-        let l = copy_signed("o/r#1", &old, "Gate: ci\nCI: none\n");
+        let l = copy_plain("o/r#1", &old, "Gate: ci\nCI: none\n");
         assert_eq!((l.gate, l.ci_none), (None, None));
         assert_eq!(
             l.notes,
@@ -547,7 +577,7 @@ mod tests {
             assigned(1, "gate: g\nci: none\n"),
             assigned(2, "gate: h\nci: required\n"),
         ];
-        let l = copy_signed("o/r#1", &two, "Gate: g\nCI: none\n");
+        let l = copy_plain("o/r#1", &two, "Gate: g\nCI: none\n");
         assert_eq!((l.gate.as_deref(), l.ci_none), (Some("h"), Some(false)));
         // no assignment in the log: nothing to copy
         assert!(!crate::ticket::has_assignment(&[]));
@@ -583,7 +613,7 @@ mod tests {
         )];
         let signed = vec!["tests/**".to_string(), "ci/check.sh".into()];
         // the body agrees (also in another order): the same lines, no warning
-        let l = copy_signed(
+        let l = copy_plain(
             "o/r#1",
             &msgs,
             "Gate: ci\nGuard: ci/check.sh\nGuard: tests/**\n",
@@ -592,7 +622,7 @@ mod tests {
         assert!(l.notes.is_empty(), "{}", l.notes);
         // a Guard line was removed from the body, or all of them: the signed guard stays
         for body in ["Gate: ci\nGuard: tests/**\n", "Gate: ci\n"] {
-            let l = copy_signed("o/r#1", &msgs, body);
+            let l = copy_plain("o/r#1", &msgs, body);
             assert_eq!(l.guard, signed, "{body}");
             assert_eq!(
                 l.notes,
@@ -600,7 +630,7 @@ mod tests {
             );
         }
         // a weaker glob in the body does not replace the signed one
-        let l = copy_signed("o/r#1", &msgs, "Gate: ci\nGuard: nothing/**\n");
+        let l = copy_plain("o/r#1", &msgs, "Gate: ci\nGuard: nothing/**\n");
         assert_eq!(l.guard, signed);
         assert!(
             l.notes.starts_with("warning: the Guard lines"),
@@ -610,7 +640,7 @@ mod tests {
         // a Guard line that the body got after the assignment is not signed, and the answer
         // says so
         let plain = [assigned(1, "gate: ci\nci: required\n")];
-        let l = copy_signed("o/r#1", &plain, "Gate: ci\nGuard: tests/**\n");
+        let l = copy_plain("o/r#1", &plain, "Gate: ci\nGuard: tests/**\n");
         assert!(l.guard.is_empty());
         assert!(
             l.notes.ends_with("The signed guard stays: none\n"),
@@ -623,12 +653,12 @@ mod tests {
             assigned(2, "gate: ci\nguard: b\n"),
         ];
         assert_eq!(
-            copy_signed("o/r#1", &two, "Gate: ci\nGuard: b\n").guard,
+            copy_plain("o/r#1", &two, "Gate: ci\nGuard: b\n").guard,
             vec!["b".to_string()]
         );
         // an assignment without a `gate:` line: nothing is signed, and nothing is compared
         let old = [assigned(1, "")];
-        let l = copy_signed("o/r#1", &old, "Gate: ci\nGuard: tests/**\n");
+        let l = copy_plain("o/r#1", &old, "Gate: ci\nGuard: tests/**\n");
         assert!(l.guard.is_empty());
         assert!(!l.notes.contains("Guard"), "{}", l.notes);
     }
@@ -678,12 +708,12 @@ mod tests {
             1,
             "gate: ci\nci: required\norigin: found-during o/r#3\n",
         )];
-        let l = copy_signed("o/r#1", &msgs, "Gate: ci\nFound during: #3\n");
+        let l = copy_plain("o/r#1", &msgs, "Gate: ci\nFound during: #3\n");
         assert_eq!(l.origin.as_deref(), Some("found-during o/r#3"));
         assert!(l.notes.is_empty(), "{}", l.notes);
         // the body lost its line, or names another ticket: the signed origin stays, a warning
         for body in ["Gate: ci\n", "Gate: ci\nRepairs: #9\n"] {
-            let l = copy_signed("o/r#1", &msgs, body);
+            let l = copy_plain("o/r#1", &msgs, body);
             assert_eq!(l.origin.as_deref(), Some("found-during o/r#3"), "{body}");
             assert_eq!(
                 l.notes,
@@ -696,16 +726,32 @@ mod tests {
             1,
             "gate: ci\nci: required\norigin: reverts o/r#3 later\n",
         )];
-        let l = copy_signed("o/r#1", &odd, "Gate: ci\n");
+        let l = copy_plain("o/r#1", &odd, "Gate: ci\n");
         assert_eq!(l.origin.as_deref(), Some("reverts o/r#3 later"));
         assert!(!l.notes.contains("stays: none"), "{}", l.notes);
         assert!(
             l.message("T", "o/r#1", "x", "")
                 .ends_with("\norigin: reverts o/r#3 later\n")
         );
+        // the body names the signed origin under a former repo name: no edit, no warning
+        let current = |t: &crate::base::TicketRef| {
+            if crate::base::same_repo(&t.repo, "old/r") {
+                crate::base::TicketRef::new("o/r", t.issue)
+            } else {
+                t.clone()
+            }
+        };
+        let body = "Gate: ci\nFound during: old/r#3\n";
+        assert!(copy_signed("o/r#1", &msgs, body, &current).notes.is_empty());
+        // control: without the map, the same body reads as an edit
+        assert!(
+            copy_plain("o/r#1", &msgs, body)
+                .notes
+                .starts_with("warning: the origin line"),
+        );
         // a line that the body got after the assignment is not signed
         let plain = [assigned(1, "gate: ci\nci: required\n")];
-        let l = copy_signed("o/r#1", &plain, "Gate: ci\nRepairs: #2\n");
+        let l = copy_plain("o/r#1", &plain, "Gate: ci\nRepairs: #2\n");
         assert_eq!(l.origin, None);
         assert!(
             l.notes.ends_with("The signed origin stays: none\n"),

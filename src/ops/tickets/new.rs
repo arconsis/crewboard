@@ -497,7 +497,10 @@ pub fn ticket_adopt(
         precheck_assign(ac, &world, agent, &info.title, &info.body)?;
     }
     let (_item, mut out) = adopt_info(ac, &world, &me, info, &tref.repo, None)?;
-    out.push_str(&read.warnings());
+    // with `--assign`, the assignment prints the same warnings
+    if assign_to.is_none() {
+        out.push_str(&read.warnings());
+    }
     match assign_to {
         Some(agent) => out.push_str(&assign(
             ac,

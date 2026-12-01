@@ -298,6 +298,36 @@ fn assign_queued(
     Ok(out)
 }
 
+/// The signed lines of the new assignment message: a copy of the signed lines (`copied`), or
+/// the lines of the body for a first assignment, with the warning of a lost assignment.
+fn signed_lines(
+    ac: &AgentCtx,
+    t: &Ticket,
+    status: Status,
+    gate: &str,
+    copied: bool,
+) -> CbResult<super::assign_checks::SignedLines> {
+    if copied {
+        let current = super::assign_checks::current_of(ac);
+        return Ok(copy_signed(&t.key(), &t.msgs, &t.info.body, &current));
+    }
+    let assigned_on_board = status != Status::Backlog || t.agent().is_some();
+    let read = super::assign_checks::body_origin(ac, &t.info.body, &t.tref())?;
+    let mut lines = first_from_body(
+        &t.key(),
+        &t.info.body,
+        Some(gate.to_string()),
+        assigned_on_board,
+    )
+    .with_body_origin(&read);
+    // A Backlog ticket without an Agent looks new on the board. Its log can still show that it
+    // was assigned: then the assignment message is gone, and the body may be edited.
+    if !assigned_on_board && assigned_before(&t.msgs) {
+        lines.notes = format!("{}{}", lost_assignment_warning(&t.key()), lines.notes);
+    }
+    Ok(lines)
+}
+
 /// `assign <issue> --to <agent> [--order N]` (coordinator). A busy dev agent gets the
 /// ticket too: it waits in Ready with the Agent set (the queue). On a queued
 /// ticket it moves the ticket: `assign <issue> --order N` (no `--to`) sets the position, and
@@ -405,25 +435,7 @@ pub fn assign(
     // one (after a `reassign`) keeps its signed lines. A ticket that the board shows as assigned
     // without one (the message is gone or not valid) is signed from the body, with a warning.
     let copied = crate::ticket::has_assignment(&t.msgs);
-    let lines = if copied {
-        copy_signed(&t.key(), &t.msgs, &t.info.body)
-    } else {
-        let assigned_on_board = status != Status::Backlog || t.agent().is_some();
-        let read = super::assign_checks::body_origin(ac, &t.info.body, &t.tref())?;
-        let mut lines = first_from_body(
-            &t.key(),
-            &t.info.body,
-            Some(gate.clone()),
-            assigned_on_board,
-        )
-        .with_body_origin(&read);
-        // A Backlog ticket without an Agent looks new on the board. Its log can still show that
-        // it was assigned: then the assignment message is gone, and the body may be edited.
-        if !assigned_on_board && assigned_before(&t.msgs) {
-            lines.notes = format!("{}{}", lost_assignment_warning(&t.key()), lines.notes);
-        }
-        lines
-    };
+    let lines = signed_lines(ac, &t, status, &gate, copied)?;
     // The unattended coordinator takes its message from the budget before the first board
     // write, so a refusal leaves the board as it was.
     if unattended {
