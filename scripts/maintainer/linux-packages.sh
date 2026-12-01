@@ -16,12 +16,14 @@
 #
 # Contents of both packages:
 #   /usr/bin/crewboard                            0755
-#   .deb: /usr/share/doc/crewboard/{README.md,LICENSE,NOTICE,THIRD-PARTY-LICENSES.md}
+#   .deb: /usr/share/doc/crewboard/{README.md,LICENSE,NOTICE,THIRD-PARTY-LICENSES.md,copyright}
 #   .rpm: /usr/share/doc/crewboard/README.md (%doc) and
 #         /usr/share/licenses/crewboard/{LICENSE,NOTICE,THIRD-PARTY-LICENSES.md} (%license)
 #
-# Dependencies: git, and glibc 2.35 or newer (the binary is built on Ubuntu 22.04). The script
-# checks the glibc symbol versions of the binary, so the declared minimum stays true. gh is not
+# Dependencies: git, glibc 2.35 or newer (the binary is built on Ubuntu 22.04) and libgcc_s.
+# Both packages declare the glibc minimum explicitly; the .rpm also has the automatic requires.
+# The script checks the libraries and glibc symbol versions of the binary, so the declared
+# dependencies stay true. gh is not
 # a dependency: not every distribution has it in its archive. The description says that
 # crewboard needs gh 2.17 or newer.
 set -eu
@@ -45,8 +47,9 @@ VERSION=${name#crewboard-}
 VERSION=${VERSION%-"$target"}
 printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || die "version '$VERSION' is not X.Y.Z"
 
-# The same text as the description in Cargo.toml, and what the packages cannot declare.
-SUMMARY="Coordinate AI agents as a crew through a GitHub Project board and signed issue comments."
+# The short form of the description in Cargo.toml: a deb synopsis and an rpm Summary have no
+# final period.
+SUMMARY="Coordinate AI agents as a crew through a GitHub Project board"
 HOMEPAGE="https://github.com/arconsis/crewboard"
 MAINTAINER="crewboard maintainers <noreply@arconsis.com>"
 GLIBC_MIN=2.35
@@ -82,6 +85,22 @@ root="$W/deb"
 install -d -m 0755 "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/doc/crewboard"
 install -m 0755 "$src/crewboard" "$root/usr/bin/crewboard"
 for f in $DOCS; do install -m 0644 "$src/$f" "$root/usr/share/doc/crewboard/$f"; done
+# Debian policy: a machine-readable copyright file next to the docs. It points to the full texts.
+copyright=$(grep -m 1 '^Copyright ' "$src/NOTICE" | sed 's/^Copyright //')
+[ -n "$copyright" ] || die "NOTICE has no line 'Copyright <year> <holder>'"
+cat > "$root/usr/share/doc/crewboard/copyright" <<COPYRIGHT
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: crewboard
+Source: $HOMEPAGE
+
+Files: *
+Copyright: $copyright
+License: Apache-2.0
+ The full license text is in /usr/share/doc/crewboard/LICENSE and the notice
+ in /usr/share/doc/crewboard/NOTICE. The licenses of the third-party code in
+ the binary are in /usr/share/doc/crewboard/THIRD-PARTY-LICENSES.md.
+COPYRIGHT
+chmod 0644 "$root/usr/share/doc/crewboard/copyright"
 size=$(du -sk "$root/usr" | awk '{print $1}')
 cat > "$root/DEBIAN/control" <<EOF
 Package: crewboard
@@ -89,7 +108,7 @@ Version: $VERSION
 Architecture: $deb_arch
 Maintainer: $MAINTAINER
 Installed-Size: $size
-Depends: libc6 (>= $GLIBC_MIN), git
+Depends: libc6 (>= $GLIBC_MIN), libgcc-s1, git
 Section: devel
 Priority: optional
 Homepage: $HOMEPAGE
@@ -123,7 +142,9 @@ Summary:        $SUMMARY
 License:        Apache-2.0
 URL:            $HOMEPAGE
 Packager:       $MAINTAINER
-# The automatic requires add the glibc symbol versions of the binary (libc.so.6(GLIBC_x)).
+# The automatic requires add the glibc symbol versions of the binary (libc.so.6(GLIBC_x)); the
+# explicit glibc line states the minimum of the build host.
+Requires:       glibc >= $GLIBC_MIN
 Requires:       git
 AutoReqProv:    yes
 

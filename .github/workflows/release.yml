@@ -173,8 +173,9 @@ jobs:
           gh release view "$TAG" --repo "$REPO" --json assets,isDraft --jq '{draft: .isDraft, assets: [.assets[].name]}'
 
   # The Homebrew formula of the published release (homebrew-tap.yml). It runs after the release
-  # job, so a failure fails only this job and never the release. Without the secret
-  # HOMEBREW_TAP_TOKEN it prints a notice and succeeds.
+  # job, so a failure fails only this job and never the release. The token is a secret of the
+  # environment homebrew-tap, which the called job names: no secret is passed from here. Without
+  # it the job prints a notice and succeeds.
   homebrew-tap:
     name: homebrew tap
     needs: [release]
@@ -183,5 +184,4 @@ jobs:
     uses: ./.github/workflows/homebrew-tap.yml
     with:
       tag: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
-    secrets:
-      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      called: true

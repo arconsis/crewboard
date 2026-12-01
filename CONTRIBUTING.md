@@ -204,11 +204,12 @@ release is published, and a maintainer can start it for an existing release. It 
 `scripts/maintainer/brew-formula.sh <X.Y.Z> SHA256SUMS` with the `SHA256SUMS` of the release and
 pushes `Formula/crewboard.rb` to `arconsis/homebrew-tap` (branch `main`, commit
 `crewboard <X.Y.Z>`). Users then run `brew install arconsis/tap/crewboard`. Without the secret
-`HOMEBREW_TAP_TOKEN` it prints a notice and pushes nothing. It never replaces the formula of a
+`HOMEBREW_TAP_TOKEN` it prints a notice and pushes nothing. A start by hand for a tag without a
+published release fails. It never replaces the formula of a
 newer version. A failure does not change the release: fix the cause and start the workflow
-again. The same applies when two releases push to the tap at the same time and one push is
-refused. For a draft release (no macOS tarballs yet), start it after `release-macos.sh` has
-published the release:
+again. Runs of the workflow wait for each other, so two releases do not race; only a push to
+the tap from outside the workflow can make its push fail. For a draft release (no macOS
+tarballs yet), start it after `release-macos.sh` has published the release:
 
 ```sh
 gh workflow run homebrew-tap.yml --repo arconsis/crewboard -f tag=vX.Y.Z
@@ -229,20 +230,35 @@ One-time setup by the owner:
    read, is added automatically). Set an expiry date and note it. If the organization requires
    approval of fine-grained tokens, approve the request in the organization settings.
 
-3. Store the token as a repository secret of crewboard. The command asks for the value, so it
-   does not go into the shell history:
+3. Create the environment `homebrew-tap` and let only `main` and the tags `v*` use it. The job
+   of `homebrew-tap.yml` names this environment, so a run from any other branch cannot read the
+   token:
 
    ```sh
-   gh secret set HOMEBREW_TAP_TOKEN --repo arconsis/crewboard
+   gh api -X PUT repos/arconsis/crewboard/environments/homebrew-tap \
+     -F 'deployment_branch_policy[protected_branches]=false' \
+     -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X POST repos/arconsis/crewboard/environments/homebrew-tap/deployment-branch-policies \
+     -f name=main -f type=branch
+   gh api -X POST repos/arconsis/crewboard/environments/homebrew-tap/deployment-branch-policies \
+     -f name='v*' -f type=tag
    ```
 
-4. Publish the formula of the current release, without a new build:
+4. Store the token as a secret of that environment, not of the repository. The command asks for
+   the value, so it does not go into the shell history:
+
+   ```sh
+   gh secret set HOMEBREW_TAP_TOKEN --repo arconsis/crewboard --env homebrew-tap
+   ```
+
+5. Publish the formula of the current release, without a new build (the workflow runs on
+   `main`):
 
    ```sh
    gh workflow run homebrew-tap.yml --repo arconsis/crewboard -f tag=v0.16.0
    ```
 
-Renew the token before it expires: create a new one and run step 3 again.
+Renew the token before it expires: create a new one and run step 4 again.
 
 ## Third-party licenses
 

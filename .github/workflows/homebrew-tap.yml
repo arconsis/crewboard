@@ -9,13 +9,18 @@ name: homebrew tap
 #
 #   gh workflow run homebrew-tap.yml --repo arconsis/crewboard -f tag=vX.Y.Z
 #
-# The formula script (scripts/maintainer/brew-formula.sh) comes from the ref of this workflow
-# run, not from the tag, so a tag from before the script existed works too. The hashes come from
-# the SHA256SUMS of the release: the hashes that users of the release check too.
+# The formula script (scripts/maintainer/brew-formula.sh) comes from the checkout of the ref of
+# this run. A dispatch runs on the selected branch (main), so it works for a tag from before the
+# script existed. A call from release.yml runs on the ref of that run: the tag for a tag push,
+# the branch for a dispatch of release.yml. The hashes always come from the SHA256SUMS of the
+# release given as `tag`: the hashes that users of the release check too.
 #
-# The token is the secret HOMEBREW_TAP_TOKEN: a fine-grained token with Contents read and write
-# on the tap repository only. GITHUB_TOKEN cannot write to another repository. Without the
-# secret (before the tap exists, or in a fork) the workflow prints a notice and succeeds.
+# The token is HOMEBREW_TAP_TOKEN, a secret of the environment homebrew-tap: a fine-grained token
+# with Contents read and write on the tap repository only. GITHUB_TOKEN cannot write to another
+# repository. The environment lets only main and the tags v* deploy, so a dispatch from another
+# branch cannot read the token. The job names the environment, so it reads the secret also when
+# release.yml calls it; the caller passes no secret. Without the secret (before the tap exists,
+# or in a fork) the workflow prints a notice and succeeds.
 
 on:
   workflow_call:
@@ -24,9 +29,11 @@ on:
         description: "The release tag, for example v0.2.0"
         required: true
         type: string
-    secrets:
-      HOMEBREW_TAP_TOKEN:
+      called:
+        description: "true from release.yml: a release that is not published is then a notice"
         required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       tag:
@@ -37,7 +44,8 @@ on:
 permissions:
   contents: read
 
-# One tap update at a time: two releases at once would race on the push to the tap.
+# One tap update at a time: two releases at once would race on the push to the tap. GitHub keeps
+# one waiting run per group; a third run cancels the waiting one, which then needs a new start.
 concurrency:
   group: homebrew-tap
   cancel-in-progress: false
@@ -46,11 +54,15 @@ env:
   # Steps read the tag only as $TAG (never as an expression inside a script) and check its format.
   TAG: ${{ inputs.tag }}
   TAP_REPO: arconsis/homebrew-tap
+  # A dispatch has no input `called`: then it is false.
+  CALLED: ${{ inputs.called && 'true' || 'false' }}
 
 jobs:
   formula:
     name: update the formula
     runs-on: ubuntu-22.04
+    # The secret HOMEBREW_TAP_TOKEN is in this environment (deployment refs: main and v*).
+    environment: homebrew-tap
     permissions:
       contents: read
     steps:
@@ -73,8 +85,10 @@ jobs:
         with:
           persist-credentials: false
           path: src
-      # A draft (Linux only, before release-macos.sh) has no macOS tarballs: the workflow stops
-      # with a notice. Start it again after the release is published.
+      # A draft (Linux only, before release-macos.sh) has no macOS tarballs. The read-only
+      # GITHUB_TOKEN cannot see a draft, so a draft and a missing release look the same. From
+      # release.yml that is a notice (start this workflow again after the release is published);
+      # a dispatch fails, because the tag is wrong or the release is not published.
       - name: Write the formula
         id: formula
         if: steps.token.outputs.push == 'true'
@@ -85,6 +99,10 @@ jobs:
           VERSION=${TAG#v}
           draft=$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft 2>/dev/null || echo missing)
           if [ "$draft" != false ]; then
+            if [ "$CALLED" != true ]; then
+              echo "::error::no published release $TAG in $REPO"
+              exit 1
+            fi
             echo "::notice::release $TAG is not published (draft: $draft): $TAP_REPO is not updated. Start this workflow again after the release is published."
             echo "write=false" >> "$GITHUB_OUTPUT"
             exit 0

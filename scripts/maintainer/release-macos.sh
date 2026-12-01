@@ -118,6 +118,7 @@ cp "$T"/dist/crewboard-*-apple-darwin.tar.gz "$T/dist/SHA256SUMS" "$T/check/"
 if [ "$is_draft" = true ]; then
   gh release edit "$TAG" --repo "$REPO" --draft=false --latest
   echo "published $TAG"
+  echo "update the Homebrew formula: gh workflow run homebrew-tap.yml --repo \"$REPO\" -f tag=$TAG"
 fi
 echo "built from $commit"
 gh release view "$TAG" --repo "$REPO" --json assets,isDraft --jq '{draft: .isDraft, assets: [.assets[].name]}'

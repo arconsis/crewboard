@@ -164,6 +164,7 @@ jobs:
           rpm -qpi "$rpm"
           rpm -qpl "$rpm"
           rpm -qpR "$rpm"
+          rpm -qpR "$rpm" | grep -Eqx 'glibc >= 2\.35 *' || { echo "::error::$rpm does not require glibc >= 2.35"; exit 1; }
           [ "$(rpm -qp --qf '%{VERSION} %{ARCH}' "$rpm")" = "$VERSION $RPM_ARCH" ] || { echo "::error::$rpm has the wrong version or arch"; exit 1; }
           [ ! -e /usr/bin/crewboard ] || { echo "::error::/usr/bin/crewboard exists before the install"; exit 1; }
           sudo apt-get install -y -q "./$deb"
