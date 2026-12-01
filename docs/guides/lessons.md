@@ -30,6 +30,10 @@ The section lists each tag with three or more review fails that are rework, with
 It also shows the tags below three and the number of review fails without a tag. A high number
 without a tag means that the coordinator does not tag yet.
 
+The last section, "Suggestions", names each tag with three or more such fails on two or more
+tickets and no entry in `rules:` as a `rule-candidate`. It also names a rule to look at again
+and review fails without a tag. The thresholds are fixed; you decide.
+
 ## 3. Choose the cheapest rule that binds
 
 Take the first form that fits. A rule that a tool enforces costs nothing per ticket; a
@@ -52,7 +56,19 @@ its own, not a rule against the fault.
 
 A rule changes what agents may do, so it goes the way of every such change: a PR on
 `AUTHORITY.md` or on a protected file, merged by you. In the same PR, write the rule into the
-key `rules:` of `AUTHORITY.md`:
+key `rules:` of `AUTHORITY.md`. `retro --draft-rules` prints a draft entry for each
+`rule-candidate`, with the tag, the tickets and the dates filled in:
+
+```sh
+crewboard retro --since 30d --draft-rules > rules-draft.yaml
+```
+
+Paste the entries into the front matter. Write the day of the merge into `since` and move
+`review` with it. Replace `TODO: the owner writes the rule` with the rule in one sentence: the
+placeholder parses, so nothing stops a PR that still has it. The draft never copies the text
+of a verify note. With no candidate, the command prints nothing. When `rules:` cannot be read,
+one line on stderr says so. `rules:` holds at most 50 entries: retire a rule before you add one
+over that limit. A complete entry:
 
 ```yaml
 rules:
@@ -115,6 +131,7 @@ question waited for you; a long wait is a cost of the line, not of an agent.
 - It does not classify a fail without a tag. A model would have to read the note, and its
   answer would be a guess.
 - It does not prove that a rule caused a change. One repo and a few weeks give small numbers.
-- It does not write, propose or merge a rule.
+- It does not write or merge a rule. `retro` suggests a candidate and prints a draft with a
+  placeholder; the owner writes the rule and merges the PR.
 - It does not enforce `rules:`, and it does not check that the rule of an entry exists in the
   files.

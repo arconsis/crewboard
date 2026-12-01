@@ -465,7 +465,7 @@ fn is_check_name(name: &str) -> bool {
 /// Is `tag` a tag that `retro` can show, so a rule may answer it? A typed tag of a review fail
 /// ([`crate::protocol::acts::is_review_tag`], at most 24 bytes), or the tag of a failed check of
 /// the tool: `check-` and the name of a check ([`is_check_name`], at most 32 bytes more).
-fn is_rule_tag(tag: &str) -> bool {
+pub fn is_rule_tag(tag: &str) -> bool {
     crate::protocol::acts::is_review_tag(tag)
         || tag.strip_prefix("check-").is_some_and(is_check_name)
 }

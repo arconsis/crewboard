@@ -102,6 +102,27 @@ Added:
   `checks.rows[].flaky`). The pass line of the tool has the clause `; <n> runs each`; older
   readers skip it. The red run of `--must-fail-at` stays one run.
 
+- `retro` has a last section "Suggestions": fixed thresholds over the counts that the report
+  already has. The kinds are `rule-candidate`, `rule-review`, `check-never-failed`,
+  `check-flaky`, `slow-step`, `owner-wait`, `comes-back` (merged tickets that came back, were
+  reverted or have a repair, grouped by the kind of the Gate and by repo),
+  `untagged-fails` and `mode-holds-up-badly`. Each suggestion names its kind, subject, counts,
+  threshold and events (tickets and URLs), never an agent and never note text. A suggestion
+  needs two tickets or more, a period with fewer than 5 verified tickets gives no `slow-step`,
+  `comes-back` or `mode-holds-up-badly` and a `rule-review` only when it is due, and
+  `flaky-check` is never a rule candidate. A refused or unread `AUTHORITY.md` gives no
+  `owner-wait`. The text prints at most 10, in the order of the kinds and the most evidence
+  first in a kind; `--json` has all in `suggestions.rows`. No new request, no model call, nothing written. The thresholds are
+  constants in `src/retro.rs`. `review_modes.rows[]` has the new count
+  `came_back_or_reverted`. Spec: `docs/design/spec/retro.md#suggestions`.
+- `crewboard retro --draft-rules` prints only the YAML of a draft `rules:` entry for each
+  `rule-candidate`: the tag, the tickets (at most 200 bytes), `since` (the day of the report),
+  `review` (30 days later), `retire_when` and the placeholder rule `TODO: the owner writes the
+  rule`, below a comment line that names the limit of 50 rules. It prints nothing and exits 0
+  when no draft exists. When `rules:` cannot be read, one line on stderr says so (exit 0). It
+  cannot be used with `--json`.
+  The guide docs/guides/lessons.md uses it in step 4.
+
 Changed:
 
 - README and the landing page: Windows in WSL 2, the Copilot runtime, the `.deb` and `.rpm`

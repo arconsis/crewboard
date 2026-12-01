@@ -749,14 +749,22 @@ pub enum ReviewCmd {
     /// (questions, blocks), which refusals the dev agents named and how long the steps took. A
     /// dropped ticket whose drop note names a merged PR has its own count. The section Outcome
     /// says how many merged tickets came back or were reverted on the default branch, and how
-    /// much the owner had to answer. It counts classes and ranks no agent. It writes nothing.
-    /// Exit 1: no ticket with a signed assignment.
+    /// much the owner had to answer. It counts classes and ranks no agent. The last section,
+    /// Suggestions, applies fixed thresholds to these counts: a rule candidate, a rule to look
+    /// at again, a check that never failed or is flaky, a slow step, a long owner wait, a group
+    /// whose work comes back, review fails without a tag, a review mode that holds up badly. It
+    /// writes nothing and calls no model. Exit 1: no ticket with a signed assignment.
     #[command(display_order = 33)]
     Retro {
         /// Print the report as JSON, with the comment URL, the sender and the addressee of
         /// every listed event.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "draft_rules")]
         json: bool,
+        /// Print only the YAML of a draft `rules:` entry for each rule candidate, to paste into
+        /// AUTHORITY.md in a PR. The owner writes the rule. Exit 0, also with no draft (no
+        /// output).
+        #[arg(long)]
+        draft_rules: bool,
         /// Only the tickets with a signed message since this time (`2026-10-16T08:00:00Z`) or
         /// this long ago (`2h`, `7d`). The whole log of each of these tickets counts.
         #[arg(long)]
