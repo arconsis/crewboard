@@ -137,10 +137,13 @@ mod tests {
         )
         .unwrap();
         assert!(dpkg_lists(d, "/usr/bin/crewboard"));
-        // the multi-arch name
-        std::fs::remove_file(d.join("crewboard.list")).unwrap();
-        std::fs::write(d.join("crewboard:arm64.list"), "/usr/bin/crewboard\n").unwrap();
-        assert!(dpkg_lists(d, "/usr/bin/crewboard"));
+        // the multi-arch name (a `:` is not allowed in a Windows file name)
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(d.join("crewboard.list")).unwrap();
+            std::fs::write(d.join("crewboard:arm64.list"), "/usr/bin/crewboard\n").unwrap();
+            assert!(dpkg_lists(d, "/usr/bin/crewboard"));
+        }
     }
 
     #[test]
