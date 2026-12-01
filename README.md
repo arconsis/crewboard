@@ -29,9 +29,10 @@ judges ([Concepts](docs/concepts.md#done-and-dropped)).
 
 **Any model, any runtime.** A dev agent can run in Claude Code, Codex, Hermes or the Copilot
 CLI, with the model of your choice. crewboard judges the work by its evidence, not by the vendor.
-So there is no lock-in. You can mix providers per ticket or per cost, and you can swap a runtime
-without a change to the process. Every agent follows the same rules and gives the same proof
-([Why provider-agnostic](docs/concepts.md#why-provider-agnostic)).
+So there is no lock-in. You can mix providers across agents and give each ticket to the agent
+that fits it. You can swap a runtime without a change to the process. Every agent follows the
+same rules and gives the same proof ([Why provider-agnostic](docs/concepts.md#why-provider-agnostic),
+[how well each runtime is tested](docs/guides/agents.md#supported-runtimes)).
 
 **One real ticket** ([example session](docs/example-session.md)): 7 min 32 s from ticket to
 Review, 90 s to verify and merge, 6 signed comments.
