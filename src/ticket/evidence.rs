@@ -77,6 +77,18 @@ pub fn signed_guard(msgs: &[VMsg]) -> Vec<String> {
     }
 }
 
+/// The value of the signed `origin:` line of the latest assignment message, as it is written
+/// (spec/tickets#origin-links). It comes from the same message as [`signed_gate`]; the issue
+/// body is never read. A reader parses it with [`crate::rules::origin::parse_signed`];
+/// a later assignment copies it verbatim, also a value that this version cannot read. `None`:
+/// no signed assignment, or one without an `origin:` line.
+pub fn signed_origin_value(msgs: &[VMsg]) -> Option<String> {
+    match signed_assignment(msgs)?.act() {
+        Act::Assignment { origin, .. } => origin,
+        _ => None,
+    }
+}
+
 /// What the latest assignment message signed about CI: `Some(true)` for the line `ci: none`,
 /// `Some(false)` for `ci: required`, `None` for an assignment of an older binary (no `ci:` line)
 /// or no assignment at all.

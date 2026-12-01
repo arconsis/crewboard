@@ -24,6 +24,9 @@
 //! The section "Expected and received" reads the assignments, the `done` messages, the verify
 //! results and the closes in the comments above: no request of its own.
 //!
+//! The origin links of "Outcome" read the `origin:` line of the assignments in the comments
+//! above: no request of its own.
+//!
 //! The section "Rules" reads `rules:` of the AUTHORITY.md text that the context read when it
 //! loaded, and the verify results in the comments above: no request of its own. It counts only
 //! what the read holds: with `--since`, a window that would start earlier starts at that time.
@@ -39,8 +42,8 @@ use crate::github::GhError;
 use crate::github::paging::{MAX_PAGES, paged_once};
 use crate::registry::{CREW_PREFIX, Trust};
 use crate::retro::{
-    BaseCommit, Event, ReadFault, RepoCommits, RepoNames, Report, ReviewMode, RuleDef, RuleWindow,
-    Rules, Spread, TicketLog, Unread, Window, fold,
+    BaseCommit, Event, OriginLink, ReadFault, RepoCommits, RepoNames, Report, ReviewMode, RuleDef,
+    RuleWindow, Rules, Spread, TicketLog, Unread, Window, fold,
 };
 use crate::state::StateCache;
 use crate::ticket::{Sender, out_of_window_messages, verified_messages};
@@ -880,6 +883,91 @@ fn render_outcome(v: &View, r: &Report, s: &mut String) {
     s.push_str(&format!(
         "  wait for the answer to a question to the owner: {wait}\n"
     ));
+    render_origins(v, r, s);
+}
+
+/// The lines of the origin links in "Outcome": the tickets that repair another ticket, and the
+/// tickets that were found during other work (spec/retro#outcome).
+fn render_origins(v: &View, r: &Report, s: &mut String) {
+    let o = &r.outcome.origins;
+    let unknown = match o.repairs_unknown() {
+        0 => String::new(),
+        n => format!("; {n} repair a ticket that is not in the report"),
+    };
+    s.push_str(&format!(
+        "  tickets that repair another ticket: {} of {}{}; {} repair a merged ticket{unknown}\n",
+        o.repairs.len(),
+        r.tickets,
+        percent(o.repairs.len(), r.tickets),
+        o.repairs_merged()
+    ));
+    s.push_str(&origin_lines(v, &o.repairs, "repairs"));
+    s.push_str(&format!(
+        "  tickets found during other work: {} of {}{}\n",
+        o.found_during.len(),
+        r.tickets,
+        percent(o.found_during.len(), r.tickets)
+    ));
+    s.push_str(&origin_lines(v, &o.found_during, "found during"));
+}
+
+/// [`event_lines`] for the origin links: each line names the ticket, its origin and the URL of
+/// the assignment that signs it.
+fn origin_lines(v: &View, links: &[OriginLink], word: &str) -> String {
+    let mut latest: Vec<&OriginLink> = links.iter().collect();
+    latest.sort_by_key(|l| std::cmp::Reverse((l.event.at, l.event.comment_id)));
+    let mut s: String = latest
+        .iter()
+        .take(TEXT_EVENTS)
+        .map(|l| {
+            let merged = if l.merged == Some(true) {
+                " (merged)"
+            } else {
+                ""
+            };
+            format!(
+                "    {} {word} {}{merged} {}\n",
+                v.ticket(&l.event.ticket),
+                v.ticket(&l.origin),
+                l.event.url
+            )
+        })
+        .collect();
+    if let Some(more) = links.len().checked_sub(TEXT_EVENTS).filter(|n| *n > 0) {
+        s.push_str(&format!("    ... and {more} more (--json lists all)\n"));
+    }
+    s
+}
+
+/// `report.outcome.origins` of the JSON: each event is the assignment that signs the line,
+/// with the ticket that it names (`origin`) and, for a repair, whether that ticket is a merged
+/// ticket of the report (`merged`, `null`: not in the report).
+fn origins_json(r: &Report) -> Value {
+    let o = &r.outcome.origins;
+    let links = |ls: &[OriginLink], with_merged: bool| -> Vec<Value> {
+        ls.iter()
+            .map(|l| {
+                let mut e = event_json(&l.event);
+                e["origin"] = json!(l.origin.to_string());
+                if with_merged {
+                    e["merged"] = json!(l.merged);
+                }
+                e
+            })
+            .collect()
+    };
+    json!({
+        "repairs": {
+            "count": o.repairs.len(),
+            "merged": o.repairs_merged(),
+            "unknown": o.repairs_unknown(),
+            "events": links(&o.repairs, true),
+        },
+        "found_during": {
+            "count": o.found_during.len(),
+            "events": links(&o.found_during, false),
+        },
+    })
 }
 
 /// Why the commits of a repo are not known, in words.
@@ -921,6 +1009,7 @@ fn outcome_json(r: &Report) -> Value {
             "wait": o.owner_wait.map_or(Value::Null, |w| json!({
                 "questions": w.tickets, "median_h": hours(w.median_s), "p90_h": hours(w.p90_s)})),
         },
+        "origins": origins_json(r),
     })
 }
 
@@ -1202,6 +1291,25 @@ mod tests {
                     median_s: 7200,
                     p90_s: 18000,
                 }),
+                origins: crate::retro::Origins {
+                    repairs: vec![
+                        crate::retro::OriginLink {
+                            event: event("a/b", 13, 131),
+                            origin: TicketRef::new("a/b", 7),
+                            merged: Some(true),
+                        },
+                        crate::retro::OriginLink {
+                            event: event("a/b", 14, 141),
+                            origin: TicketRef::new("a/c", 1),
+                            merged: None,
+                        },
+                    ],
+                    found_during: vec![crate::retro::OriginLink {
+                        event: event("a/b", 15, 151),
+                        origin: TicketRef::new("a/b", 8),
+                        merged: None,
+                    }],
+                },
             },
             checks: crate::retro::CheckRuns::default(),
             review_modes: crate::retro::ReviewModes::default(),
@@ -1667,10 +1775,10 @@ mod tests {
         };
         let t = render(&VIEW, &five);
         assert!(!t.contains("more (--json lists all)"), "{t}");
-        // and the one waiting ticket of "Expected and received"
+        // and the one waiting ticket of "Expected and received", and the three origin links
         assert_eq!(
             t.matches("#issuecomment-").count(),
-            5 + 1 + 1 + 2 + 1,
+            5 + 1 + 1 + 2 + 1 + 3,
             "{t}"
         );
         // the JSON keeps every event
@@ -1764,9 +1872,28 @@ mod tests {
         };
         let t = render(&VIEW, &none);
         assert!(
-            t.ends_with("\nOutcome\n  merged tickets: 0\n  came back after the merge: 0 of 0\n  reverted on the default branch: 0 of 0 (the merged tickets with a known PR or merge commit)\n  tickets with an owner comment: 0 of 4 (0%)\n  wait for the answer to a question to the owner: no answered question\n"),
+            t.ends_with("\nOutcome\n  merged tickets: 0\n  came back after the merge: 0 of 0\n  reverted on the default branch: 0 of 0 (the merged tickets with a known PR or merge commit)\n  tickets with an owner comment: 0 of 4 (0%)\n  wait for the answer to a question to the owner: no answered question\n  tickets that repair another ticket: 0 of 4 (0%); 0 repair a merged ticket\n  tickets found during other work: 0 of 4 (0%)\n"),
             "{t}"
         );
+        // the origin links of the fixture: one repair of a merged ticket, one of a ticket
+        // outside the report, one found during
+        let t = render(&VIEW, &report());
+        assert!(
+            t.ends_with("  tickets that repair another ticket: 2 of 4 (50%); 1 repair a merged ticket; 1 repair a ticket that is not in the report\n    #14 repairs a/c#1 https://github.com/a/b/issues/14#issuecomment-141\n    #13 repairs #7 (merged) https://github.com/a/b/issues/13#issuecomment-131\n  tickets found during other work: 1 of 4 (25%)\n    #15 found during #8 https://github.com/a/b/issues/15#issuecomment-151\n"),
+            "{t}"
+        );
+        let og = &render_json(&VIEW, &report())["report"]["outcome"]["origins"];
+        assert_eq!(
+            (
+                &og["repairs"]["count"],
+                &og["repairs"]["merged"],
+                &og["repairs"]["unknown"]
+            ),
+            (&json!(2), &json!(1), &json!(1))
+        );
+        assert_eq!(og["repairs"]["events"][1]["merged"], Value::Null);
+        assert_eq!(og["repairs"]["events"][0]["origin"], "a/b#7");
+        assert_eq!(og["found_during"]["count"], 1);
         let o = &render_json(&VIEW, &none)["report"]["outcome"];
         assert_eq!(
             o["reverted"],

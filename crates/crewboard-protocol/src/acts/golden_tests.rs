@@ -29,6 +29,7 @@ fn assigned(gate: Option<&str>, ci_none: Option<bool>) -> Act {
         gate: gate.map(str::to_string),
         ci_none,
         guard: Vec::new(),
+        origin: None,
     }
 }
 
@@ -111,6 +112,27 @@ fn golden_assignment() {
                 gate: Some("ci".into()),
                 ci_none: Some(false),
                 guard: vec!["tests/**".into(), "golden/".into()],
+                origin: None,
+            },
+        },
+        Golden {
+            name: "assignment with guard and origin lines",
+            text: guarded_assignment_body(
+                "T",
+                "o/r#3",
+                "x",
+                Some("ci"),
+                Some(false),
+                &["tests/**".to_string()],
+                &format!("{}order: 1\n", origin_line("repairs o/r#1")),
+            ),
+            bytes: "Assigned to you: T\nticket: o/r#3\nitem=x\ngate: ci\nci: required\nguard: tests/**\norigin: repairs o/r#1\norder: 1\n",
+            kind: Kind::Request,
+            act: Act::Assignment {
+                gate: Some("ci".into()),
+                ci_none: Some(false),
+                guard: vec!["tests/**".into()],
+                origin: Some("repairs o/r#1".into()),
             },
         },
     ]);

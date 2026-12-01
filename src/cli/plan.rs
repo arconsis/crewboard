@@ -60,6 +60,17 @@ fn check_assign(
     None
 }
 
+/// The origin flag of `ticket new`: clap refuses both at once.
+fn origin_arg<'a>(
+    found_during: Option<&'a str>,
+    repairs: Option<&'a str>,
+) -> Option<(crate::rules::origin::OriginKind, &'a str)> {
+    use crate::rules::origin::OriginKind;
+    found_during
+        .map(|v| (OriginKind::FoundDuring, v))
+        .or(repairs.map(|v| (OriginKind::Repairs, v)))
+}
+
 /// `ticket new`, `ticket split` and `ticket adopt`.
 #[inline(never)]
 fn ticket_cmd(cli: &Cli, action: &TicketAction) -> Outcome {
@@ -76,6 +87,8 @@ fn ticket_cmd(cli: &Cli, action: &TicketAction) -> Outcome {
             continue_pr,
             gate_ci,
             guard,
+            found_during,
+            repairs,
             sel,
             template: _,
         } => done(AgentCtx::load(&global(cli, sel, false)).and_then(|mut ac| {
@@ -89,6 +102,7 @@ fn ticket_cmd(cli: &Cli, action: &TicketAction) -> Outcome {
                     adopt_pr: continue_pr.as_deref(),
                     gate_ci: *gate_ci,
                     guard,
+                    origin: origin_arg(found_during.as_deref(), repairs.as_deref()),
                 },
             )
         })),

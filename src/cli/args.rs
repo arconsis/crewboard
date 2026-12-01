@@ -1559,6 +1559,20 @@ pub enum TicketAction {
         /// the check script of a ticket that says "make this pass".
         #[arg(long, value_name = "GLOB", conflicts_with = "template")]
         guard: Vec<String>,
+        /// The ticket during whose work this work was found: `12`, `#12` or `<owner>/<repo>#12`
+        /// (default repo: the repo of the new ticket). It becomes the body line
+        /// `Found during: #12`, and the first assignment signs it. `retro` counts it.
+        #[arg(
+            long,
+            value_name = "TICKET",
+            conflicts_with_all = ["template", "repairs"]
+        )]
+        found_during: Option<String>,
+        /// The ticket whose change this ticket repairs (for example a merged ticket that turned
+        /// out wrong): `12`, `#12` or `<owner>/<repo>#12`. It becomes the body line
+        /// `Repairs: #12`, and the first assignment signs it. `retro` counts it.
+        #[arg(long, value_name = "TICKET", conflicts_with = "template")]
+        repairs: Option<String>,
         #[command(flatten)]
         sel: Sel,
     },

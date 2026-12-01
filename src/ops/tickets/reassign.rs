@@ -131,7 +131,12 @@ pub fn reassign(
     if let Some(a) = &new_agent {
         // Copy the signed gate, CI line and guard forward: the new assignment message is the latest one, and the
         // headless judgement reads the latest signed gate. The body is read only for the warning.
-        let lines = copy_signed(&t.key(), &t.msgs, &t.info.body);
+        let lines = copy_signed(
+            &t.key(),
+            &t.msgs,
+            &t.info.body,
+            &super::assign_checks::current_of(ac),
+        );
         let p = post(
             ac,
             &t,

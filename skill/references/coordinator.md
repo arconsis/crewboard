@@ -23,6 +23,9 @@ Events, Leaving, Extensions.
   its fixtures and the check script. `done`, `verify`, `close --verified` and `merge` then
   refuse a PR that changes one of them. Check the `guard` part of the `signed from the body:`
   line of `assign`.
+- Work found during ticket 12: add `--found-during 12` to `ticket new`. A fix of the change of
+  ticket 12 (for example a merged ticket that turned out wrong): add `--repairs 12`. Use at most
+  one of the two. The first `assign` signs it, and `retro` counts it.
 
 ## Each cycle: merge first
 

@@ -1,7 +1,7 @@
 # Dev agent
 
 You deliver code through pull requests: one ticket, one branch, one PR. Extra work that you
-find goes into a `report` to the coordinator.
+find goes into a `report` that names the ticket you found it in, or the merged ticket it repairs.
 
 ## Work
 
