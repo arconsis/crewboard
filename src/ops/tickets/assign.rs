@@ -114,6 +114,8 @@ fn ticket_on_board(
     // so its body is not judged.
     if !crate::ticket::has_assignment(&msgs) {
         crate::rules::guard::check(&crate::rules::guard::of_body(&info.body))?;
+        // The origin line too (spec/tickets#origin-links): one line that names another ticket.
+        crate::rules::origin::of_ticket_body(&info.body, &crate::base::TicketRef::new(repo, n))?;
     }
     // The signed info comment is the trust anchor (spec/board#item-ids-are-the-source-of-truth);
     // board fields are not signed.

@@ -11,10 +11,11 @@ use crate::protocol::names::{AgentName, Kind, Re};
 use crate::rules::Role;
 use crate::rules::fields::{Field, WriteCtx};
 use crate::rules::limits::check_text_field;
+use crate::rules::origin::Origin;
 use crate::services::ticket_loader::{IssueInfo, Ticket};
 use crate::ticket::{
     VMsg, declares_ci_none, gate_line_of, signed_assignment, signed_ci_none, signed_gate,
-    signed_guard,
+    signed_guard, signed_origin,
 };
 
 /// The pure part of [`check_assignable`]: role and State. `active` takes work at once, also
@@ -118,7 +119,7 @@ pub(super) fn check_capabilities(
     })
 }
 
-/// The `gate:`, `ci:` and `guard:` values of a new assignment message.
+/// The `gate:`, `ci:`, `guard:` and `origin:` values of a new assignment message.
 pub(super) struct SignedLines {
     /// `None`: no `gate:` line (the copy of an assignment that has none).
     pub gate: Option<String>,
@@ -126,6 +127,9 @@ pub(super) struct SignedLines {
     pub ci_none: Option<bool>,
     /// The globs of the `guard:` lines (spec/tickets#guarded-paths). Empty: no guard.
     pub guard: Vec<String>,
+    /// The ticket that this one came from (spec/tickets#origin-links). `None`: no `origin:`
+    /// line.
+    pub origin: Option<Origin>,
     /// The lines for the answer of the command, each with its final newline: a warning for each
     /// signed value that differs from the body ([`copy_signed`]), or what the message signs from
     /// the body ([`first_from_body`]). Empty when a copy agrees with the body.
@@ -168,6 +172,14 @@ pub(super) fn copy_signed(key: &str, msgs: &[VMsg], body: &str) -> SignedLines {
             guard_text(&guard)
         ));
     }
+    // The origin, the same way as the guard: the signed line stays.
+    let origin = signed_origin(msgs);
+    if signed_assignment(msgs).is_some() && origin != body_origin(key, body) {
+        notes.push_str(&format!(
+            "warning: the origin line in the body of {key} differs from the signed origin: the body was edited after the assignment. The signed origin stays: {}\n",
+            origin_text(origin.as_ref())
+        ));
+    }
     if gate.is_none() {
         notes.push_str(&format!(
             "note: {key} has no signed Gate in its log, so the new assignment message has no `gate:` line either: the headless coordinator leaves the ticket\n"
@@ -177,8 +189,24 @@ pub(super) fn copy_signed(key: &str, msgs: &[VMsg], body: &str) -> SignedLines {
         gate,
         ci_none,
         guard,
+        origin,
         notes,
     }
+}
+
+/// The origin of the body of the ticket `key` (`o/r#n`), or `None`: no line, or one that is not
+/// valid. The first assignment refuses a line that is not valid before it gets here
+/// ([`crate::rules::origin::of_ticket_body`]).
+fn body_origin(key: &str, body: &str) -> Option<Origin> {
+    let ticket = crate::base::TicketRef::parse(key)?;
+    crate::rules::origin::of_ticket_body(body, &ticket)
+        .ok()
+        .flatten()
+}
+
+/// An origin for a line of the answer: `repairs o/r#12`, or `none`.
+fn origin_text(origin: Option<&Origin>) -> String {
+    origin.map_or_else(|| "none".to_string(), Origin::describe)
 }
 
 /// Do two guards name the same globs? The order does not count.
@@ -242,6 +270,7 @@ pub(super) fn first_from_body(
     let gate = gate_line_of(body).or(gate_field);
     let ci_none = declares_ci_none(body);
     let guard = crate::rules::guard::of_body(body);
+    let origin = body_origin(key, body);
     let mut notes = String::new();
     if assigned_on_board {
         notes.push_str(&format!(
@@ -257,10 +286,15 @@ pub(super) fn first_from_body(
         guard_text(&guard),
         ci_line(ci_none)
     ));
+    // The origin is named only when the body has one: most tickets have none.
+    if let Some(o) = &origin {
+        notes.push_str(&format!("signed from the body: origin {}\n", o.describe()));
+    }
     SignedLines {
         gate,
         ci_none: Some(ci_none),
         guard,
+        origin,
         notes,
     }
 }
@@ -288,8 +322,14 @@ pub(super) fn post_assignment(
 }
 
 impl SignedLines {
-    /// The body of the assignment message with these signed lines, then `extra`.
+    /// The body of the assignment message with these signed lines, then `extra`. The
+    /// `origin:` line comes after the guard lines, before `extra`.
     pub(super) fn message(&self, title: &str, key: &str, item_id: &str, extra: &str) -> String {
+        let origin = self
+            .origin
+            .as_ref()
+            .map(|o| crate::protocol::acts::origin_line(&o.signed_value()))
+            .unwrap_or_default();
         crate::protocol::acts::guarded_assignment_body(
             title,
             key,
@@ -297,7 +337,7 @@ impl SignedLines {
             self.gate.as_deref(),
             self.ci_none,
             &self.guard,
-            extra,
+            &format!("{origin}{extra}"),
         )
     }
 }
@@ -528,5 +568,64 @@ mod tests {
         let l = copy_signed("o/r#1", &old, "Gate: ci\nGuard: tests/**\n");
         assert!(l.guard.is_empty());
         assert!(!l.notes.contains("Guard"), "{}", l.notes);
+    }
+
+    #[test]
+    fn the_first_assignment_signs_the_origin_line_of_the_body_and_a_later_one_copies_it() {
+        let l = first_from_body("o/r#5", "Gate: ci\nRepairs: #2\n", None, false);
+        assert_eq!(
+            l.origin
+                .as_ref()
+                .map(crate::rules::origin::Origin::describe),
+            Some("repairs o/r#2".to_string())
+        );
+        assert!(
+            l.notes
+                .ends_with("; ci: required\nsigned from the body: origin repairs o/r#2\n"),
+            "{}",
+            l.notes
+        );
+        // the line comes after the guard lines, before the further lines
+        assert_eq!(
+            l.message("T", "o/r#5", "x", "order: 1\n"),
+            "Assigned to you: T\nticket: o/r#5\nitem=x\ngate: ci\nci: required\norigin: repairs o/r#2\norder: 1\n"
+        );
+        // no origin line: none is signed, and the answer has no origin line
+        let l = first_from_body("o/r#5", "Gate: ci\n", None, false);
+        assert_eq!(l.origin, None);
+        assert!(!l.notes.contains("origin"), "{}", l.notes);
+        assert!(!l.message("T", "o/r#5", "x", "").contains("origin"));
+
+        // a later assignment copies the signed origin; the body agrees: no warning
+        let msgs = [assigned(
+            1,
+            "gate: ci\nci: required\norigin: found-during o/r#3\n",
+        )];
+        let l = copy_signed("o/r#1", &msgs, "Gate: ci\nFound during: #3\n");
+        assert_eq!(
+            l.origin
+                .as_ref()
+                .map(crate::rules::origin::Origin::describe),
+            Some("found-during o/r#3".to_string())
+        );
+        assert!(l.notes.is_empty(), "{}", l.notes);
+        // the body lost its line, or names another ticket: the signed origin stays, a warning
+        for body in ["Gate: ci\n", "Gate: ci\nRepairs: #9\n"] {
+            let l = copy_signed("o/r#1", &msgs, body);
+            assert_eq!(l.origin.as_ref().map(|o| o.ticket.issue), Some(3), "{body}");
+            assert_eq!(
+                l.notes,
+                "warning: the origin line in the body of o/r#1 differs from the signed origin: the body was edited after the assignment. The signed origin stays: found-during o/r#3\n"
+            );
+        }
+        // a line that the body got after the assignment is not signed
+        let plain = [assigned(1, "gate: ci\nci: required\n")];
+        let l = copy_signed("o/r#1", &plain, "Gate: ci\nRepairs: #2\n");
+        assert_eq!(l.origin, None);
+        assert!(
+            l.notes.ends_with("The signed origin stays: none\n"),
+            "{}",
+            l.notes
+        );
     }
 }

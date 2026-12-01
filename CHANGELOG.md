@@ -2,6 +2,27 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Added:
+
+- Origin links for new tickets: `ticket new --found-during <n>` (the work was found while doing
+  ticket `<n>`) or `--repairs <n>` (the ticket repairs the change of ticket `<n>`, for example a
+  merged ticket that turned out wrong), at most one of the two. `<n>` is `12`, `#12` or
+  `<owner>/<repo>#12`; the default repo is the repo of the new ticket. The flag writes one body
+  line (`Found during: #12` or `Repairs: #12`), and `ticket new` and `ticket adopt` read the
+  issue of `<n>`: it must exist and be a `crew:work` ticket of the initiative. The first
+  assignment signs the line as `origin: found-during <owner>/<repo>#12` or
+  `origin: repairs <owner>/<repo>#12`, and every later assignment copies the signed line, as
+  for the guard. An empty or bad value, two origin lines, an origin that is no ticket, and a
+  ticket that names itself are refused with the new id `ticket-origin-invalid` (exit 2),
+  before the first write. `retro` counts the signed lines in "Outcome": the tickets that
+  repair another ticket, how many of them repair a merged ticket of the report, how many repair
+  a ticket outside the report, and the tickets found during other work. `--json` has
+  `outcome.origins`. No new request. A crewboard without origin links ignores the line, and its
+  later assignment drops it: update every host that runs a coordinator first. Spec:
+  `docs/design/spec/tickets.md#origin-links`.
+
 ## v0.16.0 (2026-12-01)
 
 Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.

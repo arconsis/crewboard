@@ -22,6 +22,7 @@ use crate::protocol::names::AgentName;
 use crate::rules::evidence::parse_pr_url;
 use crate::rules::fields::Field;
 use crate::rules::limits::check_text_field;
+use crate::rules::origin::{Origin, OriginKind};
 use crate::rules::status::{Status, Transition, check_status_transition};
 use crate::services::ticket_loader::{
     IssueInfo, check_repo, check_work_issue, fetch_issue, load_ticket, parse_issue, read_messages,
@@ -45,6 +46,9 @@ pub struct NewArgs<'a> {
     /// `--guard <glob>`, each one a `Guard:` line of the body: a path that the change of the
     /// ticket must not touch (spec/tickets#guarded-paths).
     pub guard: &'a [String],
+    /// `--found-during <n>` or `--repairs <n>`: the ticket that this one came from, as typed
+    /// (spec/tickets#origin-links). It becomes one line of the body.
+    pub origin: Option<(OriginKind, &'a str)>,
 }
 
 /// The body for `--gate-ci`: its `Gate:` line is `Gate: ci`, the typed CI-only Gate that the
@@ -220,11 +224,13 @@ Pointers: <files, issues, earlier PRs>
 <!-- optional: Route: owner-workflow -->
 <!-- optional: CI: none -->
 <!-- optional, one line per path that the change must not touch: Guard: tests/** -->
+<!-- optional, the ticket that this work came from: Found during: #12, or Repairs: #12 -->
 ";
 
 /// The pure checks of a ticket text: the title, the `Gate:` line (spec/tickets#ticket-content)
-/// that must be there before anything is created, and the `Guard:` lines
-/// (spec/tickets#guarded-paths). Returns the Gate.
+/// that must be there before anything is created, the `Guard:` lines
+/// (spec/tickets#guarded-paths) and the origin line (spec/tickets#origin-links). Returns the
+/// Gate.
 pub fn check_new_ticket(title: &str, body: &str) -> Result<String, CbError> {
     if title.trim().is_empty() {
         return Err(CbError::refused(
@@ -246,7 +252,43 @@ pub fn check_new_ticket(title: &str, body: &str) -> Result<String, CbError> {
     })?;
     check_text_field(&gate)?;
     crate::rules::guard::check(&crate::rules::guard::of_body(body))?;
+    crate::rules::origin::of_body(body)?;
     Ok(gate)
+}
+
+/// The ticket that an origin names exists, is a `crew:work` ticket and is in a repo of the
+/// initiative: one read of its issue. `ticket new` and `ticket adopt` check it before they
+/// write; so a ticket that does not exist yet, the new ticket itself among them, is refused.
+fn check_origin_target(ac: &AgentCtx, origin: &Origin) -> CbResult<()> {
+    let t = &origin.ticket;
+    let refused = |why: String| {
+        CbError::refused(
+            ids::TICKET_ORIGIN_INVALID,
+            format!(
+                "the origin {} {why}: an origin names a ticket of the initiative. Nothing was written",
+                origin.describe()
+            ),
+        )
+    };
+    let Some(repo) = ac.ctx.cfg.repo_named(&t.repo) else {
+        return Err(refused(format!(
+            "is in {}, which is not a repo of initiative {}",
+            t.repo, ac.ctx.cfg.initiative
+        )));
+    };
+    let info = match fetch_issue(&ac.ctx.client, repo, t.issue) {
+        Ok(i) => i,
+        Err(CbError::Network(e)) if e.is_not_found() => {
+            return Err(refused("does not exist".to_string()));
+        }
+        Err(e) => return Err(e),
+    };
+    check_work_issue(&info, repo).map_err(|r| refused(format!("is no ticket ({})", r.message)))
+}
+
+/// The origin of the body of a new ticket of `repo`, if any. Pure.
+fn origin_of(body: &str, repo: &str) -> Result<Option<Origin>, CbError> {
+    Ok(crate::rules::origin::of_body(body)?.map(|w| w.resolve(repo)))
 }
 
 /// The common steps of `new` and `adopt`: the ticket is an open `crew:work` issue with a Gate
@@ -270,6 +312,8 @@ pub(super) fn adopt_info(
             format!("{repo}#{n} is closed"),
         ));
     }
+    // a ticket does not name itself as its origin (spec/tickets#origin-links)
+    crate::rules::origin::of_ticket_body(&info.body, &TicketRef::new(repo, n))?;
     let gate = check_new_ticket("-", &info.body).map_err(|e| match e {
         CbError::Refused(r) if r.rule == ids::STATUS_GATE_MISSING => CbError::refused(
             ids::STATUS_GATE_MISSING,
@@ -360,11 +404,17 @@ pub fn ticket_new(ac: &mut AgentCtx, a: NewArgs<'_>) -> CbResult<String> {
     // `Guard:` lines. `check_new_ticket` judges the lines of the whole body after that.
     crate::rules::guard::check(a.guard)?;
     body = crate::rules::guard::add_to_body(&body, a.guard);
+    // `--found-during` / `--repairs`: checked as typed, then written as one line of the body.
+    if let Some((kind, value)) = a.origin {
+        let w = crate::rules::origin::parse_value(kind, value)?;
+        body = crate::rules::origin::add_to_body(&body, &w)?;
+    }
     check_new_ticket(a.title, &body)?;
     let repo = a
         .repo
         .map_or_else(|| ac.ctx.main_repo().to_string(), str::to_string);
     check_repo(&ac.ctx.cfg, &repo)?;
+    let origin = origin_of(&body, &repo)?;
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;
     check_status_transition(None, Status::Backlog, me.actor, &Transition::Create)?;
@@ -374,6 +424,9 @@ pub fn ticket_new(ac: &mut AgentCtx, a: NewArgs<'_>) -> CbResult<String> {
         .adopt_pr
         .map(|u| check_adoption(ac, &world, u))
         .transpose()?;
+    if let Some(o) = &origin {
+        check_origin_target(ac, o)?;
+    }
     if let Some(agent) = a.assign {
         precheck_assign(ac, &world, agent, a.title, &body)?;
     }
@@ -385,6 +438,12 @@ pub fn ticket_new(ac: &mut AgentCtx, a: NewArgs<'_>) -> CbResult<String> {
     let n = info.number;
     let title = a.title.trim();
     let mut out = format!("{repo}#{n} created ({title})\n");
+    if let Some(o) = &origin {
+        out.push_str(&format!(
+            "origin: {} (the first assignment signs it)\n",
+            o.describe()
+        ));
+    }
     let (_item, lines) = adopt_info(ac, &world, &me, info, &repo, adoption.as_ref())?;
     out.push_str(&lines);
     if let Some(ad) = &adoption {
@@ -423,6 +482,10 @@ pub fn ticket_adopt(
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;
     let info = fetch_issue(&ac.ctx.client, &tref.repo, tref.issue)?;
+    let origin = crate::rules::origin::of_ticket_body(&info.body, &tref)?;
+    if let Some(o) = &origin {
+        check_origin_target(ac, o)?;
+    }
     if let Some(agent) = assign_to {
         precheck_assign(ac, &world, agent, &info.title, &info.body)?;
     }
@@ -505,5 +568,32 @@ mod tests {
         }
         // the template has no Guard line: its comment is not one
         assert!(crate::rules::guard::of_body(BODY_TEMPLATE).is_empty());
+    }
+
+    #[test]
+    fn a_ticket_text_with_an_origin_that_is_not_valid_is_refused() {
+        assert!(check_new_ticket("T", "Gate: ci\nRepairs: #12\n").is_ok());
+        assert!(check_new_ticket("T", "Gate: ci\nFound during: o/r#3\n").is_ok());
+        for bad in [
+            "Repairs:",
+            "Repairs: soon",
+            "Found during: #0",
+            "Repairs: #1\nRepairs: #2",
+            "Repairs: #1\nFound during: #1",
+        ] {
+            let e = check_new_ticket("T", &format!("Gate: ci\n{bad}\n")).unwrap_err();
+            assert!(
+                e.to_string().contains("ticket-origin-invalid"),
+                "{bad}: {e}"
+            );
+        }
+        // the template has no origin line: its comment is not one
+        assert_eq!(crate::rules::origin::of_body(BODY_TEMPLATE).unwrap(), None);
+        // the origin of a body resolves to the repo of the new ticket
+        let o = origin_of("Gate: ci\nRepairs: #12\n", "o/r")
+            .unwrap()
+            .unwrap();
+        assert_eq!(o.describe(), "repairs o/r#12");
+        assert_eq!(origin_of("Gate: ci\n", "o/r").unwrap(), None);
     }
 }

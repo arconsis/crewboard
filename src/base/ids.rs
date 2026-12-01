@@ -254,6 +254,8 @@ catalog! {
             "`--gate-ci` and a `Gate:` line in the body name two Gates.";
         TICKET_GUARD_INVALID = "ticket-guard-invalid" :
             "A `Guard:` line or a `--guard` value is not a valid path glob, or the ticket has too many.";
+        TICKET_ORIGIN_INVALID = "ticket-origin-invalid" :
+            "A `Found during:` or `Repairs:` line, or its flag, names no ticket, names the ticket itself, or the ticket has two origins.";
         TICKET_IS_PR = "ticket-is-pr" :
             "The number is a pull request, not a ticket.";
         TICKET_NOT_WORK = "ticket-not-work" :

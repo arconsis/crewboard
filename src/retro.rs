@@ -626,6 +626,45 @@ pub struct Outcome {
     /// The seconds from a question to the owner to the first message that closes it. One value
     /// per answered question: `Spread::tickets` is the number of questions.
     pub owner_wait: Option<Spread>,
+    /// The tickets with a signed origin line (spec/tickets#origin-links).
+    pub origins: Origins,
+}
+
+/// One ticket with a signed origin: the event is its latest assignment, which signs the line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OriginLink {
+    pub event: Event,
+    /// The ticket that the signed line names.
+    pub origin: TicketRef,
+    /// Whether that ticket is a merged ticket of this report ([`Outcome::merged`]). `None`:
+    /// it is no ticket of the report (its log is not in the read, for example before
+    /// `--since`, or it has no signed assignment).
+    pub merged: Option<bool>,
+}
+
+/// The tickets of the report by their signed origin line. The latest assignment decides, as for
+/// the Gate. A ticket without an `origin:` line is in neither list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Origins {
+    /// `origin: repairs <ticket>`: the ticket repairs the change of another ticket.
+    pub repairs: Vec<OriginLink>,
+    /// `origin: found-during <ticket>`: the work was found during another ticket.
+    pub found_during: Vec<OriginLink>,
+}
+
+impl Origins {
+    /// The repairs of a ticket that is a merged ticket of the report.
+    pub fn repairs_merged(&self) -> usize {
+        self.repairs
+            .iter()
+            .filter(|l| l.merged == Some(true))
+            .count()
+    }
+
+    /// The repairs of a ticket that is no ticket of the report: not known whether it merged.
+    pub fn repairs_unknown(&self) -> usize {
+        self.repairs.iter().filter(|l| l.merged.is_none()).count()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -747,6 +786,8 @@ struct TicketFacts {
     assigned: Option<i64>,
     /// The signed Gate of the latest assignment; `None`: no signed gate line.
     gate: Option<crate::headless::Gate>,
+    /// The signed origin of the latest assignment; `None`: no readable `origin:` line.
+    origin: Option<crate::rules::origin::Origin>,
     /// The latest assignment of a coordinator.
     assignment: Option<Event>,
     /// Each `done` of the assignee.
@@ -933,11 +974,14 @@ fn facts_of(log: &TicketLog) -> TicketFacts {
         let by_assignee = !closed && assignee == Some(name.as_str());
         let ev = || event_of(log, m);
         match (m.kind, act) {
-            (_, Act::Assignment { gate, .. }) if coordinator => {
+            (_, Act::Assignment { gate, origin, .. }) if coordinator => {
                 f.assigned.get_or_insert(m.created);
                 f.assignment = Some(ev());
                 // the latest assignment decides, as for the headless coordinator
                 f.gate = gate.as_deref().map(crate::headless::Gate::parse);
+                f.origin = origin
+                    .as_deref()
+                    .and_then(crate::rules::origin::parse_signed);
                 assignee = Some(m.to.as_str());
             }
             (_, Act::Reassigned) if coordinator => {
@@ -1274,6 +1318,35 @@ fn outcome(facts: &[TicketFacts], names: &RepoNames, lists: &[RepoCommits]) -> O
     out
 }
 
+/// The tickets with a signed origin. Whether a repaired ticket is merged comes from the logs of
+/// this report: no read of its own. `tickets` and `facts` are in the same order.
+fn origins(tickets: &[&TicketLog], facts: &[TicketFacts]) -> Origins {
+    use crate::rules::origin::OriginKind;
+    let merged = |t: &TicketRef| {
+        tickets
+            .iter()
+            .zip(facts)
+            .find(|(l, _)| l.ticket == *t)
+            .map(|(_, f)| f.merged)
+    };
+    let mut out = Origins::default();
+    for f in facts {
+        let (Some(o), Some(event)) = (&f.origin, &f.assignment) else {
+            continue;
+        };
+        let link = OriginLink {
+            event: event.clone(),
+            origin: o.ticket.clone(),
+            merged: merged(&o.ticket),
+        };
+        match o.kind {
+            OriginKind::Repairs => out.repairs.push(link),
+            OriginKind::FoundDuring => out.found_during.push(link),
+        }
+    }
+    out
+}
+
 /// The end of a ticket: its latest close, when the log still ends there (an owner move or a
 /// new assignment opens a ticket again).
 fn ended_close<'a>(log: &TicketLog, f: &'a TicketFacts) -> Option<&'a (CloseKind, Event)> {
@@ -1605,7 +1678,8 @@ impl Folded<'_> {
                 .filter(|m| m.sender != Sender::Owner)
                 .map(|m| m.created)
         };
-        let outcome = outcome(facts, names, lists);
+        let mut outcome = outcome(facts, names, lists);
+        outcome.origins = origins(tickets, facts);
         Report {
             tickets: tickets.len(),
             delivered: facts.iter().filter(|f| !f.dones.is_empty()).count(),

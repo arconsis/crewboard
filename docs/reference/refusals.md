@@ -115,6 +115,7 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `ticket-title-too-long` | The title is longer than 256 characters. |
 | `ticket-gate-conflict` | `--gate-ci` and a `Gate:` line in the body name two Gates. |
 | `ticket-guard-invalid` | A `Guard:` line or a `--guard` value is not a valid path glob, or the ticket has too many. |
+| `ticket-origin-invalid` | A `Found during:` or `Repairs:` line, or its flag, names no ticket, names the ticket itself, or the ticket has two origins. |
 | `ticket-is-pr` | The number is a pull request, not a ticket. |
 | `ticket-not-work` | The issue has no `crew:work` label. |
 | `ticket-not-on-board` | The ticket has no signed info comment with its item id; the coordinator assigns it first. |

@@ -21,6 +21,7 @@ Pointers: <files, issues, earlier PRs>
 <!-- optional: Route: owner-workflow -->
 <!-- optional: CI: none -->
 <!-- optional, one line per path that the change must not touch: Guard: tests/** -->
+<!-- optional, the ticket that this work came from: Found during: #12, or Repairs: #12 -->
 ```
 
 - `Gate:` is required. The `Gate` field holds it too. `Gate: ci` (`ticket new --gate-ci`) is the typed CI-only Gate, the only Gate that the
@@ -31,18 +32,20 @@ Pointers: <files, issues, earlier PRs>
 - `CI: none` declares a ticket without CI ([CI proof](ci.md#ci-proof)).
 - `Guard:` names a path that the change of the ticket must not touch
   ([Guarded paths](#guarded-paths)).
+- `Found during:` or `Repairs:` names the ticket that this work came from
+  ([Origin links](#origin-links)).
 
 The issue body is not signed. So the signed assignment carries `gate: <text>` (all `Gate:`
-lines, joined with ` | `), `ci: none` or `ci: required`, and one `guard: <glob>` line for each
-`Guard:` line. `done`, `verify`, `merge` and the headless "CI only" check read these lines, not
+lines, joined with ` | `), `ci: none` or `ci: required`, one `guard: <glob>` line for each
+`Guard:` line, and one `origin:` line for an origin line. `done`, `verify`, `merge` and the headless "CI only" check read these lines, not
 the body; without a `ci:` line the body decides.
 Only the first assignment of a ticket reads the body, and `assign` prints what it signs
 (`signed from the body: gate '<text>'; guard '<glob>, <glob>'; ci: required`, or `guard none`
 for a ticket without a guard). Every later assignment message copies
 the signed lines forward: `reassign --to`, the move of a queued ticket, and an `assign` after a
 `reassign`. A line that the earlier assignment does not have is not added from the body. If the
-body then has another Gate, CI or Guard line, the command prints a warning and the signed lines
-stay. `ticket split` gives the new ticket the signed Gate and the signed guard of the old one.
+body then has another Gate, CI, Guard or origin line, the command prints a warning and the
+signed lines stay. `ticket split` gives the new ticket the signed Gate and the signed guard of the old one.
 
 The `Gate` field holds the Gate as the assignment signs it: every Gate line, joined. `assign`,
 `reassign --to` and `ticket adopt` write the signed Gate into the field when the field has
@@ -156,6 +159,36 @@ files that a PR changes. Five facts decide what the list proves.
    or more files in the comparison, or a list that cannot be read. The refusal is
    `protected-path-owner-merge`, also for a ticket with a guard, and its text names the
    cause.
+
+### Origin links
+
+A ticket can name the ticket that it came from. `retro` then counts repair work and found work
+from the signed log, without a read of its own ([Outcome](retro.md#outcome)).
+
+- **The body.** At most one line: `Found during: <n>` (the work was found while doing ticket
+  `<n>`) or `Repairs: <n>` (this ticket repairs the change of ticket `<n>`, for example a merged
+  ticket that turned out wrong). `<n>` is `#12`, `12` or `<owner>/<repo>#12`. Without a repo it
+  is a ticket of the repo of the ticket that has the line.
+- **`ticket new`.** `--found-during <n>` or `--repairs <n>` (at most one of the two) writes
+  the line at the end of the body: `#12` for the same repo, `<owner>/<repo>#12` for another.
+  A body file with the same line keeps it. A body file with another origin line is refused.
+  `ticket new` and `ticket adopt` read the issue of `<n>` (one request): it must exist, have
+  the label `crew:work` and be in a repo of the initiative.
+- **Refusals.** An empty value, a value that names no ticket, two different origin lines, an
+  origin that does not exist or is no ticket, and a ticket that names itself are
+  `ticket-origin-invalid`, before the first write. `ticket new`, `ticket adopt`,
+  `ticket split` and the first `assign` check the line. Only `ticket new` and `ticket adopt`
+  read the issue of `<n>`.
+- **The signed line.** The first assignment signs the line as `origin: repairs
+  <owner>/<repo>#<n>` or `origin: found-during <owner>/<repo>#<n>`, always with the repo, after
+  the `guard:` lines. `assign` prints `signed from the body: origin <value>`. Every later
+  assignment copies the signed line, as for the guard ([Ticket content](#ticket-content)). A
+  line that the body gets or changes after the first assignment is not signed, and a later
+  assignment prints a warning. An assignment without an `origin:` line means no origin. No
+  command changes the signed origin of a ticket.
+- **Readers.** `retro` reads the `origin:` line of the latest signed assignment, never the
+  body. A crewboard without origin links ignores the line, and a later assignment of that
+  version drops it.
 
 ## Status flow and writers
 
@@ -417,8 +450,9 @@ warning.
 ## Ticket creation
 
 `crewboard ticket new --title T --body-file F [--repo R] [--backlog | --assign <agent>]
-[--continue-pr <url>] [--guard <glob>]...` (coordinator) checks the `Gate:` line, the `Guard:`
-lines ([Guarded paths](#guarded-paths)), the size, the secret scan and
+[--continue-pr <url>] [--guard <glob>]... [--found-during <n> | --repairs <n>]` (coordinator)
+checks the `Gate:` line, the `Guard:` lines ([Guarded paths](#guarded-paths)), the origin line
+([Origin links](#origin-links)), the size, the secret scan and
 `coordinator_may_create_tickets` (`authority-no-ticket-creation`). With `--assign` it runs the
 checks of `assign` first, so a refusal creates nothing. Then it creates the issue with the label
 `crew:work`, adds the board item, posts the signed creation `info` with the item id
