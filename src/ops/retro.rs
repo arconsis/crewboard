@@ -95,7 +95,8 @@ fn too_many_comments(e: CbError, repo: &str, since: Option<i64>) -> CbError {
 /// The comments of the tickets, by issue. Without `since`: the whole feed of every repo. With
 /// `since`: every issue with a crew message that changed since then, read in full.
 fn read_comments(ctx: &Ctx, since: Option<i64>) -> CbResult<BTreeMap<TicketRef, Vec<Comment>>> {
-    let owner = &ctx.cfg.owner_login;
+    // the editors of an edited maintainer comment are read; retro counts the group, no name
+    let owner = &ctx.cfg.maintainers().named_set();
     let mut by: BTreeMap<TicketRef, Vec<Comment>> = BTreeMap::new();
     for repo in &ctx.cfg.repos {
         let feed = feed::feed_since(&ctx.client, repo, since.unwrap_or(0), None, owner)

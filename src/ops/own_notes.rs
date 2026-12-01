@@ -524,7 +524,7 @@ pub(super) fn cycle_duty(
             &t.repo,
             t.issue,
             None,
-            &ac.ctx.cfg.owner_login,
+            &ac.ctx.cfg.maintainers().named_set(),
         );
         if let Err(e) = &read {
             eprintln!(
@@ -598,6 +598,7 @@ mod tests {
             repo: "o/r".into(),
             issue: 7,
             author: "crew-bot".into(),
+            author_id: None,
             created: String::new(),
             updated: String::new(),
             created_epoch: 0,

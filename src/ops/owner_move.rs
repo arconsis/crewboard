@@ -6,7 +6,7 @@
 //! the ticket, which puts the move into the log ([`crate::ticket::log::fold_ticket`]), and then
 //! writes the board. It runs with the owner's token only (`owner-command-not-owner`).
 
-use super::{Ctx, Global, load_world, new_owner_client, parse_issue_arg, require_owner};
+use super::{Ctx, Global, load_world, new_owner_client, parse_issue_arg, require_maintainer};
 use crate::base::ids;
 use crate::board::FieldValue;
 use crate::board::ItemRef;
@@ -85,9 +85,9 @@ pub fn run(g: &Global, issue: &str, status: &str, why: Option<&str>) -> CbResult
     }
     let cfg = super::resolve_board_config(g)?;
     let client = new_owner_client()?;
-    require_owner(&client, &cfg, "moves a ticket by hand")?;
     let ctx = Ctx::load(client, cfg, g.dir()?)?;
     let world = load_world(&ctx, &[], &mut StateCache::default())?;
+    require_maintainer(&ctx, "moves a ticket by hand")?;
     let tref = parse_issue_arg(issue, &ctx.cfg.repos)?;
     let t = load_ticket(&ctx.reader(), &world.trust, &tref)?;
     let key = t.key();

@@ -59,6 +59,29 @@ pub enum OwnerCommand {
     Move {
         status: Status,
     },
+    /// `/crew maintainer add|remove <login> id=<user id>` in the registry issue: the root owner
+    /// adds a maintainer or ends the power of one (spec/security-details#maintainers). Only a
+    /// comment of the root owner counts. An add may end with `until=<time>`: `crewboard
+    /// maintainer remove` writes it into the add comment, the time of the remove comment.
+    Maintainer {
+        add: bool,
+        login: String,
+        id: u64,
+        /// `YYYY-MM-DDTHH:MM:SSZ`, checked.
+        until: Option<String>,
+    },
+}
+
+/// The comment of `crewboard maintainer add|remove`.
+pub fn maintainer_text(add: bool, login: &str, id: u64) -> String {
+    let verb = if add { "add" } else { "remove" };
+    format!("/crew maintainer {verb} {login} id={id}")
+}
+
+/// The add comment after `crewboard maintainer remove`: the add text with `until=` and the
+/// `created_at` of the remove comment.
+pub fn maintainer_add_until_text(login: &str, id: u64, until: &str) -> String {
+    format!("{} until={until}", maintainer_text(true, login, id))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,6 +269,37 @@ pub fn parse(comment: &str) -> Result<Option<OwnerCommand>, Refusal> {
                 status: move_target(&words.join(" ")).map_err(|r| bad(r.message))?,
             }
         }
+        "maintainer" => {
+            let add = match toks.next() {
+                Some("add") => true,
+                Some("remove") => false,
+                _ => return Err(bad("`/crew maintainer` needs add or remove")),
+            };
+            let login = toks
+                .next()
+                .filter(|l| valid_login(l) && !l.ends_with("[bot]"))
+                .ok_or_else(|| bad("`/crew maintainer` needs a GitHub login"))?
+                .to_string();
+            let id = toks
+                .next()
+                .and_then(|t| t.strip_prefix("id="))
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|v| *v > 0)
+                .ok_or_else(|| bad("`/crew maintainer` needs id=<user id> after the login"))?;
+            let mut until = None;
+            if add && let Some(t) = toks.clone().next().and_then(|t| t.strip_prefix("until=")) {
+                toks.next();
+                crate::protocol::names::Timestamp::parse(t)
+                    .map_err(|_| bad("`until=` needs a time YYYY-MM-DDTHH:MM:SSZ"))?;
+                until = Some(t.to_string());
+            }
+            OwnerCommand::Maintainer {
+                add,
+                login,
+                id,
+                until,
+            }
+        }
         other => return Err(bad(format!("unknown command '/crew {other}'"))),
     };
     if toks.next().is_some() {
@@ -379,6 +433,61 @@ fn valid_login(s: &str) -> bool {
         && base.len() <= 39
         && !base.starts_with('-')
         && base.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+#[cfg(test)]
+mod maintainer_tests {
+    use super::*;
+
+    #[test]
+    fn the_maintainer_command_has_a_verb_a_login_and_a_user_id() {
+        for (text, add) in [
+            ("/crew maintainer add maint-a id=501", true),
+            ("/crew maintainer remove Maint-A id=501", false),
+        ] {
+            let Ok(Some(OwnerCommand::Maintainer {
+                add: a, login, id, ..
+            })) = parse(text)
+            else {
+                panic!("{text}")
+            };
+            assert_eq!(
+                (a, login.to_lowercase(), id),
+                (add, "maint-a".to_string(), 501)
+            );
+        }
+        assert_eq!(
+            parse(&maintainer_text(true, "maint-a", 7)).unwrap(),
+            Some(OwnerCommand::Maintainer {
+                add: true,
+                login: "maint-a".into(),
+                id: 7,
+                until: None,
+            })
+        );
+        let Ok(Some(OwnerCommand::Maintainer { until, .. })) = parse(&maintainer_add_until_text(
+            "maint-a",
+            7,
+            "2027-01-15T08:00:00Z",
+        )) else {
+            panic!("until")
+        };
+        assert_eq!(until.as_deref(), Some("2027-01-15T08:00:00Z"));
+        for bad in [
+            "/crew maintainer",
+            "/crew maintainer grant maint-a id=1",
+            "/crew maintainer add maint-a",
+            "/crew maintainer add maint-a id=0",
+            "/crew maintainer add maint-a id=x",
+            "/crew maintainer add -x id=1",
+            "/crew maintainer add bot[bot] id=1",
+            "/crew maintainer add maint-a id=1 extra",
+            "/crew maintainer add maint-a id=1 until=soon",
+            "/crew maintainer remove maint-a id=1 until=2027-01-01T00:00:00Z",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
 }
 
 #[cfg(test)]

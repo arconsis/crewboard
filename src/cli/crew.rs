@@ -2,7 +2,9 @@
 //! `pause`, `resume`, `stop`, `heartbeat`, `prune` and `audit`. The code of `agent selftest` and
 //! `agent profile` is shared (`selftest_cmd`, `profile_cmd`).
 
-use super::{Cli, CrewCmd, Outcome, ProfileAction, Sel, done, fail, global, refused};
+use super::{
+    Cli, CrewCmd, MaintainerAction, Outcome, ProfileAction, Sel, done, fail, global, refused,
+};
 use crate::base::ids;
 use crate::error::CbError;
 use crate::exit::Exit;
@@ -241,6 +243,15 @@ pub(super) fn dispatch(cli: &Cli, c: &CrewCmd) -> Outcome {
         CrewCmd::Heartbeat { sel } => done(
             AgentCtx::load(&global(cli, sel, false)).and_then(|ac| ops::lifecycle::heartbeat(&ac)),
         ),
+        CrewCmd::Maintainer { action } => done(match action {
+            MaintainerAction::Add { login, sel } => {
+                ops::maintainer::add(&global(cli, sel, false), login)
+            }
+            MaintainerAction::Remove { login, sel } => {
+                ops::maintainer::remove(&global(cli, sel, false), login)
+            }
+            MaintainerAction::List { sel } => ops::maintainer::list(&global(cli, sel, false)),
+        }),
         CrewCmd::Audit { json, since, sel } => done(ops::audit::run(
             &global(cli, sel, false),
             *json,

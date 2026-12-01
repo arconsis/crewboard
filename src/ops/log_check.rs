@@ -190,7 +190,7 @@ pub(super) fn status_log_duty(
             &row.repo,
             row.issue,
             None,
-            &ac.ctx.cfg.owner_login,
+            &ac.ctx.cfg.maintainers().named_set(),
         );
         if let ReadResult::TooLarge = ReadResult::of(&read) {
             // The Status cannot be judged now, so it stays under check (a false Done too). It is

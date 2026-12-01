@@ -142,6 +142,9 @@ struct State {
     commits_status: BTreeMap<String, u16>,
     /// `(repo, path)` -> HTTP status that `GET contents` answers instead of the file.
     file_errors: BTreeMap<(String, String), u16>,
+    /// login (lower case) -> the user id of the account; a login without one has id 1 in
+    /// comments and in `GET /user`, as before.
+    user_ids: BTreeMap<String, u64>,
     /// `(repo, label)` -> color.
     labels: BTreeMap<(String, String), String>,
     /// Counter for the commit ids of the fake.
@@ -227,6 +230,8 @@ struct State {
     /// Seconds that GitHub adds to the time stamps of a comment that a POST creates (a wrong
     /// clock on its side). Default: 0.
     post_late: i64,
+    /// Every `PATCH` of a comment answers 500 and changes nothing.
+    fail_comment_patch: bool,
 }
 
 /// GitHub's limit of options per single-select field, and its error text (seen on the sandbox
@@ -308,6 +313,7 @@ fn new_state(base: &str) -> State {
         commits_page_size: None,
         commits_status: BTreeMap::new(),
         file_errors: BTreeMap::new(),
+        user_ids: BTreeMap::new(),
         labels: BTreeMap::new(),
         next_sha: 1,
         fail_once: Vec::new(),
@@ -346,6 +352,7 @@ fn new_state(base: &str) -> State {
         drop_new_option_on_write: 0,
         flip_after_item_reads: Vec::new(),
         post_late: 0,
+        fail_comment_patch: false,
     }
 }
 
@@ -529,6 +536,16 @@ impl FakeBoard {
             .expect("comment");
         c.editors.pop();
         c.editors.push(editor.into());
+    }
+
+    /// Set the `updated_at` of a comment: the time of its last edit.
+    pub fn set_comment_updated(&self, id: u64, updated: i64) {
+        let mut st = self.st.lock().unwrap();
+        st.comments
+            .iter_mut()
+            .find(|c| c.id == id)
+            .expect("comment")
+            .updated = updated;
     }
 
     pub fn comment_body(&self, id: u64) -> String {
@@ -1022,6 +1039,17 @@ impl FakeBoard {
             .insert((repo.into(), path.into()), status);
     }
 
+    /// The account `login` has the user id `id`: its comments, `GET /user` for it as the token,
+    /// and `GET /users/{login}` (a user) name this id. A later call changes the id: the login now
+    /// belongs to another account.
+    pub fn set_user_id(&self, login: &str, id: u64) {
+        self.st
+            .lock()
+            .unwrap()
+            .user_ids
+            .insert(login.to_ascii_lowercase(), id);
+    }
+
     /// The login of the token (`GET /user`). Default: the owner.
     pub fn set_viewer(&self, login: &str) {
         self.st.lock().unwrap().viewer = login.to_string();
@@ -1036,6 +1064,11 @@ impl FakeBoard {
     /// as from a GitHub with a wrong clock.
     pub fn post_late(&self, secs: i64) {
         self.st.lock().unwrap().post_late = secs;
+    }
+
+    /// From now on every `PATCH` of a comment fails with 500 and changes nothing.
+    pub fn fail_comment_patch(&self) {
+        self.st.lock().unwrap().fail_comment_patch = true;
     }
 
     /// `permissions.push` of `GET repos/{r}`.
@@ -1376,6 +1409,9 @@ fn route(st: &mut State, r: &Req) -> Resp {
         ("DELETE", ["", "repos", o, n, "issues", "comments", id]) => {
             tickets::delete_comment(st, &format!("{o}/{n}"), id)
         }
+        ("PATCH", ["", "repos", o, n, "issues", "comments", id]) => {
+            patch_comment(st, &format!("{o}/{n}"), id, &r.body)
+        }
         (m @ ("POST" | "GET"), ["", "repos", o, n, "labels", rest @ ..]) => {
             tickets::repo_labels(st, m, &format!("{o}/{n}"), rest, &r.body)
         }
@@ -1558,11 +1594,34 @@ fn ok(v: Value) -> Resp {
 
 /// `GET /user`
 fn get_user(st: &State) -> Resp {
-    ok(json!({"login": st.viewer, "id": 1, "type": "User", "node_id": "U_fake"}))
+    ok(
+        json!({"login": st.viewer, "id": user_id(st, &st.viewer), "type": "User", "node_id": "U_fake"}),
+    )
+}
+
+/// The user id of `login`: the one of [`FakeBoard::set_user_id`], else `default`.
+fn user_id_or(st: &State, login: &str, default: u64) -> u64 {
+    st.user_ids
+        .get(&login.to_ascii_lowercase())
+        .copied()
+        .unwrap_or(default)
+}
+
+/// The user id of `login`: the one of [`FakeBoard::set_user_id`], else 1.
+fn user_id(st: &State, login: &str) -> u64 {
+    st.user_ids
+        .get(&login.to_ascii_lowercase())
+        .copied()
+        .unwrap_or(1)
 }
 
 /// `GET /users/{login}`: a user of [`FakeBoard::add_user`], else the owner of the project.
 fn get_login(st: &State, login: &str) -> Resp {
+    if let Some(id) = st.user_ids.get(&login.to_ascii_lowercase()) {
+        return ok(
+            json!({"login": login, "id": id, "type": "User", "node_id": format!("U_{login}")}),
+        );
+    }
     if st.users.iter().any(|u| u == login) {
         return ok(
             json!({"login": login, "id": 3, "type": "User", "node_id": format!("U_{login}")}),
@@ -1589,7 +1648,7 @@ fn comment_json(st: &State, c: &Comment) -> Value {
         "url": format!("{}/repos/{}/issues/comments/{}", st.base, c.repo, c.id),
         "html_url": format!("{}/{}/issues/{}#issuecomment-{}", st.base, c.repo, c.issue, c.id),
         "issue_url": format!("{}/repos/{}/issues/{}", st.base, c.repo, c.issue),
-        "user": {"login": c.login, "id": 1, "type": "User"},
+        "user": {"login": c.login, "id": user_id(st, &c.login), "type": "User"},
         "created_at": format_ts(c.created),
         "updated_at": format_ts(c.updated),
         "author_association": "OWNER",
@@ -1651,6 +1710,34 @@ fn post_issue_comment(st: &mut State, repo: &str, num: &str, body: &str) -> Resp
     let v = comment_json(st, &c);
     st.comments.push(c);
     Resp::json(201, &v.to_string())
+}
+
+/// `PATCH /repos/{repo}/issues/comments/{id}`: a new body by the viewer, `updated_at` now (at
+/// least one second after the creation, as an edit on GitHub shows).
+fn patch_comment(st: &mut State, repo: &str, id: &str, body: &str) -> Resp {
+    if st.fail_comment_patch {
+        return Resp::json(500, r#"{"message":"Server Error"}"#);
+    }
+    let id: u64 = id.parse().unwrap_or(0);
+    let text = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("body").and_then(Value::as_str).map(str::to_string));
+    let Some(text) = text else {
+        return Resp::json(422, r#"{"message":"Validation Failed"}"#);
+    };
+    let viewer = st.viewer.clone();
+    let Some(c) = st
+        .comments
+        .iter_mut()
+        .find(|c| c.repo == repo && c.id == id)
+    else {
+        return Resp::json(404, r#"{"message":"Not Found"}"#);
+    };
+    c.body = text;
+    c.updated = now_epoch().max(c.created + 1);
+    c.editors.push(viewer);
+    let c = c.clone();
+    Resp::json(200, &comment_json(st, &c).to_string())
 }
 
 /// `GET /repos/{repo}/issues/comments?since=...`: the feed, newest update first.

@@ -84,7 +84,7 @@ fn read_feeds(ac: &AgentCtx, cursor: &Cursor, cache: &mut StateCache) -> CbResul
             repo,
             since,
             etag.as_deref(),
-            &ac.ctx.cfg.owner_login,
+            &ac.ctx.cfg.maintainers().named_set(),
         )?;
         if let Some(e) = &feed.etag {
             // Old keys of earlier cursors are dead weight; keep only the current one.

@@ -126,31 +126,32 @@ pub fn run(g: &Global, agent: &str) -> CbResult<String> {
     let cfg = resolve_board_config(g)?;
     let action = "may stop another agent by force";
     if is_owner_run(&cd) {
-        let client = super::new_owner_client()?;
-        super::require_owner(&client, &cfg, action)?;
-        let ctx = Ctx::load(client, cfg, cd)?;
-        return owner_stop(&ctx, &name);
+        let ctx = Ctx::load(super::new_owner_client()?, cfg, cd)?;
+        let world = crate::ctx::load_world(&ctx, &[], &mut crate::state::StateCache::default())?;
+        super::require_maintainer(&ctx, action)?;
+        return owner_stop(&ctx, &world, &name);
     }
-    let client = new_client()?;
-    let owner_token = !cfg.insecure_one_account
-        && client
-            .viewer_login()?
-            .eq_ignore_ascii_case(&cfg.owner_login);
-    if owner_token {
-        let ctx = Ctx::load(client, cfg, cd)?;
-        return owner_stop(&ctx, &name);
+    if cfg.insecure_one_account {
+        return coordinator_stop(&AgentCtx::load(g)?, &name);
     }
-    drop((client, cfg));
-    coordinator_stop(&AgentCtx::load(g)?, &name)
+    // One read, one decision: the registry read of this context knows the group
+    // (spec/security-details#maintainers). The token of the root owner or of a maintainer takes
+    // the owner path; any other token is the coordinator's.
+    let ctx = Ctx::load(new_client()?, cfg, cd)?;
+    let world = crate::ctx::load_world(&ctx, &[], &mut crate::state::StateCache::default())?;
+    if super::require_maintainer(&ctx, action).is_ok() {
+        return owner_stop(&ctx, &world, &name);
+    }
+    drop(world);
+    coordinator_stop(&AgentCtx::from_ctx(g, ctx)?, &name)
 }
 
 /// The owner's forced stop: `/crew stop <name>` in the registry issue (unless the log has the
 /// owner's stop already), then `State = left` as the mirror. A State `left` without a stop in the
 /// log (a hand edit, the coordinator's forced stop) is what this command is for, so it is not
 /// refused; with the stop in the log and State `left` there is nothing left to do.
-fn owner_stop(ctx: &Ctx, name: &AgentName) -> CbResult<String> {
-    let world = crate::ctx::load_world(ctx, &[], &mut crate::state::StateCache::default())?;
-    let (item_id, state, departure) = target(&world, name.as_str(), None)?;
+fn owner_stop(ctx: &Ctx, world: &crate::ctx::World, name: &AgentName) -> CbResult<String> {
+    let (item_id, state, departure) = target(world, name.as_str(), None)?;
     let logged = matches!(departure, Some(Departure::OwnerStop(_)));
     if state == Some(State::Left) && logged {
         return Err(CbError::refused(

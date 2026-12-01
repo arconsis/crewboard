@@ -241,6 +241,14 @@ pub fn protected_hits(files: &[String], pr: Protect<'_>) -> Vec<String> {
     out
 }
 
+/// The built-in protected paths among `files`: the trust root (the authority file,
+/// `.crewboard.toml`, CODEOWNERS, `.github/workflows/` and `.github/actions/`), without the globs
+/// of `protected_paths`. Only the root owner merges a PR that changes one; another maintainer's
+/// merge of it does not count (spec/security-details#what-stays-with-the-root-owner).
+pub fn builtin_hits(files: &[String], authority: &str) -> Vec<String> {
+    protected_hits(files, Protect::new(authority, &[]))
+}
+
 /// The names of the protected places, for the refusal text.
 fn protected_list(pr: Protect<'_>) -> String {
     let base = format!(

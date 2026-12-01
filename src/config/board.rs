@@ -93,6 +93,12 @@ pub struct BoardConfig {
     /// context and sets this. Empty until then. Use [`BoardConfig::former_for`].
     #[serde(skip)]
     pub former_repos: Vec<crate::protocol::former::FormerRepo>,
+    /// The maintainer group of the latest registry read (spec/security-details#maintainers). Not
+    /// a key of the initiative file: `ctx::load_world` sets it from the `/crew maintainer`
+    /// comments of the root owner. Empty until then: the group is the root owner alone. Use
+    /// [`BoardConfig::maintainers`].
+    #[serde(skip)]
+    pub maintainer_list: super::maintainers::MaintainerCell,
 }
 
 /// One entry of `required_tools`: a command, and the agent tags that need it. No tags: every
@@ -414,6 +420,12 @@ impl BoardConfig {
             .iter()
             .find(|r| crate::base::same_repo(r, repo))
             .map(String::as_str)
+    }
+
+    /// The maintainer group (spec/security-details#maintainers): the root owner `owner_login` and
+    /// the list of the latest registry read.
+    pub fn maintainers(&self) -> super::maintainers::Group {
+        super::maintainers::Group::new(&self.owner_login, self.maintainer_list.get())
     }
 
     /// The former names that apply to an issue of `repo`: those of the main repo, and only for

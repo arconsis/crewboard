@@ -206,7 +206,7 @@ enum Judged {
 /// `is_join` is true for a join request (registry, `kind=request`, `to=owner`): it is signed
 /// with the key it carries, and the registry decides later.
 fn judge(c: &Comment, cfg: &BoardConfig, reg: &Registry, seen: &mut Seen) -> Judged {
-    if !c.by(&cfg.owner_login)
+    if !cfg.maintainers().named(&c.author)
         && !reg.knows_login(&c.author)
         && !crate::registry::is_join_request(c, cfg)
     {
@@ -671,8 +671,8 @@ pub fn audit(
                 }
             }
         } else if let (true, Some(editor)) = (
-            c.by(&cfg.owner_login),
-            c.untrusted_owner_edit(&cfg.owner_login),
+            crate::registry::standing_of(&cfg.maintainers(), c).grants(),
+            c.untrusted_owner_edit(&c.author),
         ) {
             // An owner comment that somebody else edited (spec/security-details#edited-owner-comments).
             let key = event_key(&c.repo, c.issue, c.id, FindingKind::Edited.word());
@@ -691,7 +691,7 @@ pub fn audit(
                 ),
                 reported_to_owner: Some(reported.contains(&key)),
             });
-        } else if c.by(&cfg.owner_login) {
+        } else if crate::registry::standing_of(&cfg.maintainers(), c).grants() {
             owner_plain.push(c);
         } else {
             // Neither the owner nor a crew header: a stranger, or an agent account posting

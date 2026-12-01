@@ -241,6 +241,8 @@ mod tests {
             merged: true,
             body: String::new(),
             merged_by: Some("someone".into()),
+            merged_by_id: None,
+            merged_at: None,
             merge_commit: Some("mc1".into()),
             head_sha: head.map(str::to_string),
             base: None,

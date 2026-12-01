@@ -107,7 +107,13 @@ pub(crate) fn read_messages(
     repo: &str,
     issue: u64,
 ) -> CbResult<(Vec<Comment>, Vec<VMsg>)> {
-    let (comments, _) = feed::issue_comments(r.client, repo, issue, None, &r.cfg.owner_login)?;
+    let (comments, _) = feed::issue_comments(
+        r.client,
+        repo,
+        issue,
+        None,
+        &r.cfg.maintainers().named_set(),
+    )?;
     let msgs = verified_messages(&comments, r.cfg, trust);
     Ok((comments, msgs))
 }

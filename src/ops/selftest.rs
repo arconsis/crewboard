@@ -97,16 +97,19 @@ pub fn run(ac: &AgentCtx) -> CbResult<(SelftestResult, String)> {
     })?;
     // The token and plain `gh` of this agent must act as the account that the registry bound
     // to it: the author of its join (spec/identity#identity-of-the-agents-own-gh).
-    let account = world
-        .reg
-        .agents
-        .get(&me)
+    let entry = world.reg.agents.get(&me);
+    let account = entry
         .and_then(|e| e.login())
         .unwrap_or_default()
         .to_string();
+    let account_id = entry.and_then(crate::registry::AgentEntry::login_id);
     super::judge_agent_account(&ac.ctx.client.viewer_login()?, &me, &account)?;
-    let gh_note =
-        crate::agent_gh::check(&ac.ctx.cfg, &account, &crate::agent_gh::ShellGh::from_env())?;
+    let gh_note = crate::agent_gh::check(
+        &ac.ctx.cfg,
+        &account,
+        account_id,
+        &crate::agent_gh::ShellGh::from_env(),
+    )?;
     let repo = ac.ctx.main_repo().to_string();
     let issue = ensure_selftest_issue(&ac.ctx.client, &repo, &ac.ctx.cfg.initiative)?;
     // The cursor starts before the posts, so the cycle sees them whatever the clock skew.

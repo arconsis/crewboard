@@ -25,6 +25,7 @@ pub(crate) mod late;
 pub(crate) mod lifecycle;
 pub mod lock_cmd;
 pub(crate) mod log_check;
+pub(crate) mod maintainer;
 pub(crate) mod mine;
 pub(crate) mod mine_digest;
 pub(crate) mod monitor;
@@ -60,7 +61,8 @@ use crate::error::{CbError, CbResult};
 // The contexts live in `crate::ctx` (below the commands); the commands keep the short paths.
 pub use crate::ctx::{
     AgentCtx, Ctx, Global, IdentityMode, World, judge_agent, judge_agent_account, judge_owner,
-    load_world, new_client, new_owner_client, require_agent, require_owner,
+    load_world, new_client, new_owner_client, require_agent, require_maintainer,
+    require_root_owner,
 };
 
 /// The context of a reader of the board, as `status` opens it: a joined agent reads with its own

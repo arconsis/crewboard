@@ -33,7 +33,8 @@ pub use registry_view::{
     agent_liveness, agent_since, is_coordinator, registry_late_msgs, registry_msgs,
 };
 pub use token::{
-    IdentityMode, judge_agent, judge_agent_account, judge_owner, require_agent, require_owner,
+    IdentityMode, judge_agent, judge_agent_account, judge_owner, require_agent, require_maintainer,
+    require_root_owner,
 };
 
 /// The text of the authority file on the default branch of the main repo; `None` if it is not
@@ -164,6 +165,9 @@ pub struct Ctx {
     /// `heartbeat_interval` of the initiative file, else 10 minutes. Late, dead and the late scan
     /// use only this value, and so does the heartbeat that an agent writes.
     pub hb_interval: i64,
+    /// The context of an agent command ([`AgentCtx::load`]): [`load_world`] refuses the token of
+    /// any login of the maintainer group (`agent-uses-owner-token`).
+    pub(crate) agent: bool,
     /// The text of AUTHORITY.md (default branch of the main repo) that the context read when it
     /// loaded: `None` outer = not read (read failed, or forgotten); `Some(None)` = no such file.
     /// [`authority_text`] hands it out, so a command reads the file once.
@@ -223,7 +227,7 @@ pub fn new_client() -> CbResult<Client> {
 /// and one note on stderr names a token variable that was set. In an agent dir without
 /// `--env-file` the order of an agent command stays ([`new_client`]): there the login of `gh` is
 /// the owner's, and an agent must not reach it through crewboard. The caller checks the login
-/// against the board owner ([`require_owner`]).
+/// against the maintainer group ([`require_maintainer`]).
 pub fn new_owner_client() -> CbResult<Client> {
     if let Some(e) = crate::agent_env::failure() {
         return Err(e.clone());
@@ -261,6 +265,7 @@ impl Ctx {
         cfg.former_repos = former;
         Ok(Ctx {
             authority: std::sync::Mutex::new(kept),
+            agent: false,
             client,
             cfg,
             board,
@@ -372,7 +377,30 @@ impl AgentCtx {
         let key = load_key(&cd.key_path(&name))?;
         let client = new_client()?;
         require_agent(&client, &agent.board)?;
-        let ctx = Ctx::load(client, agent.board.clone(), cd)?;
+        let mut ctx = Ctx::load(client, agent.board.clone(), cd)?;
+        // the check above knows the root owner only; the registry read of `load_world` knows the
+        // whole group and checks the token again
+        ctx.agent = true;
+        install_write_cap(&ctx, &agent.item_id);
+        Ok(AgentCtx {
+            ctx,
+            agent,
+            name,
+            key,
+            consent_flag: g.insecure_one_account,
+            stamp: StampCell::default(),
+        })
+    }
+
+    /// The context of the agent of this config dir over a context that is loaded already, for a
+    /// command that read the registry before it knew whether the token is an agent's
+    /// (`stop --force`). The token is judged again against the group of that read.
+    pub fn from_ctx(g: &Global, mut ctx: Ctx) -> CbResult<AgentCtx> {
+        let agent = ctx.cd.load_agent_auto(g.initiative.as_deref())?;
+        let name = agent.agent_name()?;
+        let key = load_key(&ctx.cd.key_path(&name))?;
+        require_agent(&ctx.client, &ctx.cfg)?;
+        ctx.agent = true;
         install_write_cap(&ctx, &agent.item_id);
         Ok(AgentCtx {
             ctx,
@@ -461,20 +489,34 @@ pub struct World {
 /// (spec/board#item-ids-are-the-source-of-truth), and build the trust table. `extra_ids` are read
 /// as well (for example the agent's own item).
 pub fn load_world(ctx: &Ctx, extra_ids: &[String], cache: &mut StateCache) -> CbResult<World> {
-    let (comments, etag) = feed::issue_comments(
+    let root = crate::base::Named::logins_only(vec![ctx.cfg.owner_login.clone()]);
+    let (mut comments, etag) = feed::issue_comments(
         &ctx.client,
         ctx.main_repo(),
         ctx.cfg.registry_issue,
         cache.poll.registry.as_ref(),
-        &ctx.cfg.owner_login,
+        &root,
     )?;
+    // the editors of an edited comment of a person that the root owner ever added
+    // (spec/security-details#maintainers): one more read only when such a comment exists
+    let named = crate::registry::maintainer_logins(&ctx.cfg, &comments);
+    if named.logins.len() > 1 {
+        feed::resolve_owner_edits(&ctx.client, &mut comments, &named)?;
+    }
     if let Some(e) = etag {
         cache.poll.registry = Some(crate::state::CachedComments {
             etag: e,
             comments: comments.clone(),
+            with_ids: true,
         });
     }
     let mut reg = resolve(&ctx.cfg, &comments);
+    // every reader of the registry gets the group of its own read, also a long-lived loop
+    ctx.cfg.maintainer_list.set(reg.maintainers.clone());
+    if ctx.agent {
+        // agents may not act as any login that the root owner ever added
+        require_agent(&ctx.client, &ctx.cfg)?;
+    }
     let mut ids: Vec<String> = reg
         .agents
         .values()

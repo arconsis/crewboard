@@ -177,6 +177,21 @@ pub fn ensure_agent_option(ctx: &mut Ctx, world: &World, name: &str) -> CbResult
     apply_agent_option(ctx, plan)
 }
 
+/// The coordinator role is the root owner's to give (spec/security-details#what-stays-with-the-root-owner):
+/// another maintainer approves dev agents only. Pure.
+pub fn check_coordinator_approver(viewer: &str, cfg: &crate::config::BoardConfig) -> CbResult<()> {
+    if cfg.maintainers().is_root(viewer) {
+        return Ok(());
+    }
+    Err(CbError::refused(
+        ids::COORDINATOR_NEEDS_ROOT_OWNER,
+        format!(
+            "only the root owner {} approves the coordinator role; {viewer} is a maintainer and may approve a dev agent (role dev)",
+            cfg.owner_login
+        ),
+    ))
+}
+
 /// What `approve` did for one agent: the text to print, and whether the board changed (an
 /// approval, an option, a Role or a State). The CLI adds the next-step line only for a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,13 +200,42 @@ pub struct Approval {
     pub changed: bool,
 }
 
+/// The agents of the registry that are approved and did not end, with their role and State.
+fn crew_of(world: &World) -> Vec<CrewMember> {
+    world
+        .reg
+        .agents
+        .values()
+        .filter(|e| e.approved() && !e.departure.is_some_and(|d| d.ended()))
+        .map(|e| CrewMember {
+            name: e.name.clone(),
+            role: e.approval.as_ref().map(|a| a.role),
+            state: world
+                .items
+                .get(
+                    &e.join
+                        .as_ref()
+                        .map(|j| j.item_id.clone())
+                        .unwrap_or_default(),
+                )
+                .and_then(|i| i.get(Field::State))
+                .and_then(State::parse)
+                .unwrap_or(State::Approved),
+        })
+        .collect()
+}
+
 pub fn run(g: &Global, name: &str, role: Role) -> CbResult<Approval> {
     let name = AgentName::parse(name)?;
     let cfg = resolve_board_config(g)?;
     let client = new_owner_client()?;
-    super::require_owner(&client, &cfg, "may approve")?;
     let mut ctx = Ctx::load(client, cfg, g.dir()?)?;
     let world = load_world(&ctx, &[], &mut StateCache::default())?;
+    // the group of this registry read decides (spec/security-details#maintainers)
+    super::require_maintainer(&ctx, "may approve")?;
+    if role == Role::Coordinator {
+        check_coordinator_approver(&ctx.client.viewer_login()?, &ctx.cfg)?;
+    }
     let entry = world.reg.agents.get(name.as_str()).ok_or_else(|| {
         CbError::refused(
             ids::NO_JOIN_REQUEST,
@@ -214,7 +258,12 @@ pub fn run(g: &Global, name: &str, role: Role) -> CbResult<Approval> {
     let item = world.items.get(&join.item_id).ok_or_else(|| {
         CbError::config(format!("agent item {} is not readable by id", join.item_id))
     })?;
-    if let Some(why) = crate::registry::owner_account_refusal(&ctx.cfg, &join.login) {
+    if let Some(why) = crate::registry::owner_account_refusal(
+        &ctx.cfg,
+        &ctx.cfg.maintainers(),
+        &join.login,
+        join.login_id,
+    ) {
         return Err(CbError::refused(
             ids::APPROVE_OWNER_ACCOUNT,
             format!(
@@ -250,30 +299,19 @@ pub fn run(g: &Global, name: &str, role: Role) -> CbResult<Approval> {
             ),
         ));
     }
-    if already.is_none() {
+    // The registry is the source of truth: an approval that stopped binding (edited by somebody
+    // else, or of a person whose power the root owner removed before) leaves an item that is past
+    // `requested`. Approve again; the State stays as it is.
+    let again = already.is_none()
+        && matches!(
+            state,
+            Some(State::Approved | State::Active | State::Paused | State::Draining)
+        );
+    if already.is_none() && !again {
         check_lifecycle(state, State::Approved, Who::Owner)?;
-        let crew: Vec<CrewMember> = world
-            .reg
-            .agents
-            .values()
-            .filter(|e| e.approved() && !e.departure.is_some_and(|d| d.ended()))
-            .map(|e| CrewMember {
-                name: e.name.clone(),
-                role: e.approval.as_ref().map(|a| a.role),
-                state: world
-                    .items
-                    .get(
-                        &e.join
-                            .as_ref()
-                            .map(|j| j.item_id.clone())
-                            .unwrap_or_default(),
-                    )
-                    .and_then(|i| i.get(Field::State))
-                    .and_then(State::parse)
-                    .unwrap_or(State::Approved),
-            })
-            .collect();
-        check_single_coordinator(&crew, name.as_str(), role)?;
+    }
+    if already.is_none() {
+        check_single_coordinator(&crew_of(&world), name.as_str(), role)?;
     }
     // The Agent option is planned before anything is written: a full field refuses here
     // (agent-field-full) and nothing is posted (spec/board#option-limit).
@@ -298,6 +336,12 @@ pub fn run(g: &Global, name: &str, role: Role) -> CbResult<Approval> {
             &approve_text(&name, role, &fp, &join.item_id, &join.login),
         )?;
         out.push_str(&format!("approval comment {id}: {url}\n"));
+        if again {
+            out.push_str(&format!(
+                "note: the registry had no binding approval of {name}, but its State is {}; approved again, the State stays\n",
+                state.map_or("-", State::name)
+            ));
+        }
     } else {
         out.push_str("approval comment exists already\n");
     }

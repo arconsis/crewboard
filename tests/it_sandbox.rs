@@ -1690,9 +1690,15 @@ fn poll_in(d: &Path, env: &[(&str, &str)]) -> (Value, i32) {
 }
 
 fn registry_comments(c: &Cleanup) -> Vec<crewboard::comments::Comment> {
-    feed::issue_comments(&c.client, &REPO, 2, None, owner_login())
-        .unwrap()
-        .0
+    feed::issue_comments(
+        &c.client,
+        &REPO,
+        2,
+        None,
+        &crewboard::feed::Named::logins_only(vec![owner_login().to_string()]),
+    )
+    .unwrap()
+    .0
 }
 
 /// The `late-key:` lines of the heartbeat notes about the coordinator to the owner in the registry,
@@ -1946,7 +1952,14 @@ fn it_a_dead_agent_loses_its_ticket_and_the_owner_is_told_once() {
     // the ticket is back in Ready without an Agent, with a signed notice and its derived reason
     assert_eq!(field_of(&item, Field::Status).as_deref(), Some("Ready"));
     assert_eq!(field_of(&item, Field::Agent), None);
-    let (tc, _) = feed::issue_comments(&c.client, &REPO, t, None, owner_login()).unwrap();
+    let (tc, _) = feed::issue_comments(
+        &c.client,
+        &REPO,
+        t,
+        None,
+        &crewboard::feed::Named::logins_only(vec![owner_login().to_string()]),
+    )
+    .unwrap();
     let notes = tc
         .iter()
         .filter(|x| {

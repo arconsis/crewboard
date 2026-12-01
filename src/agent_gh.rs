@@ -123,15 +123,29 @@ fn one_account(cfg: &BoardConfig) -> bool {
 /// - `gh` not installed: skipped with a note;
 /// - `gh` fails (not logged in): a warning only, because a bare `gh` that fails is the safe
 ///   state; the agent then cannot use `gh` at all.
-pub fn judge(cfg: &BoardConfig, account: &str, got: &GhLogin) -> CbResult<String> {
+pub fn judge(
+    cfg: &BoardConfig,
+    account: &str,
+    account_id: Option<u64>,
+    got: &GhLogin,
+) -> CbResult<String> {
     if one_account(cfg) {
         return Ok(String::new());
     }
-    if account.eq_ignore_ascii_case(&cfg.owner_login) {
+    let group = cfg.maintainers();
+    if group.is_root(account) {
         return Err(CbError::refused(
             ids::AGENT_GH_NOT_CREW,
             format!(
                 "the registry binds this agent to the owner account {account}; on a crew board an agent never acts as the owner. Join again with the token of the shared agent account or of your own account"
+            ),
+        ));
+    }
+    if group.named(account) || account_id.is_some_and(|i| group.named_id(i)) {
+        return Err(CbError::refused(
+            ids::AGENT_GH_NOT_CREW,
+            format!(
+                "the registry binds this agent to {account}, a maintainer of the board (added in the registry issue); on a crew board an agent never acts as a maintainer. Join again with the token of the shared agent account or of your own account"
             ),
         ));
     }
@@ -148,8 +162,10 @@ pub fn judge(cfg: &BoardConfig, account: &str, got: &GhLogin) -> CbResult<String
             Ok(format!("agent gh: plain `gh` acts as {crew}\n"))
         }
         GhLogin::Login(l) => {
-            let who = if l.eq_ignore_ascii_case(&cfg.owner_login) {
+            let who = if group.is_root(l) {
                 format!("the owner {l}")
+            } else if group.named(l) {
+                format!("the maintainer {l}")
             } else {
                 l.clone()
             };
@@ -165,11 +181,16 @@ pub fn judge(cfg: &BoardConfig, account: &str, got: &GhLogin) -> CbResult<String
 }
 
 /// Run the probe and judge it. `account` is the agent's own account (see [`judge`]).
-pub fn check(cfg: &BoardConfig, account: &str, probe: &dyn GhIdentityProbe) -> CbResult<String> {
+pub fn check(
+    cfg: &BoardConfig,
+    account: &str,
+    account_id: Option<u64>,
+    probe: &dyn GhIdentityProbe,
+) -> CbResult<String> {
     if one_account(cfg) {
         return Ok(String::new());
     }
-    judge(cfg, account, &probe.login())
+    judge(cfg, account, account_id, &probe.login())
 }
 
 #[cfg(test)]
@@ -191,24 +212,50 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_bound_to_a_renamed_maintainer_is_refused_by_the_user_id() {
+        let c = cfg(None);
+        let mut l = crate::config::MaintainerList::default();
+        l.add("maint-a", 501, 1_800_000_000, None).unwrap();
+        c.maintainer_list.set(l);
+        let gh = GhLogin::Login("new-login".into());
+        assert_eq!(
+            refusal(judge(&c, "new-login", Some(501), &gh)),
+            Some(ids::AGENT_GH_NOT_CREW.as_str())
+        );
+        // control: another id is the agent's own account
+        assert!(judge(&c, "new-login", Some(777), &gh).is_ok());
+    }
+
+    #[test]
     fn the_owner_or_a_stranger_is_refused_and_the_shared_crew_login_passes() {
         let c = cfg(Some("crew-bot"));
         assert_eq!(
-            refusal(judge(&c, "crew-bot", &GhLogin::Login("owner-login".into()))),
+            refusal(judge(
+                &c,
+                "crew-bot",
+                None,
+                &GhLogin::Login("owner-login".into())
+            )),
             Some("agent-gh-not-crew")
         );
         assert_eq!(
-            refusal(judge(&c, "crew-bot", &GhLogin::Login("someone".into()))),
+            refusal(judge(
+                &c,
+                "crew-bot",
+                None,
+                &GhLogin::Login("someone".into())
+            )),
             Some("agent-gh-not-crew")
         );
-        let ok = judge(&c, "crew-bot", &GhLogin::Login("Crew-Bot".into())).unwrap();
+        let ok = judge(&c, "crew-bot", None, &GhLogin::Login("Crew-Bot".into())).unwrap();
         assert!(ok.contains("acts as crew-bot"), "{ok}");
     }
 
     #[test]
     fn the_refusal_prints_the_exact_shim_commands() {
         let c = cfg(Some("crew-bot"));
-        let Err(CbError::Refused(r)) = judge(&c, "crew-bot", &GhLogin::Login("owner-login".into()))
+        let Err(CbError::Refused(r)) =
+            judge(&c, "crew-bot", None, &GhLogin::Login("owner-login".into()))
         else {
             panic!("expected a refusal");
         };
@@ -246,18 +293,19 @@ mod tests {
             "{m}"
         );
         // pass direction: the crew login prints no commands
-        let ok = judge(&c, "crew-bot", &GhLogin::Login("crew-bot".into())).unwrap();
+        let ok = judge(&c, "crew-bot", None, &GhLogin::Login("crew-bot".into())).unwrap();
         assert!(!ok.contains("agent shim") && !ok.contains("--env"), "{ok}");
     }
 
     #[test]
     fn a_missing_or_failing_gh_is_a_note_not_a_refusal() {
         let c = cfg(Some("crew-bot"));
-        let n = judge(&c, "crew-bot", &GhLogin::NotInstalled).unwrap();
+        let n = judge(&c, "crew-bot", None, &GhLogin::NotInstalled).unwrap();
         assert!(n.contains("no `gh` on the PATH"), "{n}");
         let f = judge(
             &c,
             "crew-bot",
+            None,
             &GhLogin::Failed("exit 4: please run gh auth login".into()),
         )
         .unwrap();
@@ -269,7 +317,13 @@ mod tests {
         // the one-person trial (insecure_one_account): the agent acts as the owner
         let c = crate::registry::tests::cfg();
         assert_eq!(
-            judge(&c, "owner-login", &GhLogin::Login("owner-login".into())).unwrap(),
+            judge(
+                &c,
+                "owner-login",
+                None,
+                &GhLogin::Login("owner-login".into())
+            )
+            .unwrap(),
             ""
         );
         // a contributor's own account is checked on any board
@@ -277,12 +331,16 @@ mod tests {
             let ok = judge(
                 &board,
                 "contributor-a",
+                None,
                 &GhLogin::Login("Contributor-A".into()),
             );
             assert!(ok.unwrap().contains("acts as contributor-a"));
-            let Err(CbError::Refused(r)) =
-                judge(&board, "contributor-a", &GhLogin::Login("crew-bot".into()))
-            else {
+            let Err(CbError::Refused(r)) = judge(
+                &board,
+                "contributor-a",
+                None,
+                &GhLogin::Login("crew-bot".into()),
+            ) else {
                 panic!("another account must be refused");
             };
             assert_eq!(r.rule, "agent-gh-not-crew");
@@ -298,6 +356,7 @@ mod tests {
                 refusal(judge(
                     &c,
                     "owner-login",
+                    None,
                     &GhLogin::Login("owner-login".into())
                 )),
                 Some("agent-gh-not-crew")
@@ -322,7 +381,7 @@ mod tests {
             exe: "/nonexistent/dir/gh".into(),
             keep_token: false,
         };
-        let none = check(&c, "crew-bot", &probe).unwrap();
+        let none = check(&c, "crew-bot", None, &probe).unwrap();
         assert!(none.contains("no `gh` on the PATH"), "{none}");
     }
 
@@ -337,13 +396,13 @@ mod tests {
         // wrong login: refused
         let owner = fake_gh("owner", "#!/bin/sh\necho owner-login\n");
         assert_eq!(
-            refusal(check(&c, "crew-bot", &probe(owner))),
+            refusal(check(&c, "crew-bot", None, &probe(owner))),
             Some("agent-gh-not-crew")
         );
         // crew login: passes
         let crew = fake_gh("crew", "#!/bin/sh\necho crew-bot\n");
         assert!(
-            check(&c, "crew-bot", &probe(crew))
+            check(&c, "crew-bot", None, &probe(crew))
                 .unwrap()
                 .contains("acts as crew-bot")
         );
@@ -352,7 +411,7 @@ mod tests {
             "fail",
             "#!/bin/sh\necho 'please run gh auth login' >&2\nexit 4\n",
         );
-        let w = check(&c, "crew-bot", &probe(fail)).unwrap();
+        let w = check(&c, "crew-bot", None, &probe(fail)).unwrap();
         assert!(w.starts_with("warning:") && w.contains("exit 4"), "{w}");
     }
 

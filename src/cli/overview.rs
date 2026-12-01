@@ -46,7 +46,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
 /// `crewboard help extensions` lists the groups with the `about` line of each command. No basic
 /// crew needs one of them.
 pub const EXTENSIONS: &[(&str, &[&str])] = &[
-    ("Owner tools", &["audit", "move"]),
+    ("Owner tools", &["audit", "move", "maintainer"]),
     ("Reports and upkeep", &["report-status", "retro", "prune"]),
     ("Heavy jobs on a shared host", &["lock", "repeat"]),
     ("Checks of the project", &["check"]),
@@ -67,7 +67,7 @@ pub const SCHEDULER: &[(&str, &[&str])] = &[
 const EXTENSIONS_LINE: &str = "audit, move, report-status, prune, lock, repeat";
 /// The extensions that only `help extensions` lists: the overview line has no room for them.
 #[cfg(test)]
-const NOT_ON_THE_LINE: &[&str] = &["retro", "check"];
+const NOT_ON_THE_LINE: &[&str] = &["retro", "check", "maintainer"];
 /// The commands that the overview names for `help scheduler`.
 const SCHEDULER_LINE: &str = "wake, poll, tick, heartbeat (called by schedulers)";
 

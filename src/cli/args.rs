@@ -123,7 +123,7 @@ pub enum Command {
 pub enum CrewCmd {
     /// Create the board, labels and authority file.
     ///
-    /// Owner: create the board, fields, labels, registry issue, AUTHORITY.md and .crewboard.toml.
+    /// Root owner: create the board, fields, labels, registry issue, AUTHORITY.md and .crewboard.toml.
     /// It also deletes the four built-in project workflows that write Status (one way). A rerun
     /// keeps every key and comment of an existing board config that init does not set (for
     /// example heartbeat_interval and required_tools), and its identity mode when no identity
@@ -213,7 +213,8 @@ pub enum CrewCmd {
     },
     /// Approve an agent that joined.
     ///
-    /// Owner: approve a joined agent (posts `/crew approve`, sets State and Role, adds the Agent option).
+    /// Owner or a maintainer: approve a joined agent (posts `/crew approve`, sets State and Role, adds
+    /// the Agent option). Only the root owner (`owner_login`) approves the role coordinator.
     #[command(display_order = 2)]
     Approve {
         /// Names of joined agents, for example hermes@host-b codex@host-c. Each one is judged
@@ -250,11 +251,12 @@ pub enum CrewCmd {
     },
     /// Finish the current step and take nothing new.
     ///
-    /// Agent: finish the current step, take nothing new. Owner: `--agent <name>` posts
-    /// `/crew pause <name>`.
+    /// Agent: finish the current step, take nothing new. Owner or a maintainer: `--agent
+    /// <name>` posts `/crew pause <name>`.
     #[command(display_order = 23)]
     Pause {
-        /// Owner only: the agent to pause (posts the owner command in the registry issue).
+        /// Owner or a maintainer only: the agent to pause (posts the owner command in the registry
+        /// issue).
         #[arg(long)]
         agent: Option<String>,
         #[command(flatten)]
@@ -264,10 +266,11 @@ pub enum CrewCmd {
     ///
     /// Agent: after any restart. Lifts a pause (not an owner pause), runs the checks of `start`,
     /// then prints the to-do block of the role and the command that re-arms the watch loop.
-    /// Owner: `--agent <name>` posts `/crew resume <name>`.
+    /// Owner or a maintainer: `--agent <name>` posts `/crew resume <name>`.
     #[command(display_order = 24)]
     Resume {
-        /// Owner only: the agent to resume (posts the owner command in the registry issue).
+        /// Owner or a maintainer only: the agent to resume (posts the owner command in the
+        /// registry issue).
         #[arg(long)]
         agent: Option<String>,
         #[command(flatten)]
@@ -276,15 +279,15 @@ pub enum CrewCmd {
     /// Drain open tickets, then leave the crew.
     ///
     /// Agent: drain (open tickets go back to Backlog through the coordinator), then leave.
-    /// Owner: `--agent <name>` posts `/crew stop <name>`. With `--force` the owner or the
-    /// coordinator ends an agent that cannot drain: its open tickets go back to Backlog and its
+    /// Owner or a maintainer: `--agent <name>` posts `/crew stop <name>`. With `--force` the owner, a
+    /// maintainer or the coordinator ends an agent that cannot drain: its open tickets go back to Backlog and its
     /// State becomes left. The owner's forced stop also posts `/crew stop <name>`, because the
     /// registry log, not the State, stops an agent (the key stays valid; `/crew reject` revokes
     /// it).
     #[command(display_order = 25)]
     Stop {
-        /// Owner or coordinator: the agent to stop (the owner posts the owner command in the
-        /// registry issue).
+        /// Owner, a maintainer or the coordinator: the agent to stop (the owner or the maintainer
+        /// posts the owner command in the registry issue).
         #[arg(long)]
         agent: Option<String>,
         /// With --agent: stop an agent that cannot drain, at once.
@@ -303,7 +306,8 @@ pub enum CrewCmd {
     },
     /// Find unsigned, forged or edited messages.
     ///
-    /// Owner: list headerless owner comments, bad signatures, edited messages, wrong writers.
+    /// Owner or a maintainer: list headerless owner comments, bad signatures, edited messages, wrong
+    /// writers.
     #[command(display_order = 34)]
     Audit {
         /// Print the findings as JSON.
@@ -318,13 +322,13 @@ pub enum CrewCmd {
     },
     /// Move a ticket by hand, in the signed log.
     ///
-    /// Owner: post `/crew move <status>` on the ticket, then write the board Status, so `status`
+    /// Owner or a maintainer: post `/crew move <status>` on the ticket, then write the board Status, so `status`
     /// and `audit` see the move as the owner's and not as a board edit. Backlog keeps the Agent.
     /// Ready, In Progress, Review and Blocked need a signed assignment; a board Agent that differs
     /// is set to that assignee. A closed issue is reopened. Done is refused
     /// (`move-done-needs-close`): merge the PR, and the coordinator closes the ticket. Dropped is
     /// refused (`move-dropped-needs-close`): the coordinator drops it with `close --why`. Runs
-    /// with the owner's token (like approve and audit).
+    /// with the token of the owner or of a maintainer (like approve and audit).
     #[command(display_order = 35)]
     Move {
         /// The ticket: an issue number, or `<owner>/<repo>#<n>`.
@@ -334,6 +338,55 @@ pub enum CrewCmd {
         /// Why you move it. It goes on the lines after the command in the comment.
         #[arg(long)]
         why: Option<String>,
+        #[command(flatten)]
+        sel: Sel,
+    },
+    /// Add, remove or list the maintainers of the board.
+    ///
+    /// Root owner: share the owner powers with more people. `add` posts `/crew maintainer add
+    /// <login> id=<user id>` in the registry issue and pins the GitHub user id; `remove` posts
+    /// `/crew maintainer remove`: the comments of the person from then on do not count, the past
+    /// acts stay. Only the token of the root owner (`owner_login`) runs `add` and `remove`
+    /// (`maintainer-needs-root-owner`). A maintainer may do every owner act but `init`, this
+    /// command, the coordinator role and a merge of a trust-root path. `list` only reads.
+    #[command(display_order = 36)]
+    Maintainer {
+        #[command(subcommand)]
+        action: MaintainerAction,
+    },
+}
+
+/// The actions of `crewboard maintainer`.
+#[derive(Debug, Subcommand)]
+pub enum MaintainerAction {
+    /// Add a maintainer (root owner).
+    ///
+    /// Root owner: read the user id of the login and post `/crew maintainer add <login> id=<id>`
+    /// in the registry issue. Refused for the root owner, the shared agent account, the account of
+    /// an agent, a login that is no user and a maintainer that is listed already.
+    Add {
+        /// The GitHub login of the person.
+        login: String,
+        #[command(flatten)]
+        sel: Sel,
+    },
+    /// Remove a maintainer (root owner).
+    ///
+    /// Root owner: post `/crew maintainer remove <login> id=<id>` with the pinned id, and write
+    /// `until=<time of the remove>` into the add comment. The comments of the person that GitHub
+    /// creates from then on do not count, also a reject or a stop; the past acts stay. Also
+    /// remove the repo and board access of the person.
+    Remove {
+        /// The GitHub login of the maintainer.
+        login: String,
+        #[command(flatten)]
+        sel: Sel,
+    },
+    /// List the root owner and the maintainers.
+    ///
+    /// Any reader: the root owner, the maintainers now (with the pinned user id and the start)
+    /// and the removed ones, from the registry issue.
+    List {
         #[command(flatten)]
         sel: Sel,
     },
@@ -354,6 +407,7 @@ impl CrewCmd {
             CrewCmd::Heartbeat { .. } => "heartbeat",
             CrewCmd::Audit { .. } => "audit",
             CrewCmd::Move { .. } => "move",
+            CrewCmd::Maintainer { .. } => "maintainer",
         }
     }
 }
@@ -1622,8 +1676,8 @@ pub enum TicketAction {
 pub enum ProfileAction {
     /// Change the declared profile.
     ///
-    /// Change the declared profile. The agent changes its own; the owner uses `--agent <name>`
-    /// with the owner token. Every change is recorded in the registry issue.
+    /// Change the declared profile. The agent changes its own; the owner or a maintainer uses
+    /// `--agent <name>` with their own token. Every change is recorded in the registry issue.
     Set {
         /// Add a capability tag (`[a-z0-9-]`, for example x86-builds). Repeatable.
         #[arg(long = "tag")]

@@ -436,6 +436,8 @@ pub struct Client {
     base: String,
     /// Login of the token's account, read once per run (`GET /user`).
     viewer: std::sync::OnceLock<String>,
+    /// The user id of the token's account (`id` of `GET /user`), read with the login.
+    viewer_id: std::sync::OnceLock<Option<u64>>,
     /// The `x-oauth-scopes` header of the last REST answer that had one. Only a classic token
     /// gets it; a fine-grained token never does (`doctor --setup`).
     oauth_scopes: std::sync::Mutex<Option<String>>,
@@ -535,6 +537,7 @@ impl Client {
             token,
             base,
             viewer: std::sync::OnceLock::new(),
+            viewer_id: std::sync::OnceLock::new(),
             oauth_scopes: std::sync::Mutex::new(None),
             sleep_cap: None,
             write_cap: std::sync::OnceLock::new(),
@@ -593,7 +596,18 @@ impl Client {
         }
         let r = self.get("user")?;
         let login = parse_viewer_login(&r.body)?;
+        // a second set (another thread read it first) keeps the first value, as `viewer` does
+        self.viewer_id
+            .set(r.body.get("id").and_then(serde_json::Value::as_u64))
+            .ok();
         Ok(self.viewer.get_or_init(|| login).clone())
+    }
+
+    /// The user id of the account the token belongs to, read with [`Client::viewer_login`].
+    /// `None` when the answer had no id.
+    pub fn viewer_id(&self) -> Result<Option<u64>, GhError> {
+        self.viewer_login()?;
+        Ok(self.viewer_id.get().copied().flatten())
     }
 
     fn request(&self, method: reqwest::Method, url: &str) -> reqwest::blocking::RequestBuilder {

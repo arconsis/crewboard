@@ -48,17 +48,21 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `already-approved` | The agent is approved already; the owner changes the role with `/crew role`. |
 | `agent-rejected` | The owner rejected the agent. |
 | `approve-ambiguous-join` | The agent has more than one undecided join request with different keys. |
-| `approve-owner-account` | The join came from the owner account, which an agent never uses on a crew board. |
+| `approve-owner-account` | The join came from the account of a maintainer (the root owner included), which an agent never uses on a crew board. |
 | `agent-not-approved` | The agent is not approved. |
 | `agent-approval-pending` | The approval is in the registry log, but the item State is still `requested`; run the command again in a moment. |
 | `sender-not-approved` | This agent is not approved, so it cannot sign messages. |
 | `single-coordinator` | Another agent is the coordinator; a crew has one. |
 | `crew-login-is-owner` | The agent account of `init` is the owner account. |
-| `agent-gh-not-crew` | The registry binds this agent to the owner account. |
+| `agent-gh-not-crew` | The registry binds this agent to the account of a maintainer (the root owner included). |
 | `agent-token-not-crew` | The token belongs to another account than the one the registry binds to the agent. |
-| `agent-uses-owner-token` | The token is the owner's; an agent loads its own token. |
+| `agent-uses-owner-token` | The token is the owner's or another maintainer's; an agent loads its own token. |
 | `owner-token-in-agent-dir` | An agent dir has no token of its own, so crewboard would use the owner's login. |
-| `owner-command-not-owner` | An owner command was run with a token that is not the owner's. |
+| `owner-command-not-owner` | An owner command was run with a token that is not the root owner's or a maintainer's. |
+| `coordinator-needs-root-owner` | Only the root owner (`owner_login`) approves the coordinator role; another maintainer cannot. |
+| `maintainer-needs-root-owner` | Only the root owner (`owner_login`) adds or removes a maintainer. |
+| `maintainer-login-refused` | The login cannot be a maintainer: it is unknown, not a user, the root owner, the shared agent account, the account of an agent, or a maintainer already. |
+| `maintainer-not-listed` | `maintainer remove`: the login is not a maintainer now. |
 | `crew-token-login` | The token belongs to another account than the one that was named. |
 | `crew-token-scopes` | The token lacks a scope that an agent needs. |
 | `init-identity-mode-change` | `init` would change the identity mode of an existing board. |

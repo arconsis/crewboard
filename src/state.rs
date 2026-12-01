@@ -886,6 +886,10 @@ impl NoteState {
 pub struct CachedComments {
     pub etag: String,
     pub comments: Vec<crate::comments::Comment>,
+    /// The comments carry the user id of their author. A cache of an older version does not;
+    /// its ETag is not used, so the next read fills the ids.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub with_ids: bool,
 }
 
 impl StateCache {

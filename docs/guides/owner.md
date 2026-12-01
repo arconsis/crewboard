@@ -227,7 +227,7 @@ matter has these keys:
 | `ci_mode` | `ci` | `local` when CI cannot run ([Local run](../design/spec/ci.md#local-run-ci_mode-local)). |
 | `daily_digest` | `false` | `true`: the headless `tick` posts one project status update per day with fixed facts (ticket counts, the expected agents against those heard in time, the Review tickets that wait for a person). No model writes it. |
 | `max_rounds` | none | The round limit of repair, a whole number from 1. After that many failed verifies, a ticket does not go back to the dev. It goes to Blocked with a question to you and the label `needs-owner`. Any comment of yours on the stopped ticket releases it, so write your decision in that comment: what the dev must do differently, or that the coordinator must split or drop the ticket. For a drop the coordinator closes the ticket; your comment alone closes nothing. For a split the coordinator splits after your comment. After the release the count starts again. A reassign of the ticket also ends the stop. A failed verify whose only cause is a moved PR head does not count ([Round limit](../design/spec/tickets.md#round-limit)). |
-| `owner_wait_days` | `3` | A whole number from 1. A question to you that is open this many whole days or more is named in `crewboard status` and in the daily digest: `Owner answers overdue (3 days or more): 2 tickets: #12 (5 days), #40 (3 days)`. It counts the Blocked and Review tickets with an open question to you, from the signed time of the question. A warning only: no comment, no Status change, and the health of the digest stays as it is. |
+| `owner_wait_days` | `3` | A whole number from 1. A question to you that is open this many whole days or more is named in `crewboard status` and in the daily digest: `Owner answers overdue (3 days or more): 2 tickets: #12 (5 days), #40 (3 days)`. It counts the Blocked and Review tickets with an open question to you, from the signed time of the question. Any maintainer may answer such a question ([Maintainers](#maintainers)). A warning only: no comment, no Status change, and the health of the digest stays as it is. |
 | `max_writes_per_wake` | none | The board writes that the crewboard commands of a dev agent may make in one scheduled wake, a whole number from 1: comments, new issues, labels, field and Status moves. Plain `gh` and `git` calls of the model (for example `gh pr create`, `git push`) are outside the cap. The heartbeat of the agent and your owner commands (`/crew pause`) do not count. At the cap the next command is refused with `wake-write-cap` and writes nothing. One question to you per wake still goes out: `ask` on a ticket assigned to the agent, in any status. It moves an In Progress ticket to Blocked; a ticket in another status keeps it. The next wake starts at 0. A coordinator is never counted ([Write cap per wake](../design/spec/agents.md#write-cap-per-wake)). |
 | `unattended_coordinator` | `off` | `verify` or `verify-and-merge`: a process in the headless config dir may judge without you. It may verify a ticket whose Gate is prose, answer and unblock an agent, assign a ticket that a reassign returned and ask you a question (at most 5 per day, with the question that a failed verify at the round limit posts; at most 30 messages per day). It never assigns a ticket for the first time: you or the interactive coordinator do that. Each of its messages has a line `unattended: <n>/<budget>`. It never withdraws a question to you and never releases a ticket that the round limit stopped. With `verify`, a headless config dir never merges a ticket whose Gate is not `ci`. With `verify-and-merge`, the headless `tick` also merges a ticket whose Gate is prose, after a passing verify result of the model for the head of its latest `done`. A verify of your interactive coordinator leads to no automatic merge: that coordinator merges with `merge`, as before. Every other check of the merge stays (`coordinator_may_merge: true`, green counted CI for that SHA, no protected and no guarded path, no open question to you, an unchanged PR head). Choose `verify-and-merge` only when you accept that a merge can follow the judgment of a model that no person read; put the files that define your CI and your tests in `protected_paths` first. The tick merges at a later run than the one that first sees the pass, and only when the ticket was in Review all the time. One limit: every account with write access to the repo can delete a comment and write the board, so a failed verify can be hidden. The tick holds the merge when the ticket left Review or its board item changed after it saw the pass, when a verify result that it saw is gone, and when a comment was edited; a fail that is hidden before the first tick that sees the pass is not detected (the time from the pass to that tick, at most 2 hours; an older pass is not merged by the tick). Any write to the board item of a ticket that waits for its merge (a move, a change of `Order`) holds it for the interactive coordinator. A ticket that is held for a gone result stays held until you comment on it (any comment of yours) or the interactive coordinator assigns it again. To stop a merge that you do not want, ask a question to the owner on the ticket (`ask`) or block it; do not rely on a failed verify alone. The headless `tick` prints the tickets that need a judgment and the verdicts of the day. With `off`, a headless config dir makes none of these judgments. `start` and `doctor --setup` print the mode that is live. When the verdicts of a day are used, you get one `info` in the registry issue; with `daily_digest: true` the digest names the verdicts, the merges and the tickets that wait, by ticket key. The key alone starts no model: a model starts from a unit that you install with `crewboard wake install --tick --runtime <runtime>` ([Headless setup](headless-setup.md#a-model-for-the-tickets-that-need-a-judgment-optional)). Set the key to `off` while you run a coordinator session yourself. The key changes nothing for your interactive coordinator ([Unattended coordinator](../design/spec/agents.md#unattended-coordinator)). |
 | `unattended_budget` | `10` | The verdicts that the unattended coordinator may give per UTC day, a whole number from 1 to 50. One ticket gets at most 2 of them until you comment on it or the interactive coordinator assigns it again. A verdict whose post fails stays counted. The day comes from the clock of the headless host. |
@@ -278,16 +278,88 @@ it for the test or the check script of a ticket that says "make this pass"
 The table shows what the crewboard CLI allows. The holder of any agent token can still write a
 board field directly ([Security](security.md#residual-risks)).
 
+"Owner" is you, the root owner, and every maintainer that you added ([Maintainers](#maintainers)),
+except where the table says "root owner".
+
 | Command | Owner | Coordinator | Dev agent |
 |---|---|---|---|
-| `init`, `approve` | yes | - | - |
-| Merge a PR by hand | yes | - | - |
+| `init` | root owner | - | - |
+| `approve` (role dev) | yes | - | - |
+| `approve --role coordinator` | root owner | - | - |
+| `maintainer add`, `maintainer remove` | root owner | - | - |
+| Merge a PR by hand | yes; a PR that changes a built-in protected path: root owner | - | - |
 | `ticket new`, `assign`, `reassign`, `unblock` | - | yes | - |
 | `stop --agent <name> --force` | yes | yes | - |
 | `verify`, `close` | - | yes | - |
 | `merge` | - | yes, if `AUTHORITY.md` allows | - |
 | `take`, `done`, `block` | - | - | the assignee |
 | `ask` | - | yes | the assignee |
+
+## Maintainers
+
+You can share your owner powers with more people. You stay the root owner: `owner_login` of
+`.crewboard.toml`. Every other person is a maintainer. One maintainer is enough for each act.
+The details are in [Maintainers](../design/spec/security-details.md#maintainers).
+
+**Before you add a maintainer.** A person who runs an agent under their own GitHub account must
+not be a maintainer. Agents may not use the account of a maintainer: `maintainer add` refuses
+the account of an agent, and `doctor` warns if the registry has such a comment anyway.
+
+**Add a maintainer.**
+
+1. Update crewboard on every host first. An older crewboard does not know the comment and
+   ignores it.
+2. Give the person Write access to the repos and the board.
+3. Run, with your own token:
+
+   ```sh
+   crewboard maintainer add second-person
+   ```
+
+   It reads the GitHub user id of the login and posts `/crew maintainer add second-person
+   id=12345` in the registry issue. Only your comments count, and only when nobody else edited
+   them. A comment of the person counts from the moment of the add. The user id is the person:
+   if the person renames the account, it keeps the id and stays a maintainer. A new account that
+   takes the old login gets a new id and does not count.
+
+`crewboard maintainer list` and `crewboard status` then show the person.
+
+**Remove a maintainer.**
+
+```sh
+crewboard maintainer remove second-person
+```
+
+It posts `/crew maintainer remove second-person id=12345`, and appends the time of that comment
+to your add comment (`until=...`). Never write `until=` yourself: only `maintainer remove` does. From that moment no comment of the person counts, also no
+reject, stop or pause. The past acts stay valid: the agents that the person approved stay
+approved. A new `maintainer add` starts a new stretch. Also remove the repo and board access of
+the person.
+
+**Do not delete these comments.** A deleted remove comment changes nothing, because your add
+comment holds the `until=`. A deleted add comment removes the person from the list, and the past
+acts of the person stop counting too (fail closed). Any account with Write access to the repo can
+delete a comment, so give Write access only to people you trust.
+
+**Never rename your own account.** crewboard knows you, the root owner, by your login. After a
+rename your comments no longer match `owner_login`, and nothing of yours counts. A stranger who
+registers your old login would become the root owner.
+
+**What stays with you.** Only the root owner runs `init`, adds and removes maintainers, approves the
+coordinator role, and merges a pull request that changes a built-in protected path
+(`AUTHORITY.md`, `.crewboard.toml`, CODEOWNERS, workflows, actions) so that `close` counts it.
+A maintainer approves dev agents, rejects, pauses, resumes and stops agents, sets profiles,
+moves tickets, runs `audit`, answers your questions to the owner and merges other pull requests.
+
+**What a maintainer must not do.** No agent may use the account of a maintainer, also of a
+removed one: an agent command with such a token is refused (`agent-uses-owner-token`), and a
+join that such an account wrote cannot be approved (`approve-owner-account`).
+
+**GitHub ruleset.** With two or more people, make GitHub require a review. In the ruleset of
+the default branch ([Branch rule](branch-rule.md)), set 1 required approval and require a
+review from Code Owners, and list the protected paths in CODEOWNERS with you as the owner. A
+single owner cannot use this, because GitHub does not let an author approve their own pull
+request.
 
 ## Approve agents
 
