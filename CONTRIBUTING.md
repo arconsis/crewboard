@@ -196,13 +196,23 @@ crewboard needs gh 2.17 or newer. The job installs the `.deb` on its runner and 
 `crewboard --version`; it only reads the `.rpm`. `SHA256SUMS`, the attestations and the release
 assets include the packages.
 
-The job `homebrew-tap` of `release.yml` runs after the release is published. It runs
-`scripts/maintainer/brew-formula.sh <X.Y.Z> SHA256SUMS` and pushes `Formula/crewboard.rb` to
-`arconsis/homebrew-tap` (branch `main`, commit `crewboard <X.Y.Z>`). Users then run
-`brew install arconsis/tap/crewboard`. Without the secret `HOMEBREW_TAP_TOKEN` the job prints a
-notice and pushes nothing. A failure of this job does not change the release: fix the cause and
-rerun the job alone. For a draft release (no macOS tarballs yet), rerun it after
-`release-macos.sh` has published the release.
+The build of a tag needs `scripts/maintainer/linux-packages.sh` in the tree of that tag, so
+`release.yml` cannot rebuild a tag from before the packages (v0.16.0 and older).
+
+The workflow `homebrew-tap.yml` writes the Homebrew formula. `release.yml` calls it after the
+release is published, and a maintainer can start it for an existing release. It runs
+`scripts/maintainer/brew-formula.sh <X.Y.Z> SHA256SUMS` with the `SHA256SUMS` of the release and
+pushes `Formula/crewboard.rb` to `arconsis/homebrew-tap` (branch `main`, commit
+`crewboard <X.Y.Z>`). Users then run `brew install arconsis/tap/crewboard`. Without the secret
+`HOMEBREW_TAP_TOKEN` it prints a notice and pushes nothing. It never replaces the formula of a
+newer version. A failure does not change the release: fix the cause and start the workflow
+again. The same applies when two releases push to the tap at the same time and one push is
+refused. For a draft release (no macOS tarballs yet), start it after `release-macos.sh` has
+published the release:
+
+```sh
+gh workflow run homebrew-tap.yml --repo arconsis/crewboard -f tag=vX.Y.Z
+```
 
 One-time setup by the owner:
 
@@ -226,14 +236,10 @@ One-time setup by the owner:
    gh secret set HOMEBREW_TAP_TOKEN --repo arconsis/crewboard
    ```
 
-4. Optional: write the formula of the current release before the next tag. In a clone of the
-   tap:
+4. Publish the formula of the current release, without a new build:
 
    ```sh
-   gh release download vX.Y.Z --repo arconsis/crewboard -p SHA256SUMS -D /tmp/sums
-   mkdir -p Formula
-   <crewboard clone>/scripts/maintainer/brew-formula.sh X.Y.Z /tmp/sums/SHA256SUMS > Formula/crewboard.rb
-   git add Formula/crewboard.rb && git commit -m "crewboard X.Y.Z" && git push origin main
+   gh workflow run homebrew-tap.yml --repo arconsis/crewboard -f tag=v0.16.0
    ```
 
 Renew the token before it expires: create a new one and run step 3 again.

@@ -6,8 +6,8 @@
 # Prints Formula/crewboard.rb for the tap arconsis/homebrew-tap (`brew install
 # arconsis/tap/crewboard`). The formula installs the prebuilt release tarball of the platform:
 # macOS and Linux, arm and intel. The sha256 of each tarball comes from the SHA256SUMS of the
-# release; each of the four tarballs must have exactly one line. The release workflow runs this
-# script and pushes the result to the tap (release.yml, job homebrew-tap).
+# release; each of the four tarballs must have exactly one line. The workflow homebrew-tap.yml
+# runs this script and pushes the result to the tap.
 #
 # Each tarball has one top directory, crewboard-<version>-<target>/. Homebrew changes into a
 # single top directory before `install` runs, so `bin.install "crewboard"` finds the binary.
@@ -82,11 +82,13 @@ class Crewboard < Formula
   end
 
   def caveats
-    <<~EOS
+    s = <<~EOS
       Install or refresh the agent skill files after the install and after each upgrade:
         crewboard skill install
       Upgrade crewboard with brew upgrade, not with crewboard update.
     EOS
+    s += "crewboard needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12).\n" if OS.linux?
+    s
   end
 
   test do

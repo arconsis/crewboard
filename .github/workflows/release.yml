@@ -14,9 +14,9 @@ name: release
 # GitHub-hosted runner in the public repo. If the macOS job fails, build.yml skips the checksum
 # job and no release is created: rerun the failed jobs. A release with Linux tarballs only is
 # created as a draft, and scripts/maintainer/release-macos.sh adds the macOS assets and publishes it.
-# After the release, the job homebrew-tap writes Formula/crewboard.rb to the tap repository
-# (scripts/maintainer/brew-formula.sh). It needs the secret HOMEBREW_TAP_TOKEN; without it the
-# job only prints a notice (CONTRIBUTING.md, "Linux packages and the Homebrew tap").
+# After the release, the job homebrew-tap (homebrew-tap.yml) writes Formula/crewboard.rb to the
+# tap repository (scripts/maintainer/brew-formula.sh). It needs the secret HOMEBREW_TAP_TOKEN;
+# without it the job only prints a notice (CONTRIBUTING.md, "Linux packages and the Homebrew tap").
 
 on:
   push:
@@ -172,92 +172,16 @@ jobs:
           fi
           gh release view "$TAG" --repo "$REPO" --json assets,isDraft --jq '{draft: .isDraft, assets: [.assets[].name]}'
 
-  # Writes Formula/crewboard.rb of the published release to the tap repository, so
-  # `brew upgrade` finds the new version. It runs after the release job: the release is public
-  # before this job starts, and a failure here fails only this job. The release job is not
-  # repeated for it; rerun this job alone (`gh run rerun <run id> --job <job id>`).
-  # The token is the secret HOMEBREW_TAP_TOKEN: a fine-grained token with Contents read and write
-  # on the tap repository only. GITHUB_TOKEN cannot write to another repository. Without the
-  # secret (before the tap exists, or in a fork) the job prints a notice and succeeds.
+  # The Homebrew formula of the published release (homebrew-tap.yml). It runs after the release
+  # job, so a failure fails only this job and never the release. Without the secret
+  # HOMEBREW_TAP_TOKEN it prints a notice and succeeds.
   homebrew-tap:
     name: homebrew tap
     needs: [release]
-    runs-on: ubuntu-22.04
     permissions:
       contents: read
-    env:
-      TAP_REPO: arconsis/homebrew-tap
-    steps:
-      - name: Check for the tap token
-        id: token
-        env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: |
-          if [ -z "$TAP_TOKEN" ]; then
-            echo "::notice::the secret HOMEBREW_TAP_TOKEN is not set: $TAP_REPO is not updated"
-            echo "push=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "push=true" >> "$GITHUB_OUTPUT"
-          fi
-      # The script of the tag, not of the default branch: the formula of a release comes from the
-      # code of that release.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.token.outputs.push == 'true'
-        with:
-          ref: refs/tags/${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
-          persist-credentials: false
-          path: src
-      # The formula uses the SHA256SUMS of the published release: the hashes that users of the
-      # release check too. A draft (Linux only, before release-macos.sh) has no macOS tarballs,
-      # so the job stops with a notice.
-      - name: Write the formula
-        id: formula
-        if: steps.token.outputs.push == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          VERSION=${TAG#v}
-          draft=$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft 2>/dev/null || echo missing)
-          if [ "$draft" != false ]; then
-            echo "::notice::release $TAG is not published (draft: $draft): $TAP_REPO is not updated. Rerun this job after the release is published."
-            echo "write=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          mkdir -p sums
-          gh release download "$TAG" --repo "$REPO" --pattern SHA256SUMS --dir sums
-          sh src/scripts/maintainer/brew-formula.sh "$VERSION" sums/SHA256SUMS > crewboard.rb
-          cat crewboard.rb
-          echo "write=true" >> "$GITHUB_OUTPUT"
-      # Plain git. The token goes in an http extraheader of each command, never in a URL, a file
-      # or the log; add-mask hides the encoded value too.
-      - name: Push the formula to the tap
-        if: steps.formula.outputs.write == 'true'
-        env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: |
-          set -euo pipefail
-          VERSION=${TAG#v}
-          auth=$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          tapgit() { git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" "$@"; }
-          tapgit clone --depth 1 --branch main "https://github.com/$TAP_REPO.git" tap
-          mkdir -p tap/Formula
-          # A rerun of an older tag must not replace the formula of a newer release.
-          old=$(sed -n 's/^  version "\(.*\)"$/\1/p' tap/Formula/crewboard.rb 2>/dev/null || true)
-          if [ -n "$old" ] && [ "$(printf '%s\n%s\n' "$old" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
-            echo "::notice::$TAP_REPO has the newer version $old: the formula of $TAG is not written"
-            exit 0
-          fi
-          cp crewboard.rb tap/Formula/crewboard.rb
-          cd tap
-          git add Formula/crewboard.rb
-          if git diff --cached --quiet; then
-            echo "::notice::$TAP_REPO already has the formula of $TAG"
-            exit 0
-          fi
-          git -c user.name="github-actions[bot]" \
-            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -m "crewboard $VERSION"
-          tapgit push origin HEAD:main
-          echo "pushed Formula/crewboard.rb of $TAG to $TAP_REPO"
+    uses: ./.github/workflows/homebrew-tap.yml
+    with:
+      tag: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+    secrets:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
