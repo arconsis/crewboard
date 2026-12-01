@@ -35,7 +35,11 @@ same rules and gives the same proof ([Why provider-agnostic](docs/concepts.md#wh
 [how well each runtime is tested](docs/guides/agents.md#supported-runtimes)).
 
 **Learn from the record.** `crewboard retro` reads the signed log and counts why work went
-back, by fault tag ([From a repeated fault to a rule](docs/guides/lessons.md)). A ticket can name
+back, by fault tag ([From a repeated fault to a rule](docs/guides/lessons.md)). Its last
+section, Suggestions (after 0.17.0, not released yet), applies fixed thresholds and names what to
+improve, for example a repeated tag that could become a rule, or a flaky check. A suggestion may
+add a check, never a permission. `retro --draft-rules` prints a draft `rules:` entry for the
+owner's PR ([Suggestions](docs/design/spec/retro.md#suggestions)). A ticket can name
 the ticket that it repairs or that it was found during (`ticket new --repairs <n>` or
 `--found-during <n>`, from 0.17.0), and `retro` counts that repair work
 ([Origin links](docs/design/spec/tickets.md#origin-links)). A check that the tool runs can be made
