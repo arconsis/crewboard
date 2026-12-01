@@ -134,19 +134,17 @@ fn crewboard_bin(run: &WakeArgs, host: &Host, sys: &dyn Sys) -> Result<PathBuf, 
             if sys.is_executable(&on_path) {
                 on_path
             } else {
-                // a Homebrew keg path goes away with the next upgrade: record the `opt` link
-                std::env::current_exe()
-                    .map(|p| crate::base::install_path::stable_exe(&p))
-                    .map_err(|e| {
-                        cfg_err(format!(
-                            "crewboard is not on the PATH of this shell and its own path is unknown ({e}); pass --crewboard <absolute path>"
-                        ))
-                    })?
+                std::env::current_exe().map_err(|e| {
+                    cfg_err(format!(
+                        "crewboard is not on the PATH of this shell and its own path is unknown ({e}); pass --crewboard <absolute path>"
+                    ))
+                })?
             }
         }
     };
     if sys.is_executable(&found) {
-        Ok(abs(&found))
+        // a Homebrew keg path goes away with the next upgrade: record the `opt` link
+        Ok(abs(&crate::base::install_path::stable_exe(&found)))
     } else {
         Err(cfg_err(format!(
             "crewboard not found: {}; pass --crewboard <absolute path>",

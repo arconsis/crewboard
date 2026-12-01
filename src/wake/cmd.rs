@@ -143,7 +143,12 @@ pub fn run(a: &WakeArgs, g: &GlobalFlags) -> u8 {
         }
     }
     let g = &GlobalFlags {
-        exe: g.exe.clone().or_else(|| std::env::current_exe().ok()),
+        // a Homebrew keg path goes away with the next upgrade: use the `opt` link
+        exe: g
+            .exe
+            .clone()
+            .or_else(|| std::env::current_exe().ok())
+            .map(|p| crate::base::install_path::stable_exe(&p)),
         ..g.clone()
     };
     let env = |k: &str| std::env::var(k).ok();

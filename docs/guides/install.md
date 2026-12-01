@@ -30,11 +30,12 @@ crewboard skill install
 ```
 
 A `.deb` or `.rpm` file from the release (Linux). Download the file for your version and CPU
-from the release page, then install it:
+from the release page, then install it. `<arch>` is `amd64` or `arm64` for a `.deb`, and
+`x86_64` or `aarch64` for an `.rpm`:
 
 ```sh
-sudo apt install ./crewboard_<version>_<arch>.deb        # Debian, Ubuntu
-sudo dnf install ./crewboard-<version>-1.<arch>.rpm      # Fedora, RHEL
+sudo apt install ./crewboard_<version>_<arch>.deb        # Debian, Ubuntu: amd64, arm64
+sudo dnf install ./crewboard-<version>-1.<arch>.rpm      # Fedora, RHEL: x86_64, aarch64
 crewboard skill install
 ```
 
