@@ -12,8 +12,8 @@ use crate::wake::state::{self, Paths, StateKey};
 use clap::Args;
 use std::path::{Path, PathBuf};
 
-/// The options of `wake`. The wake itself is the hidden `--wake-cmd`; the options of the model
-/// part (runtime, prompt, budget, heartbeat, events) are not here yet.
+/// The options of `wake`. The command of the wake is the model of `--runtime` (the options of
+/// `job::AgentArgs`) or `--wake-cmd`.
 #[derive(Debug, Args, Clone, Default)]
 pub struct WakeArgs {
     /// The config dir of the agent: reads `<dir>/<initiative>.toml` for the agent name and the
@@ -75,8 +75,10 @@ pub struct WakeArgs {
     pub print_state_dir: bool,
     #[command(flatten)]
     pub agent_job: super::job::AgentArgs,
-    /// Test seam: the command that the wake runs, with `sh -c` (default $CREWBOARD_WAKE_CMD).
-    #[arg(long, hide = true, allow_hyphen_values = true)]
+    /// The command that the wake runs with `sh -c`, for a runtime that crewboard does not know
+    /// (docs/guides/runtimes/other-runtimes.md). It excludes --runtime; `wake install` does
+    /// not take it, so a scheduler unit for it is written by hand.
+    #[arg(long, allow_hyphen_values = true, value_name = "CMD")]
     pub wake_cmd: Option<String>,
     /// Test seam: make the calls to the board through this binary instead of in this process.
     /// A release build ignores it for the run; `wake install` takes it as the crewboard of the
@@ -471,9 +473,10 @@ pub fn resolve(
         return Ok(Plan::PrintStateDir(dir));
     }
     let legacy_dir = legacy_dir_of(&key, &named, env);
+    // the variable is a test seam: only a build with debug assertions reads it
     let wake_cmd = nonempty(a.wake_cmd.as_deref())
         .map(str::to_string)
-        .or_else(|| env("CREWBOARD_WAKE_CMD").filter(|v| !v.is_empty()));
+        .or_else(|| crate::seam::value(env("CREWBOARD_WAKE_CMD").filter(|v| !v.is_empty())));
     let paths = Paths::new(dir, named.lock_dir.clone(), named.log.clone());
     // the events file of a dev agent is in the state dir
     let events_file = nonempty_path(a.events_file.as_ref()).map(wake_job::abs);
@@ -501,7 +504,7 @@ pub fn resolve(
     if !a.tick && wake_cmd.is_none() && direct.is_none() {
         return Err(BadFlag {
             code: WakeExit::Usage.code(),
-            ..bad("no wake command (--wake-cmd, CREWBOARD_WAKE_CMD or --tick)")
+            ..bad("no wake command (--runtime, --wake-cmd or --tick)")
         });
     }
     let n = numbers(a, env, &paths)?;

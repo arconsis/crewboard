@@ -52,7 +52,7 @@ GitHub server of `tests/support` or with fakes of the `Steps`, `Cycle`, clock an
 | `wake --crewboard BIN` (and the `hook --crewboard BIN` that it passes on) | `component/wake_lock`, `component/fake_wake` | read only by a build with debug assertions; `wake install --crewboard` is the binary of the wrapper and stays |
 | `CREWBOARD_KILL_GRACE` | `component/wake_budget`, `component/wake_lock` | read only by a build with debug assertions; a release build waits 10 s |
 | `CREWBOARD_AGENT_GH` | `component/fake_accounts` | read only by a build with debug assertions; a release build asks the `gh` of the PATH |
-| `--wake-cmd`, `CREWBOARD_WAKE_CMD` | `src/wake/cmd_tests`, `component/wake_*`, `component/fake_wake` | unchanged: named in the guide of the unattended Claude wake |
+| `CREWBOARD_WAKE_CMD` | `src/wake/cmd_tests`, `component/wake_*`, `component/fake_wake` | read only by a build with debug assertions (since 0.20); `--wake-cmd` itself is a documented option ([other-runtimes.md](../guides/runtimes/other-runtimes.md)) |
 | `CREWBOARD_RETRY_DELAYS` | `src/wake/cmd_tests/values` | unchanged: the default of `--retry-delays`; it runs nothing |
 
 ## test-loops.sh

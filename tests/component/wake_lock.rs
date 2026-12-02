@@ -519,7 +519,7 @@ fn a_run_without_a_wake_command_or_with_a_bad_flag_value_is_exit_64() {
     assert_eq!(o.code, 64, "{}", o.all());
     assert!(
         o.stderr
-            .contains("poll-and-wake: no wake command (--wake-cmd, CREWBOARD_WAKE_CMD or --tick)"),
+            .contains("poll-and-wake: no wake command (--runtime, --wake-cmd or --tick)"),
         "{}",
         o.all()
     );

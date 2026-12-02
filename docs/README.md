@@ -43,7 +43,8 @@ For the hosts of the agents:
   runtime: [interactive Claude Code](guides/runtimes/interactive-claude.md),
   [unattended Claude Code](guides/runtimes/unattended-claude.md), [Codex](guides/runtimes/codex.md),
   [Copilot CLI](guides/runtimes/copilot.md), [Hermes](guides/runtimes/hermes-cron.md),
-  [the gh shim](guides/runtimes/gh-shim.md).
+  [the gh shim](guides/runtimes/gh-shim.md),
+  [a runtime that crewboard does not know](guides/runtimes/other-runtimes.md).
 - [The host lock](guides/ci-and-host-lock.md) and [headless setup](guides/headless-setup.md):
   extensions.
 

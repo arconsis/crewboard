@@ -24,6 +24,15 @@ Fixed:
 
 Changed:
 
+- `wake --wake-cmd CMD` is a documented option now, for a runtime that crewboard does not know:
+  it is in the help, and a new guide
+  ([docs/guides/runtimes/other-runtimes.md](docs/guides/runtimes/other-runtimes.md)) says what
+  the wake runs, with which environment, and what a known runtime gets that this command does
+  not (the prompt, the permission flags, `CREWBOARD_WAKE`, the `gh` shim). The variable
+  `CREWBOARD_WAKE_CMD` stays a test seam: only a build with debug assertions reads it. Upgrade: a
+  scheduler unit that sets `CREWBOARD_WAKE_CMD` and runs `crewboard wake` without `--wake-cmd`
+  now stops with "no wake command (--runtime, --wake-cmd or --tick)" (exit 64); put the command
+  into `--wake-cmd`.
 - Code: four more reads of a repo are behind the trait `Hosting`: how far a commit is behind a
   branch (`mine`, `done`), whether a branch starts with a text and the name of the first one
   (the earlier work of `reassign`, the late scan), the default branch of a repo, and the files

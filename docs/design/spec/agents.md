@@ -1094,8 +1094,9 @@ owner (item 8). It posts nothing itself: every message is a command of the model
 checks of the scope.
 
 **What a wake child must not run.** The wake sets `CREWBOARD_WAKE` for the model of
-`--runtime`, of a dev wake and of a coordinator unit. (A command of the test seam `--wake-cmd`
-does not get it.) With that variable set and not empty:
+`--runtime`, of a dev wake and of a coordinator unit. (A command of `--wake-cmd` does not get
+it, see [A runtime that crewboard does not know](../../guides/runtimes/other-runtimes.md).) With
+that variable set and not empty:
 
 - `crewboard wake` in its run form is refused with `wake-inside-wake` in every config dir, for
   a dev wake too. Such a call would be a second wake with its own count file, its own
