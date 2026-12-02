@@ -13,8 +13,8 @@ use crate::clock::{format_ts, now_epoch, now_ts, parse_ts};
 use crate::cursor::Cursor;
 use crate::error::{CbError, CbResult};
 use crate::events::{
-    Classified, Event, EventClass, FilterEnv, Reason, SecurityEvent, classify, copy_map,
-    event_label, is_selftest_forgery, selftest_pings, sort_events,
+    Classified, Event, EventClass, FilterEnv, Reason, SecurityEvent, classify, copy_map_from,
+    event_label, is_selftest_forgery, selftest_pings_from, sort_events,
 };
 use crate::exit::Exit;
 use crate::feed;
@@ -141,7 +141,12 @@ pub fn unread_for_done(
     my_tickets.insert(TicketRef::new(extra.0, extra.1));
     let mut scratch = cache.clone();
     let feeds = read_feeds(ac, &cursor, &mut scratch)?;
-    let copies = copy_map(&all_comments(&feeds), &ac.ctx.cfg, &world.trust);
+    let (copies, _) = copy_map_from(
+        &all_comments(&feeds),
+        &ac.ctx.cfg,
+        &world.trust,
+        crate::protocol::replay::Seen::with_firsts(cache.signatures.firsts()),
+    );
     let env = FilterEnv {
         cfg: &ac.ctx.cfg,
         me: &ac.name,
@@ -239,9 +244,19 @@ pub fn collect(
         .map(crate::ticket::TicketRow::tref)
         .collect();
     // The whole feed window (fresh or not): the genuine selftest pings to judge forgeries, and
-    // the earlier comments to find copies.
+    // the earlier comments to find copies. The copy set starts from the memory of this host, so
+    // a copy whose original was deleted or is outside the window is a copy too; the first uses
+    // of this read go into the memory.
+    let now = now_epoch();
     let all = all_comments(&feeds);
-    let copies = copy_map(&all, &ac.ctx.cfg, &world.trust);
+    let memory = crate::protocol::replay::Seen::with_firsts(cache.signatures.firsts());
+    let status_memory = memory.clone();
+    let (copies, firsts) = copy_map_from(&all, &ac.ctx.cfg, &world.trust, memory.clone());
+    cache.signatures.record(
+        firsts.firsts(),
+        |id| all.iter().find(|c| c.id == id).map(|c| c.created_epoch),
+        now,
+    );
     let env = FilterEnv {
         cfg: &ac.ctx.cfg,
         me: &ac.name,
@@ -250,8 +265,7 @@ pub fn collect(
         my_tickets: &my_tickets,
         copies: &copies,
     };
-    let pings = selftest_pings(&all, &ac.ctx.cfg, &world.trust);
-    let now = now_epoch();
+    let pings = selftest_pings_from(&all, &ac.ctx.cfg, &world.trust, memory);
     cache
         .selftest
         .selftest_used
@@ -285,7 +299,7 @@ pub fn collect(
         &now_ts(),
     );
     if actors {
-        mark_automation(ac, world, &feeds, cursor, &mut tev);
+        mark_automation(ac, world, &feeds, cursor, &mut tev, &status_memory);
     }
     out.events.extend(tev);
     out.next_snaps = next;
@@ -313,6 +327,7 @@ fn explained_by_fresh_message(
     issue_comments: &[crate::comments::Comment],
     cfg: &crate::config::BoardConfig,
     trust: &crate::registry::Trust,
+    memory: &crate::protocol::replay::Seen,
     is_fresh: impl Fn(&crate::comments::Comment) -> bool,
 ) -> bool {
     let fresh: HashSet<u64> = issue_comments
@@ -320,7 +335,7 @@ fn explained_by_fresh_message(
         .filter(|c| is_fresh(c))
         .map(|c| c.id)
         .collect();
-    verified_messages(issue_comments, cfg, trust)
+    crate::ticket::verified_messages_from(issue_comments, cfg, trust, memory.clone())
         .iter()
         .any(|m| fresh.contains(&m.comment_id))
 }
@@ -335,6 +350,7 @@ fn mark_automation(
     feeds: &[feed::Feed],
     cursor: &Cursor,
     events: &mut [Event],
+    memory: &crate::protocol::replay::Seen,
 ) {
     use crate::builtin_workflows::{AUTOMATION_MARK, automation_changed_status};
     for e in events.iter_mut().filter(|e| e.kind == "status-changed") {
@@ -344,7 +360,7 @@ fn mark_automation(
             .filter(|c| c.issue == e.issue && crate::base::same_repo(&c.repo, &e.repo))
             .cloned()
             .collect();
-        if explained_by_fresh_message(&window, &ac.ctx.cfg, &world.trust, |c| {
+        if explained_by_fresh_message(&window, &ac.ctx.cfg, &world.trust, memory, |c| {
             cursor.is_fresh(c.id, c.updated_epoch)
         }) {
             continue;
@@ -991,12 +1007,29 @@ mod tests {
         copy.created_epoch += 60;
         copy.updated_epoch += 60;
         let fresh_from = |id: u64| move |c: &crate::comments::Comment| c.id >= id;
+        let none = crate::protocol::replay::Seen::default();
+        // the original was deleted, but this host remembers it: the copy explains nothing
+        let (_, remembered) = crate::events::copy_map_from(
+            std::slice::from_ref(&original),
+            &cfg,
+            &trust,
+            none.clone(),
+        );
+        let only_copy = [copy.clone()];
+        assert!(!explained_by_fresh_message(
+            &only_copy,
+            &cfg,
+            &trust,
+            &remembered,
+            fresh_from(11)
+        ));
         let window = [original.clone(), copy];
         // only the copy is fresh: it explains nothing, so the timeline is read
         assert!(!explained_by_fresh_message(
             &window,
             &cfg,
             &trust,
+            &none,
             fresh_from(11)
         ));
         // the reader of the fresh comments alone (before the fix) took the copy for a message
@@ -1004,6 +1037,7 @@ mod tests {
             &window[1..],
             &cfg,
             &trust,
+            &none,
             fresh_from(11)
         ));
         // control: a fresh genuine message explains the change
@@ -1011,12 +1045,14 @@ mod tests {
             &window,
             &cfg,
             &trust,
+            &none,
             fresh_from(10)
         ));
         assert!(explained_by_fresh_message(
             &[original],
             &cfg,
             &trust,
+            &none,
             fresh_from(10)
         ));
     }

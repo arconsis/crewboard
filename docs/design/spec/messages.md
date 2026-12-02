@@ -195,7 +195,34 @@ dead agent, the ack of an owner command and the notes on a merged PR. It is neve
 or an owner command. The window is one pure function
 (`protocol::replay::check_window`), the copy rule is one pure type (`protocol::replay::Seen`).
 `watch` and `poll` read the feed 20 minutes before the cursor, so that a fresh copy finds its
-original. Every command signs at the moment of posting, so a posted message passes; a transient
+original.
+
+A copy needs its original in the list that a reader checks. A copy is valid for at most 20
+minutes after its original (the 15 plus the 5 minutes of the window), so only that time
+matters. Two cases can hide the original: the original was deleted (the account that posted
+it, a maintainer or the owner can delete a comment), or the reader reads only a part of the
+issue. Each host therefore keeps a memory of signatures in its state cache: `watch` and `poll`
+record the first comment of every valid signed message that they see, as
+`(sender, signature) -> (comment id, created_at)`, and keep each entry for 40 minutes after the
+creation of its comment (twice the 20 minutes: the prune compares the time of GitHub with the
+host clock, which may run ahead, and a feed may come late). Two commands that save the state
+cache at the same time keep the entries of both. The copy map of `watch` (its events), its check
+whether a fresh message explains a status change, the selftest rule and the daily counts of the
+unattended coordinator start from that memory, so on that host a copy stays a copy when its
+original was deleted. A comment of the list with a lower id than a remembered one is the
+original. The memory only ever marks a message as a copy; it never makes a message valid.
+
+The remaining limit: a reader without that memory, or a memory without the entry. Every other
+reader checks the comments as they are now: `status`, `audit`, `mine`, the ticket log of a
+command, the late notes, the PR state, the own notes, the daily digest, and in `watch` the item
+id of an announce and the own ack of `take`. A host has no entry when its `watch` did not run
+while the original existed: a new host, a host that was off, or an original that was deleted
+before the next cycle of a running `watch` (an attacker with the agent token can delete within
+seconds). For them a copy of a deleted original is valid once more: the same message, with the
+same text, up to 20 minutes after the original. It carries no new signature and no new
+permission. An older crewboard binary ignores the memory in the state file.
+
+Every command signs at the moment of posting, so a posted message passes; a transient
 retry adds seconds, never minutes. The 5 minutes allow for a host clock that runs ahead of
 GitHub: keep host clocks within a few minutes (NTP is enough).
 

@@ -91,16 +91,55 @@ pub fn check_window(ts: i64, created: i64) -> Result<(), Replay> {
 /// the valid comments in the order of their ids: the first comment with a signature counts, a
 /// later one with the same sender and signature is a copy. Record only a comment that passed
 /// the signature and the window, so a refused comment never hides a later genuine one.
+///
+/// A reader may start it from a memory of earlier first uses ([`Seen::with_firsts`]): then a
+/// copy is a copy also when its original is not in the list (deleted, or outside the read). A
+/// comment of the list with a lower id than a remembered one is the original; without a memory
+/// the rule is the plain one above, whatever the order of the comments.
 #[derive(Debug, Default, Clone)]
 pub struct Seen {
     first: HashMap<(String, String), u64>,
+    /// The entries that came from the memory and that no comment of the read confirmed yet.
+    remembered: std::collections::HashSet<(String, String)>,
 }
 
 impl Seen {
+    /// Start from first uses that a reader remembered: `(sender, signature, comment id)`. For
+    /// one sender and signature the lowest id counts.
+    pub fn with_firsts<I, S>(firsts: I) -> Self
+    where
+        I: IntoIterator<Item = (S, S, u64)>,
+        S: Into<String>,
+    {
+        let mut seen = Seen::default();
+        for (from, sig, id) in firsts {
+            let key = (from.into(), sig.into());
+            let e = seen.first.entry(key.clone()).or_insert(id);
+            *e = (*e).min(id);
+            seen.remembered.insert(key);
+        }
+        seen
+    }
+
+    /// Every first use: `(sender, signature, comment id)`.
+    pub fn firsts(&self) -> impl Iterator<Item = (&str, &str, u64)> {
+        self.first
+            .iter()
+            .map(|((from, sig), id)| (from.as_str(), sig.as_str(), *id))
+    }
+
     /// Is the comment `id` with this sender and signature the first of its kind? Then it is
-    /// recorded and `Ok`. Else `Err(Replay::Copy { of })` names the earlier comment.
+    /// recorded and `Ok`. Else `Err(Replay::Copy { of })` names the earlier comment. A comment
+    /// with a lower id than a remembered entry is the original: it replaces the entry (a memory
+    /// can hold the later comment when the host saw only that one).
     pub fn first_use(&mut self, from: &str, sig: &str, id: u64) -> Result<(), Replay> {
-        match self.first.entry((from.to_string(), sig.to_string())) {
+        let key = (from.to_string(), sig.to_string());
+        let remembered = self.remembered.remove(&key);
+        match self.first.entry(key) {
+            std::collections::hash_map::Entry::Occupied(mut e) if remembered && *e.get() > id => {
+                e.insert(id);
+                Ok(())
+            }
             std::collections::hash_map::Entry::Occupied(e) if *e.get() != id => {
                 Err(Replay::Copy { of: *e.get() })
             }
@@ -183,6 +222,44 @@ mod tests {
         // another signature or another sender is a different message
         assert_eq!(seen.first_use("a@h", "SIG2", 15), Ok(()));
         assert_eq!(seen.first_use("b@h", "SIG1", 16), Ok(()));
+    }
+
+    #[test]
+    fn a_remembered_first_use_makes_a_copy_without_its_original_a_copy() {
+        // the original 10 was deleted; the memory still knows it
+        let mut seen = Seen::with_firsts([("a@h", "SIG1", 10)]);
+        assert_eq!(
+            seen.first_use("a@h", "SIG1", 14),
+            Err(Replay::Copy { of: 10 })
+        );
+        // the original is still there: the reader goes in the order of the ids
+        let mut seen = Seen::with_firsts([("a@h", "SIG1", 10)]);
+        assert_eq!(seen.first_use("a@h", "SIG1", 10), Ok(()));
+        assert_eq!(
+            seen.first_use("a@h", "SIG1", 14),
+            Err(Replay::Copy { of: 10 })
+        );
+        // a memory that holds the later comment first: the lower id is the original
+        let mut seen = Seen::with_firsts([("a@h", "SIG1", 14)]);
+        assert_eq!(seen.first_use("a@h", "SIG1", 10), Ok(()));
+        assert_eq!(
+            seen.first_use("a@h", "SIG1", 14),
+            Err(Replay::Copy { of: 10 })
+        );
+        // two memories of one signature: the lowest id counts
+        let seen = Seen::with_firsts([("a@h", "SIG1", 14), ("a@h", "SIG1", 10)]);
+        assert_eq!(seen.firsts().collect::<Vec<_>>(), [("a@h", "SIG1", 10)]);
+    }
+
+    #[test]
+    fn without_a_memory_the_first_comment_read_counts_whatever_its_id() {
+        // a reader that goes newest first keeps the plain rule
+        let mut seen = Seen::default();
+        assert_eq!(seen.first_use("a@h", "SIG1", 14), Ok(()));
+        assert_eq!(
+            seen.first_use("a@h", "SIG1", 10),
+            Err(Replay::Copy { of: 14 })
+        );
     }
 
     #[test]

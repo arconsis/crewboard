@@ -191,12 +191,24 @@ pub fn copy_map(
     cfg: &BoardConfig,
     trust: &Trust,
 ) -> std::collections::HashMap<u64, u64> {
+    copy_map_from(comments, cfg, trust, Seen::default()).0
+}
+
+/// [`copy_map`] with a copy set that starts from `seen` (the memory of the host,
+/// [`crate::state::SignatureMemory`]). Also returns the copy set after the read: the first use
+/// of every valid message of `comments`, for the memory.
+pub fn copy_map_from(
+    comments: &[Comment],
+    cfg: &BoardConfig,
+    trust: &Trust,
+    mut seen: Seen,
+) -> (std::collections::HashMap<u64, u64>, Seen) {
     let mut sorted: Vec<&Comment> = comments
         .iter()
         .filter(|c| c.body.starts_with(CREW_PREFIX) && !c.edited() && !is_foreign(c, cfg, trust))
         .collect();
     sorted.sort_by_key(|c| c.id);
-    let (mut seen, mut copies) = (Seen::default(), std::collections::HashMap::new());
+    let mut copies = std::collections::HashMap::new();
     for c in sorted {
         let Ok(msg) = Message::parse(&c.body) else {
             continue;
@@ -215,7 +227,7 @@ pub fn copy_map(
             copies.insert(c.id, of);
         }
     }
-    copies
+    (copies, seen)
 }
 
 /// Whom an owner comment is addressed to (first line `-> <target>`).
@@ -317,9 +329,19 @@ pub type UsedNonces = std::collections::BTreeMap<String, (u64, i64)>;
 /// body, and no copy of an earlier ping among `comments` (the copy rule, in the order of the
 /// ids).
 pub fn selftest_pings(comments: &[Comment], cfg: &BoardConfig, trust: &Trust) -> Vec<SelftestPing> {
+    selftest_pings_from(comments, cfg, trust, Seen::default())
+}
+
+/// [`selftest_pings`] with a copy set that starts from `seen` (the memory of the host): a copy of
+/// a ping whose original was deleted is no ping either.
+pub fn selftest_pings_from(
+    comments: &[Comment],
+    cfg: &BoardConfig,
+    trust: &Trust,
+    mut seen: Seen,
+) -> Vec<SelftestPing> {
     let mut sorted: Vec<&Comment> = comments.iter().collect();
     sorted.sort_by_key(|c| c.id);
-    let mut seen = Seen::default();
     sorted
         .into_iter()
         .filter(|c| c.body.starts_with(CREW_PREFIX) && !c.edited() && !is_foreign(c, cfg, trust))
