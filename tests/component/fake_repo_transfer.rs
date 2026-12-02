@@ -149,6 +149,11 @@ fn the_dry_run_counts_valid_messages_per_issue_under_each_name() {
     let reg = row(&o, &format!("{NEW}#1"));
     assert_eq!(reg[2..], ["0", "2", "2", "0"], "{o}");
     assert!(o.contains("messages that verify under no name: 0"), "{o}");
+    // the agents were approved under the old name: the crew accepts their messages
+    assert!(
+        o.contains("messages that verify but that the crew does not accept: 0"),
+        "{o}"
+    );
     // read only: nothing was written
     assert!(
         fake.requests()[before..]

@@ -19,7 +19,10 @@ Before the move:
    (`evidence-pr-foreign-repo`): the dev runs `done` again with the PR under the new name. The URL
    of an adopted PR (`adopts-pr` in an info message) is not mapped.
 2. Run the dry run. It reads only. Every message should verify under the current name, and the line
-   `messages that verify under no name` should say 0:
+   `messages that verify under no name` should say 0. The second list, `messages that verify but
+   that the crew does not accept`, names messages that the crew ignores anyway (an agent that was
+   not approved at that time, a wrong account, a wrong time, a copy); they are not a reason to
+   wait:
 
    ```sh
    crewboard doctor --repo-move --initiative <initiative>

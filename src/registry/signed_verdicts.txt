@@ -87,7 +87,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: foreign-author [claims hermes@b] comment with a crew header from=hermes@b by owner-login; the owner approved hermes@b as the account acc-b
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["posted by owner-login, not by acc-b, the account of hermes@b"]
   audit:    foreign-author [comment with a crew header from=hermes@b by owner-login; the owner approved hermes@b as the account acc-b]
 
 == a stranger with a valid message of an agent
@@ -195,7 +195,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: replayed-message [claims hermes@b] signed 901 s before the comment was created (limit 15 min); a copy of an older message?
   copy of:  -
   log: false  alone: false  late: true  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["signed 901 s before the comment was created (limit 15 min); a copy of an older message?"]
   audit:    replayed-message [claims from=hermes@b: signed 901 s before the comment was created (limit 15 min); a copy of an older message?]
 
 == signed 5 min after the creation: the limit
@@ -213,7 +213,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: replayed-message [claims hermes@b] signed 301 s after the comment was created (limit 5 min); check the clock of the sender
   copy of:  -
   log: false  alone: false  late: true  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["signed 301 s after the comment was created (limit 5 min); check the clock of the sender"]
   audit:    replayed-message [claims from=hermes@b: signed 301 s after the comment was created (limit 5 min); check the clock of the sender]
 
 == a wrong key and too old
@@ -281,7 +281,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["signed 60 min before the comment was created (limit 15 min); a copy of an older message?"]
   audit:    replayed-message [claims from=hermes@b: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
 
 == two copies
@@ -361,14 +361,14 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
   copy of:  -
   log: false  alone: false  late: true  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["signed 60 min before the comment was created (limit 15 min); a copy of an older message?"]
   audit:    replayed-message [claims from=hermes@b: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
 151 on #7 by acc-b
   watch:    replayed-message [claims hermes@b] signed 61 min before the comment was created (limit 15 min); a copy of an older message?
   as a dev: replayed-message [claims hermes@b] signed 61 min before the comment was created (limit 15 min); a copy of an older message?
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["signed 61 min before the comment was created (limit 15 min); a copy of an older message?"]
   audit:    replayed-message [claims from=hermes@b: signed 61 min before the comment was created (limit 15 min); a copy of an older message?]
 
 == too old and edited, and a copy of it
@@ -384,7 +384,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: replayed-message [claims hermes@b] signed 61 min before the comment was created (limit 15 min); a copy of an older message?
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["signed 61 min before the comment was created (limit 15 min); a copy of an older message?"]
   audit:    replayed-message [claims from=hermes@b: signed 61 min before the comment was created (limit 15 min); a copy of an older message?]
 
 == by another account, then the same bytes by the account of the agent
@@ -416,7 +416,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: replayed-message [claims hermes@b] signed 61 min before the comment was created (limit 15 min); a copy of an older message?
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["signed 61 min before the comment was created (limit 15 min); a copy of an older message?"]
   audit:    replayed-message [claims from=hermes@b: signed 61 min before the comment was created (limit 15 min); a copy of an older message?]
 
 == after the agent left
@@ -425,7 +425,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: unknown-sender [claims codex@c] codex@c is not an approved agent with a registered key
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["codex@c is no approved agent at this comment"]
   audit:    unknown-sender [codex@c is not an approved agent with a registered key]
 
 == between the join and the approval
@@ -434,7 +434,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: unknown-sender [claims hermes@b] hermes@b is not an approved agent with a registered key
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["hermes@b is no approved agent at this comment"]
   audit:    unknown-sender [hermes@b is not an approved agent with a registered key]
 
 == of a rejected agent
@@ -443,7 +443,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: foreign-author [claims delta@d] comment with a crew header by acc-d, who is neither the owner nor the account of an approved agent
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["delta@d is no approved agent at this comment"]
   audit:    foreign-author [crew header by acc-d, who is neither the owner nor the account of an approved agent]
 
 == of an agent without a decision
@@ -452,7 +452,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: foreign-author [claims echo@e] comment with a crew header by acc-e, who is neither the owner nor the account of an approved agent
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["echo@e is no approved agent at this comment"]
   audit:    foreign-author [crew header by acc-e, who is neither the owner nor the account of an approved agent]
 
 == a selftest ping
@@ -495,7 +495,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
   copy of:  -
   log: false  alone: false  late: true  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["signed 60 min before the comment was created (limit 15 min); a copy of an older message?"]
   audit:    replayed-message [claims from=hermes@b: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
 
 == a selftest ping that is edited
@@ -606,7 +606,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: replayed-message [claims foxtrot@f] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["signed 60 min before the comment was created (limit 15 min); a copy of an older message?"]
   audit:    replayed-message [claims from=foxtrot@f: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
@@ -636,7 +636,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: foreign-author [claims foxtrot@f] comment with a crew header by acc-f, who is neither the owner nor the account of an approved agent
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["foxtrot@f is no approved agent at this comment"]
   audit:    foreign-author [crew header by acc-f, who is neither the owner nor the account of an approved agent]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
@@ -673,7 +673,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: replayed-message [claims claude@a] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
   copy of:  -
   log: false  alone: false  late: true  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["signed 60 min before the comment was created (limit 15 min); a copy of an older message?"]
   audit:    replayed-message [claims from=claude@a: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
@@ -703,7 +703,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
   copy of:  -
   log: false  alone: false  late: true  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["signed 60 min before the comment was created (limit 15 min); a copy of an older message?"]
   audit:    replayed-message [claims from=hermes@b: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
@@ -757,7 +757,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: unknown-sender [claims hermes@b] hermes@b is not an approved agent with a registered key
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["hermes@b is no approved agent at this comment"]
   audit:    unknown-sender [hermes@b is not an approved agent with a registered key]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..243], departure Some(Left(243))) | notes: []
 
@@ -767,7 +767,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: unknown-sender [claims codex@c] codex@c is not an approved agent with a registered key
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["codex@c is no approved agent at this comment"]
   audit:    unknown-sender [codex@c is not an approved agent with a registered key]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
@@ -777,7 +777,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: foreign-author [claims echo@e] comment with a crew header by acc-e, who is neither the owner nor the account of an approved agent
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["echo@e is no approved agent at this comment"]
   audit:    foreign-author [crew header by acc-e, who is neither the owner nor the account of an approved agent]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
@@ -851,7 +851,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: unknown-sender [claims hermes@b] hermes@b is not an approved agent with a registered key
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["hermes@b is no approved agent at this comment"]
   audit:    unknown-sender [hermes@b is not an approved agent with a registered key]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..253], departure Some(Left(253))) | notes: []
 
@@ -868,7 +868,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: unknown-sender [claims foxtrot@f] foxtrot@f is not an approved agent with a registered key
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["foxtrot@f is no approved agent at this comment"]
   audit:    unknown-sender [foxtrot@f is not an approved agent with a registered key]
 230 on #2 by owner-login
   watch:    deliver Registry from owner to all kind approve re none ts 2026-10-15T14:00:00Z verified true body "/crew approve foxtrot@f role=dev"
@@ -922,7 +922,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
   copy of:  -
   log: false  alone: false  late: true  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["signed 60 min before the comment was created (limit 15 min); a copy of an older message?"]
   audit:    replayed-message [claims from=hermes@b: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
@@ -942,7 +942,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: unknown-sender [claims codex@c] codex@c is not an approved agent with a registered key
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["codex@c is no approved agent at this comment"]
   audit:    unknown-sender [codex@c is not an approved agent with a registered key]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
@@ -952,7 +952,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: foreign-author [claims delta@d] comment with a crew header by acc-d, who is neither the owner nor the account of an approved agent
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["delta@d is no approved agent at this comment"]
   audit:    foreign-author [crew header by acc-d, who is neither the owner nor the account of an approved agent]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
@@ -962,7 +962,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: foreign-author [claims echo@e] comment with a crew header by acc-e, who is neither the owner nor the account of an approved agent
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 1 orphans []
+  repo move: messages 1 accepted 0 orphans [] refused ["echo@e is no approved agent at this comment"]
   audit:    foreign-author [crew header by acc-e, who is neither the owner nor the account of an approved agent]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
@@ -1033,7 +1033,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   as a dev: skip: not for me
   copy of:  -
   log: false  alone: false  late: false  ping: false
-  repo move: messages 1 accepted 0 orphans ["signature fails under every name"]
+  repo move: messages 1 accepted 1 orphans []
   audit:    no finding
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 274, earlier joins 1, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
