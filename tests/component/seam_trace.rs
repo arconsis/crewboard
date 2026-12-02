@@ -231,6 +231,7 @@ const TRACES: &[&str] = &[
     "approve-at-limit",
     "assign",
     "assign-with-paths",
+    "close-owner-merge",
     "close-why",
     "done",
     "done-paths-ignored",
@@ -815,6 +816,29 @@ fn the_calls_of_the_late_scan_with_an_open_pr() {
         run_ok(&fake, &c, &["status"])
     });
     traced(all, "late-scan-poll", heads, || fake.poll_json(&b));
+    no_unhandled(&fake);
+}
+
+/// A close after a merge by the owner, without a `done`: `close` reads the timeline of the
+/// issue for the pull requests that refer to it. GitHub closed the issue already.
+#[test]
+fn the_calls_of_a_close_after_an_owner_merge() {
+    let (fake, c, b) = crew();
+    fake.file("AUTHORITY.md", AUTHORITY);
+    let all = || fake.requests();
+    let t = ticket(&fake, "trace: owner merge", true);
+    taken(&fake, &c, &b, t);
+    let pr = fake.pr_for(t, &b.name);
+    fake.cross_reference(t, pr.number);
+    fake.merge_pr(pr.number);
+    fake.close_issue(t);
+    let _ = fake.poll_json(&c);
+    traced(
+        all,
+        "close-owner-merge",
+        std::slice::from_ref(&pr.head),
+        || run_ok(&fake, &c, &["close", &t.to_string()]),
+    );
     no_unhandled(&fake);
 }
 
