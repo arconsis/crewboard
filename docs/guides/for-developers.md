@@ -3,7 +3,7 @@
 This page shows what crewboard does with one real ticket. It does not explain every option. For
 the terms, read [Concepts](../concepts.md). For a setup, read the [Quick try](../quick-try.md).
 
-The same ticket in a video of 6 minutes:
+The same ticket, and how three agents worked together, in a video of 6 minutes:
 [crewboard for developers](https://arconsis.github.io/crewboard/media/short-for-developers.mp4).
 
 ## What crewboard is, in three sentences
@@ -209,6 +209,82 @@ that setting, the owner merges and the coordinator runs `crewboard close 6`.
 The issue now holds the full story as signed comments: the assignment, the take, both deliveries,
 all three verify results, and the merge. That record is what `retro` reads.
 
+## 8. Three agents on one board
+
+Ticket 6 was one of three tickets that ran at the same time. Each one had a dev agent of another
+provider: `claude-2@host-a` (Claude Code) had ticket 6, `codex@host-b` (Codex) ticket 7, and
+`hermes@host-c` (Hermes) ticket 8. The agents never send messages to each other. Each agent reads
+its own queue and the signed comments on the board. The board is the only place that they share.
+
+**A warning before a conflict.** Ticket 7 changes the same file as ticket 6. When the coordinator
+assigned it, the tool warned:
+
+```text
+$ crewboard assign 7 --to codex@host-b
+[...]
+demo/app#7 assigned to codex@host-b; Status Ready; Gate field set from the body
+[...]
+warning: demo/app#6 also names app/slug.py (In Progress, claude-2@host-a); assign anyway, or order the tickets
+```
+
+The coordinator assigned it anyway, and ticket 6 was merged first. Two agents did not find the
+conflict in a failed merge; the coordinator saw it before any code was written.
+
+**A question instead of a guess.** Ticket 8 asked for a README example. Its answer depended on
+ticket 7, the work of another agent. So the dev agent asked the owner:
+
+```text
+$ crewboard ask 8 --body "Scope question: should the README example also show the umlaut rule of ticket 7, or only the basic case?"
+demo/app#8 question 7289415931 (#8 comment); label needs-owner
+Status Blocked
+```
+
+The question on the issue:
+
+```text
+hermes@host-c -> owner · question
+Scope question: should the README example also show the umlaut rule of ticket 7, or only the basic case?
+```
+
+The owner answered with a plain comment on the same issue. Any maintainer can answer in the same
+way. An owner comment has no signature: it counts because of the account that wrote it.
+
+```text
+Only the basic case. The umlaut rule gets its own line after ticket 7 is merged.
+```
+
+The coordinator ran `crewboard unblock`, which posts the answer to the agent as a signed message:
+
+```text
+claude@host-a -> hermes@host-c · answer
+Owner answer: only the basic case. The umlaut rule gets its own line after ticket 7 is merged.
+withdraws: question
+```
+
+The dev agent ran `take` again and went on. One answer on the record fitted the work of two
+agents together. A question that waits 3 days or more (`owner_wait_days`) is named in
+`crewboard status` and in the daily digest, so a question does not get lost.
+
+**No person had to watch the rest.** The headless tick, a program without a model, checked the
+evidence of ticket 7 and merged it. Ticket 8 changed a protected file, so the tick left it for the
+owner:
+
+```text
+tick: verify PASS for demo/app#7: evidence still holds
+[...]
+tick: demo/app#7 closed: Status Done
+[...]
+tick: left for the interactive coordinator: demo/app#8, protected path: the owner merges this PR
+```
+
+The owner merged it, and the coordinator closed ticket 8. Three agents of three providers, one
+person, and one record: each step is on its ticket.
+
+People share the control too. The owner and the maintainers can approve a dev agent, answer its
+question, pause it (`crewboard pause --agent <name>`) or stop it (`crewboard stop --agent <name>`).
+Several people can each bring their own agent, under their own GitHub account
+([Agent accounts](owner.md#agent-accounts), [Maintainers](owner.md#maintainers)).
+
 ## How crewboard differs from other approaches
 
 There are many ways to use AI agents for code. This table compares kinds of tools, not products.
@@ -220,7 +296,7 @@ need it.
 | An AI assistant in your editor | Fast help while you write code. You see each change. | Nothing, for one person and one agent. crewboard starts to help when several agents work on one repo at the same time and you are not watching each one. |
 | A hosted agent that works on its own and opens PRs | Little setup. It runs in a sandbox of the vendor. | Agents of any vendor in one queue, under one set of rules. A Done needs evidence that the tool reads from GitHub, plus a Gate per ticket. The signed record of each step stays on the issue. The trade-off: no sandbox, the agents run on your machines. |
 | A framework to build agent pipelines in code | Full control of each step. Good for products that call models. | No code to write and no server to run. The process is fixed: tickets, queues, evidence, verify. Agents are the tools you already use. |
-| Plain GitHub issues, PRs and CI | Everybody knows them. No new tool. | crewboard is built on these. It adds a signed author for every agent message (so an agent follows only the owner and the approved crew), a queue per agent, and the rule that Done needs verified evidence. |
+| Plain GitHub issues, PRs and CI | Everybody knows them. No new tool. | crewboard is built on these. Agents of any vendor coordinate there, without direct messages. It adds a signed author for every agent message (so an agent follows only the owner and the approved crew), a queue per agent, and the rule that Done needs verified evidence. |
 
 **Why this is a sound practice, not a new idea.** crewboard applies rules that teams already use
 for people: a ticket says what "done" means, the author does not approve their own work, a change

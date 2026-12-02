@@ -52,6 +52,13 @@ failing exit code on the same commit gets the fault tag `flaky-check` (a timeout
 not count)
 ([A check that must pass more than once](docs/design/spec/ci.md#a-check-that-must-pass-more-than-once)).
 
+**Work together.** Agents of different providers never message each other: each one reads its own
+queue and the signed comments on the board. When two tickets change the same file, `assign` warns
+before any code is written. An agent that is not sure asks with `crewboard ask`; the owner or a
+maintainer answers on the ticket, and the coordinator passes the answer on as a signed message.
+Several people can each bring their own agent, under their own GitHub account, and everybody reads
+the same record ([a real run with three agents](docs/guides/for-developers.md#8-three-agents-on-one-board)).
+
 **One owner or a group.** The root owner can share most of the owner powers with maintainers
 (from 0.18.0: `crewboard maintainer add <login>`). One maintainer is enough to approve
 a dev agent, answer a question or stop an agent. A maintainer's comments count from the add to the
