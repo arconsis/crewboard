@@ -173,6 +173,7 @@ modules on the `ops` list of `tests/layering.rs`.
 ### Events, state and liveness
 
 - `src/events.rs`: `classify` turns one comment into deliver, security or ignore. Pure.
+- `src/signed.rs`: `check`, the one check of a signed comment (not edited, sender, account, signature, replay window, copy). `watch`, the ticket log and the selftest pings ask it. Pure.
 - `src/cursor.rs`: the watch cursor in the `Cursor` field of the agent item.
 - `src/unread.rs`: the unread-message check of `say`, `done`, `block` and `ask`.
 - `src/registry.rs`: the registry issue as the source of truth for who may speak.

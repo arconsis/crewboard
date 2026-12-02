@@ -19,10 +19,9 @@ use crate::owner_cmd::{self, OwnerCommand};
 use crate::protocol::header::Message;
 use crate::protocol::names::{AgentName, Kind, To};
 use crate::protocol::replay::{Replay, Seen};
-use crate::registry::{
-    CREW_PREFIX, Trust, is_join_request, join_replay, verify_join, wrong_account,
-};
+use crate::registry::{CREW_PREFIX, Trust, is_join_request, wrong_account};
 use crate::rules::Role;
+use crate::signed::{self, Copies, Joins, Signer, Why};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -186,7 +185,7 @@ pub struct FilterEnv<'a> {
 /// The copies among `comments`: a later valid message with the same sender and signature as an
 /// earlier valid one on the issue is a copy (spec/messages#replay-window). The map gives the
 /// id of the copy and the id of the earlier comment. A comment counts as valid when it passes
-/// what [`classify`] checks before the copy rule.
+/// [`signed::check`], which [`classify`] asks too.
 pub fn copy_map(
     comments: &[Comment],
     cfg: &BoardConfig,
@@ -202,32 +201,21 @@ pub fn copy_map(
         let Ok(msg) = Message::parse(&c.body) else {
             continue;
         };
-        let h = &msg.header;
-        let join =
-            cfg.is_registry(&c.repo, c.issue) && h.kind == Kind::Request && h.to == To::Owner;
-        let valid = if join {
-            verify_join(c, cfg.former_for(&c.repo)).is_some()
-        } else {
-            trust.at(h.from.as_str(), c.id).is_some_and(|s| {
-                s.by_agent(c)
-                    && c.verify(&msg, &s.key, cfg.former_for(&c.repo)).is_ok()
-                    && c.check_ts(&msg).is_ok()
-            })
-        };
-        if valid && let Err(Replay::Copy { of }) = seen.first_use(h.from.as_str(), &h.sig, c.id) {
+        let checked = signed::check(
+            c,
+            msg,
+            cfg,
+            trust,
+            Joins::InRegistry,
+            Copies::Seen(&mut seen),
+        );
+        if let Err(r) = checked
+            && let Why::Copy(Replay::Copy { of }) = r.why
+        {
             copies.insert(c.id, of);
         }
     }
     copies
-}
-
-fn copy_event(c: &Comment, from: &AgentName, of: u64) -> Classified {
-    security(
-        c,
-        Reason::Replayed,
-        Some(from),
-        Replay::Copy { of }.to_string(),
-    )
 }
 
 /// Whom an owner comment is addressed to (first line `-> <target>`).
@@ -339,12 +327,12 @@ pub fn selftest_pings(comments: &[Comment], cfg: &BoardConfig, trust: &Trust) ->
                 return None;
             }
             let nonce = selftest_nonce(&msg.body)?;
-            let sender = trust.at(h.from.as_str(), c.id).filter(|s| s.by_agent(c))?;
-            c.verify(&msg, &sender.key, cfg.former_for(&c.repo)).ok()?;
-            c.check_ts(&msg).ok()?;
+            // A ping is never the join request of the registry issue.
+            let ping =
+                signed::check(c, msg, cfg, trust, Joins::AsMessage, Copies::NotChecked).ok()?;
             Some(SelftestPing {
                 nonce,
-                from: h.from.to_string(),
+                from: ping.msg.header.from.to_string(),
                 repo: c.repo.clone(),
                 issue: c.issue,
                 comment_id: c.id,
@@ -513,115 +501,101 @@ pub fn classify(c: &Comment, env: &FilterEnv<'_>) -> Classified {
         }
         return Classified::Foreign;
     }
-    let in_registry = env.cfg.is_registry(&c.repo, c.issue);
     if c.body.starts_with(CREW_PREFIX) {
-        classify_message(c, env, in_registry)
+        classify_message(c, env)
     } else {
-        classify_owner(c, env, in_registry)
+        classify_owner(c, env, env.cfg.is_registry(&c.repo, c.issue))
     }
 }
 
-fn classify_message(c: &Comment, env: &FilterEnv<'_>, in_registry: bool) -> Classified {
+fn classify_message(c: &Comment, env: &FilterEnv<'_>) -> Classified {
     let msg = match Message::parse(&c.body) {
         Ok(m) => m,
         Err(e) => return security(c, Reason::Malformed, None, e.to_string()),
     };
+    let checked = signed::check(
+        c,
+        msg,
+        env.cfg,
+        env.trust,
+        Joins::InRegistry,
+        Copies::Known(env.copies),
+    );
+    let signed = match checked {
+        Ok(s) => s,
+        Err(r) => return refused(c, &r),
+    };
+    let msg = &signed.msg;
     let from = &msg.header.from;
-    if c.edited() {
-        return security(
-            c,
-            Reason::Edited,
-            Some(from),
-            format!(
-                "comment was edited after posting (created {}, updated {})",
-                c.created, c.updated
-            ),
-        );
-    }
-    // A join request is signed by the key it carries; the registry decides later.
-    if in_registry && msg.header.kind == Kind::Request && msg.header.to == To::Owner {
-        return match verify_join(c, env.cfg.former_for(&c.repo)) {
-            Some(_) if env.copies.contains_key(&c.id) => copy_event(c, from, env.copies[&c.id]),
-            Some(_) if from == env.me => Classified::Skip(SkipReason::OwnMessage),
-            Some(_) if env.my_role == Some(Role::Coordinator) => {
-                Classified::Deliver(Box::new(event(
-                    c,
-                    Parts {
-                        class: EventClass::Registry,
-                        from: from.as_str(),
-                        to: "owner",
-                        kind: "request",
-                        re: &msg.header.re.to_string(),
-                        ts: msg.header.ts.as_str(),
-                        body: &msg.body,
-                    },
-                )))
-            }
-            Some(_) => Classified::Skip(SkipReason::NotForMe),
-            None => match join_replay(c, env.cfg.former_for(&c.repo)) {
-                Some(r) => security(c, Reason::Replayed, Some(from), r.to_string()),
-                None => security(
-                    c,
-                    Reason::BadSignature,
-                    Some(from),
-                    "join request does not verify against its own key".into(),
-                ),
-            },
-        };
-    }
-    let Some(sender) = env.trust.at(from.as_str(), c.id) else {
-        return security(
-            c,
-            Reason::UnknownSender,
-            Some(from),
-            format!("{from} is not an approved agent with a registered key"),
-        );
-    };
-    // The approval bound the sender to one GitHub account: a message of another account is not
-    // the sender's, even with a valid signature (spec/identity#author-and-signature).
-    if !sender.by_agent(c) {
-        return security(
-            c,
-            Reason::ForeignAuthor,
-            Some(from),
-            wrong_account(&c.author, from.as_str(), &sender.login),
-        );
-    }
-    if let Err(e) = c.verify(&msg, &sender.key, env.cfg.former_for(&c.repo)) {
-        return security(c, Reason::BadSignature, Some(from), e.to_string());
-    }
-    if let Err(r) = c.check_ts(&msg) {
-        return security(c, Reason::Replayed, Some(from), r.to_string());
-    }
-    if let Some(of) = env.copies.get(&c.id) {
-        return copy_event(c, from, *of);
-    }
     let mine = *from == *env.me;
-    let for_me = match &msg.header.to {
-        To::Agent(a) => a == env.me,
-        To::All => !mine,
-        To::Coordinator => env.my_role == Some(Role::Coordinator) && !mine,
-        To::Owner => false,
+    let (class, to) = match signed.by {
+        // A join request is signed by the key it carries; the registry decides later.
+        Signer::Join if mine => return Classified::Skip(SkipReason::OwnMessage),
+        Signer::Join if env.my_role == Some(Role::Coordinator) => {
+            (EventClass::Registry, "owner".to_string())
+        }
+        Signer::Join => return Classified::Skip(SkipReason::NotForMe),
+        Signer::Agent(_) => {
+            let for_me = match &msg.header.to {
+                To::Agent(a) => a == env.me,
+                To::All => !mine,
+                To::Coordinator => env.my_role == Some(Role::Coordinator) && !mine,
+                To::Owner => false,
+            };
+            if !for_me {
+                return Classified::Skip(if mine {
+                    SkipReason::OwnMessage
+                } else {
+                    SkipReason::NotForMe
+                });
+            }
+            (EventClass::Message, msg.header.to.to_string())
+        }
     };
-    if !for_me {
-        return Classified::Skip(if mine {
-            SkipReason::OwnMessage
-        } else {
-            SkipReason::NotForMe
-        });
-    }
     Classified::Deliver(Box::new(event(
         c,
         Parts {
-            class: EventClass::Message,
+            class,
             from: from.as_str(),
-            to: &msg.header.to.to_string(),
+            to: &to,
             kind: msg.header.kind.as_str(),
             re: &msg.header.re.to_string(),
             ts: msg.header.ts.as_str(),
             body: &msg.body,
         },
     )))
+}
+
+/// The security event of a comment that [`signed::check`] refused.
+fn refused(c: &Comment, r: &signed::Refusal<&crate::registry::TrustSpan>) -> Classified {
+    let from = &r.msg.header.from;
+    let (reason, detail) = match &r.why {
+        Why::Edited => (
+            Reason::Edited,
+            format!(
+                "comment was edited after posting (created {}, updated {})",
+                c.created, c.updated
+            ),
+        ),
+        Why::JoinWindow(replay) => (Reason::Replayed, replay.to_string()),
+        Why::JoinSignature => (
+            Reason::BadSignature,
+            "join request does not verify against its own key".into(),
+        ),
+        Why::UnknownSender => (
+            Reason::UnknownSender,
+            format!("{from} is not an approved agent with a registered key"),
+        ),
+        // The approval bound the sender to one GitHub account: a message of another account is
+        // not the sender's, even with a valid signature (spec/identity#author-and-signature).
+        Why::WrongAccount { login } => (
+            Reason::ForeignAuthor,
+            wrong_account(&c.author, from.as_str(), login),
+        ),
+        Why::BadSignature(e) => (Reason::BadSignature, e.to_string()),
+        Why::Window(replay, _) | Why::Copy(replay) => (Reason::Replayed, replay.to_string()),
+    };
+    security(c, reason, Some(from), detail)
 }
 
 fn classify_owner(c: &Comment, env: &FilterEnv<'_>, in_registry: bool) -> Classified {
