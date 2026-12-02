@@ -10,7 +10,7 @@ use super::add::{
     scheduler_for, strip_prefix,
 };
 use super::shim::sq;
-use super::{AgentRuntime, absolute};
+use super::{Runtime, absolute};
 use crate::agent_env;
 use crate::fsutil::{self, Mode};
 use crate::protocol::names::AgentName;
@@ -411,7 +411,7 @@ pub(super) fn run_headless(a: &AddArgs) -> u8 {
     );
     println!(
         "{PREFIX} next step: install the tick (the same command without `install` runs it once): crewboard wake install --scheduler {} --tick --agent-dir {} --initiative {} --env-file {}",
-        scheduler_for(AgentRuntime::Claude),
+        scheduler_for(Runtime::Claude),
         sq(&p.dir.display().to_string()),
         p.initiative,
         sq(&p.env.display().to_string()),

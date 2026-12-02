@@ -2,7 +2,7 @@
 
 use super::output::PREFIX;
 use super::plan::{Plan, Target};
-use crate::ops::agent::AgentRuntime;
+use crate::base::runtime::{FirstPrompt, Runtime};
 use crate::ops::agent::shim::sq;
 use crate::ops::agent::wait::Wait;
 
@@ -23,7 +23,7 @@ fn agent_add_again(p: &Plan) -> String {
         " --agent-dir {} --agent {} --runtime {} --work-dir {} --env-file {}",
         sq(&p.agent_dir.display().to_string()),
         p.name,
-        p.runtime.bin(),
+        p.runtime.name(),
         sq(&p.work_dir.display().to_string()),
         sq(&p.env_file.display().to_string()),
     ));
@@ -62,8 +62,8 @@ pub(super) fn approve_line(p: &Plan, initiative: &str) -> String {
     )
 }
 
-pub(in crate::ops::agent) fn scheduler_for(rt: AgentRuntime) -> &'static str {
-    if rt == AgentRuntime::Hermes {
+pub(in crate::ops::agent) fn scheduler_for(rt: Runtime) -> &'static str {
+    if rt.has_own_scheduler() {
         "hermes"
     } else if cfg!(target_os = "macos") {
         "launchd"
@@ -74,9 +74,9 @@ pub(in crate::ops::agent) fn scheduler_for(rt: AgentRuntime) -> &'static str {
 
 /// The first prompt of an interactive session of this agent, as one shell word. Claude Code and
 /// Codex take it as the argument, the Copilot CLI after `-i`; Hermes runs from its cron job and
-/// gets none.
+/// gets none (see [`Runtime::first_prompt`]).
 pub(super) fn first_prompt(p: &Plan, initiative: &str) -> Option<String> {
-    if p.runtime == AgentRuntime::Hermes {
+    if p.runtime.first_prompt() == FirstPrompt::None {
         return None;
     }
     let role = if p.coordinator {
@@ -85,10 +85,10 @@ pub(super) fn first_prompt(p: &Plan, initiative: &str) -> Option<String> {
         format!("a dev agent of {initiative}")
     };
     // Monitor is a tool of Claude Code; Codex gets the same text, as before
-    let watch = if p.runtime == AgentRuntime::Copilot {
-        "Then run the watch command that it prints."
-    } else {
+    let watch = if p.runtime.has_monitor_tool() {
         "Then start the watch command that it prints under Monitor (persistent)."
+    } else {
+        "Then run the watch command that it prints."
     };
     Some(sq(&format!(
         "Use the crewboard skill. You are {}, {role}. Run `crewboard resume`. {watch}",
@@ -103,11 +103,11 @@ fn runtime_words(p: &Plan, initiative: &str) -> String {
 
 /// The executable and the first prompt (one shell word). The Copilot CLI starts an interactive
 /// session with a prompt only after `-i`; a bare word would be a subcommand. Pure.
-fn runtime_command(rt: AgentRuntime, prompt: Option<String>) -> String {
-    match prompt {
-        Some(prompt) if rt == AgentRuntime::Copilot => format!("{} -i {prompt}", rt.bin()),
-        Some(prompt) => format!("{} {prompt}", rt.bin()),
-        None => rt.bin().to_string(),
+fn runtime_command(rt: Runtime, prompt: Option<String>) -> String {
+    match (prompt, rt.first_prompt()) {
+        (Some(prompt), FirstPrompt::AfterFlag(flag)) => format!("{} {flag} {prompt}", rt.name()),
+        (Some(prompt), FirstPrompt::Argument) => format!("{} {prompt}", rt.name()),
+        _ => rt.name().to_string(),
     }
 }
 
@@ -129,7 +129,7 @@ pub(super) fn after_start_lines(p: &Plan, initiative: &str) -> [String; 3] {
         format!(
             "optional: an unattended agent: crewboard wake install --scheduler {} --runtime {} --agent-dir {dir} --initiative {initiative} --env-file {env} --work-dir {wd} --shim-dir {}",
             scheduler_for(p.runtime),
-            p.runtime.bin(),
+            p.runtime.name(),
             sq(&p.agent_dir.join("bin").display().to_string()),
         )
     };
@@ -195,29 +195,29 @@ mod tests {
     fn the_paste_line_starts_each_runtime_with_its_first_prompt() {
         let p = || Some("'Use the skill.'".to_string());
         assert_eq!(
-            runtime_command(AgentRuntime::Claude, p()),
+            runtime_command(Runtime::Claude, p()),
             "claude 'Use the skill.'"
         );
         assert_eq!(
-            runtime_command(AgentRuntime::Codex, p()),
+            runtime_command(Runtime::Codex, p()),
             "codex 'Use the skill.'"
         );
         assert_eq!(
-            runtime_command(AgentRuntime::Copilot, p()),
+            runtime_command(Runtime::Copilot, p()),
             "copilot -i 'Use the skill.'"
         );
-        assert_eq!(runtime_command(AgentRuntime::Hermes, None), "hermes");
+        assert_eq!(runtime_command(Runtime::Hermes, None), "hermes");
     }
 
     #[test]
     fn agent_add_without_runtime_keeps_the_old_pick_and_tries_copilot_last() {
         assert_eq!(
-            AgentRuntime::all(),
+            Runtime::all(),
             [
-                AgentRuntime::Claude,
-                AgentRuntime::Codex,
-                AgentRuntime::Hermes,
-                AgentRuntime::Copilot
+                Runtime::Claude,
+                Runtime::Codex,
+                Runtime::Hermes,
+                Runtime::Copilot
             ]
         );
     }

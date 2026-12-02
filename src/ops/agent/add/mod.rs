@@ -253,7 +253,7 @@ fn finish(p: &Plan, initiative: &str) -> u8 {
         agent_dir: &p.agent_dir,
         initiative,
         name: &p.name,
-        runtime: p.runtime.bin(),
+        runtime: p.runtime.name(),
         work_dir: &p.work_dir,
         env_file: &p.env_file,
     };

@@ -527,7 +527,7 @@ fn uc9_the_settings_of_a_coordinator_unit_and_print_cmd_shows_both_parts() {
     let s = rig.settings(&refs, &[]).unwrap();
     assert!(s.tick && s.direct.is_some() && s.model_unit && s.model_error.is_none());
     assert_eq!(s.events_file, None, "no events file");
-    assert_eq!(s.direct.as_ref().map(|d| d.runtime), Some("claude"));
+    assert_eq!(s.direct.as_ref().map(|d| d.runtime.name()), Some("claude"));
     // `--print-cmd`: the tick, then the model command
     let state = rig.state();
     let mut argv = vec!["--state-dir", state.to_str().unwrap(), "--print-cmd"];

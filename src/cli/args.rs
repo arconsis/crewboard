@@ -189,7 +189,7 @@ pub enum CrewCmd {
         /// `copilot/<model>` or `hermes/<model>`; without it, the label is the first word alone (`claude-code`). The
         /// old form `<runtime>/<model>` is refused.
         #[arg(long, value_parser = ops::agent::parse_runtime)]
-        runtime: ops::agent::AgentRuntime,
+        runtime: crate::base::runtime::Runtime,
         /// The model, for example sonnet: the second part of the runtime label.
         #[arg(long, value_parser = ops::agent::parse_model)]
         model: Option<String>,
@@ -1375,7 +1375,7 @@ pub enum AgentAction {
         agent: Option<String>,
         /// claude, codex, copilot or hermes (default: the first of them on the PATH).
         #[arg(long, value_enum)]
-        runtime: Option<ops::agent::AgentRuntime>,
+        runtime: Option<crate::base::runtime::Runtime>,
         /// The checkout of the repo (default: ~/crew/<initiative>-<agent dir name>).
         #[arg(long)]
         work_dir: Option<PathBuf>,

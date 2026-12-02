@@ -1,9 +1,9 @@
 //! `join` (spec/board#lifecycle, spec/board#item-ids-are-the-source-of-truth): create the key, the
 //! agent item and the signed join request.
 
-use super::agent::AgentRuntime;
 use super::{Ctx, Global, World, load_world, new_client, say};
 use crate::base::ids;
+use crate::base::runtime::Runtime;
 use crate::board::FieldValue;
 use crate::board::ItemRef;
 use crate::clock::{now_epoch, now_ts};
@@ -23,8 +23,8 @@ use ssh_key::PrivateKey;
 
 pub struct JoinArgs<'a> {
     pub name: &'a str,
-    pub runtime: AgentRuntime,
-    /// The model; the runtime label is `AgentRuntime::label` of both.
+    pub runtime: Runtime,
+    /// The model; the runtime label is `Runtime::label` of both.
     pub model: Option<&'a str>,
     pub host: Option<&'a str>,
     /// Fetch `.crewboard.toml` from this repo's default branch.

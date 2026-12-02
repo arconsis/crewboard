@@ -18,7 +18,7 @@ fn an_empty_host_name_becomes_host() {
 #[test]
 fn the_default_agent_name_is_runtime_at_short_host() {
     assert_eq!(
-        default_name(AgentRuntime::Claude, "Box.local").unwrap(),
+        default_name(Runtime::Claude, "Box.local").unwrap(),
         "claude@box"
     );
 }

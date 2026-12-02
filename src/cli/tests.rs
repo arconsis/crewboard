@@ -107,7 +107,7 @@ fn join_takes_the_runtime_and_the_model_and_refuses_the_old_label_form() {
     let Command::Crew(CrewCmd::Join { runtime, model, .. }) = &cli.command else {
         panic!("not join");
     };
-    assert_eq!(*runtime, crate::ops::agent::AgentRuntime::Claude);
+    assert_eq!(*runtime, crate::base::runtime::Runtime::Claude);
     assert_eq!(model.as_deref(), Some("sonnet"));
     // the model is optional
     let cli = parse(&["join", "--agent", "codex@host-a", "--runtime", "codex"]).unwrap();

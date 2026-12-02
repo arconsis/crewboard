@@ -45,83 +45,27 @@ pub fn run_add(a: &AddArgs) -> u8 {
     }
 }
 
-/// The runtime of an agent that `agent add` sets up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum AgentRuntime {
-    Claude,
-    Codex,
-    Copilot,
-    Hermes,
-}
-
-impl AgentRuntime {
-    /// The name on the command line, and the executable.
-    pub fn bin(self) -> &'static str {
-        match self {
-            AgentRuntime::Claude => "claude",
-            AgentRuntime::Codex => "codex",
-            AgentRuntime::Copilot => "copilot",
-            AgentRuntime::Hermes => "hermes",
-        }
-    }
-
-    /// The first word of the runtime label.
-    fn label_word(self) -> &'static str {
-        match self {
-            AgentRuntime::Claude => "claude-code",
-            AgentRuntime::Codex => "codex",
-            AgentRuntime::Copilot => "copilot",
-            AgentRuntime::Hermes => "hermes",
-        }
-    }
-
-    /// The runtime label that `join` writes into the agent item, the agent config and the signed
-    /// join request: `<word>/<model>`, or `<word>` alone without a model. The word is
-    /// `claude-code` for claude, else the runtime name. The one place that builds it.
-    pub fn label(self, model: Option<&str>) -> String {
-        match model {
-            Some(m) => format!("{}/{m}", self.label_word()),
-            None => self.label_word().to_string(),
-        }
-    }
-
-    /// The runtime and the model of a runtime label (the reverse of [`AgentRuntime::label`]).
-    /// `None` for a label whose first word is no runtime of `agent add`.
-    pub fn from_label(label: &str) -> Option<(AgentRuntime, Option<&str>)> {
-        let (word, model) = match label.split_once('/') {
-            Some((w, m)) => (w, Some(m).filter(|m| !m.is_empty())),
-            None => (label, None),
-        };
-        let rt = match word.trim() {
-            "claude-code" | "claude" => AgentRuntime::Claude,
-            "codex" => AgentRuntime::Codex,
-            "copilot" => AgentRuntime::Copilot,
-            "hermes" | "hermes-agent" => AgentRuntime::Hermes,
-            _ => return None,
-        };
-        Some((rt, model))
-    }
-}
+use crate::base::runtime::Runtime;
 
 /// The value parser of `join --runtime`: one of the runtimes of `agent add`. The old form
 /// `<runtime>/<model>` (a label) is refused, and the message shows the new form.
-pub fn parse_runtime(s: &str) -> Result<AgentRuntime, String> {
+pub fn parse_runtime(s: &str) -> Result<Runtime, String> {
     if s.contains('/') {
         return Err(format!(
             "--runtime takes the runtime only (claude, codex, copilot or hermes), not <runtime>/<model>; use: {}",
             join_options(s)
         ));
     }
-    <AgentRuntime as clap::ValueEnum>::from_str(s, false)
+    <Runtime as clap::ValueEnum>::from_str(s, false)
         .map_err(|_| "--runtime must be claude, codex, copilot or hermes".to_string())
 }
 
 /// The `--runtime` and `--model` options of `join` that write this runtime label. A label whose
 /// first word is no runtime of `agent add` gets placeholders.
 pub fn join_options(label: &str) -> String {
-    match AgentRuntime::from_label(label) {
-        Some((rt, Some(m))) => format!("--runtime {} --model {m}", rt.bin()),
-        Some((rt, None)) => format!("--runtime {}", rt.bin()),
+    match Runtime::from_label(label) {
+        Some((rt, Some(m))) => format!("--runtime {} --model {m}", rt.name()),
+        Some((rt, None)) => format!("--runtime {}", rt.name()),
         None => "--runtime <claude|codex|copilot|hermes> --model <model>".to_string(),
     }
 }
@@ -207,35 +151,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_runtime_label_of_every_runtime_with_and_without_a_model() {
-        let all = [
-            (AgentRuntime::Claude, "claude", "claude-code"),
-            (AgentRuntime::Codex, "codex", "codex"),
-            (AgentRuntime::Copilot, "copilot", "copilot"),
-            (AgentRuntime::Hermes, "hermes", "hermes"),
-        ];
-        for (rt, bin, word) in all {
-            assert_eq!(rt.bin(), bin);
-            assert_eq!(rt.label(Some("m-1")), format!("{word}/m-1"));
-            assert_eq!(rt.label(None), word);
-            // the reverse gives the runtime and the model back
-            assert_eq!(
-                AgentRuntime::from_label(&rt.label(Some("m-1"))),
-                Some((rt, Some("m-1")))
-            );
-            assert_eq!(AgentRuntime::from_label(&rt.label(None)), Some((rt, None)));
-            assert_eq!(parse_runtime(bin), Ok(rt));
+    fn join_takes_the_command_line_word_of_every_runtime() {
+        for rt in Runtime::ALL {
+            assert_eq!(parse_runtime(rt.name()), Ok(rt));
         }
-        // a model may have a slash of its own: only the first one ends the runtime word
-        assert_eq!(
-            AgentRuntime::Hermes.label(Some("vendor/model")),
-            "hermes/vendor/model"
-        );
-        assert_eq!(
-            AgentRuntime::from_label("hermes/vendor/model"),
-            Some((AgentRuntime::Hermes, Some("vendor/model")))
-        );
-        assert_eq!(AgentRuntime::from_label("other/x"), None);
     }
 
     #[test]

@@ -10,42 +10,9 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A runtime that can run a wake.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Runtime {
-    Claude,
-    Codex,
-    Copilot,
-    Hermes,
-}
+use crate::base::runtime::Runtime;
 
 impl Runtime {
-    /// Every runtime, in the order of the messages.
-    pub const ALL: [Runtime; 4] = [
-        Runtime::Claude,
-        Runtime::Codex,
-        Runtime::Copilot,
-        Runtime::Hermes,
-    ];
-
-    pub fn parse(s: &str) -> Option<Runtime> {
-        Runtime::ALL.into_iter().find(|r| r.name() == s)
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Runtime::Claude => "claude",
-            Runtime::Codex => "codex",
-            Runtime::Copilot => "copilot",
-            Runtime::Hermes => "hermes",
-        }
-    }
-
-    /// Has the runtime a list of tools that `--allow` can extend?
-    pub fn has_tool_list(self) -> bool {
-        matches!(self, Runtime::Claude | Runtime::Copilot)
-    }
-
     /// The permission flags of a wake when `--runtime-flags` is not given. Claude's list of
     /// tools is in [`claude_tools`], or in [`claude_coordinator_tools`] for the model wake of the
     /// unattended coordinator; the Copilot CLI's in [`copilot_tools`] and
