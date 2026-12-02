@@ -47,7 +47,10 @@ private.
   board.rs, feed.rs, labels.rs, builtin_workflows.rs  (board and comment IO)
   items.rs, comments.rs  (the types of the answers; no client)
      |
-  github/ (GraphQL and REST client, `api/` for the typed REST calls, `projects.rs` for the raw calls of `init`)
+  github/ (GraphQL and REST client, `api/` for the typed REST calls, `projects.rs` for the raw calls of `init`,
+           and the implementations of the traits of backend/)
+     |
+  backend/ (the traits of the seam and their types; imports only base)
 ```
 
 `ops/` also imports `rules/`, `ticket/`, `board.rs` and `feed.rs` directly, not only through
@@ -158,7 +161,10 @@ trait is `Checks` (`src/backend/checks.rs`, implemented in `src/github/checks.rs
 the checks of a commit, and of the workflow files and branch rules that decide whether checks
 run and are required.
 The second is `Hosting` (`src/backend/hosting.rs`, implemented in `src/github/hosting.rs`): the
-reads of a pull request, the merge at the verified SHA and the delete of a branch. Every other read and every write still calls GitHub directly.
+reads of a pull request, the merge at the verified SHA and the delete of a branch.
+The third is `BoardStore` (`src/backend/board.rs`, implemented in `src/github/board.rs`): the
+reads of the board. `Board` (`src/board.rs`) calls it and keeps the rules; the writes of the
+board are still in `src/board.rs`. Every other read and every write still calls GitHub directly.
 `tests/layering.rs` lists the files outside `src/github/` that name a GitHub call; the list may
 only get shorter.
 
@@ -175,8 +181,8 @@ only get shorter.
 - `src/github/paging.rs`: bounded paging of REST lists that follows `Link: rel="next"`: at most `MAX_PAGES` pages, and a cut list is an error (`complete`) or a flag that the caller sees (`truncated`). The list reads of `github::api` go through it, except the open PR search (`api::pulls::OpenPrPages`), which reads one page at a time with the same bound and stops at the first page with a hit. The CI reads of a commit (`github/checks.rs`) follow the same links through their GET function; a source past `MAX_PAGES` is unreadable, never green. Still one page without a flag: the branch rules (`github/checks.rs`) and the rulesets (`ops/init_rule.rs`).
 - `src/github/api/`: typed REST calls of the endpoints that the commands use, so a command formats no REST path for them. `pulls.rs`: the open PR list, the files of a PR. `issues.rs`: one issue, the issues by label, the newest closed ones, the timeline. A whole list is read through `paging.rs`; a read that is one page on purpose (a sample of closed issues, any one selftest issue) says so in its name.
 - `src/github/projects.rs`: the raw calls that `init` makes to find or create a project, link repos, create fields and views. `ops/init.rs` decides what is missing.
-- `src/board.rs`: the project schema, item reads by id, field writes (every text write checks the size limit).
-- `src/items.rs`: the type and parser of project items read by id. It imports only `base`.
+- `src/board.rs`: the board with its rules: the schema, item reads by id (through `BoardStore`), field writes (every text write checks the size limit).
+- `src/items.rs`: the name `ItemSnapshot` for the commands. The type is in `src/backend/board.rs`, its parser in `src/github/board.rs`.
 - `src/feed.rs`: comment IO. The per-repo feed, one issue's comments, posting (`post_once_safely`) and deleting.
 - `src/comments.rs`: the comment type as read from the REST feed.
 - `crates/host-lock/src/spawn.rs` (`spawn`): start a child process and retry on "Text file busy".

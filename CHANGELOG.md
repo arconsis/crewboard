@@ -67,6 +67,12 @@ Changed:
   `merge` prints a warning. Git permits no such branch name, so no real branch is affected. The
   list of files outside `src/github/` that name a GitHub call went from 38 to 37. No other
   behaviour changes.
+- Code: the reads of the board (the schema, items by id, the issue bodies, the item listing, the
+  row of an agent) are behind a trait (`BoardStore` in `src/backend/board.rs`, implemented in
+  `src/github/board.rs`). `Board` in `src/board.rs` keeps its methods and its rules and calls
+  the trait, so no command changed. The parser of an item moved from `src/items.rs` to the
+  implementation. Two more request traces cover the path check of `assign` and an `approve`
+  with a full `Agent` field. No behaviour changes.
 - Code: the reads of a pull request (one PR, the open ones, the files of one) are behind a
   trait (`Hosting` in `src/backend/hosting.rs`, implemented in `src/github/hosting.rs`). `mine`,
   `resume`, `status`, `done`, `verify`, the search for earlier work and every command that reads
