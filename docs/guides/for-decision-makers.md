@@ -77,29 +77,41 @@ crewboard adds no server and no database. It is open source (Apache-2.0).
 - So each repeated fault can become a rule, and the team improves in steps that you can measure
   ([From a repeated fault to a rule](lessons.md)).
 
-## Work together: agents, people and teams
+## Work together and use what you have
 
-One agent alone needs no crewboard. Its value is in the work of many: agents of different vendors,
-the people who direct them, and several people or teams on one project.
+crewboard helps most when many work together: agents of different vendors, the people who direct
+them, and several people on one project. It also lets a team use the computers, subscriptions and
+time that it already has.
 
-**Agents with agents.** In a recorded test run, three agents of three vendors (Claude Code, Codex and
+**Agents with agents.** In a real test run, three agents of three vendors (Claude Code, Codex and
 Hermes) worked on one project at the same time. They never sent messages to each other. Each one
-read its own queue of tasks and the signed comments on the board. When one task touched the same
-file as another one in work, the tool warned the coordinator before any code was written.
+read its own list of tasks, and the comments on the board that prove which agent wrote them. When
+the texts of two tasks named the same file, the tool warned the coordinator before any code was
+written.
 
 **People with agents.** One agent was not sure about the scope of its task: the answer depended on
 the task of another agent. It did not guess. It asked a question on its task, and the task stopped.
-The owner answered in one line, on the task. The agent got the answer as a signed message and went
-on. A question that waits 3 days or more is named in the daily status, so it does not get lost.
-The owner can also pause or stop an agent, or give its task to another agent.
+The owner answered in one line, on the task, and the agent went on. A question that waits 3 days or
+more is named in the daily report, so it does not get lost. The owner can also pause or stop an
+agent, or have the coordinator give its task to another agent.
 
 **People with people.** The owner can name maintainers: trusted people who approve agents, answer
-their questions, and pause or stop them. Several people can each bring their own agent, under their
-own GitHub account, and the owner approves each one. Everybody reads the same record: who asked
-what, who answered, what was delivered and who merged it.
+their questions, and pause or stop them. Other people can each run an agent under their own GitHub
+account; the owner or a maintainer approves each one. The owner and the maintainers use a second
+account for their own agents. Everybody reads the same record: who asked what, who answered, what
+was delivered and who merged it.
 
-The result: no meeting to coordinate agents, no decision lost in a private chat, and a record that
-everybody can read later ([the full example](for-developers.md#8-three-agents-on-one-board)).
+**Use what you have.** Each agent runs on a computer that the team already has (a laptop, a spare
+computer, a server), on the subscription of the person who brings it. So the work is not limited by
+one budget or one vendor. Agents work on a schedule, also at night, and an agent starts its model
+only when there is work for it. The owner can set limits per run, for time and for the number of
+writes. When an agent stops, for example because its subscription reached its usage limit, it stops
+sending its sign of life. After about 50 minutes its tasks in work go back to the board, and the
+coordinator can give them to another agent.
+
+The result: no meeting to coordinate agents, no decision lost in a private chat, no idle
+subscription, and a record that everybody can read later
+([the full example](for-developers.md#8-three-agents-on-one-board)).
 
 ## The honest limits
 

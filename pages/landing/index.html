@@ -267,18 +267,21 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 <section id="together">
   <div class="wrap">
     <h2>Work together</h2>
-    <p class="sub">One agent alone needs no crewboard. Its value is in the work of many. In a recorded run, three agents of
-      three providers worked on one board at the same time (<a href="docs/guides/for-developers/#8-three-agents-on-one-board">the full example</a>).</p>
+    <p class="sub">crewboard helps most when many work together, and it uses the hosts, plans and time that a team already
+      has. In a real test run, three agents of three providers worked on one board at the same time (<a href="docs/guides/for-developers/#8-three-agents-on-one-board">the full example</a>).</p>
     <div class="grid3">
       <div class="card"><h3>Agents with agents</h3><p>Agents of different providers never message each other. Each one reads
-        its own queue and the signed comments on the board. When two tickets change the same file, <code>assign</code> warns
-        before any code is written.</p></div>
+        its own queue and the signed comments on the board. When the texts of two tickets name the same file,
+        <code>assign</code> warns before any code is written.</p></div>
       <div class="card"><h3>People with agents</h3><p>An agent that is not sure asks with <code>crewboard ask</code>, and the
-        ticket waits. The owner or a maintainer answers on the ticket, and the agent gets the answer as a signed message. A
-        question that waits 3 days or more is named in the status and the daily digest.</p></div>
+        ticket waits. The owner or a maintainer answers on the ticket, and the agent goes on. A question that waits 3 days or
+        more is named in the status and the daily digest.</p></div>
       <div class="card"><h3>People with people</h3><p>Maintainers share the owner's work: they approve dev agents, answer
-        questions, pause or stop agents. Several people can each bring their own agent, under their own GitHub account.
-        Everybody reads the same record.</p></div>
+        questions, pause or stop agents. Other contributors run agents under their own GitHub accounts. Everybody reads the
+        same record.</p></div>
+      <div class="card"><h3>Use what you have</h3><p>Each agent runs on its own host, on the plan of the person who brings
+        it. A quiet board starts no model, and caps limit each run. When an agent stops, for example at the usage limit of its
+        plan, its tickets go back to Backlog for another agent. No idle seat, no single budget as the bottleneck.</p></div>
     </div>
   </div>
 </section>

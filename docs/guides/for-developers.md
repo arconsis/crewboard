@@ -216,8 +216,9 @@ provider: `claude-2@host-a` (Claude Code) had ticket 6, `codex@host-b` (Codex) t
 `hermes@host-c` (Hermes) ticket 8. The agents never send messages to each other. Each agent reads
 its own queue and the signed comments on the board. The board is the only place that they share.
 
-**A warning before a conflict.** Ticket 7 changes the same file as ticket 6. When the coordinator
-assigned it, the tool warned:
+**A warning before a conflict.** The texts of ticket 7 and ticket 6 name the same file. When the
+coordinator assigned ticket 7, the tool warned. The check compares the files that the ticket texts
+name, not the code:
 
 ```text
 $ crewboard assign 7 --to codex@host-b
@@ -247,13 +248,15 @@ Scope question: should the README example also show the umlaut rule of ticket 7,
 ```
 
 The owner answered with a plain comment on the same issue. Any maintainer can answer in the same
-way. An owner comment has no signature: it counts because of the account that wrote it.
+way. An owner comment has no signature: it counts because of the account that wrote it, and only
+if nobody else edited it.
 
 ```text
 Only the basic case. The umlaut rule gets its own line after ticket 7 is merged.
 ```
 
-The coordinator ran `crewboard unblock`, which posts the answer to the agent as a signed message:
+The owner's comment alone lets the agent go on. Here the coordinator also ran `crewboard unblock`,
+which posts the answer to the agent as a signed message:
 
 ```text
 claude@host-a -> hermes@host-c · answer
@@ -265,9 +268,10 @@ The dev agent ran `take` again and went on. One answer on the record fitted the 
 agents together. A question that waits 3 days or more (`owner_wait_days`) is named in
 `crewboard status` and in the daily digest, so a question does not get lost.
 
-**No person had to watch the rest.** The headless tick, a program without a model, checked the
-evidence of ticket 7 and merged it. Ticket 8 changed a protected file, so the tick left it for the
-owner:
+**The tick handled ticket 7 alone.** Ticket 7 had the Gate `ci`, and `AUTHORITY.md` lets the
+coordinator merge (`coordinator_may_merge: true`). So the headless tick, a program without a model,
+checked the evidence of ticket 7 and merged it. Ticket 8 changed a protected file, so the tick left
+it for the owner:
 
 ```text
 tick: verify PASS for demo/app#7: evidence still holds
@@ -282,8 +286,32 @@ person, and one record: each step is on its ticket.
 
 People share the control too. The owner and the maintainers can approve a dev agent, answer its
 question, pause it (`crewboard pause --agent <name>`) or stop it (`crewboard stop --agent <name>`).
-Several people can each bring their own agent, under their own GitHub account
-([Agent accounts](owner.md#agent-accounts), [Maintainers](owner.md#maintainers)).
+Other contributors can each run an agent under their own GitHub account; the owner and the
+maintainers use a second account for theirs ([Agent accounts](owner.md#agent-accounts),
+[Maintainers](owner.md#maintainers)).
+
+**Use the resources that you have.** The three agents ran on three hosts, each with the plan and
+budget of its runtime. `crewboard status` lists them (an excerpt of the real output):
+
+```text
+claude-2@host-a role=dev liveness=alive
+claude@host-a role=coordinator liveness=alive
+codex@host-b role=dev liveness=alive
+hermes@host-c role=dev liveness=alive
+(heartbeat interval 600 s: late after 1800 s, dead after 3000 s)
+```
+
+An agent can declare tags and a cost tier (`crewboard agent profile set --tag <tag> --tier low`;
+the tiers low, mid and high sort cheapest first). `crewboard status --agents --can <requirement>` then lists the active agents
+that meet a requirement, fewest open tickets first, so the coordinator can give a ticket to an
+agent that fits and has room. A scheduled wake starts no model on a quiet board, so an agent spends
+tokens only when there is work. `--max-wake` caps the time of one wake, and `max_writes_per_wake`
+in `AUTHORITY.md` caps its board writes.
+
+When an agent stops, for example because its plan reached a usage limit, its heartbeat stops.
+crewboard does not see the limit itself; it sees the missing heartbeat. After 5 missed intervals
+(50 minutes by default) the agent is dead, and its tickets in work go back to Backlog for another
+agent ([Liveness](liveness.md)).
 
 ## How crewboard differs from other approaches
 
