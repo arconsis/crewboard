@@ -1,28 +1,17 @@
-//! Reads the CI facts of one commit from GitHub and judges them (spec/tickets#evidence,
-//! spec/tickets#verification-by-the-coordinator). [`fetch_ci`] does the GET calls; the judgement
-//! is `domain::ci::evaluate::evaluate_sources`.
+//! Reads the CI facts of one commit and judges them (spec/tickets#evidence,
+//! spec/tickets#verification-by-the-coordinator). [`fetch_ci`] asks the backend for each
+//! source ([`Checks`]); the judgement is `domain::ci::evaluate::evaluate_sources`.
 
+use crate::backend::checks::{Checks, CiSource, SourceRead};
+use crate::base::Refusal;
 use crate::base::ids;
-use crate::base::{GhError, Refusal};
 use crate::domain::ci::evaluate::{
     CiBodies, NamedRun, SRC_CHECKS, SRC_RUNS, SRC_STATUSES, check_named_run, evaluate_sources,
     required_contexts,
 };
 use crate::error::CbResult;
-use crate::github::paging::MAX_PAGES;
-use crate::github::{Rest, optional};
 use crate::rules::evidence::CiFacts;
 use serde_json::Value;
-
-/// Why a 403 on a CI source is "unreadable": names the endpoint class and the permission
-/// that GitHub says the token lacks (header `x-accepted-github-permissions`).
-fn unreadable_why(status: u16, message: &str, perms: Option<&str>) -> String {
-    match (status, perms) {
-        (403, Some(p)) => format!("HTTP 403, token lacks {p}"),
-        (403, None) => format!("HTTP 403, token lacks a permission ({message})"),
-        _ => format!("HTTP {status}: {message}"),
-    }
-}
 
 /// What to read: the commit `sha` of `repo`, `base` the base branch of the PR (for the required
 /// checks), `declared` true when the ticket declares `CI: none`.
@@ -43,8 +32,8 @@ pub struct CiQuery<'a> {
     pub ignore: &'a [String],
 }
 
-/// Read the CI facts of `q.sha` in `q.repo` over any GET function (the tests pass recorded
-/// answers). The second value holds the findings about the runs of `q.evidence`.
+/// Read the CI facts of `q.sha` in `q.repo` from `checks` (the tests pass recorded answers).
+/// The second value holds the findings about the runs of `q.evidence`.
 ///
 /// Three sources are read, each on its own: workflow runs, check runs, commit statuses. Each
 /// named run is read and checked (it must belong to `sha`) before anything is judged.
@@ -58,14 +47,11 @@ pub struct CiQuery<'a> {
 /// - A run of `q.named` that does not exist or is not a run of `sha` refuses, as in `done`. A
 ///   run of `q.evidence` with that problem does not count and comes back as a finding (the
 ///   second value): the evidence does not hold. The CI is judged without it.
-pub fn fetch_ci(
-    get: &dyn Fn(&str) -> Result<Rest, GhError>,
-    q: &CiQuery,
-) -> CbResult<(CiFacts, Vec<Refusal>)> {
+pub fn fetch_ci(checks: &dyn Checks, q: &CiQuery) -> CbResult<(CiFacts, Vec<Refusal>)> {
     let mut named: Vec<(&NamedRun, Value)> = Vec::new();
     let mut findings: Vec<Refusal> = Vec::new();
     for n in q.evidence {
-        match read_named_run(get, n, q.sha) {
+        match read_named_run(checks, n, q.sha) {
             Ok(b) => named.push((n, b)),
             Err(crate::error::CbError::Refused(r)) => findings.push(Refusal::new(
                 r.rule,
@@ -75,113 +61,29 @@ pub fn fetch_ci(
         }
     }
     for n in q.named {
-        let b = read_named_run(get, n, q.sha)?;
+        let b = read_named_run(checks, n, q.sha)?;
         named.push((n, b));
     }
-    let facts = fetch_ci_with_bodies(get, q.repo, q.sha, q.base, q.declared, &named, q.ignore)?;
+    let facts = fetch_ci_with_bodies(checks, q.repo, q.sha, q.base, q.declared, &named, q.ignore)?;
     Ok((facts, findings))
 }
 
-/// One read: a body, or the reason that the source is unreadable.
-enum Got {
-    Body(Value),
-    Unreadable(String),
-}
-
-/// Read one CI source, every page. The items of a later page join the list of the first
-/// answer ([`list_mut`]). A list longer than
-/// `MAX_PAGES` pages is unreadable: a part of the CI is never judged as the whole.
-fn read_source(
-    get: &dyn Fn(&str) -> Result<Rest, GhError>,
-    path: &str,
-    declared: bool,
-) -> CbResult<Got> {
-    let first = match get(path) {
-        Ok(r) => r,
-        Err(e) => return refused(e, declared),
-    };
-    let mut body = first.body;
-    let mut next = first.link_next;
-    let mut pages = 1;
-    while let Some(url) = next.take() {
-        if pages >= MAX_PAGES {
-            return Ok(Got::Unreadable(format!(
-                "more than {MAX_PAGES} pages of 100"
-            )));
-        }
-        let page = match get(&url) {
-            Ok(r) => r,
-            Err(e) => return refused(e, declared),
-        };
-        pages += 1;
-        next = page.link_next;
-        let (Some(all), Some(more)) = (list_mut(&mut body), list_of(page.body)) else {
-            return Ok(Got::Unreadable(format!("page {pages} is not a list")));
-        };
-        all.extend(more);
-    }
-    Ok(Got::Body(body))
-}
-
-/// The list of a CI answer: the answer itself, or its `workflow_runs`, `check_runs` or
-/// `statuses` (the combined status).
-fn list_mut(body: &mut Value) -> Option<&mut Vec<Value>> {
-    if body.is_array() {
-        return body.as_array_mut();
-    }
-    let key = ["workflow_runs", "check_runs", "statuses"]
-        .into_iter()
-        .find(|k| body.get(k).is_some_and(Value::is_array))?;
-    body.get_mut(key)?.as_array_mut()
-}
-
-fn list_of(mut body: Value) -> Option<Vec<Value>> {
-    list_mut(&mut body).map(std::mem::take)
-}
-
-/// A failed read of a CI source: a 403 (not a rate limit), and a 404 of a declared source, make
-/// the source unreadable; any other error stops the judgement.
-fn refused(e: GhError, declared: bool) -> CbResult<Got> {
-    match e {
-        GhError::Http {
-            status,
-            message,
-            accepted_permissions,
-        } if (status == 403 && !message.starts_with("rate limited"))
-            || (declared && status == 404) =>
-        {
-            Ok(Got::Unreadable(unreadable_why(
-                status,
-                &message,
-                accepted_permissions.as_deref(),
-            )))
-        }
-        e => Err(e.into()),
-    }
-}
-
 /// Read one named run and check it ([`check_named_run`]): it must exist and belong to `sha`.
-fn read_named_run(
-    get: &dyn Fn(&str) -> Result<Rest, GhError>,
-    n: &NamedRun,
-    sha: &str,
-) -> CbResult<Value> {
-    let path = format!("repos/{}/actions/runs/{}", n.repo, n.id);
-    let Some(r) = optional(get(&path))? else {
+fn read_named_run(checks: &dyn Checks, n: &NamedRun, sha: &str) -> CbResult<Value> {
+    let Some(body) = checks.run(&n.repo, n.id)? else {
         return Err(Refusal::new(
             ids::EVIDENCE_RUN_REF,
             format!("run {} does not exist in {}", n.id, n.repo),
         )
         .into());
     };
-    let body = r.body;
     check_named_run(&body, n.id, sha)?;
     Ok(body)
 }
 
 /// The rest of [`fetch_ci`]: the named runs are read and checked already.
 fn fetch_ci_with_bodies(
-    get: &dyn Fn(&str) -> Result<Rest, GhError>,
+    checks: &dyn Checks,
     repo: &str,
     sha: &str,
     base: &str,
@@ -190,7 +92,7 @@ fn fetch_ci_with_bodies(
     ignore: &[String],
 ) -> CbResult<CiFacts> {
     let named_bodies: Vec<Value> = named.iter().map(|(_, b)| b.clone()).collect();
-    let facts = fetch_ci_sources(get, repo, sha, base, declared, &named_bodies, ignore)?;
+    let facts = fetch_ci_sources(checks, repo, sha, base, declared, &named_bodies, ignore)?;
     Ok(with_run_urls(facts, repo, named))
 }
 
@@ -226,7 +128,7 @@ fn with_run_urls(facts: CiFacts, repo: &str, named: &[(&NamedRun, Value)]) -> Ci
 
 /// The default CI sources of `sha` in `repo`, judged with the named run bodies.
 fn fetch_ci_sources(
-    get: &dyn Fn(&str) -> Result<Rest, GhError>,
+    checks: &dyn Checks,
     repo: &str,
     sha: &str,
     base: &str,
@@ -234,40 +136,28 @@ fn fetch_ci_sources(
     named_bodies: &[Value],
     ignore: &[String],
 ) -> CbResult<CiFacts> {
-    let runs = read_source(
-        get,
-        &format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100"),
-        declared,
-    )?;
-    let checks = read_source(
-        get,
-        &format!("repos/{repo}/commits/{sha}/check-runs?per_page=100"),
-        declared,
-    )?;
-    let combined = read_source(get, &format!("repos/{repo}/commits/{sha}/status"), declared)?;
-    let listing = read_source(
-        get,
-        &format!("repos/{repo}/commits/{sha}/statuses?per_page=100"),
-        declared,
-    )?;
+    let runs = checks.source(repo, sha, CiSource::Runs, declared)?;
+    let check_runs = checks.source(repo, sha, CiSource::CheckRuns, declared)?;
+    let combined = checks.source(repo, sha, CiSource::CombinedStatus, declared)?;
+    let listing = checks.source(repo, sha, CiSource::Statuses, declared)?;
     let mut unreadable: Vec<(&str, String)> = Vec::new();
     let runs_b = match runs {
-        Got::Body(b) => Some(b),
-        Got::Unreadable(w) => {
+        SourceRead::Body(b) => Some(b),
+        SourceRead::Unreadable(w) => {
             unreadable.push((SRC_RUNS, w));
             None
         }
     };
-    let checks_b = match checks {
-        Got::Body(b) => Some(b),
-        Got::Unreadable(w) => {
+    let checks_b = match check_runs {
+        SourceRead::Body(b) => Some(b),
+        SourceRead::Unreadable(w) => {
             unreadable.push((SRC_CHECKS, w));
             None
         }
     };
     let statuses_b = match (combined, listing) {
-        (Got::Body(c), Got::Body(l)) => Some((c, l)),
-        (Got::Unreadable(w), _) | (_, Got::Unreadable(w)) => {
+        (SourceRead::Body(c), SourceRead::Body(l)) => Some((c, l)),
+        (SourceRead::Unreadable(w), _) | (_, SourceRead::Unreadable(w)) => {
             unreadable.push((SRC_STATUSES, w));
             None
         }
@@ -286,16 +176,11 @@ fn fetch_ci_sources(
     {
         return Ok(evaluate_sources(repo, sha, &bodies, &unreadable, None)?);
     }
-    // Branch protection: 404 (not protected) and 403 (token cannot read it) both mean
-    // "no list of required contexts": then every check run and status of the commit is judged.
-    let required = match get(&format!(
-        "repos/{repo}/branches/{base}/protection/required_status_checks"
-    )) {
-        Ok(r) => Some(required_contexts(&r.body)?),
-        Err(GhError::Http {
-            status: 403 | 404, ..
-        }) => None,
-        Err(e) => return Err(e.into()),
+    // The required checks of the base branch. Without such a list, every check run and status
+    // of the commit is judged.
+    let required = match checks.required(repo, base)? {
+        Some(body) => Some(required_contexts(&body)?),
+        None => None,
     };
     Ok(evaluate_sources(
         repo,
@@ -308,7 +193,11 @@ fn fetch_ci_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::GhError;
     use crate::domain::ci::evaluate::{CiRuns, named_in_ci_runs};
+    use crate::github::Rest;
+    use crate::github::checks::OverGet;
+    use crate::github::paging::MAX_PAGES;
     use crate::rules::evidence::CiSources;
     use serde_json::json;
 
@@ -340,7 +229,7 @@ mod tests {
             declared,
             ..CiQuery::default()
         };
-        fetch_ci(get, &q).map(|(facts, _)| facts)
+        fetch_ci(&OverGet(get), &q).map(|(facts, _)| facts)
     }
 
     /// The facts of `o/r` at `SHA` with the runs of `--run`.
@@ -355,7 +244,7 @@ mod tests {
             named,
             ..CiQuery::default()
         };
-        fetch_ci(get, &q).map(|(facts, _)| facts)
+        fetch_ci(&OverGet(get), &q).map(|(facts, _)| facts)
     }
 
     /// The facts of `o/r` at `SHA` and the findings, for the runs of the evidence and of `--run`.
@@ -371,7 +260,7 @@ mod tests {
             evidence: &runs.evidence,
             ..CiQuery::default()
         };
-        fetch_ci(get, &q)
+        fetch_ci(&OverGet(get), &q)
     }
 
     fn rest(body: Value) -> Rest {

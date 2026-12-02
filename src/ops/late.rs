@@ -39,6 +39,7 @@ use crate::ctx::is_coordinator;
 use crate::domain::ci::evaluate::not_green_is_pending;
 use crate::events::{Event, EventClass};
 use crate::github::api::pulls::{self, Order};
+use crate::github::checks::OverGet;
 use crate::late::liveness::derive;
 use crate::late::{
     AgentLate, CHECK_EVERY_S, CI_CHECK_EVERY_S, CI_FINISHED, CI_NONE_SEEN, CiFinished, CiState,
@@ -150,12 +151,13 @@ impl<'a> GhProbe<'a> {
             base: &pr.base_ref,
             ..CiQuery::default()
         };
+        // over the counting GET of this probe: each page is one call, and each body is kept
         let (facts, _) = fetch_ci(
-            &|p| {
+            &OverGet(&|p| {
                 let r = self.get(p)?;
                 bodies.borrow_mut().push(r.body.clone());
                 Ok(r)
-            },
+            }),
             &q,
         )
         .ok()?;

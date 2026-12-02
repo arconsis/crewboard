@@ -29,6 +29,7 @@ pub(crate) mod agent_env;
 pub(crate) mod agent_gh;
 pub(crate) mod audit;
 pub(crate) mod authority;
+pub(crate) mod backend;
 pub(crate) mod base;
 #[doc(hidden)]
 pub mod board;

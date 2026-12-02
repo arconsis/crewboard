@@ -151,8 +151,13 @@ modules on the `ops` list of `tests/layering.rs`.
 
 ### GitHub
 
-GitHub is the one backend. No trait hides it: the modules below call it directly. What crewboard
-needs from it, fact by fact, is in the [backend contract](backend-contract.md).
+GitHub is the one backend. What crewboard needs from it, fact by fact, is in the
+[backend contract](backend-contract.md). A seam of traits is built in steps in `src/backend/`:
+a trait there names no path and no call of GitHub, and `src/github/` implements it. The first
+trait is `Checks` (`src/backend/checks.rs`, implemented in `src/github/checks.rs`): the reads of
+the checks of a commit. Every other module below still calls GitHub directly.
+`tests/layering.rs` lists the files outside `src/github/` that name a GitHub call; the list may
+only get shorter.
 
 - `src/github/mod.rs`: the client for GraphQL and REST.
   - A GraphQL answer with HTTP 200 and an `errors` array is a failure.
@@ -164,7 +169,7 @@ needs from it, fact by fact, is in the [backend contract](backend-contract.md).
     `parse_api_base`), so the token never leaves the machine. A release build ignores the variable.
     `get` follows only absolute URLs under the base.
   - The token of an agent command comes from the env file of the agent, else `GH_TOKEN` or `GITHUB_TOKEN`, else `gh auth token` (`github/token.rs`, `resolve_token`). An owner command takes `--env-file`, else the owner's own `gh auth token` (`resolve_owner_token`, through `ctx::new_owner_client`). `ctx` passes the token of the loaded env file as a value; each `Client` holds its own token, and nothing in `github/` reads it from a process global. `Debug` hides it.
-- `src/github/paging.rs`: bounded paging of REST lists that follows `Link: rel="next"`: at most `MAX_PAGES` pages, and a cut list is an error (`complete`) or a flag that the caller sees (`truncated`). The list reads of `github::api` go through it, except the open PR search (`api::pulls::OpenPrPages`), which reads one page at a time with the same bound and stops at the first page with a hit. The CI reads of a commit (`services/ci_evidence.rs`) follow the same links through their injected getter; a source past `MAX_PAGES` is unreadable, never green. Still one page without a flag: the branch rules (`services/ci_triggers.rs`) and the rulesets (`ops/init_rule.rs`).
+- `src/github/paging.rs`: bounded paging of REST lists that follows `Link: rel="next"`: at most `MAX_PAGES` pages, and a cut list is an error (`complete`) or a flag that the caller sees (`truncated`). The list reads of `github::api` go through it, except the open PR search (`api::pulls::OpenPrPages`), which reads one page at a time with the same bound and stops at the first page with a hit. The CI reads of a commit (`github/checks.rs`) follow the same links through their GET function; a source past `MAX_PAGES` is unreadable, never green. Still one page without a flag: the branch rules (`services/ci_triggers.rs`) and the rulesets (`ops/init_rule.rs`).
 - `src/github/api/`: typed REST calls of the endpoints that the commands use, so a command formats no REST path for them. `pulls.rs`: the open PR list, the files of a PR. `issues.rs`: one issue, the issues by label, the newest closed ones, the timeline. A whole list is read through `paging.rs`; a read that is one page on purpose (a sample of closed issues, any one selftest issue) says so in its name.
 - `src/github/projects.rs`: the raw calls that `init` makes to find or create a project, link repos, create fields and views. `ops/init.rs` decides what is missing.
 - `src/board.rs`: the project schema, item reads by id, field writes (every text write checks the size limit).
@@ -184,7 +189,7 @@ needs from it, fact by fact, is in the [backend contract](backend-contract.md).
 - `src/ticket/`: ticket facts derived from the board and from signed comments. `messages.rs` (verified messages, questions, blocks, splits), `evidence.rs` (the latest `done` evidence, signed gate and CI lines, verify result), `rows.rs` (creation `info`, board rows, events), `log.rs` (the status that the signed log shows) and `queue_order.rs` (the queue of an agent and the `Order` of a new ticket).
 - `src/domain/ci/evaluate.rs`: judge the CI facts of one commit from the answers that were read. Pure.
 - `src/domain/ci/triggers.rs`: read the `on:` key of a workflow and judge whether workflows run for crew branches. Pure.
-- `src/services/ci_evidence.rs`: `fetch_ci` reads the CI sources of a commit (one `CiQuery`) and hands them to `evaluate`.
+- `src/services/ci_evidence.rs`: `fetch_ci` asks the backend (`Checks`) for the CI sources of a commit (one `CiQuery`) and hands them to `evaluate`.
 - `src/services/ci_triggers.rs`: read the workflow files of a repo (`check_repos`, `judge_no_run`) and hand them to `triggers`.
 - `src/domain/branch_guard.rs`, `src/services/branch_guard.rs`: is the default branch protected against a direct push of an agent account. The service reads it once per run, the domain judges it.
 - `src/late/`: pure rules for late work. `mod.rs`: the table of expected times and `tells()` (who hears of it: dev, coordinator or owner). `scan.rs`: `scan()` (what waits too long) behind the `Probe` trait. `ci.rs`: the CI events. `render.rs`: the texts of a late wait. It also judges the heartbeat of agents. The reads sit behind a probe.
