@@ -1,5 +1,6 @@
 //! The checks of a commit on GitHub: [`Checks`] over the REST API. The paths, the pages and
-//! the rule that says when a source is unreadable are here.
+//! the rule that says when a source is unreadable are here, and the reads of the workflow
+//! files, of a branch and of the branch rules.
 
 use super::paging::MAX_PAGES;
 use super::{Client, GhError, Rest, optional};
@@ -271,5 +272,56 @@ impl Checks for Client {
 
     fn default_branch(&self, repo: &str) -> Option<String> {
         OverGet(&|p| self.get(p)).default_branch(repo)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::cell::RefCell;
+
+    /// The paths that the reads of `f` ask for; every answer is an empty object.
+    fn paths(f: impl Fn(&OverGet)) -> Vec<String> {
+        let log: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        let get = |p: &str| -> Result<Rest, GhError> {
+            log.borrow_mut().push(p.to_string());
+            Ok(Rest {
+                etag: None,
+                link_next: None,
+                body: json!({}),
+            })
+        };
+        f(&OverGet(&get));
+        log.into_inner()
+    }
+
+    #[test]
+    fn a_branch_name_keeps_its_slash_and_a_ref_does_not() {
+        // a branch is a path: `/` stays, every other special byte is encoded
+        let got = paths(|c| {
+            let _ = c.branch("o/r", "release/1.0 x");
+            let _ = c.branch_rules("o/r", "release/1.0 x");
+        });
+        assert_eq!(
+            got,
+            vec![
+                "repos/o/r/branches/release/1.0%20x",
+                "repos/o/r/rules/branches/release/1.0%20x?per_page=100",
+            ]
+        );
+        // a ref is a query value: `/` is encoded too. An answer that is no list is an error.
+        let got = paths(|c| {
+            assert!(c.definitions("o/r", Some("a/b c"), true).is_err());
+        });
+        assert_eq!(
+            got,
+            vec!["repos/o/r/contents/.github/workflows?ref=a%2Fb%20c"]
+        );
+        // without a ref the default branch is read
+        let got = paths(|c| {
+            let _ = c.definitions("o/r", None, false);
+        });
+        assert_eq!(got, vec!["repos/o/r/contents/.github/workflows"]);
     }
 }
