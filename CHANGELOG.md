@@ -12,9 +12,10 @@ Changed:
 - `agent add`: a release build ignores the two hidden test options `--wait-interval` and
   `--wait-max`. `--wait-approval` checks every 15 seconds for up to 30 minutes, as the help
   says. The options were not in the help or in the docs.
-- Code: one check of a signed comment (`src/signed.rs`: not edited, sender, account, signature,
-  replay window, copy) in place of five copies in `watch`, the copy map, the ticket log, the
-  late messages and the selftest pings. No verdict changes: a table of 64 kinds of comments
+- Code: one check of a signed comment (`src/registry/signed.rs`: not edited, sender, account,
+  signature, replay window, copy) in place of seven copies: `watch`, the copy map, the ticket
+  log, the late messages, the selftest pings, `audit` and the replay of the registry log (joins,
+  the left marker, the stopping notice). No verdict changes: a table of 92 kinds of comments
   pins what every reader says, with its reason and its text. The places where two readers
   differ are named values in the code, marked as open decisions.
 

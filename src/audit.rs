@@ -27,7 +27,8 @@ use crate::protocol::acts::{Act, parse};
 use crate::protocol::header::Message;
 use crate::protocol::names::{Kind, Re};
 use crate::protocol::replay::Seen;
-use crate::registry::{CREW_PREFIX, Registry, fingerprint, join_replay, verify_join};
+use crate::registry::signed::{self, Copies, Joins, Signer, Why};
+use crate::registry::{CREW_PREFIX, Registry, fingerprint};
 use crate::rules::Role;
 use crate::rules::lifecycle::State;
 use crate::ticket::log::{fold_agent, fold_ticket, status_contradicts, status_mismatch_text};
@@ -222,86 +223,47 @@ fn judge(c: &Comment, cfg: &BoardConfig, reg: &Registry, seen: &mut Seen) -> Jud
         Ok(m) => m,
         Err(e) => return Judged::Bad(FindingKind::Malformed, e.to_string()),
     };
-    if c.edited() {
-        return Judged::Bad(
+    // The rules are the ones of the common check. The key is the one of the join that the
+    // owner approved, and a span of the registry log must cover the comment (history: an agent
+    // that left or was rejected since still counts for its old messages; a message after the
+    // leave or the reject, or before the approval, does not).
+    let checked = signed::check(c, msg, cfg, reg, Joins::InRegistry, Copies::Seen(seen));
+    let r = match checked {
+        Ok(s) => {
+            let is_join = matches!(s.by, Signer::Join(_));
+            return Judged::Valid(Box::new(s.msg), is_join);
+        }
+        Err(r) => r,
+    };
+    let from = &r.msg.header.from;
+    match r.why {
+        Why::Edited => Judged::Bad(
             FindingKind::Edited,
             format!(
-                "claims from={}; created {}, updated {}",
-                msg.header.from, c.created, c.updated
+                "claims from={from}; created {}, updated {}",
+                c.created, c.updated
             ),
-        );
-    }
-    let in_registry = cfg.is_registry(&c.repo, c.issue);
-    if in_registry
-        && msg.header.kind == Kind::Request
-        && msg.header.to == crate::protocol::names::To::Owner
-    {
-        let former = cfg.former_for(&c.repo);
-        return if verify_join(c, former).is_some() {
-            match seen.first_use(msg.header.from.as_str(), &msg.header.sig, c.id) {
-                Ok(()) => Judged::Valid(Box::new(msg), true),
-                Err(r) => Judged::Bad(
-                    FindingKind::Replayed,
-                    format!("claims from={}: {r}", msg.header.from),
-                ),
-            }
-        } else if let Some(r) = join_replay(c, former) {
-            Judged::Bad(
-                FindingKind::Replayed,
-                format!("claims from={}: {r}", msg.header.from),
-            )
-        } else {
-            Judged::Bad(
-                FindingKind::BadSignature,
-                format!(
-                    "claims from={}; the join request does not verify against its own key",
-                    msg.header.from
-                ),
-            )
-        };
-    }
-    // The key is the one of the join that the owner approved. A span of the registry log must
-    // cover the comment (history: an agent that left or was rejected since still counts for
-    // its old messages; a message after the leave or the reject, or before the approval, does
-    // not).
-    let join = reg
-        .agents
-        .get(msg.header.from.as_str())
-        .filter(|e| e.span_at(c.id).is_some())
-        .and_then(|e| e.join.as_ref());
-    // The approval bound the agent to one GitHub account (spec/identity#author-and-signature).
-    if let Some(j) = join
-        && !c.by(&j.login)
-    {
-        return Judged::Bad(
-            FindingKind::ForeignAuthor,
-            crate::registry::wrong_account(&c.author, msg.header.from.as_str(), &j.login),
-        );
-    }
-    let key = join.and_then(|j| j.key());
-    let Some(key) = key else {
-        return Judged::Bad(
-            FindingKind::UnknownSender,
-            format!(
-                "{} is not an approved agent with a registered key",
-                msg.header.from
-            ),
-        );
-    };
-    match c.verify(&msg, &key, cfg.former_for(&c.repo)) {
-        Ok(()) => match c
-            .check_ts(&msg)
-            .and_then(|()| seen.first_use(msg.header.from.as_str(), &msg.header.sig, c.id))
-        {
-            Ok(()) => Judged::Valid(Box::new(msg), false),
-            Err(r) => Judged::Bad(
-                FindingKind::Replayed,
-                format!("claims from={}: {r}", msg.header.from),
-            ),
-        },
-        Err(e) => Judged::Bad(
+        ),
+        Why::JoinSignature => Judged::Bad(
             FindingKind::BadSignature,
-            format!("claims from={}: {e}", msg.header.from),
+            format!("claims from={from}; the join request does not verify against its own key"),
+        ),
+        Why::JoinWindow(replay) | Why::Window(replay, ()) | Why::Copy(replay) => Judged::Bad(
+            FindingKind::Replayed,
+            format!("claims from={from}: {replay}"),
+        ),
+        Why::UnknownSender => Judged::Bad(
+            FindingKind::UnknownSender,
+            format!("{from} is not an approved agent with a registered key"),
+        ),
+        // The approval bound the agent to one GitHub account (spec/identity#author-and-signature).
+        Why::WrongAccount { login } => Judged::Bad(
+            FindingKind::ForeignAuthor,
+            crate::registry::wrong_account(&c.author, from.as_str(), &login),
+        ),
+        Why::BadSignature(e) => Judged::Bad(
+            FindingKind::BadSignature,
+            format!("claims from={from}: {e}"),
         ),
     }
 }
@@ -617,6 +579,9 @@ pub fn audit(
     board: &BoardView,
 ) -> Report {
     let mut sorted: Vec<&Comment> = comments.iter().collect();
+    // Open decision: the copy rule of `audit` takes the comments by creation time, then id.
+    // Every other reader takes them by id. The two orders differ only when a higher id has an
+    // earlier creation time.
     sorted.sort_by_key(|c| (c.created_epoch, c.id));
     let mut findings = Vec::new();
     let mut valid: Vec<Valid> = Vec::new();

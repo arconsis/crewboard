@@ -1201,12 +1201,62 @@ fn every_reader_gives_the_verdicts_of_the_table() {
             .position(|(g, w)| g != w)
             .unwrap_or(got.lines().count().min(want.lines().count()));
         panic!(
-            "the verdicts differ from src/signed_verdicts.txt at line {} (the new table is in {}):\n got: {:?}\nwant: {:?}",
+            "the verdicts differ from src/registry/signed_verdicts.txt at line {} (the new table is in {}):\n got: {:?}\nwant: {:?}",
             first + 1,
             dir.display(),
             got.lines().nth(first),
             want.lines().nth(first)
         );
+    }
+}
+
+/// A reader whose agent has the account `acc-b` and a key line that is no key.
+struct NoKey;
+
+impl super::Senders for NoKey {
+    type Who<'a> = ();
+
+    fn at<'a>(&'a self, _name: &str, _comment_id: u64) -> Option<super::Bound<'a, ()>> {
+        Some(super::Bound {
+            login: "acc-b",
+            key: None,
+            who: (),
+        })
+    }
+}
+
+#[test]
+fn an_agent_without_a_readable_key_is_unknown_after_the_account_check() {
+    use super::{Copies, Joins, Why, check};
+    use crate::protocol::header::Message;
+    let key = generate_key().unwrap();
+    let cfg = crew_cfg(None);
+    let why = |author: &'static str| {
+        let c = msg(100, author, &key, "hermes@b").make();
+        let m = Message::parse(&c.body).unwrap();
+        check(&c, m, &cfg, &NoKey, Joins::InRegistry, Copies::NotChecked)
+            .err()
+            .map(|r| r.why)
+    };
+    assert!(matches!(why("acc-b"), Some(Why::UnknownSender)));
+    // the account check comes first
+    assert!(matches!(why("acc-a"), Some(Why::WrongAccount { login }) if login == "acc-b"));
+}
+
+/// The replay of the registry log reads a `request` to the owner as a join and nothing else.
+/// That is right only while a left marker and a stopping notice are an `info`.
+#[test]
+fn a_request_is_never_a_left_marker_or_a_stopping_notice() {
+    use crate::protocol::acts::{Act, left_body, parse, stopping_body};
+    let left = left_body("hermes@b");
+    let stopping = stopping_body("hermes@b", "none");
+    assert_eq!(parse(Some(Kind::Info), &left), Act::Left);
+    assert!(matches!(
+        parse(Some(Kind::Info), &stopping),
+        Act::Stopping { .. }
+    ));
+    for body in [&left, &stopping] {
+        assert_eq!(parse(Some(Kind::Request), body), Act::Other);
     }
 }
 

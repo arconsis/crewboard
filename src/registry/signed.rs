@@ -1,16 +1,17 @@
 //! The one check of a signed comment: is this comment a message of the agent that it names?
 //!
-//! These readers of signed comments ask [`check`]: `watch` and the copy map
-//! ([`crate::events`]), the ticket log and the late messages ([`crate::ticket`]) and the
-//! selftest pings. A reader decides what a refusal means for it (a security event, a silent
-//! drop); it does not decide what is valid. The rules, in the order of the check (the first
-//! one that fails is the reason):
+//! Every reader of signed comments asks [`check`]: `watch` and the copy map ([`crate::events`]),
+//! the ticket log and the late messages ([`crate::ticket`]), the selftest pings, `audit`
+//! ([`crate::audit`]) and the replay of the registry log ([`crate::registry::resolve`]). A reader
+//! decides what a refusal means for it (a security event, a silent drop); it does not decide what
+//! is valid. The rules, in the order of the check (the first one that fails is the reason):
 //!
 //! 1. The comment was never edited (spec/messages#signature).
 //! 2. A join request (registry issue, `kind=request`, `to=owner`) is signed by the key that it
 //!    carries, and then is inside the replay window; the registry decides later ([`Joins`]).
 //! 3. Any other message names an agent with a span of the registry log that covers the comment
-//!    ([`Senders`]).
+//!    ([`Senders`]). While the log is replayed, that is the agent with an open span at that
+//!    point of the log ([`OpenSpans`]).
 //! 4. The author is the account that the approval bound to that agent
 //!    (spec/identity#author-and-signature).
 //! 5. The signature verifies with the key of the join, under the current or a former name of
@@ -22,11 +23,10 @@
 //! [`Copies`] that the reader names. The table `signed_verdicts.txt` pins what every reader
 //! says to each kind of comment.
 //!
-//! Not here: `audit` ([`crate::audit`]) and the replay of the registry log
-//! ([`crate::registry::resolve`]), which apply the same rules with code of their own; the
-//! foreign-author gate of `watch` ([`crate::events::is_foreign`], which runs
-//! before the header is read), and `doctor --repo-move`, which asks another question (under
-//! which repo name does a signature verify).
+//! Not here: the foreign-author gate, which runs before the header is read
+//! ([`crate::events::is_foreign`] for `watch`, and the same rule in `audit`), and
+//! `doctor --repo-move`, which asks another question (under which repo name does a signature
+//! verify).
 
 use crate::comments::Comment;
 use crate::config::BoardConfig;
@@ -34,15 +34,18 @@ use crate::protocol::ProtocolError;
 use crate::protocol::header::Message;
 use crate::protocol::names::{Kind, To};
 use crate::protocol::replay::{Replay, Seen};
-use crate::registry::{Trust, TrustSpan, join_replay, verify_join};
+use crate::registry::{JoinInfo, Registry, Trust, TrustSpan, join_replay, verify_join};
 use ssh_key::PublicKey;
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// An agent as it was when a comment was written: the account that the approval bound, the key
 /// of its join, and `who`, what the reader keeps of it.
 pub struct Bound<'a, W> {
     pub login: &'a str,
-    pub key: &'a PublicKey,
+    /// `None`: the key line of the join does not read as a key. The message then has no known
+    /// sender (rule 3); the account check (rule 4) comes first.
+    pub key: Option<Cow<'a, PublicKey>>,
     pub who: W,
 }
 
@@ -64,8 +67,49 @@ impl Senders for Trust {
     fn at<'a>(&'a self, name: &str, comment_id: u64) -> Option<Bound<'a, &'a TrustSpan>> {
         Trust::at(self, name, comment_id).map(|s| Bound {
             login: &s.login,
-            key: &s.key,
+            key: Some(Cow::Borrowed(&s.key)),
             who: s,
+        })
+    }
+}
+
+/// The registry log as `audit` reads it: an agent has the key and the account of its join in
+/// every span of the log.
+impl Senders for Registry {
+    type Who<'a> = ();
+
+    fn at<'a>(&'a self, name: &str, comment_id: u64) -> Option<Bound<'a, ()>> {
+        let join = self
+            .agents
+            .get(name)
+            .filter(|e| e.span_at(comment_id).is_some())
+            .and_then(|e| e.join.as_ref())?;
+        Some(Bound {
+            login: &join.login,
+            key: join.key().map(Cow::Owned),
+            who: (),
+        })
+    }
+}
+
+/// The registry log while [`crate::registry::resolve`] replays it: an agent can sign a left
+/// marker or a stopping notice while its last span is open, at this point of the log.
+pub struct OpenSpans<'a>(pub &'a Registry);
+
+impl Senders for OpenSpans<'_> {
+    type Who<'a>
+        = ()
+    where
+        Self: 'a;
+
+    fn at<'a>(&'a self, name: &str, _comment_id: u64) -> Option<Bound<'a, ()>> {
+        let entry = self.0.agents.get(name)?;
+        let join = entry.join.as_ref()?;
+        entry.open_span()?;
+        Some(Bound {
+            login: &join.login,
+            key: join.key().map(Cow::Owned),
+            who: (),
         })
     }
 }
@@ -86,8 +130,9 @@ pub enum Joins {
 
 /// The copy rule of a reader (rule 7).
 pub enum Copies<'a> {
-    /// The valid comments so far, which the check records in: feed the comments in the order
-    /// of their ids. The set covers what the reader feeds.
+    /// The valid comments so far, which the check records in: the first comment that the
+    /// reader feeds counts, a later one is the copy. The readers feed in the order of the ids
+    /// (`audit` by creation time, then id: see there). The set covers what the reader feeds.
     ///
     /// Open decision: a reader that feeds a part of an issue (one comment, the comments of
     /// one day) does not see a copy whose original is outside that part.
@@ -108,7 +153,7 @@ pub enum Copies<'a> {
 /// Who signed a valid comment.
 pub enum Signer<W> {
     /// A join request, signed by the key that it carries.
-    Join,
+    Join(Box<JoinInfo>),
     /// An agent in the span that covers the comment.
     Agent(W),
 }
@@ -193,7 +238,7 @@ fn signer<'s, S: Senders>(
         && h.to == To::Owner
     {
         return match verify_join(c, former) {
-            Some(_) => Ok(Signer::Join),
+            Some(join) => Ok(Signer::Join(Box::new(join))),
             None => Err(match join_replay(c, former) {
                 Some(r) => Why::JoinWindow(r),
                 None => Why::JoinSignature,
@@ -208,7 +253,10 @@ fn signer<'s, S: Senders>(
             login: sender.login.to_string(),
         });
     }
-    if let Err(e) = c.verify(msg, sender.key, former) {
+    let Some(key) = sender.key else {
+        return Err(Why::UnknownSender);
+    };
+    if let Err(e) = c.verify(msg, &key, former) {
         return Err(Why::BadSignature(e));
     }
     if let Err(r) = c.check_ts(msg) {
