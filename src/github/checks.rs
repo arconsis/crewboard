@@ -4,12 +4,142 @@
 
 use super::paging::MAX_PAGES;
 use super::{Client, GhError, Rest, optional};
-use crate::backend::checks::{Checks, CiSource, RulesRead, SourceRead};
+use crate::backend::checks::{
+    CheckRun, Checks, CombinedStatus, RulesRead, Run, Shaped, SourceRead, StatusItem,
+};
 use serde_json::Value;
 
 /// [`Checks`] over any GET function: the client of a command, a GET that counts its calls, or
 /// the recorded answers of a test.
 pub struct OverGet<'a>(pub &'a dyn Fn(&str) -> Result<Rest, GhError>);
+
+/// One read of a CI source before its answer is parsed: the answer with the items of every
+/// page, or the reason that the source cannot be read.
+#[derive(Debug, Clone, PartialEq)]
+enum RawRead {
+    Body(Value),
+    Unreadable(String),
+}
+
+impl RawRead {
+    /// The parsed form of the read.
+    fn map<T>(self, parse: impl FnOnce(&Value) -> T) -> SourceRead<T> {
+        match self {
+            RawRead::Body(b) => SourceRead::Read(parse(&b)),
+            RawRead::Unreadable(why) => SourceRead::Unreadable(why),
+        }
+    }
+}
+
+fn text(v: &Value, k: &str) -> Option<String> {
+    v.get(k).and_then(Value::as_str).map(str::to_string)
+}
+
+fn id_of(v: &Value) -> u64 {
+    v.get("id").and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// The list `key` of an answer, or the text that says what the answer is.
+fn list<'a>(body: &'a Value, key: &str, what: &str) -> Shaped<&'a Vec<Value>> {
+    body.get(key).and_then(Value::as_array).ok_or_else(|| {
+        format!(
+            "{what} answer has no `{key}` list (got {})",
+            match body {
+                Value::Object(o) => format!(
+                    "object with keys {:?}",
+                    o.keys().take(5).collect::<Vec<_>>()
+                ),
+                other => other.to_string().chars().take(60).collect(),
+            }
+        )
+    })
+}
+
+/// One workflow run of an answer.
+pub(crate) fn parse_run(v: &Value) -> Run {
+    Run {
+        id: id_of(v),
+        name: text(v, "name"),
+        event: text(v, "event"),
+        status: text(v, "status"),
+        conclusion: text(v, "conclusion"),
+        head_sha: text(v, "head_sha"),
+        check_suite_id: v.get("check_suite_id").and_then(Value::as_u64),
+        html_url: text(v, "html_url"),
+    }
+}
+
+/// The runs of a `GET actions/runs?head_sha=` answer.
+pub(crate) fn parse_runs(body: &Value) -> Shaped<Vec<Run>> {
+    Ok(list(body, "workflow_runs", "workflow runs")?
+        .iter()
+        .map(parse_run)
+        .collect())
+}
+
+/// The check runs of a `GET commits/{sha}/check-runs` answer.
+pub(crate) fn parse_check_runs(body: &Value) -> Shaped<Vec<CheckRun>> {
+    Ok(list(body, "check_runs", "check runs")?
+        .iter()
+        .map(|v| CheckRun {
+            id: id_of(v),
+            name: text(v, "name"),
+            status: text(v, "status"),
+            conclusion: text(v, "conclusion"),
+            head_sha: text(v, "head_sha"),
+            check_suite_id: v.pointer("/check_suite/id").and_then(Value::as_u64),
+            html_url: text(v, "html_url"),
+        })
+        .collect())
+}
+
+/// The combined status of a `GET commits/{sha}/status` answer.
+pub(crate) fn parse_combined(body: &Value) -> CombinedStatus {
+    CombinedStatus {
+        sha: text(body, "sha"),
+        total_count: body.get("total_count").and_then(Value::as_u64),
+        state: text(body, "state"),
+    }
+}
+
+/// The statuses of a `GET commits/{sha}/statuses` answer.
+pub(crate) fn parse_statuses(body: &Value) -> Shaped<Vec<StatusItem>> {
+    let arr = body.as_array().ok_or_else(|| {
+        format!(
+            "statuses answer is not a list ({})",
+            body.to_string().chars().take(60).collect::<String>()
+        )
+    })?;
+    Ok(arr
+        .iter()
+        .map(|s| StatusItem {
+            id: id_of(s),
+            context: text(s, "context"),
+            state: text(s, "state"),
+            target_url: text(s, "target_url"),
+        })
+        .collect())
+}
+
+/// The contexts that the branch protection requires, from the answer of
+/// `GET /repos/{r}/branches/{b}/protection/required_status_checks`.
+pub(crate) fn parse_required(body: &Value) -> Result<Vec<String>, GhError> {
+    if body.get("contexts").is_none() && body.get("checks").is_none() {
+        return Err(GhError::Shape(
+            "required_status_checks answer has neither `contexts` nor `checks`".into(),
+        ));
+    }
+    let mut out: Vec<String> = Vec::new();
+    if let Some(a) = body.get("contexts").and_then(Value::as_array) {
+        out.extend(a.iter().filter_map(|c| c.as_str().map(str::to_string)));
+    }
+    if let Some(a) = body.get("checks").and_then(Value::as_array) {
+        out.extend(a.iter().filter_map(|c| text(c, "context")));
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
 
 /// Why a 403 on a CI source is "unreadable": names the endpoint class and the permission
 /// that GitHub says the token lacks (header `x-accepted-github-permissions`).
@@ -28,7 +158,7 @@ fn read_source(
     get: &dyn Fn(&str) -> Result<Rest, GhError>,
     path: &str,
     declared: bool,
-) -> Result<SourceRead, GhError> {
+) -> Result<RawRead, GhError> {
     let first = match get(path) {
         Ok(r) => r,
         Err(e) => return refused(e, declared),
@@ -38,7 +168,7 @@ fn read_source(
     let mut pages = 1;
     while let Some(url) = next.take() {
         if pages >= MAX_PAGES {
-            return Ok(SourceRead::Unreadable(format!(
+            return Ok(RawRead::Unreadable(format!(
                 "more than {MAX_PAGES} pages of 100"
             )));
         }
@@ -49,13 +179,11 @@ fn read_source(
         pages += 1;
         next = page.link_next;
         let (Some(all), Some(more)) = (list_mut(&mut body), list_of(page.body)) else {
-            return Ok(SourceRead::Unreadable(format!(
-                "page {pages} is not a list"
-            )));
+            return Ok(RawRead::Unreadable(format!("page {pages} is not a list")));
         };
         all.extend(more);
     }
-    Ok(SourceRead::Body(body))
+    Ok(RawRead::Body(body))
 }
 
 /// The list of a CI answer: the answer itself, or its `workflow_runs`, `check_runs` or
@@ -76,7 +204,7 @@ fn list_of(mut body: Value) -> Option<Vec<Value>> {
 
 /// A failed read of a CI source: a 403 (not a rate limit), and a 404 of a declared source, make
 /// the source unreadable; any other error stops the judgement.
-fn refused(e: GhError, declared: bool) -> Result<SourceRead, GhError> {
+fn refused(e: GhError, declared: bool) -> Result<RawRead, GhError> {
     match e {
         GhError::Http {
             status,
@@ -85,7 +213,7 @@ fn refused(e: GhError, declared: bool) -> Result<SourceRead, GhError> {
         } if (status == 403 && !message.starts_with("rate limited"))
             || (declared && status == 404) =>
         {
-            Ok(SourceRead::Unreadable(unreadable_why(
+            Ok(RawRead::Unreadable(unreadable_why(
                 status,
                 &message,
                 accepted_permissions.as_deref(),
@@ -162,34 +290,58 @@ fn read_workflows_with(
 }
 
 impl Checks for OverGet<'_> {
-    fn source(
+    fn runs(
         &self,
         repo: &str,
         sha: &str,
-        which: CiSource,
         declared: bool,
-    ) -> Result<SourceRead, GhError> {
-        let path = match which {
-            CiSource::Runs => format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100"),
-            CiSource::CheckRuns => format!("repos/{repo}/commits/{sha}/check-runs?per_page=100"),
-            CiSource::CombinedStatus => format!("repos/{repo}/commits/{sha}/status"),
-            CiSource::Statuses => format!("repos/{repo}/commits/{sha}/statuses?per_page=100"),
-        };
-        read_source(self.0, &path, declared)
+    ) -> Result<SourceRead<Shaped<Vec<Run>>>, GhError> {
+        let path = format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100");
+        Ok(read_source(self.0, &path, declared)?.map(parse_runs))
     }
 
-    fn run(&self, repo: &str, id: u64) -> Result<Option<Value>, GhError> {
+    fn check_runs(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<Shaped<Vec<CheckRun>>>, GhError> {
+        let path = format!("repos/{repo}/commits/{sha}/check-runs?per_page=100");
+        Ok(read_source(self.0, &path, declared)?.map(parse_check_runs))
+    }
+
+    fn combined_status(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<CombinedStatus>, GhError> {
+        let path = format!("repos/{repo}/commits/{sha}/status");
+        Ok(read_source(self.0, &path, declared)?.map(parse_combined))
+    }
+
+    fn statuses(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<Shaped<Vec<StatusItem>>>, GhError> {
+        let path = format!("repos/{repo}/commits/{sha}/statuses?per_page=100");
+        Ok(read_source(self.0, &path, declared)?.map(parse_statuses))
+    }
+
+    fn run(&self, repo: &str, id: u64) -> Result<Option<Run>, GhError> {
         let path = format!("repos/{repo}/actions/runs/{id}");
-        Ok(optional((self.0)(&path))?.map(|r| r.body))
+        Ok(optional((self.0)(&path))?.map(|r| parse_run(&r.body)))
     }
 
     // Branch protection: 404 (not protected) and 403 (token cannot read it) both mean
     // "no list of required contexts".
-    fn required(&self, repo: &str, base: &str) -> Result<Option<Value>, GhError> {
+    fn required(&self, repo: &str, base: &str) -> Result<Option<Vec<String>>, GhError> {
         match (self.0)(&format!(
             "repos/{repo}/branches/{base}/protection/required_status_checks"
         )) {
-            Ok(r) => Ok(Some(r.body)),
+            Ok(r) => parse_required(&r.body).map(Some),
             Err(GhError::Http {
                 status: 403 | 404, ..
             }) => Ok(None),
@@ -235,21 +387,47 @@ impl Checks for OverGet<'_> {
 }
 
 impl Checks for Client {
-    fn source(
+    fn runs(
         &self,
         repo: &str,
         sha: &str,
-        which: CiSource,
         declared: bool,
-    ) -> Result<SourceRead, GhError> {
-        OverGet(&|p| self.get(p)).source(repo, sha, which, declared)
+    ) -> Result<SourceRead<Shaped<Vec<Run>>>, GhError> {
+        OverGet(&|p| self.get(p)).runs(repo, sha, declared)
     }
 
-    fn run(&self, repo: &str, id: u64) -> Result<Option<Value>, GhError> {
+    fn check_runs(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<Shaped<Vec<CheckRun>>>, GhError> {
+        OverGet(&|p| self.get(p)).check_runs(repo, sha, declared)
+    }
+
+    fn combined_status(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<CombinedStatus>, GhError> {
+        OverGet(&|p| self.get(p)).combined_status(repo, sha, declared)
+    }
+
+    fn statuses(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<Shaped<Vec<StatusItem>>>, GhError> {
+        OverGet(&|p| self.get(p)).statuses(repo, sha, declared)
+    }
+
+    fn run(&self, repo: &str, id: u64) -> Result<Option<Run>, GhError> {
         OverGet(&|p| self.get(p)).run(repo, id)
     }
 
-    fn required(&self, repo: &str, base: &str) -> Result<Option<Value>, GhError> {
+    fn required(&self, repo: &str, base: &str) -> Result<Option<Vec<String>>, GhError> {
         OverGet(&|p| self.get(p)).required(repo, base)
     }
 

@@ -2,16 +2,14 @@
 //! spec/tickets#verification-by-the-coordinator). [`fetch_ci`] asks the backend for each
 //! source ([`Checks`]); the judgement is `domain::ci::evaluate::evaluate_sources`.
 
-use crate::backend::checks::{Checks, CiSource, SourceRead};
+use crate::backend::checks::{Checks, Run, SourceRead};
 use crate::base::Refusal;
 use crate::base::ids;
 use crate::domain::ci::evaluate::{
     CiBodies, NamedRun, SRC_CHECKS, SRC_RUNS, SRC_STATUSES, check_named_run, evaluate_sources,
-    required_contexts,
 };
 use crate::error::CbResult;
 use crate::rules::evidence::CiFacts;
-use serde_json::Value;
 
 /// What to read: the commit `sha` of `repo`, `base` the base branch of the PR (for the required
 /// checks), `declared` true when the ticket declares `CI: none`.
@@ -48,7 +46,7 @@ pub struct CiQuery<'a> {
 ///   run of `q.evidence` with that problem does not count and comes back as a finding (the
 ///   second value): the evidence does not hold. The CI is judged without it.
 pub fn fetch_ci(checks: &dyn Checks, q: &CiQuery) -> CbResult<(CiFacts, Vec<Refusal>)> {
-    let mut named: Vec<(&NamedRun, Value)> = Vec::new();
+    let mut named: Vec<(&NamedRun, Run)> = Vec::new();
     let mut findings: Vec<Refusal> = Vec::new();
     for n in q.evidence {
         match read_named_run(checks, n, q.sha) {
@@ -69,7 +67,7 @@ pub fn fetch_ci(checks: &dyn Checks, q: &CiQuery) -> CbResult<(CiFacts, Vec<Refu
 }
 
 /// Read one named run and check it ([`check_named_run`]): it must exist and belong to `sha`.
-fn read_named_run(checks: &dyn Checks, n: &NamedRun, sha: &str) -> CbResult<Value> {
+fn read_named_run(checks: &dyn Checks, n: &NamedRun, sha: &str) -> CbResult<Run> {
     let Some(body) = checks.run(&n.repo, n.id)? else {
         return Err(Refusal::new(
             ids::EVIDENCE_RUN_REF,
@@ -88,10 +86,10 @@ fn fetch_ci_with_bodies(
     sha: &str,
     base: &str,
     declared: bool,
-    named: &[(&NamedRun, Value)],
+    named: &[(&NamedRun, Run)],
     ignore: &[String],
 ) -> CbResult<CiFacts> {
-    let named_bodies: Vec<Value> = named.iter().map(|(_, b)| b.clone()).collect();
+    let named_bodies: Vec<Run> = named.iter().map(|(_, b)| b.clone()).collect();
     let facts = fetch_ci_sources(checks, repo, sha, base, declared, &named_bodies, ignore)?;
     Ok(with_run_urls(facts, repo, named))
 }
@@ -99,7 +97,7 @@ fn fetch_ci_with_bodies(
 /// A counted named run of another repo than `repo` is named by its URL in the `ci-runs:` text,
 /// so that a later judgement reads it in its own repo: `https://github.com/<owner>/
 /// <repo>/actions/runs/5 (workflow_dispatch, named, success)`. A run of `repo` keeps its id.
-fn with_run_urls(facts: CiFacts, repo: &str, named: &[(&NamedRun, Value)]) -> CiFacts {
+fn with_run_urls(facts: CiFacts, repo: &str, named: &[(&NamedRun, Run)]) -> CiFacts {
     let CiFacts::Green {
         run_url,
         mut sources,
@@ -133,30 +131,30 @@ fn fetch_ci_sources(
     sha: &str,
     base: &str,
     declared: bool,
-    named_bodies: &[Value],
+    named_bodies: &[Run],
     ignore: &[String],
 ) -> CbResult<CiFacts> {
-    let runs = checks.source(repo, sha, CiSource::Runs, declared)?;
-    let check_runs = checks.source(repo, sha, CiSource::CheckRuns, declared)?;
-    let combined = checks.source(repo, sha, CiSource::CombinedStatus, declared)?;
-    let listing = checks.source(repo, sha, CiSource::Statuses, declared)?;
+    let runs = checks.runs(repo, sha, declared)?;
+    let check_runs = checks.check_runs(repo, sha, declared)?;
+    let combined = checks.combined_status(repo, sha, declared)?;
+    let listing = checks.statuses(repo, sha, declared)?;
     let mut unreadable: Vec<(&str, String)> = Vec::new();
     let runs_b = match runs {
-        SourceRead::Body(b) => Some(b),
+        SourceRead::Read(b) => Some(b),
         SourceRead::Unreadable(w) => {
             unreadable.push((SRC_RUNS, w));
             None
         }
     };
     let checks_b = match check_runs {
-        SourceRead::Body(b) => Some(b),
+        SourceRead::Read(b) => Some(b),
         SourceRead::Unreadable(w) => {
             unreadable.push((SRC_CHECKS, w));
             None
         }
     };
     let statuses_b = match (combined, listing) {
-        (SourceRead::Body(c), SourceRead::Body(l)) => Some((c, l)),
+        (SourceRead::Read(c), SourceRead::Read(l)) => Some((c, l)),
         (SourceRead::Unreadable(w), _) | (_, SourceRead::Unreadable(w)) => {
             unreadable.push((SRC_STATUSES, w));
             None
@@ -178,10 +176,7 @@ fn fetch_ci_sources(
     }
     // The required checks of the base branch. Without such a list, every check run and status
     // of the commit is judged.
-    let required = match checks.required(repo, base)? {
-        Some(body) => Some(required_contexts(&body)?),
-        None => None,
-    };
+    let required = checks.required(repo, base)?;
     Ok(evaluate_sources(
         repo,
         sha,
@@ -199,6 +194,7 @@ mod tests {
     use crate::github::checks::OverGet;
     use crate::github::paging::MAX_PAGES;
     use crate::rules::evidence::CiSources;
+    use serde_json::Value;
     use serde_json::json;
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";

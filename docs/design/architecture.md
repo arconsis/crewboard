@@ -87,6 +87,7 @@ refusal ids.
 - `crates/crewboard-protocol/src/interop_tests.rs`: proof that crewboard and `ssh-keygen` accept each other's signatures.
 - `crates/crewboard-protocol/src/former.rs`: former names of the main repo with a cutoff, so old signatures still verify after a move.
 - `crates/crewboard-protocol/src/replay.rs`: the replay window inside one issue.
+- `src/base/ci.rs`: the results of the checks of one commit as plain values (`Run`, `CheckRun`, `CombinedStatus`, `StatusItem`), and `Shaped`: a list that was read, or the text of the error when the answer had another shape. A backend makes them; the judgement of the CI reads them.
 - `src/base/ids.rs`: the catalog of refusal ids. A `Refusal` names its rule with a `RuleId` of this catalog, so a misspelt id does not compile. The [refusal ids](../reference/refusals.md) page is generated from it.
 - `src/base.rs`: base types (`Role`, `Actor`, `Refusal`, `Verdict`, `BackendError` with its old name `GhError`, and `TicketRef`: one ticket as repo and number, printed `owner/repo#n`, compared with the repo in lower case), and `base::ignore` (`crates/host-lock/src/ignore.rs`) with the named reasons to drop a result on purpose (`best_effort_output`, `best_effort_cleanup`, `child_may_have_ended`). Every module may import it. It imports nothing.
 - `src/secrets.rs`: secret scan for every signed post and `ticket new`. It reports the kind and the line, never the secret.
@@ -159,7 +160,9 @@ GitHub is the one backend. What crewboard needs from it, fact by fact, is in the
 a trait there names no path and no call of GitHub, and `src/github/` implements it. The first
 trait is `Checks` (`src/backend/checks.rs`, implemented in `src/github/checks.rs`): the reads of
 the checks of a commit, and of the workflow files and branch rules that decide whether checks
-run and are required.
+run and are required. The results of the checks are typed values (`src/base/ci.rs`: a run, a
+check run, the combined status, one status), so the judgement in `src/domain/ci/evaluate.rs`
+reads no JSON key of GitHub; the parsers are in `src/github/checks.rs`.
 The second is `Hosting` (`src/backend/hosting.rs`, implemented in `src/github/hosting.rs`): the
 reads of a pull request, the merge at the verified SHA and the delete of a branch, and four
 reads of a repo (how far a commit is behind a branch, the first branch that starts with a text,
