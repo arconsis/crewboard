@@ -37,6 +37,8 @@ pub trait Checks {
     /// or (only with `declared`) the source does not exist. Every other error is returned: a
     /// source that does not exist without `declared`, a server error, a rate limit, the network.
     /// An answer of another shape is not an error of the read: it is the `Err` of [`Shaped`].
+    /// This is a duty of each implementation, and the trait cannot enforce it: a broken answer
+    /// must never come back as an empty list, because an empty list can be judged as "no CI".
     fn runs(
         &self,
         repo: &str,
