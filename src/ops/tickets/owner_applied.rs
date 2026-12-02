@@ -24,9 +24,9 @@
 //! named file (at most [`MAX_FILES`]), so at most 6. The caller reads the PR and its files.
 
 use super::AgentCtx;
+use crate::backend::hosting::Hosting;
+use crate::backend::optional;
 use crate::error::CbResult;
-use crate::github::api::contents;
-use crate::github::optional;
 use crate::owner_route::{
     hunks_applied, is_workflow_path, patch_hunks, patch_path, patch_workflow_files,
     valid_workflow_path,
@@ -144,8 +144,7 @@ fn read_text(
     path: &str,
     git_ref: &str,
 ) -> CbResult<Result<String, String>> {
-    let Some(f) = optional(contents::file(
-        &ac.ctx.client,
+    let Some(f) = optional(ac.ctx.client.repo_file(
         repo,
         &url_encode(path, true),
         Some(&url_encode(git_ref, false)),

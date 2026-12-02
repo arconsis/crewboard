@@ -1,10 +1,12 @@
-//! Pull requests on GitHub: [`Hosting`] for the client. The reads go over the typed REST calls
-//! of [`super::api::pulls`]; the merge call and the delete of a branch are here.
+//! The repo and its pull requests on GitHub: [`Hosting`] for the client. The reads of a pull
+//! request and of a repo file go over the typed REST calls of [`super::api`]. The merge call,
+//! the delete of a branch and the other reads of a repo are here, and so is the request body of
+//! the rule of the default branch that `init` creates (`ruleset_body`): a security control.
 
-use super::api::pulls;
+use super::api::{contents, pulls};
 use super::{Client, GhError};
 use crate::backend::hosting::{
-    BranchDelete, BranchMatch, Hosting, Listed, Order, Pull, PullFile, PullSummary,
+    BranchDelete, BranchMatch, Hosting, Listed, Order, Pull, PullFile, PullSummary, RepoFile,
 };
 use crate::rules::text::url_encode;
 use serde_json::{Value, json};
@@ -34,6 +36,30 @@ fn branch_ref_path(repo: &str, branch: &str) -> Option<String> {
         "repos/{repo}/git/refs/heads/{}",
         crate::rules::text::url_encode(branch, true)
     ))
+}
+
+/// The request body of `POST repos/{repo}/rulesets` for the rule `name`.
+fn ruleset_body(name: &str) -> Value {
+    json!({
+        "name": name,
+        "target": "branch",
+        "enforcement": "active",
+        "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+        // actor 5 is the repository role Admin; `pull_request`: the bypass works on a pull
+        // request only, never for a direct push
+        "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}],
+        "rules": [
+            {"type": "deletion"},
+            {"type": "non_fast_forward"},
+            {"type": "pull_request", "parameters": {
+                "required_approving_review_count": 0,
+                "dismiss_stale_reviews_on_push": false,
+                "require_code_owner_review": false,
+                "require_last_push_approval": false,
+                "required_review_thread_resolution": false
+            }}
+        ]
+    })
 }
 
 /// The first branch of a `matching-refs` answer.
@@ -165,6 +191,55 @@ impl Hosting for Client {
         }
         Ok(list)
     }
+
+    fn repo_file(
+        &self,
+        repo: &str,
+        path: &str,
+        git_ref: Option<&str>,
+    ) -> Result<RepoFile, GhError> {
+        contents::file(self, repo, path, git_ref)
+    }
+
+    fn dir_names(&self, repo: &str, dir: &str, git_ref: &str) -> Result<Vec<String>, GhError> {
+        contents::dir_names(self, repo, dir, git_ref)
+    }
+
+    fn branch_protected(&self, repo: &str, branch: &str) -> Option<bool> {
+        self.get(&format!("repos/{repo}/branches/{branch}"))
+            .ok()
+            .and_then(|r| r.body.get("protected").and_then(Value::as_bool))
+    }
+
+    fn branch_has_rules(&self, repo: &str, branch: &str) -> Option<bool> {
+        self.get(&format!("repos/{repo}/rules/branches/{branch}"))
+            .ok()
+            .and_then(|r| r.body.as_array().map(|a| !a.is_empty()))
+    }
+
+    fn rule_state(&self, repo: &str, name: &str) -> Option<String> {
+        let r = self.get(&format!("repos/{repo}/rulesets")).ok()?;
+        let rule = r
+            .body
+            .as_array()?
+            .iter()
+            .find(|x| x.get("name").and_then(Value::as_str) == Some(name))?;
+        Some(
+            rule.get("enforcement")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
+                .to_string(),
+        )
+    }
+
+    fn require_pull_request_on_default_branch(
+        &self,
+        repo: &str,
+        name: &str,
+    ) -> Result<(), GhError> {
+        self.post(&format!("repos/{repo}/rulesets"), &ruleset_body(name))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -260,5 +335,55 @@ mod tests {
         for no_list in [json!({}), json!(null), json!("x")] {
             assert_eq!(first_branch(&no_list), BranchMatch::NoList, "{no_list}");
         }
+    }
+
+    /// Every key and value of the rule: a change of one of them must be made here too, on
+    /// purpose. The rule is a security control (who can change the default branch, and how).
+    #[test]
+    fn the_whole_body_of_the_rule_is_fixed() {
+        let want: Value = serde_json::from_str(
+            r#"{
+              "name": "n",
+              "target": "branch",
+              "enforcement": "active",
+              "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+              "bypass_actors": [
+                {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}
+              ],
+              "rules": [
+                {"type": "deletion"},
+                {"type": "non_fast_forward"},
+                {"type": "pull_request", "parameters": {
+                  "required_approving_review_count": 0,
+                  "dismiss_stale_reviews_on_push": false,
+                  "require_code_owner_review": false,
+                  "require_last_push_approval": false,
+                  "required_review_thread_resolution": false
+                }}
+              ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(ruleset_body("n"), want);
+    }
+
+    #[test]
+    fn the_body_asks_for_a_pull_request_and_no_approval_and_no_status_check() {
+        let b = ruleset_body("crewboard: default branch");
+        assert_eq!(b["name"], "crewboard: default branch");
+        assert_eq!(
+            b["conditions"]["ref_name"]["include"],
+            json!(["~DEFAULT_BRANCH"])
+        );
+        let types: Vec<&str> = b["rules"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|r| r["type"].as_str()).collect())
+            .unwrap_or_default();
+        assert_eq!(types, ["deletion", "non_fast_forward", "pull_request"]);
+        assert_eq!(
+            b["rules"][2]["parameters"]["required_approving_review_count"],
+            0
+        );
+        assert_eq!(b["bypass_actors"][0]["bypass_mode"], "pull_request");
     }
 }
