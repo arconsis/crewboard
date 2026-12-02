@@ -476,7 +476,7 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   watch:    replayed-message [claims hermes@b] same signature as the earlier comment 170; a message counts once per issue
   as a dev: replayed-message [claims hermes@b] same signature as the earlier comment 170; a message counts once per issue
   copy of:  170
-  log: false  alone: true  late: false  ping: true
+  log: false  alone: true  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
   audit:    replayed-message [claims from=hermes@b: same signature as the earlier comment 170; a message counts once per issue]
 

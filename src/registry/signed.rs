@@ -146,11 +146,6 @@ pub enum Copies<'a> {
     /// The reader has its own rule after the check (the late messages count every signature,
     /// also of a refused comment).
     ByReader,
-    /// No copy rule.
-    ///
-    /// Open decision: the selftest pings have none, so a copy of a genuine ping is one more
-    /// genuine ping.
-    NotChecked,
 }
 
 /// Who signed a valid comment.
@@ -211,7 +206,7 @@ pub fn check<'s, S: Senders>(
     let copy = match copies {
         Copies::Seen(seen) => seen.first_use(h.from.as_str(), &h.sig, c.id).err(),
         Copies::Known(map) => map.get(&c.id).map(|of| Replay::Copy { of: *of }),
-        Copies::ByReader | Copies::NotChecked => None,
+        Copies::ByReader => None,
     };
     match copy {
         Some(r) => Err(Box::new(Refusal {

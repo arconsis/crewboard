@@ -330,7 +330,8 @@ report for that forged comment. They classify it as `selftest-forgery` instead (
 
 - the bad-signature comment carries a `selftest=<nonce>` word;
 - a genuine ping is in the same feed window: from the same claimed agent, to itself, on
-  the same issue, edited never, with a valid signature, and with the same nonce;
+  the same issue, edited never, with a valid signature, no copy of an earlier ping
+  (the copy rule of [Signature](#signature)), and with the same nonce;
 - the forged comment was created after that ping and at most 10 minutes later;
 - the nonce did not quiet another comment before. Each nonce quiets exactly ONE comment.
   The used nonces are kept in the state cache for one hour, so the rule also holds

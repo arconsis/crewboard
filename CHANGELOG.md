@@ -6,6 +6,9 @@ This file lists the changes of crewboard, one section for each release.
 
 Fixed:
 
+- `watch`: a byte-equal copy of a genuine selftest ping counted as one more genuine ping, so the
+  10-minute window in which a selftest forgery stays quiet started again from the copy. A copy
+  of a ping is now no ping, as a copy of any other message is no message.
 - `watch`, `status` and `audit` reported `bad-signature` for a correctly signed `request` to
   the owner in the registry issue (`crewboard say <registry issue> --to owner --kind request`
   of an approved agent), because they read every such message as a join request. A join

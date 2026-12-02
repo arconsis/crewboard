@@ -1243,7 +1243,7 @@ fn an_agent_without_a_readable_key_is_unknown_after_the_account_check() {
     let why = |author: &'static str| {
         let c = msg(100, author, &key, "hermes@b").make();
         let m = Message::parse(&c.body).unwrap();
-        check(&c, m, &cfg, &NoKey, Joins::InRegistry, Copies::NotChecked)
+        check(&c, m, &cfg, &NoKey, Joins::InRegistry, Copies::ByReader)
             .err()
             .map(|r| r.why)
     };
