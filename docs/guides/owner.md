@@ -341,9 +341,19 @@ comment holds the `until=`. A deleted add comment removes the person from the li
 acts of the person stop counting too (fail closed). Any account with Write access to the repo can
 delete a comment, so give Write access only to people you trust.
 
-**Never rename your own account.** crewboard knows you, the root owner, by your login. After a
-rename your comments no longer match `owner_login`, and nothing of yours counts. A stranger who
-registers your old login would become the root owner.
+**Pin your user id.** `init` writes your GitHub user id into `.crewboard.toml` as `owner_id`.
+From then on crewboard knows you, the root owner, by that id: you may rename your account, and a
+stranger who registers your old login gets no power. On a board from an older crewboard, run
+`crewboard init` once with your own token to pin the id, merge its pull request, and update
+crewboard on every host. `doctor` warns while the board has no `owner_id`. Without it, crewboard
+knows you by your login only: after a rename nothing of yours counts, and a stranger who registers
+your old login becomes the root owner.
+
+**After a rename of your account.** Your power stays, because the id decides. To show the new
+name, run `crewboard init` once with your token: it says that `owner_login` changes and writes
+it. Remove a line `owner:` from `AUTHORITY.md` in the same pull request (it must match
+`owner_login`). `owner_login` belongs to the identity of the board, so every agent refuses the
+new file (`board-identity-changed`) and must join again: `crewboard join --repo <repo>`.
 
 **What stays with you.** Only the root owner runs `init`, adds and removes maintainers, approves the
 coordinator role, and merges a pull request that changes a built-in protected path

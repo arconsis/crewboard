@@ -13,12 +13,13 @@ use crate::error::{CbError, CbResult};
 
 /// The keys that `init` decides, from its arguments and from GitHub. A rerun sets them (or
 /// removes them when the rerun does not set them). `app_login` is the old name of `crew_login`.
-pub const INIT_KEYS: [&str; 9] = [
+pub const INIT_KEYS: [&str; 10] = [
     "initiative",
     "project_owner",
     "project_number",
     "repos",
     "owner_login",
+    "owner_id",
     "registry_issue",
     "crew_login",
     "app_login",

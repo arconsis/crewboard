@@ -146,6 +146,7 @@ impl Standing {
 #[derive(Debug, Clone)]
 pub struct Group {
     root: String,
+    root_id: Option<u64>,
     list: Arc<MaintainerList>,
 }
 
@@ -153,7 +154,30 @@ impl Group {
     pub fn new(root: &str, list: Arc<MaintainerList>) -> Self {
         Group {
             root: root.to_string(),
+            root_id: None,
             list,
+        }
+    }
+
+    /// The group with the pinned user id of the root owner (`owner_id` of the board config).
+    pub fn with_root_id(mut self, id: Option<u64>) -> Self {
+        self.root_id = id;
+        self
+    }
+
+    /// The pinned user id of the root owner, if the board config has one.
+    pub fn root_id(&self) -> Option<u64> {
+        self.root_id
+    }
+
+    /// Is the account `login` with the user id `id` the root owner? With a pinned user id the
+    /// id alone decides: a renamed account keeps the power, another account that took the old
+    /// login has none, and an account without a user id has none (fail closed). Without a pinned
+    /// id the login decides.
+    pub fn is_root_account(&self, login: &str, id: Option<u64>) -> bool {
+        match self.root_id {
+            Some(root) => id == Some(root),
+            None => self.is_root(login),
         }
     }
 
@@ -162,16 +186,19 @@ impl Group {
         &self.root
     }
 
-    /// Is `login` the root owner?
+    /// Is `login` the login of the root owner (`owner_login`)? The login alone: it names the
+    /// owner and refuses an agent that acts as that login. Who has the power of the root owner,
+    /// [`Self::is_root_account`] decides.
     pub fn is_root(&self, login: &str) -> bool {
         crate::base::Login::of(login).is(&self.root)
     }
 
     /// The standing of an act of `login` with the GitHub user id `id` at `created` (the
     /// `created_at` of its comment, or the time of a merge). `edited`: the last edit time of an
-    /// edited comment. The root owner is known by its login. Another person counts only by the
-    /// pinned id (a renamed login keeps it): a maintainer when `created` is inside one of its
-    /// stretches and the edit is inside the same stretch.
+    /// edited comment. The root owner is known by its pinned user id, or by its login on a board
+    /// without one ([`Self::is_root_account`]). Another person counts only by the pinned id (a
+    /// renamed login keeps it): a maintainer when `created` is inside one of its stretches and
+    /// the edit is inside the same stretch.
     pub fn standing(
         &self,
         login: &str,
@@ -179,7 +206,7 @@ impl Group {
         created: i64,
         edited: Option<i64>,
     ) -> Standing {
-        if self.is_root(login) {
+        if self.is_root_account(login, id) {
             return Standing::Root;
         }
         let Some(id) = id else {
@@ -226,6 +253,7 @@ impl Group {
     /// [`Self::named_logins`] and the pinned user ids: the comments whose editors the feed reads.
     pub fn named_set(&self) -> crate::base::Named {
         let mut ids: Vec<u64> = self.list.members.iter().map(|m| m.id).collect();
+        ids.extend(self.root_id);
         ids.sort_unstable();
         ids.dedup();
         crate::base::Named {
@@ -234,9 +262,10 @@ impl Group {
         }
     }
 
-    /// Is `id` the user id of a person that the root owner ever added? A renamed login keeps it.
+    /// Is `id` the pinned user id of the root owner, or the user id of a person that the root
+    /// owner ever added? A renamed login keeps it.
     pub fn named_id(&self, id: u64) -> bool {
-        self.list.members.iter().any(|m| m.id == id)
+        self.root_id == Some(id) || self.list.members.iter().any(|m| m.id == id)
     }
 
     /// Was any person ever added?
@@ -266,6 +295,42 @@ mod tests {
 
     fn group(list: MaintainerList) -> Group {
         Group::new("owner-login", Arc::new(list))
+    }
+
+    #[test]
+    fn with_a_pinned_user_id_the_id_alone_is_the_root_owner() {
+        let pinned = group(MaintainerList::default()).with_root_id(Some(7));
+        // the pinned account, also under a new login
+        assert_eq!(
+            pinned.standing("owner-login", Some(7), T, None),
+            Standing::Root
+        );
+        assert_eq!(
+            pinned.standing("renamed-login", Some(7), T, None),
+            Standing::Root
+        );
+        // must not count: another account with the old login, an account without a user id
+        assert_eq!(
+            pinned.standing("owner-login", Some(8), T, None),
+            Standing::None
+        );
+        assert_eq!(
+            pinned.standing("Owner-Login", None, T, None),
+            Standing::None
+        );
+        assert!(pinned.named_id(7) && !pinned.named_id(8));
+        assert!(pinned.named_set().ids.contains(&7));
+        // control: without a pinned id the login decides, as before
+        let by_login = group(MaintainerList::default());
+        assert_eq!(
+            by_login.standing("Owner-Login", None, T, None),
+            Standing::Root
+        );
+        assert_eq!(
+            by_login.standing("renamed-login", Some(7), T, None),
+            Standing::None
+        );
+        assert!(!by_login.named_id(7));
     }
 
     #[test]

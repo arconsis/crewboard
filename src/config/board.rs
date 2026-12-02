@@ -7,11 +7,12 @@ pub const INITIATIVE_FILE: &str = ".crewboard.toml";
 
 /// The keys of the board config that `start` never changes in the agent's copy.
 /// See [`BoardConfig::identity_changes`] for the reason of each.
-pub const IDENTITY_KEYS: [&str; 7] = [
+pub const IDENTITY_KEYS: [&str; 8] = [
     "initiative",
     "project_owner",
     "project_number",
     "owner_login",
+    "owner_id",
     "registry_issue",
     "crew_login",
     "insecure_one_account",
@@ -27,8 +28,14 @@ pub struct BoardConfig {
     pub project_number: u64,
     /// `owner/repo`. The first one is the main repo (registry issue, AUTHORITY.md).
     pub repos: Vec<String>,
-    /// GitHub login of the human owner.
+    /// GitHub login of the human owner, the root owner of the board.
     pub owner_login: String,
+    /// GitHub user id of the root owner (spec/security-details#the-root-owner). With it, the id
+    /// alone decides who the root owner is: a renamed account keeps the power, another account
+    /// that takes the old login has none, and an account without a user id has none. Without it
+    /// the login decides. `init` writes it from the token of the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<u64>,
     /// Number of the registry issue in the main repo.
     pub registry_issue: u64,
     /// Path of AUTHORITY.md in the main repo.
@@ -316,6 +323,9 @@ impl BoardConfig {
         if self.project_owner.is_empty() || self.owner_login.is_empty() {
             return Err(CbError::config("project_owner and owner_login must be set"));
         }
+        if self.owner_id == Some(0) {
+            return Err(CbError::config("owner_id must be a GitHub user id above 0"));
+        }
         if let Some(c) = &self.crew_login {
             if c.is_empty() {
                 return Err(CbError::config("crew_login is empty"));
@@ -426,6 +436,16 @@ impl BoardConfig {
     /// the list of the latest registry read.
     pub fn maintainers(&self) -> super::maintainers::Group {
         super::maintainers::Group::new(&self.owner_login, self.maintainer_list.get())
+            .with_root_id(self.owner_id)
+    }
+
+    /// Is the account `login` with the user id `id` the root owner
+    /// ([`super::maintainers::Group::is_root_account`])?
+    pub fn is_root_owner(&self, login: &str, id: Option<u64>) -> bool {
+        match self.owner_id {
+            Some(root) => id == Some(root),
+            None => crate::base::Login::of(login).is(&self.owner_login),
+        }
     }
 
     /// The former names that apply to an issue of `repo`: those of the main repo, and only for
@@ -722,6 +742,28 @@ registry_issue = 2
         // control: each key alone parses
         assert!(BoardConfig::parse(&format!("{GOOD}crew_login = \"crew-bot\"\n")).is_ok());
         assert!(BoardConfig::parse(&format!("{GOOD}insecure_one_account = true\n")).is_ok());
+    }
+
+    #[test]
+    fn owner_id_is_an_identity_key_and_a_user_id() {
+        assert!(IDENTITY_KEYS.contains(&"owner_id"));
+        let a = BoardConfig::parse(GOOD).unwrap();
+        let b = BoardConfig::parse(&format!("{GOOD}owner_id = 7\n")).unwrap();
+        let c = BoardConfig::parse(&format!("{GOOD}owner_id = 8\n")).unwrap();
+        assert_eq!(b.owner_id, Some(7));
+        // a new, a changed and a removed pin are identity changes; a refresh follows only a
+        // first pin of the account of the owner login (ops/board_refresh)
+        for (x, y) in [(&a, &b), (&b, &c), (&b, &a)] {
+            assert_eq!(x.identity_changes(y), vec!["owner_id".to_string()]);
+        }
+        assert!(BoardConfig::parse(&format!("{GOOD}owner_id = 0\n")).is_err());
+        // the pin decides who is the root owner, the login does not
+        assert!(b.is_root_owner("renamed-login", Some(7)));
+        assert!(!b.is_root_owner("owner-login", Some(8)));
+        assert!(!b.is_root_owner("owner-login", None));
+        assert!(a.is_root_owner("Owner-Login", None));
+        // a file without the key stays without it
+        assert!(!toml::to_string(&a).unwrap().contains("owner_id"));
     }
 
     #[test]

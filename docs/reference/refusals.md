@@ -59,8 +59,10 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `agent-uses-owner-token` | The token is the owner's or another maintainer's; an agent loads its own token. |
 | `owner-token-in-agent-dir` | An agent dir has no token of its own, so crewboard would use the owner's login. |
 | `owner-command-not-owner` | An owner command was run with a token that is not the root owner's or a maintainer's. |
-| `coordinator-needs-root-owner` | Only the root owner (`owner_login`) approves the coordinator role; another maintainer cannot. |
-| `maintainer-needs-root-owner` | Only the root owner (`owner_login`) adds or removes a maintainer. |
+| `coordinator-needs-root-owner` | Only the root owner (`owner_id`, else `owner_login`) approves the coordinator role; another maintainer cannot. |
+| `maintainer-needs-root-owner` | Only the root owner (`owner_id`, else `owner_login`) adds or removes a maintainer. |
+| `owner-id-mismatch` | The token has the login of the root owner, but another GitHub user id than the pinned `owner_id`. |
+| `owner-id-unreadable` | The board pins the user id of the root owner (`owner_id`), and GitHub names no user id for the token. |
 | `maintainer-login-refused` | The login cannot be a maintainer: it is unknown, not a user, the root owner, the shared agent account, the account of an agent, or a maintainer already. |
 | `maintainer-not-listed` | `maintainer remove`: the login is not a maintainer now. |
 | `crew-token-login` | The token belongs to another account than the one that was named. |

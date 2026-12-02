@@ -132,7 +132,7 @@ pub fn judge(
         return Ok(String::new());
     }
     let group = cfg.maintainers();
-    if group.is_root(account) {
+    if group.is_root(account) || account_id.is_some_and(|i| group.root_id() == Some(i)) {
         return Err(CbError::refused(
             ids::AGENT_GH_NOT_CREW,
             format!(

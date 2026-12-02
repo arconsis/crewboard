@@ -489,7 +489,8 @@ pub struct World {
 /// (spec/board#item-ids-are-the-source-of-truth), and build the trust table. `extra_ids` are read
 /// as well (for example the agent's own item).
 pub fn load_world(ctx: &Ctx, extra_ids: &[String], cache: &mut StateCache) -> CbResult<World> {
-    let root = crate::base::Named::logins_only(vec![ctx.cfg.owner_login.clone()]);
+    let mut root = crate::base::Named::logins_only(vec![ctx.cfg.owner_login.clone()]);
+    root.ids.extend(ctx.cfg.owner_id);
     let (mut comments, etag) = feed::issue_comments(
         &ctx.client,
         ctx.main_repo(),

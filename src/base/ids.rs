@@ -167,9 +167,13 @@ catalog! {
         OWNER_COMMAND_NOT_OWNER = "owner-command-not-owner" :
             "An owner command was run with a token that is not the root owner's or a maintainer's.";
         COORDINATOR_NEEDS_ROOT_OWNER = "coordinator-needs-root-owner" :
-            "Only the root owner (`owner_login`) approves the coordinator role; another maintainer cannot.";
+            "Only the root owner (`owner_id`, else `owner_login`) approves the coordinator role; another maintainer cannot.";
         MAINTAINER_NEEDS_ROOT_OWNER = "maintainer-needs-root-owner" :
-            "Only the root owner (`owner_login`) adds or removes a maintainer.";
+            "Only the root owner (`owner_id`, else `owner_login`) adds or removes a maintainer.";
+        OWNER_ID_MISMATCH = "owner-id-mismatch" :
+            "The token has the login of the root owner, but another GitHub user id than the pinned `owner_id`.";
+        OWNER_ID_UNREADABLE = "owner-id-unreadable" :
+            "The board pins the user id of the root owner (`owner_id`), and GitHub names no user id for the token.";
         MAINTAINER_LOGIN_REFUSED = "maintainer-login-refused" :
             "The login cannot be a maintainer: it is unknown, not a user, the root owner, the shared agent account, the account of an agent, or a maintainer already.";
         MAINTAINER_NOT_LISTED = "maintainer-not-listed" :

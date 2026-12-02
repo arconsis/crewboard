@@ -25,6 +25,7 @@ fn agent_dir(root: &Path) {
         project_number: 1,
         repos: vec!["fake-owner/fake-repo".into()],
         owner_login: "fake-owner".into(),
+        owner_id: None,
         registry_issue: 1,
         authority: "AUTHORITY.md".into(),
         crew_login: None,
