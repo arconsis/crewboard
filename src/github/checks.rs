@@ -9,8 +9,8 @@ use crate::backend::checks::{
 };
 use serde_json::Value;
 
-/// [`Checks`] over any GET function: the client of a command, a GET that counts its calls, or
-/// the recorded answers of a test.
+/// [`Checks`] over any GET function: the client of a command, or the recorded answers of a
+/// test.
 pub struct OverGet<'a>(pub &'a dyn Fn(&str) -> Result<Rest, GhError>);
 
 /// One read of a CI source before its answer is parsed: the answer with the items of every
@@ -66,6 +66,7 @@ pub(crate) fn parse_run(v: &Value) -> Run {
         head_sha: text(v, "head_sha"),
         check_suite_id: v.get("check_suite_id").and_then(Value::as_u64),
         html_url: text(v, "html_url"),
+        updated_at: text(v, "updated_at"),
     }
 }
 
@@ -89,6 +90,7 @@ pub(crate) fn parse_check_runs(body: &Value) -> Shaped<Vec<CheckRun>> {
             head_sha: text(v, "head_sha"),
             check_suite_id: v.pointer("/check_suite/id").and_then(Value::as_u64),
             html_url: text(v, "html_url"),
+            completed_at: text(v, "completed_at"),
         })
         .collect())
 }
@@ -117,6 +119,7 @@ pub(crate) fn parse_statuses(body: &Value) -> Shaped<Vec<StatusItem>> {
             context: text(s, "context"),
             state: text(s, "state"),
             target_url: text(s, "target_url"),
+            updated_at: text(s, "updated_at"),
         })
         .collect())
 }
@@ -384,6 +387,13 @@ impl Checks for OverGet<'_> {
                 .map(str::to_string)
         })
     }
+
+    fn counted<'a>(&'a self, on_request: &'a dyn Fn()) -> Box<dyn Checks + 'a> {
+        Box::new(Metered(Box::new(move |p| {
+            on_request();
+            (self.0)(p)
+        })))
+    }
 }
 
 impl Checks for Client {
@@ -450,6 +460,93 @@ impl Checks for Client {
 
     fn default_branch(&self, repo: &str) -> Option<String> {
         OverGet(&|p| self.get(p)).default_branch(repo)
+    }
+
+    fn counted<'a>(&'a self, on_request: &'a dyn Fn()) -> Box<dyn Checks + 'a> {
+        Box::new(Metered(Box::new(move |p| {
+            on_request();
+            self.get(p)
+        })))
+    }
+}
+
+/// [`Checks`] over a GET function that it owns: the reads of [`Checks::counted`].
+struct Metered<'a>(Box<Get<'a>>);
+
+/// A GET function: the path, and the answer.
+type Get<'a> = dyn Fn(&str) -> Result<Rest, GhError> + 'a;
+
+impl Checks for Metered<'_> {
+    fn runs(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<Shaped<Vec<Run>>>, GhError> {
+        OverGet(&*self.0).runs(repo, sha, declared)
+    }
+
+    fn check_runs(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<Shaped<Vec<CheckRun>>>, GhError> {
+        OverGet(&*self.0).check_runs(repo, sha, declared)
+    }
+
+    fn combined_status(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<CombinedStatus>, GhError> {
+        OverGet(&*self.0).combined_status(repo, sha, declared)
+    }
+
+    fn statuses(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<Shaped<Vec<StatusItem>>>, GhError> {
+        OverGet(&*self.0).statuses(repo, sha, declared)
+    }
+
+    fn run(&self, repo: &str, id: u64) -> Result<Option<Run>, GhError> {
+        OverGet(&*self.0).run(repo, id)
+    }
+
+    fn required(&self, repo: &str, base: &str) -> Result<Option<Vec<String>>, GhError> {
+        OverGet(&*self.0).required(repo, base)
+    }
+
+    fn definitions(
+        &self,
+        repo: &str,
+        at: Option<&str>,
+        strict: bool,
+    ) -> Result<Vec<(String, String)>, GhError> {
+        OverGet(&*self.0).definitions(repo, at, strict)
+    }
+
+    fn branch(&self, repo: &str, branch: &str) -> Result<Value, GhError> {
+        OverGet(&*self.0).branch(repo, branch)
+    }
+
+    fn branch_rules(&self, repo: &str, branch: &str) -> Result<RulesRead, GhError> {
+        OverGet(&*self.0).branch_rules(repo, branch)
+    }
+
+    fn default_branch(&self, repo: &str) -> Option<String> {
+        OverGet(&*self.0).default_branch(repo)
+    }
+
+    fn counted<'a>(&'a self, on_request: &'a dyn Fn()) -> Box<dyn Checks + 'a> {
+        Box::new(Metered(Box::new(move |p| {
+            on_request();
+            (self.0)(p)
+        })))
     }
 }
 

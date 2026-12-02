@@ -108,6 +108,22 @@ pub enum BranchDelete {
     NotSent(String),
 }
 
+/// The open pull requests of one repo, read a page at a time and kept. A search reads the next
+/// page only when the pages read so far hold no hit, so a search costs one read while its pull
+/// request is on the first page.
+pub trait OpenPullPages {
+    /// The pages read so far.
+    fn pages(&self) -> usize;
+
+    /// The first pull request that `hit` accepts, in list order. Reads the next pages until one
+    /// holds a hit or the list ends. A list that is too long to read to its end without a hit
+    /// is an error.
+    fn find(
+        &mut self,
+        hit: &dyn Fn(&PullSummary) -> bool,
+    ) -> Result<Option<PullSummary>, BackendError>;
+}
+
 /// The reads of pull requests, the merge and the delete of a branch.
 pub trait Hosting {
     /// The pull request `number` of `repo`. One that is not there is the "not found" error of
@@ -127,6 +143,14 @@ pub trait Hosting {
         order: Order,
         hit: &dyn Fn(&PullSummary) -> bool,
     ) -> Result<Option<PullSummary>, BackendError>;
+
+    /// The open pull requests of `repo` in the order `order`, with the first page read
+    /// ([`OpenPullPages`]).
+    fn open_pull_pages<'a>(
+        &'a self,
+        repo: &str,
+        order: Order,
+    ) -> Result<Box<dyn OpenPullPages + 'a>, BackendError>;
 
     /// The files of the pull request `number`, at most `max_pages` pages of 100. `truncated`:
     /// more files were left after the last page read.

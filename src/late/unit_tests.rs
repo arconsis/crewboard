@@ -966,6 +966,24 @@ fn a_throttled_run_reads_nothing_from_github() {
     assert_eq!(s.late.len(), 2);
 }
 
+/// [`super::green_since_of`] on the JSON answers of the three sources, parsed with the parsers
+/// of the GitHub backend: an answer with `workflow_runs`, one with `check_runs`, and a plain
+/// list of statuses.
+fn green_since_of(bodies: &[Value], sha: &str) -> Option<i64> {
+    use crate::github::checks::{parse_check_runs, parse_runs, parse_statuses};
+    let (mut runs, mut checks, mut statuses) = (Vec::new(), Vec::new(), Vec::new());
+    for b in bodies {
+        if b.get("workflow_runs").is_some() {
+            runs.extend(parse_runs(b).unwrap());
+        } else if b.get("check_runs").is_some() {
+            checks.extend(parse_check_runs(b).unwrap());
+        } else {
+            statuses.extend(parse_statuses(b).unwrap());
+        }
+    }
+    super::green_since_of(&runs, &checks, &statuses, sha)
+}
+
 #[test]
 fn green_since_is_the_latest_completion_of_the_counted_green_parts() {
     let runs = json!({"workflow_runs": [

@@ -7,8 +7,8 @@ use super::api::{contents, pulls};
 use super::paging::paged_once;
 use super::{Client, GhError};
 use crate::backend::hosting::{
-    BranchDelete, BranchMatch, CommitInfo, Hosting, Listed, Order, Pull, PullFile, PullSummary,
-    RepoFile,
+    BranchDelete, BranchMatch, CommitInfo, Hosting, Listed, OpenPullPages, Order, Pull, PullFile,
+    PullSummary, RepoFile,
 };
 use crate::rules::text::url_encode;
 use serde_json::{Value, json};
@@ -81,6 +81,23 @@ fn first_branch(refs: &Value) -> BranchMatch {
     )
 }
 
+/// [`OpenPullPages`] of one repo over the client.
+struct PagesOf<'a> {
+    client: &'a Client,
+    repo: String,
+    pages: pulls::OpenPrPages,
+}
+
+impl OpenPullPages for PagesOf<'_> {
+    fn pages(&self) -> usize {
+        self.pages.pages()
+    }
+
+    fn find(&mut self, hit: &dyn Fn(&PullSummary) -> bool) -> Result<Option<PullSummary>, GhError> {
+        self.pages.find(self.client, &self.repo, hit)
+    }
+}
+
 impl Hosting for Client {
     fn pull(&self, repo: &str, number: u64) -> Result<Pull, GhError> {
         pulls::get(self, repo, number)
@@ -97,6 +114,18 @@ impl Hosting for Client {
         hit: &dyn Fn(&PullSummary) -> bool,
     ) -> Result<Option<PullSummary>, GhError> {
         pulls::find_open(self, repo, order, hit)
+    }
+
+    fn open_pull_pages<'a>(
+        &'a self,
+        repo: &str,
+        order: Order,
+    ) -> Result<Box<dyn OpenPullPages + 'a>, GhError> {
+        Ok(Box::new(PagesOf {
+            client: self,
+            repo: repo.to_string(),
+            pages: pulls::OpenPrPages::first(self, repo, order)?,
+        }))
     }
 
     fn pull_files(

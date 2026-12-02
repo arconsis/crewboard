@@ -46,6 +46,14 @@ Changed:
   (`src/domain/ci/evaluate.rs`) reads no JSON key. An answer with a wrong shape gives the same
   error, with the same text, at the same point of the judgement. The requests and their order
   are the same. No behaviour changes.
+- Code: the late scan (`status`, `poll`, the tick) reads through the traits of the backend:
+  the open pull requests a page at a time (`Hosting::open_pull_pages`), and the checks of a
+  head with a count of the requests (`Checks::counted`). The time since which a head is green
+  comes from the typed lists of the judgement. Two more request traces cover the scan. The
+  list of files outside `src/github/` that name a GitHub call went from 21 to 20. One
+  difference: when a source of the checks could not be read whole (more than 50 pages, or a
+  later page was refused) and the other sources were green, the green time used the entries of
+  the pages that were read; now it uses no entry of that source. No other behaviour changes.
 - Code: the read of the commits of the default branch that `retro` makes (the reverts in the
   window of the report) is behind the trait `Hosting`. One more request trace covers `retro`.
   The list of files outside `src/github/` that name a GitHub call went from 22 to 21. No
