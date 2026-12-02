@@ -52,13 +52,11 @@ fn p3b_exit_4_passes_through_and_a_missing_wake_command_is_refused() {
     // no wake command and no --tick
     let a = parse(&["--state-dir", "/s"]);
     let e = resolve(&a, &GlobalFlags::default(), &|_| None, None).unwrap_err();
-    assert_eq!(
-        e.text,
-        "no wake command (--wake-cmd, CREWBOARD_WAKE_CMD or --tick)"
-    );
+    assert_eq!(e.text, "no wake command (--runtime, --wake-cmd or --tick)");
     assert_eq!(e.code, 64, "a missing command is a usage error");
     assert!(e.paths.is_none(), "the line comes before the log is known");
-    // the other direction: the environment gives the wake command, and so does --tick
+    // the other direction: the environment gives the wake command (a test seam: this test runs
+    // in a build with debug assertions; a release build ignores it), and so does --tick
     let env = |k: &str| (k == "CREWBOARD_WAKE_CMD").then(|| "true".to_string());
     assert!(resolve(&a, &GlobalFlags::default(), &env, None).is_ok());
     let t = parse(&["--state-dir", "/s", "--tick"]);

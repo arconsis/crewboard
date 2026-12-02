@@ -1,6 +1,6 @@
 //! The wake command of a dev agent for `crewboard wake --runtime R`: read the options, check them
 //! and build the argument vector, the working dir and the extra environment of the wake child
-//! (see `crate::wake::adapters`). Without `--runtime` the wake runs the hidden `--wake-cmd`.
+//! (see `crate::wake::adapters`). Without `--runtime` the wake runs `--wake-cmd` with `sh -c`.
 //! With `--tick --runtime R` it is the model wake of the unattended coordinator
 //! ([`build_coordinator`]): the tick runs first, and this command starts only when the judgment
 //! list needs a model.

@@ -144,7 +144,7 @@ pub fn in_scope(config_dir: Option<&std::path::Path>) -> CbResult<bool> {
 }
 
 /// Is this process a child of a wake: `CREWBOARD_WAKE` is set and not empty? The wake sets it
-/// for the model of `--runtime` (a command of the test seam `--wake-cmd` does not get it). A
+/// for the model of `--runtime` (a command of `--wake-cmd` does not get it). A
 /// runtime that gives the model a full shell can clear the variable, so a check on it is a
 /// guardrail against a mistake, not a boundary.
 ///

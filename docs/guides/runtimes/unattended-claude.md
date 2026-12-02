@@ -181,7 +181,8 @@ Notes on the options:
   path is made absolute. A `--host-lock` path must not contain a colon (the grant for `lock run`
   is a colon list). The state dir, the log and the events file are made absolute too, because the
   runtime starts in the work dir.
-- `--runtime` wins over `$CREWBOARD_WAKE_CMD`; `--wake-cmd` and `--runtime` exclude each other.
+- `--wake-cmd` and `--runtime` exclude each other ([a runtime that crewboard does not
+  know](other-runtimes.md) uses `--wake-cmd`).
 - The hook command names the path of the running `crewboard` binary (`current_exe`): after an
   upgrade that replaces the file, a wake that started before it still runs the old path.
 - What the wake sets (`CREWBOARD_WAKE`, `CREWBOARD_LOCK_RUN_DIRS`, `GH_CONFIG_DIR`, the `PATH` with
