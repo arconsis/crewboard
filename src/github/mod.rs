@@ -18,6 +18,7 @@ pub(crate) mod checks;
 pub(crate) mod hosting;
 pub(crate) mod paging;
 pub(crate) mod projects;
+pub(crate) mod record;
 mod token;
 pub mod write_cap;
 

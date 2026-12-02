@@ -41,6 +41,7 @@
 use super::owner_applied::{Proof, names_this_ticket, patch_applied, tied};
 use super::pr_evidence::{fetch_pr, fetch_pr_files};
 use super::{needs_owner_lines, post};
+use crate::backend::record::Record;
 use crate::base::TicketRef;
 use crate::error::CbResult;
 use crate::ops::{AgentCtx, World};
@@ -51,7 +52,6 @@ use crate::services::ticket_loader::{load_ticket, read_messages};
 use crate::state::StateCache;
 use crate::ticket::TicketRow;
 use crate::ticket::latest_done;
-use serde_json::json;
 
 /// New judgements per run (a poll or a tick).
 pub const MAX_JUDGED_PER_RUN: usize = 10;
@@ -238,11 +238,7 @@ pub fn reopen(ac: &AgentCtx, world: &World, f: &Finding) -> CbResult<Reopened> {
     // Every write is skipped when it is in place: a write changes the board item, and the item
     // is judged again when it changes.
     if !t.info.open {
-        ac.ctx.client.send(
-            "PATCH",
-            &format!("repos/{}/issues/{}", t.repo, t.issue),
-            Some(&json!({"state": "open"})),
-        )?;
+        ac.ctx.client.reopen_issue(&t.repo, t.issue)?;
     }
     let label = if t
         .info

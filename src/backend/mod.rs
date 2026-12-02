@@ -7,6 +7,7 @@
 pub mod board;
 pub mod checks;
 pub mod hosting;
+pub mod record;
 
 use crate::base::BackendError;
 

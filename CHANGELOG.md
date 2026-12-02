@@ -24,6 +24,16 @@ Fixed:
 
 Changed:
 
+- Code: the calls for an issue are behind a new trait, `Record` (`src/backend/record.rs`,
+  implemented in `src/github/record.rs`): the read of one issue, its creation, the write of its
+  body, the reopen, and the lists by label. `ticket new`, `ticket split`, the owner `move`, the
+  safety net of the owner route, the ticket loader and the ticket index use it. Not behind it
+  yet: the comments of an issue, the labels, the close of an issue, and the issue calls of
+  `init`, `selftest` and `doctor --repo-move`. Two more request traces cover `split` and the
+  owner `move` of a closed ticket. `tests/layering.rs` now fails when another file calls one of
+  the three issue writes of `Record`; it does not see a request that a file builds itself. The
+  list of files outside `src/github/` that name a GitHub call went from 32 to 25. No behaviour
+  changes.
 - Code: four more reads of a repo are behind the trait `Hosting`: how far a commit is behind a
   branch (`mine`, `done`), whether a branch starts with a text and the name of the first one
   (the earlier work of `reassign`, the late scan), the default branch of a repo, and the files

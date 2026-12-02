@@ -7,11 +7,11 @@
 //! tickets: that listing lags by minutes.
 
 use super::Reader;
+use crate::backend::record::{IssueState, Record};
 use crate::config::BoardConfig;
 use crate::error::{CbError, CbResult};
 use crate::feed;
 use crate::github::GhError;
-use crate::github::api::issues::{self, State};
 use crate::items::ItemSnapshot;
 use crate::registry::{Registry, Trust};
 use crate::state::TicketIndex;
@@ -57,9 +57,15 @@ fn each_ticket_issue(
     for repo in &r.cfg.repos {
         // The closed listing is a sample of one page; every other listing must be whole.
         let list = match listing {
-            Listing::Open => issues::list_labelled(r.client, repo, WORK_LABEL, State::Open)?,
-            Listing::All => issues::list_labelled(r.client, repo, WORK_LABEL, State::All)?,
-            Listing::Closed => issues::newest_closed(r.client, repo, WORK_LABEL, CLOSED_SAMPLE)?,
+            Listing::Open => r
+                .client
+                .issues_labelled(repo, WORK_LABEL, IssueState::Open)?,
+            Listing::All => r
+                .client
+                .issues_labelled(repo, WORK_LABEL, IssueState::All)?,
+            Listing::Closed => r
+                .client
+                .newest_closed_issues(repo, WORK_LABEL, CLOSED_SAMPLE)?,
         };
         for n in list.into_iter().map(|i| i.number) {
             let key = format!("{repo}#{n}");

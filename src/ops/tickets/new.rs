@@ -12,6 +12,7 @@ use super::assign_checks::{CapOverride, check_assignable, check_capabilities, sy
 use super::board_put::{Adoption, put_on_board};
 use super::pr_evidence::fetch_pr;
 use super::{Me, load_world_cached, me_of, work_write_ctx, write_work};
+use crate::backend::record::Record;
 use crate::base::ids::RuleId;
 use crate::base::{TicketRef, ids};
 use crate::board::FieldValue;
@@ -25,7 +26,7 @@ use crate::rules::limits::check_text_field;
 use crate::rules::origin::{Origin, OriginKind};
 use crate::rules::status::{Status, Transition, check_status_transition};
 use crate::services::ticket_loader::{
-    IssueInfo, check_repo, check_work_issue, fetch_issue, load_ticket, parse_issue, read_messages,
+    IssueInfo, check_repo, check_work_issue, fetch_issue, load_ticket, read_messages,
 };
 use crate::ticket::log::{Expected, fold_ticket, unsigned_end, unsigned_end_remedy};
 use crate::ticket::{WORK_LABEL, body_field, find_item_id};
@@ -437,11 +438,10 @@ pub fn ticket_new(ac: &mut AgentCtx, a: NewArgs<'_>) -> CbResult<String> {
     if let Some(agent) = a.assign {
         precheck_assign(ac, &world, agent, a.title, &body)?;
     }
-    let r = ac.ctx.client.post(
-        &format!("repos/{repo}/issues"),
-        &serde_json::json!({"title": a.title.trim(), "body": body, "labels": [WORK_LABEL]}),
-    )?;
-    let info = parse_issue(&r.body)?;
+    let info = ac
+        .ctx
+        .client
+        .create_issue(&repo, a.title.trim(), &body, &[WORK_LABEL])?;
     let n = info.number;
     let title = a.title.trim();
     let mut out = format!("{repo}#{n} created ({title})\n");

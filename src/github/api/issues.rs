@@ -6,46 +6,26 @@ use crate::github::paging::{MAX_PAGES, Paged, paged};
 use crate::github::{Client, GhError};
 use serde_json::Value;
 
-/// One issue as a list or a read of the issue shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IssueSummary {
-    pub number: u64,
-    pub node_id: String,
-    pub title: String,
-    pub body: String,
-    pub open: bool,
-    /// The conversation is locked.
-    pub locked: bool,
+pub use crate::backend::record::{IssueState as State, IssueSummary};
+
+/// `None` for an entry without a number. A missing text is empty.
+fn summary_of(i: &Value) -> Option<IssueSummary> {
+    let s = |k: &str| i.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    Some(IssueSummary {
+        number: i.get("number")?.as_u64()?,
+        node_id: s("node_id"),
+        title: s("title"),
+        body: s("body"),
+        open: s("state") != "closed",
+        locked: i.get("locked").and_then(Value::as_bool).unwrap_or(false),
+    })
 }
 
-impl IssueSummary {
-    /// `None` for an entry without a number. A missing text is empty.
-    fn from_json(i: &Value) -> Option<IssueSummary> {
-        let s = |k: &str| i.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-        Some(IssueSummary {
-            number: i.get("number")?.as_u64()?,
-            node_id: s("node_id"),
-            title: s("title"),
-            body: s("body"),
-            open: s("state") != "closed",
-            locked: i.get("locked").and_then(Value::as_bool).unwrap_or(false),
-        })
-    }
-}
-
-/// Which issues a whole list holds. The closed ones come as a sample ([`newest_closed`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    Open,
-    All,
-}
-
-impl State {
-    fn query(self) -> &'static str {
-        match self {
-            State::Open => "open",
-            State::All => "all",
-        }
+/// The value of `state` in the query of a list.
+fn query(state: State) -> &'static str {
+    match state {
+        State::Open => "open",
+        State::All => "all",
     }
 }
 
@@ -55,14 +35,14 @@ fn summaries(pages: &Paged, what: &str) -> Result<Vec<IssueSummary>, GhError> {
         .items(what)?
         .into_iter()
         .filter(|i| i.get("pull_request").is_none())
-        .filter_map(IssueSummary::from_json)
+        .filter_map(summary_of)
         .collect())
 }
 
 /// Issue `number` of `repo`.
 pub fn get(client: &Client, repo: &str, number: u64) -> Result<IssueSummary, GhError> {
     let r = client.get(&format!("{}/issues/{number}", repo_path(repo)?))?;
-    IssueSummary::from_json(&r.body)
+    summary_of(&r.body)
         .ok_or_else(|| GhError::Shape(format!("issue {repo}#{number} has no number")))
 }
 
@@ -77,7 +57,7 @@ pub fn list_labelled(
     let path = format!(
         "{}/issues?labels={label}&state={}&per_page=100",
         repo_path(repo)?,
-        state.query()
+        query(state)
     );
     let what = format!("issues of {repo}");
     summaries(&paged(client, &path, MAX_PAGES)?.complete(&what)?, &what)
