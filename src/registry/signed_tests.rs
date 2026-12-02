@@ -586,6 +586,11 @@ fn pings(k: &Keys) -> Vec<(&'static str, Vec<Comment>)> {
 
 fn registry_issue(k: &Keys) -> Vec<(&'static str, Vec<Comment>)> {
     let join_1 = join_of_f(k, 210, &k.f).make();
+    let no_join = reg(Post {
+        to: "owner",
+        kind: Kind::Request,
+        ..b(k, 204)
+    });
     let again = |id: u64, ts: i64| {
         Post {
             to: "owner",
@@ -614,6 +619,10 @@ fn registry_issue(k: &Keys) -> Vec<(&'static str, Vec<Comment>)> {
                 kind: Kind::Request,
                 ..b(k, 201)
             })],
+        ),
+        (
+            "registry: a request to the owner that is no join, and a copy of it",
+            vec![no_join.clone(), copy_of(&no_join, 205, 60)],
         ),
         (
             "registry: a request to the coordinator",
