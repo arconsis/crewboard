@@ -166,7 +166,8 @@ The third is `BoardStore` (`src/backend/board.rs`, implemented in `src/github/bo
 reads and the writes of the board and the calls for the built-in workflows of the project.
 `Board` (`src/board.rs`) is the one caller of a write of a value, a row or an option list, and
 it checks the rules first. The delete of a built-in workflow has no rule of the crew; its one
-caller is `src/builtin_workflows.rs`. Every other read and every write still calls GitHub
+caller is `src/builtin_workflows.rs`. A status update is posted from one file,
+`src/ops/report_status.rs`. Every other read and every write still calls GitHub
 directly.
 `tests/layering.rs` lists the files outside `src/github/` that name a GitHub call; the list may
 only get shorter.

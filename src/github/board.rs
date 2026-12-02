@@ -4,7 +4,7 @@
 use super::{Client, GhError};
 use crate::backend::board::{
     BoardSchema, BoardStore, CellValue, Draft, FieldInfo, IssueBody, ItemSnapshot, ListedValue,
-    Missing, OptionInfo, OptionInput, OwnerInfo, OwnerKind, Workflow,
+    Missing, OptionInfo, OptionInput, OwnerInfo, OwnerKind, StatusUpdate, Workflow,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -593,6 +593,45 @@ impl BoardStore for Client {
             return Ok(None);
         }
         Ok(last_status_actor(&t.items))
+    }
+
+    fn board_add_status_update(
+        &self,
+        project_id: &str,
+        status: &str,
+        body: &str,
+    ) -> Result<String, GhError> {
+        let d = self.graphql(
+            "mutation($p:ID!,$s:ProjectV2StatusUpdateStatus!,$b:String!){createProjectV2StatusUpdate(input:{projectId:$p,status:$s,body:$b}){statusUpdate{id status body createdAt}}}",
+            json!({"p": project_id, "s": status, "b": body}),
+        )?;
+        id_at(
+            &d,
+            "/createProjectV2StatusUpdate/statusUpdate/id",
+            "createProjectV2StatusUpdate returned no id",
+        )
+    }
+
+    fn board_newest_status_update(
+        &self,
+        project_id: &str,
+    ) -> Result<Option<StatusUpdate>, GhError> {
+        let r = self.graphql(
+            "query($p:ID!){node(id:$p){... on ProjectV2{statusUpdates(first:1,orderBy:{field:CREATED_AT,direction:DESC}){nodes{id status body createdAt}}}}}",
+            json!({"p": project_id}),
+        )?;
+        let text = |node: &Value, k: &str| {
+            node.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        Ok(r.pointer("/node/statusUpdates/nodes/0")
+            .map(|node| StatusUpdate {
+                id: text(node, "id"),
+                body: text(node, "body"),
+                created_at: text(node, "createdAt"),
+            }))
     }
 }
 

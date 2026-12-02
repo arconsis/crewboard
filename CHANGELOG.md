@@ -4,6 +4,12 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Changed:
+
+- Code: the status update of `report-status` (the post and the read-back of the newest one) is
+  behind the trait `BoardStore`. One more request trace covers the command. The list of files
+  outside `src/github/` that name a GitHub call went from 36 to 35. No behaviour changes.
+
 ## v0.19.0 (2026-12-02)
 
 Upgrade: run `crewboard update` on every host first. Then run `crewboard init` once as the root

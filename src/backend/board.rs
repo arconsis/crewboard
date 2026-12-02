@@ -143,10 +143,19 @@ pub struct Workflow {
     pub enabled: bool,
 }
 
+/// One status update of the board: a short text about the state of the work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusUpdate {
+    pub id: String,
+    pub body: String,
+    pub created_at: String,
+}
+
 /// The reads and the writes of the board. A write of a value, a row or an option list checks no
 /// rule of the crew here: its one caller is `crate::board::Board`, which checks first. The
 /// delete of an automation has no rule of the crew; its one caller is
-/// `crate::builtin_workflows`.
+/// `crate::builtin_workflows`. A status update is posted from one file, `ops/report_status.rs`,
+/// which checks the size of the text.
 pub trait BoardStore {
     /// The owner of the boards of `login`.
     fn board_owner(&self, login: &str) -> Result<OwnerInfo, BackendError>;
@@ -231,4 +240,20 @@ pub trait BoardStore {
         repo: &str,
         issue: u64,
     ) -> Result<Option<String>, BackendError>;
+
+    /// Post a status update with the state `status` (a name of the server) and the text `body`.
+    /// Returns its id.
+    fn board_add_status_update(
+        &self,
+        project_id: &str,
+        status: &str,
+        body: &str,
+    ) -> Result<String, BackendError>;
+
+    /// The newest status update of the board. `None`: the answer has none. A field that the
+    /// answer does not have as a text is the empty text.
+    fn board_newest_status_update(
+        &self,
+        project_id: &str,
+    ) -> Result<Option<StatusUpdate>, BackendError>;
 }

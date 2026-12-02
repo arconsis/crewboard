@@ -5,10 +5,9 @@
 
 use super::AgentCtx;
 use super::tickets::{load_world_cached, me_of};
-use crate::base::ids;
+use crate::backend::board::BoardStore;
+use crate::base::{GhError, ids};
 use crate::error::{CbError, CbResult};
-use crate::github::GhError;
-use serde_json::{Value, json};
 
 /// `on-track` -> `ON_TRACK`, and so on; `None` for anything else.
 pub fn api_status(s: &str) -> Option<&'static str> {
@@ -58,25 +57,18 @@ pub fn run(ac: &AgentCtx, state: &str, text: &str) -> CbResult<String> {
 pub(crate) fn post(ac: &AgentCtx, agent: &str, status: &str, text: &str) -> CbResult<String> {
     let body = body_of(agent, text);
     super::say::check_body_text(&body)?;
-    let d = ac.ctx.client.graphql(
-        "mutation($p:ID!,$s:ProjectV2StatusUpdateStatus!,$b:String!){createProjectV2StatusUpdate(input:{projectId:$p,status:$s,body:$b}){statusUpdate{id status body createdAt}}}",
-        json!({"p": ac.ctx.board.project_id, "s": status, "b": body}),
-    )?;
-    let id = d
-        .pointer("/createProjectV2StatusUpdate/statusUpdate/id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| GhError::Shape("createProjectV2StatusUpdate returned no id".into()))?
-        .to_string();
+    let project = &ac.ctx.board.project_id;
+    let id = ac
+        .ctx
+        .client
+        .board_add_status_update(project, status, &body)?;
     // Read it back: the newest update must be this one, with the from= line in its body.
-    let r = ac.ctx.client.graphql(
-        "query($p:ID!){node(id:$p){... on ProjectV2{statusUpdates(first:1,orderBy:{field:CREATED_AT,direction:DESC}){nodes{id status body createdAt}}}}}",
-        json!({"p": ac.ctx.board.project_id}),
-    )?;
-    let node = r
-        .pointer("/node/statusUpdates/nodes/0")
+    let back = ac
+        .ctx
+        .client
+        .board_newest_status_update(project)?
         .ok_or_else(|| GhError::Shape("project has no status update after the create".into()))?;
-    let back_id = node.get("id").and_then(Value::as_str).unwrap_or("");
-    let back_body = node.get("body").and_then(Value::as_str).unwrap_or("");
+    let (back_id, back_body) = (back.id.as_str(), back.body.as_str());
     if back_id != id || from_line(back_body) != Some(agent) {
         return Err(CbError::refused(
             ids::REPORT_STATUS_READBACK,
@@ -89,7 +81,7 @@ pub(crate) fn post(ac: &AgentCtx, agent: &str, status: &str, text: &str) -> CbRe
     Ok(format!(
         "status update {id}: {status}; first line {}\n{}\n",
         back_body.lines().next().unwrap_or(""),
-        node.get("createdAt").and_then(Value::as_str).unwrap_or("")
+        back.created_at
     ))
 }
 
