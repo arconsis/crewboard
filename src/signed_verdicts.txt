@@ -1,4 +1,4 @@
-registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == a valid message to the coordinator
 100 on #7 by acc-b
@@ -524,7 +524,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: true  alone: true  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
   audit:    no finding
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a request to the owner that is no join
 201 on #2 by acc-b
@@ -534,7 +534,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: true  alone: true  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
   audit:    bad-signature [claims from=hermes@b; the join request does not verify against its own key]
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a request to the coordinator
 202 on #2 by acc-b
@@ -544,7 +544,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: true  alone: true  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
   audit:    no finding
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a request to the owner without join lines, by an account that never joined
 203 on #2 by acc-f
@@ -554,7 +554,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: false  alone: false  late: false  ping: false
   repo move: messages 0 accepted 0 orphans []
   audit:    bad-signature [claims from=foxtrot@f; the join request does not verify against its own key]
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a join
 210 on #2 by acc-f
@@ -564,7 +564,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: false  alone: false  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
   audit:    no finding
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) foxtrot@f(join 210, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) foxtrot@f(join 210, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a join and a copy of it
 210 on #2 by acc-f
@@ -581,7 +581,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: false  alone: false  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
   audit:    replayed-message [claims from=foxtrot@f: same signature as the earlier comment 210; a message counts once per issue]
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) foxtrot@f(join 210, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: ["join comment 211 ignored: same signature as the earlier comment 210; a message counts once per issue"]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) foxtrot@f(join 210, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: ["join comment 211 ignored: same signature as the earlier comment 210; a message counts once per issue"]
 
 == registry: a join that is too old
 212 on #2 by acc-f
@@ -591,7 +591,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: false  alone: false  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
   audit:    replayed-message [claims from=foxtrot@f: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a join with a wrong key
 213 on #2 by acc-f
@@ -601,7 +601,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: false  alone: false  late: false  ping: false
   repo move: messages 1 accepted 0 orphans ["signature fails under every name"]
   audit:    bad-signature [claims from=foxtrot@f; the join request does not verify against its own key]
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a join that is edited
 214 on #2 by acc-f
@@ -611,7 +611,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: false  alone: false  late: false  ping: false
   repo move: messages 1 accepted 0 orphans ["edited after posting"]
   audit:    edited-message [claims from=foxtrot@f; created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z]
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a join on a ticket
 215 on #7 by acc-f
@@ -621,6 +621,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: false  alone: false  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
   audit:    foreign-author [crew header by acc-f, who is neither the owner nor the account of an approved agent]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a second join of an approved agent
 216 on #2 by acc-b
@@ -630,7 +631,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: true  alone: true  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
   audit:    no finding
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: ["join of hermes@b (comment 216) ignored: the agent was already decided"]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: ["join of hermes@b (comment 216) ignored: the agent was already decided"]
 
 == registry: a second join of the coordinator, and a copy of it
 217 on #2 by acc-a
@@ -647,7 +648,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: false  alone: true  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
   audit:    replayed-message [claims from=claude@a: same signature as the earlier comment 217; a message counts once per issue]
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: ["join of claude@a (comment 217) ignored: the agent was already decided", "join comment 218 ignored: same signature as the earlier comment 217; a message counts once per issue"]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: ["join of claude@a (comment 217) ignored: the agent was already decided", "join comment 218 ignored: same signature as the earlier comment 217; a message counts once per issue"]
 
 == registry: a second join of the coordinator that is too old
 219 on #2 by acc-a
@@ -657,7 +658,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: false  alone: false  late: true  ping: false
   repo move: messages 1 accepted 1 orphans []
   audit:    replayed-message [claims from=claude@a: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a left marker
 220 on #2 by acc-b
@@ -667,7 +668,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: true  alone: true  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
   audit:    no finding
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open false, departure Some(Left(220))) | notes: []
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..220], departure Some(Left(220))) | notes: []
 
 == registry: a left marker by another account
 221 on #2 by acc-a
@@ -677,7 +678,7 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: false  alone: false  late: false  ping: false
   repo move: messages 1 accepted 0 orphans ["no join key for hermes@b from the account acc-a"]
   audit:    foreign-author [comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b]
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a left marker that is too old
 222 on #2 by acc-b
@@ -687,4 +688,382 @@ registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 
   log: false  alone: false  late: true  ping: false
   repo move: messages 1 accepted 1 orphans []
   audit:    replayed-message [claims from=hermes@b: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
-  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a stopping notice
+240 on #2 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind info re none ts 2026-10-15T14:04:00Z verified true body "hermes@b is stopping (draining). Open tickets that the coordinator returns to Backlog: none"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure Some(Stopping(240))) | notes: []
+
+== registry: a stopping notice and a copy of it
+240 on #2 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind info re none ts 2026-10-15T14:04:00Z verified true body "hermes@b is stopping (draining). Open tickets that the coordinator returns to Backlog: none"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+241 on #2 by acc-b
+  watch:    replayed-message [claims hermes@b] same signature as the earlier comment 240; a message counts once per issue
+  as a dev: replayed-message [claims hermes@b] same signature as the earlier comment 240; a message counts once per issue
+  copy of:  240
+  log: false  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: same signature as the earlier comment 240; a message counts once per issue]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure Some(Stopping(240))) | notes: []
+
+== registry: a stopping notice that names another agent
+242 on #2 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind info re none ts 2026-10-15T14:04:02Z verified true body "claude@a is stopping (draining). Open tickets that the coordinator returns to Backlog: none"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a left marker and a copy of it
+243 on #2 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind info re none ts 2026-10-15T14:04:03Z verified true body "hermes@b left\nlifecycle: left"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+244 on #2 by acc-b
+  watch:    unknown-sender [claims hermes@b] hermes@b is not an approved agent with a registered key
+  as a dev: unknown-sender [claims hermes@b] hermes@b is not an approved agent with a registered key
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    unknown-sender [hermes@b is not an approved agent with a registered key]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..243], departure Some(Left(243))) | notes: []
+
+== registry: a left marker of an agent that left
+245 on #2 by acc-c
+  watch:    unknown-sender [claims codex@c] codex@c is not an approved agent with a registered key
+  as a dev: unknown-sender [claims codex@c] codex@c is not an approved agent with a registered key
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    unknown-sender [codex@c is not an approved agent with a registered key]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a left marker of an agent without a decision
+246 on #2 by acc-e
+  watch:    foreign-author [claims echo@e] comment with a crew header by acc-e, who is neither the owner nor the account of an approved agent
+  as a dev: foreign-author [claims echo@e] comment with a crew header by acc-e, who is neither the owner nor the account of an approved agent
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    foreign-author [crew header by acc-e, who is neither the owner nor the account of an approved agent]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a left marker with a wrong key
+247 on #2 by acc-b
+  watch:    bad-signature [claims hermes@b] bad signature: public key is incorrect
+  as a dev: bad-signature [claims hermes@b] bad signature: public key is incorrect
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["signature fails under every name"]
+  audit:    bad-signature [claims from=hermes@b: bad signature: public key is incorrect]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a left marker that is edited
+248 on #2 by acc-b
+  watch:    edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  as a dev: edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["edited after posting"]
+  audit:    edited-message [claims from=hermes@b; created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: the left line in a report
+249 on #2 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind report re none ts 2026-10-15T14:04:09Z verified true body "hermes@b left\nlifecycle: left"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a left marker on a ticket
+250 on #7 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind info re none ts 2026-10-15T14:04:10Z verified true body "hermes@b left\nlifecycle: left"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a stopping notice, then the left marker
+251 on #2 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind info re none ts 2026-10-15T14:04:11Z verified true body "hermes@b is stopping (draining). Open tickets that the coordinator returns to Backlog: none"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+252 on #2 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind info re none ts 2026-10-15T14:04:12Z verified true body "hermes@b left\nlifecycle: left"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..252], departure Some(Left(252))) | notes: []
+
+== registry: a left marker, then a message of the agent
+253 on #2 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind info re none ts 2026-10-15T14:04:13Z verified true body "hermes@b left\nlifecycle: left"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+254 on #7 by acc-b
+  watch:    unknown-sender [claims hermes@b] hermes@b is not an approved agent with a registered key
+  as a dev: unknown-sender [claims hermes@b] hermes@b is not an approved agent with a registered key
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    unknown-sender [hermes@b is not an approved agent with a registered key]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..253], departure Some(Left(253))) | notes: []
+
+== registry: a join, a message, the approval, a message
+210 on #2 by acc-f
+  watch:    deliver Registry from foxtrot@f to owner kind request re none ts 2026-10-15T14:03:30Z verified true body "Join request.\nitem=PVTI_f\nkey=<key>\nruntime=rt\nhost=h"
+  as a dev: skip: not for me
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+225 on #7 by acc-f
+  watch:    unknown-sender [claims foxtrot@f] foxtrot@f is not an approved agent with a registered key
+  as a dev: unknown-sender [claims foxtrot@f] foxtrot@f is not an approved agent with a registered key
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    unknown-sender [foxtrot@f is not an approved agent with a registered key]
+230 on #2 by owner-login
+  watch:    deliver Registry from owner to all kind approve re none ts 2026-10-15T14:00:00Z verified true body "/crew approve foxtrot@f role=dev"
+  as a dev: deliver Registry from owner to all kind approve re none ts 2026-10-15T14:00:00Z verified true body "/crew approve foxtrot@f role=dev"
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 0 accepted 0 orphans []
+  audit:    headerless-owner-comment [owner command "/crew approve foxtrot@f role=dev" while foxtrot@f ran]
+231 on #7 by acc-f
+  watch:    deliver Message from foxtrot@f to coordinator kind report re none ts 2026-10-15T14:03:51Z verified true body "text of 231"
+  as a dev: skip: not for me
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) foxtrot@f(join 210, earlier joins 0, approved true, rejected false, spans [Dev 230..open], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a join with a key line that is no key
+232 on #2 by acc-f
+  watch:    bad-signature [claims foxtrot@f] join request does not verify against its own key
+  as a dev: bad-signature [claims foxtrot@f] join request does not verify against its own key
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 0 accepted 0 orphans []
+  audit:    bad-signature [claims from=foxtrot@f; the join request does not verify against its own key]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a stopping notice by another account
+260 on #2 by acc-a
+  watch:    foreign-author [claims hermes@b] comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b
+  as a dev: foreign-author [claims hermes@b] comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["no join key for hermes@b from the account acc-a"]
+  audit:    foreign-author [comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a stopping notice with a wrong key
+261 on #2 by acc-b
+  watch:    bad-signature [claims hermes@b] bad signature: public key is incorrect
+  as a dev: bad-signature [claims hermes@b] bad signature: public key is incorrect
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["signature fails under every name"]
+  audit:    bad-signature [claims from=hermes@b: bad signature: public key is incorrect]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a stopping notice that is too old
+262 on #2 by acc-b
+  watch:    replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  as a dev: replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  copy of:  -
+  log: false  alone: false  late: true  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a stopping notice that is edited
+263 on #2 by acc-b
+  watch:    edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  as a dev: edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["edited after posting"]
+  audit:    edited-message [claims from=hermes@b; created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a stopping notice of an agent that left
+264 on #2 by acc-c
+  watch:    unknown-sender [claims codex@c] codex@c is not an approved agent with a registered key
+  as a dev: unknown-sender [claims codex@c] codex@c is not an approved agent with a registered key
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    unknown-sender [codex@c is not an approved agent with a registered key]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a left marker of a rejected agent
+265 on #2 by acc-d
+  watch:    foreign-author [claims delta@d] comment with a crew header by acc-d, who is neither the owner nor the account of an approved agent
+  as a dev: foreign-author [claims delta@d] comment with a crew header by acc-d, who is neither the owner nor the account of an approved agent
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    foreign-author [crew header by acc-d, who is neither the owner nor the account of an approved agent]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a stopping notice of an agent without a decision
+266 on #2 by acc-e
+  watch:    foreign-author [claims echo@e] comment with a crew header by acc-e, who is neither the owner nor the account of an approved agent
+  as a dev: foreign-author [claims echo@e] comment with a crew header by acc-e, who is neither the owner nor the account of an approved agent
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    foreign-author [crew header by acc-e, who is neither the owner nor the account of an approved agent]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: the stop of the owner, a stopping notice, the left marker
+267 on #2 by owner-login
+  watch:    deliver Registry from owner to all kind command re none ts 2026-10-15T14:00:00Z verified true body "/crew stop hermes@b"
+  as a dev: deliver Registry from owner to all kind command re none ts 2026-10-15T14:00:00Z verified true body "/crew stop hermes@b"
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 0 accepted 0 orphans []
+  audit:    headerless-owner-comment [owner command "/crew stop hermes@b" while hermes@b ran]
+268 on #2 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind info re none ts 2026-10-15T14:04:28Z verified true body "hermes@b is stopping (draining). Open tickets that the coordinator returns to Backlog: none"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+269 on #2 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind info re none ts 2026-10-15T14:04:29Z verified true body "hermes@b left\nlifecycle: left"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..269], departure Some(Left(269))) | notes: []
+
+== registry: a left marker by another account, then the same bytes by the agent
+271 on #2 by acc-a
+  watch:    foreign-author [claims hermes@b] comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b
+  as a dev: foreign-author [claims hermes@b] comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["no join key for hermes@b from the account acc-a"]
+  audit:    foreign-author [comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b]
+272 on #2 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind info re none ts 2026-10-15T14:04:31Z verified true body "hermes@b left\nlifecycle: left"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..272], departure Some(Left(272))) | notes: []
+
+== registry: a broken header
+275 on #2 by acc-b
+  watch:    malformed-message [claims -] malformed message: missing header field 'v'
+  as a dev: malformed-message [claims -] malformed message: missing header field 'v'
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["malformed header"]
+  audit:    malformed-message [malformed message: missing header field 'v']
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a join of a rejected agent
+273 on #2 by acc-d
+  watch:    deliver Registry from delta@d to owner kind request re none ts 2026-10-15T14:04:33Z verified true body "Join request.\nitem=PVTI_273\nkey=<key>\nruntime=rt\nhost=h"
+  as a dev: skip: not for me
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: ["join of delta@d (comment 273) ignored: the agent was already decided"]
+
+== registry: a join with another key for a name without a decision
+274 on #2 by acc-e
+  watch:    deliver Registry from echo@e to owner kind request re none ts 2026-10-15T14:04:34Z verified true body "Join request.\nitem=PVTI_274\nkey=<key>\nruntime=rt\nhost=h"
+  as a dev: skip: not for me
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["signature fails under every name"]
+  audit:    no finding
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 274, earlier joins 1, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
+== registry: a message, a role change, a message
+258 on #7 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind report re none ts 2026-10-15T14:04:18Z verified true body "text of 258"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+276 on #2 by owner-login
+  watch:    deliver Registry from owner to all kind role re none ts 2026-10-15T14:00:00Z verified true body "/crew role hermes@b coordinator"
+  as a dev: deliver Registry from owner to all kind role re none ts 2026-10-15T14:00:00Z verified true body "/crew role hermes@b coordinator"
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 0 accepted 0 orphans []
+  audit:    headerless-owner-comment [owner command "/crew role hermes@b coordinator" while hermes@b ran]
+277 on #7 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind report re none ts 2026-10-15T14:04:37Z verified true body "text of 277"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: ["role change of hermes@b (comment 276) is void: claude@a is the coordinator"]
+
+== registry: a message, the role change of the coordinator, a message
+278 on #7 by acc-a
+  watch:    skip: own message
+  as a dev: skip: not for me
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+279 on #2 by owner-login
+  watch:    deliver Registry from owner to all kind role re none ts 2026-10-15T14:00:00Z verified true body "/crew role claude@a dev"
+  as a dev: deliver Registry from owner to all kind role re none ts 2026-10-15T14:00:00Z verified true body "/crew role claude@a dev"
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 0 accepted 0 orphans []
+  audit:    headerless-owner-comment [owner command "/crew role claude@a dev" while claude@a ran]
+280 on #7 by acc-a
+  watch:    skip: own message
+  as a dev: skip: not for me
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..279, Dev 279..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
