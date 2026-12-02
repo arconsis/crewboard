@@ -83,3 +83,38 @@ fn a_run_without_an_edited_owner_comment_makes_no_editor_call() {
     assert_eq!(code, 0, "{v}");
     assert_eq!(editor_queries(&fake), 0);
 }
+
+#[test]
+fn the_edit_rule_compares_user_ids_not_logins() {
+    let fake = FakeBoard::new();
+    let b = agent(&fake);
+    // a model of the rule, not of GitHub (GitHub shows the current login in both places): an
+    // editor with the author's user id (1) under another login is the author
+    fake.set_user_id("owner-renamed", 1);
+    let renamed = fake.owner_comment(THREAD, &format!("-> {}\ntypo", b.name));
+    fake.edit_comment_by(renamed, &format!("-> {}\nno typo", b.name), "owner-renamed");
+    // control: another account (the fake gives it the user id 2) is somebody else
+    let other = fake.owner_comment(THREAD, &format!("-> {}\nsay yes", b.name));
+    fake.edit_comment_by(other, &format!("-> {}\nsay no", b.name), "mallory");
+    let (v, code) = fake.poll_json(&b);
+    assert_eq!(code, 0, "{v}");
+    let delivered = ids(&v, "events");
+    assert!(
+        delivered.contains(&renamed),
+        "the author's edit refused: {v}"
+    );
+    assert!(!delivered.contains(&other), "a foreign edit delivered: {v}");
+    // the one read names the author and every editor with its user id
+    let q = fake
+        .requests()
+        .into_iter()
+        .find(|r| r.path == "/graphql" && r.body.contains("on IssueComment"))
+        .unwrap();
+    assert!(
+        q.body.contains("author{login ... on User{databaseId}}")
+            && q.body.contains("editor{login ... on User{databaseId}}"),
+        "{}",
+        q.body
+    );
+    assert!(fake.unhandled().is_empty(), "{:?}", fake.unhandled());
+}

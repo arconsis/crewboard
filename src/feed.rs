@@ -5,7 +5,7 @@
 
 /// The persons whose edited comments a read checks (re-exported for the callers of the feed).
 pub use crate::base::Named;
-use crate::comments::{Comment, UNKNOWN_EDITOR};
+use crate::comments::{Comment, Editor, Edits};
 use crate::error::{CbError, CbResult};
 use crate::github::paging::{MAX_PAGES, paged_from};
 use crate::github::{
@@ -45,39 +45,44 @@ fn read_all(client: &Client, first: Rest, repo: &str) -> CbResult<(Vec<Comment>,
     Ok((out, etag))
 }
 
-/// GraphQL document that names the editors of issue comments by node id.
-const EDITORS_QUERY: &str = "query($ids:[ID!]!){nodes(ids:$ids){... on IssueComment{id editor{login} userContentEdits(first:100){totalCount nodes{editor{login}}}}}}";
+/// GraphQL document that names the author and the editors of issue comments by node id, each
+/// with its GitHub user id (`databaseId` of a `User`; a bot or a deleted account has none).
+const EDITORS_QUERY: &str = "query($ids:[ID!]!){nodes(ids:$ids){... on IssueComment{id author{login ... on User{databaseId}} editor{login ... on User{databaseId}} userContentEdits(first:100){totalCount nodes{editor{login ... on User{databaseId}}}}}}}";
 
 /// Comments per editor query (the `nodes` limit of GraphQL).
 const EDITORS_BATCH: usize = 100;
 
-/// The editors of one `IssueComment` node of the editors query: the last editor plus the editor
-/// of every recorded edit. A missing editor (deleted account) or a history that is longer than
-/// the page counts as [`UNKNOWN_EDITOR`], so it never passes as the owner.
-pub fn editors_of_node(node: &Value) -> Vec<String> {
-    let login = |v: &Value| {
-        v.pointer("/editor/login")
-            .and_then(Value::as_str)
-            .map_or_else(|| UNKNOWN_EDITOR.to_string(), str::to_string)
+/// The edits of one `IssueComment` node of the editors query: the user id of the author, and
+/// the last editor plus the editor of every recorded edit, each with its user id. A missing
+/// editor (deleted account) or a history that is longer than the page counts as
+/// [`Editor::unknown`], so it never passes as the author.
+pub fn edits_of_node(node: &Value) -> Edits {
+    let editor = |v: &Value| match v.pointer("/editor/login").and_then(Value::as_str) {
+        Some(login) => Editor::new(
+            login,
+            v.pointer("/editor/databaseId").and_then(Value::as_u64),
+        ),
+        None => Editor::unknown(),
     };
     let mut out = Vec::new();
     if !node["editor"].is_null() {
-        out.push(login(node));
+        out.push(editor(node));
     }
     let edits = node.pointer("/userContentEdits");
-    let listed = edits
-        .and_then(|e| e.get("nodes"))
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    out.extend(listed.iter().map(login));
+    let nodes = edits.and_then(|e| e.get("nodes")).and_then(Value::as_array);
+    let listed = nodes.map_or(&[][..], Vec::as_slice);
+    out.extend(listed.iter().map(editor));
     let total = edits
         .and_then(|e| e.get("totalCount"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    if total > listed.len() as u64 {
-        out.push(UNKNOWN_EDITOR.to_string());
+        .and_then(Value::as_u64);
+    // a history that is longer than the page, or an answer without the history: fail closed
+    if nodes.is_none() || total.is_none_or(|t| t > listed.len() as u64) {
+        out.push(Editor::unknown());
     }
-    out
+    Edits {
+        author_id: node.pointer("/author/databaseId").and_then(Value::as_u64),
+        editors: out,
+    }
 }
 
 /// Read the editors of every edited comment of a maintainer (`maintainers`: every login of the
@@ -106,9 +111,9 @@ pub fn resolve_owner_edits(
             let Some(id) = node.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            let editors = editors_of_node(node);
+            let edits = edits_of_node(node);
             for c in comments.iter_mut().filter(|c| c.node_id == id) {
-                c.editors = Some(editors.clone());
+                c.edits = Some(edits.clone());
             }
         }
     }
@@ -333,7 +338,7 @@ pub fn delete_comment(client: &Client, repo: &str, id: u64) -> CbResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{editors_of_node, post_once_safely};
+    use super::{edits_of_node, post_once_safely};
     use crate::github::{GhError, Rest};
     use serde_json::json;
     use std::cell::Cell;
@@ -516,19 +521,34 @@ mod tests {
         assert!(comments_of(&ok, "a/b").unwrap().is_empty());
     }
 
+    /// The logins and user ids of the editors of `node`.
+    fn editors(node: &serde_json::Value) -> Vec<(String, Option<u64>)> {
+        edits_of_node(node)
+            .editors
+            .into_iter()
+            .map(|e| (e.login, e.id))
+            .collect()
+    }
+
     #[test]
-    fn the_editors_of_a_node_are_the_last_editor_and_every_listed_edit() {
+    fn the_editors_of_a_node_are_the_last_editor_and_every_listed_edit_with_ids() {
         let node = json!({
             "id": "IC_1",
-            "editor": {"login": "owner-login"},
+            "author": {"login": "owner-login", "databaseId": 7},
+            "editor": {"login": "owner-login", "databaseId": 7},
             "userContentEdits": {"totalCount": 2, "nodes": [
-                {"editor": {"login": "owner-login"}},
+                {"editor": {"login": "owner-login", "databaseId": 7}},
                 {"editor": {"login": "crew-bot"}}
             ]}
         });
+        assert_eq!(edits_of_node(&node).author_id, Some(7));
         assert_eq!(
-            editors_of_node(&node),
-            vec!["owner-login", "owner-login", "crew-bot"]
+            editors(&node),
+            vec![
+                ("owner-login".into(), Some(7)),
+                ("owner-login".into(), Some(7)),
+                ("crew-bot".into(), None)
+            ]
         );
     }
 
@@ -536,12 +556,32 @@ mod tests {
     fn a_missing_editor_or_a_cut_off_history_never_passes_as_the_owner() {
         let deleted = json!({"editor": null, "userContentEdits": {"totalCount": 1,
             "nodes": [{"editor": null}]}});
-        assert_eq!(editors_of_node(&deleted), vec!["(unknown)"]);
-        let long = json!({"editor": {"login": "o"}, "userContentEdits": {"totalCount": 150,
-            "nodes": [{"editor": {"login": "o"}}]}});
-        assert_eq!(editors_of_node(&long), vec!["o", "o", "(unknown)"]);
+        assert_eq!(editors(&deleted), vec![("(unknown)".into(), None)]);
+        assert_eq!(edits_of_node(&deleted).author_id, None);
+        let long = json!({"editor": {"login": "o", "databaseId": 1}, "userContentEdits": {
+            "totalCount": 150, "nodes": [{"editor": {"login": "o", "databaseId": 1}}]}});
+        assert_eq!(
+            editors(&long),
+            vec![
+                ("o".into(), Some(1)),
+                ("o".into(), Some(1)),
+                ("(unknown)".into(), None)
+            ]
+        );
         // no edit recorded at all: nothing to prove the owner did it
         let none = json!({"editor": null, "userContentEdits": {"totalCount": 0, "nodes": []}});
-        assert!(editors_of_node(&none).is_empty());
+        assert!(editors(&none).is_empty());
+        // an answer without the history (or without its count) never passes
+        let owner = json!({"login": "o", "databaseId": 1});
+        for node in [
+            json!({"editor": owner}),
+            json!({"editor": owner, "userContentEdits": {"nodes": []}}),
+            json!({"editor": owner, "userContentEdits": {"totalCount": 1}}),
+        ] {
+            assert!(
+                editors(&node).contains(&("(unknown)".into(), None)),
+                "{node}"
+            );
+        }
     }
 }

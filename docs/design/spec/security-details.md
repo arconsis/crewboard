@@ -88,7 +88,13 @@ A user with Write access can edit the comment of another user, and the author st
 So an old owner comment that the holder of any agent account rewrote would still look like the owner's word.
 GitHub shows the editor only in GraphQL (`IssueComment.editor`, `userContentEdits`), never in
 REST. The rule is: an owner comment counts only if it was never edited, or if every edit was made
-by the owner. The feed reads the editors lazily. It does this only for comments of the owner with
+by its author. The rule compares GitHub user ids, never logins: the same GraphQL read names the
+author and each editor with its user id (`databaseId`), every editor must have the id of the
+author, and that id must be the `user.id` of the comment in REST. A missing id on either side
+(a deleted account, a bot) is "somebody else", and so is an answer without the edit history.
+GitHub names each account by its current login, so the ids add no rename case; they make the rule
+independent of logins, so an account that registers the login of a deleted account cannot edit a
+comment into the owner's word. The same rule holds for a comment of a maintainer. The feed reads the editors lazily. It does this only for comments of the owner with
 `updated_at != created_at`, in one batched query for all of them, and it keeps the answer with
 the comment. A run without such a comment makes no extra call. An editor that is missing (a
 deleted account) or a history longer than 100 edits counts as "somebody else". If the query
@@ -207,8 +213,8 @@ the old login gets them until `init` writes the new one.
 **Remaining limits.** A board without `owner_id` knows the root owner by its login, as before:
 a rename stops the root owner's power (fail closed), and a stranger who registers the freed login
 becomes the root owner. `doctor` warns about such a board; run `crewboard init` as the root owner
-once to pin the id. The edit rule of an owner comment still compares the logins of the editors.
-A host with an older crewboard binary ignores `owner_id` and checks by login: update every host.
+once to pin the id. A host with an older crewboard binary ignores `owner_id` and checks by login:
+update every host.
 
 ### What a maintainer may do
 

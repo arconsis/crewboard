@@ -37,6 +37,15 @@ Fixed:
 
 Changed:
 
+- Security: an edited comment of the root owner or of a maintainer counts only when its author
+  made every edit, and the rule now compares GitHub user ids, not logins. The editors query
+  reads the user id of the author and of each editor in the same read; each editor must have
+  the author's id, and that id must be the one of the comment itself. An editor without an id
+  (a deleted account, a bot) voids the comment, as before. GitHub names each account by its
+  current login, so a rename did not void a comment before either; the ids make the rule
+  independent of logins, so an account that registers the login of a deleted account cannot
+  pass for the author. An answer without the edit history voids the comment too. Edits that a
+  host cached with an older binary (logins only) are read once more.
 - Security: the root owner is known by its GitHub user id. `init` writes it into
   `.crewboard.toml` as `owner_id`, next to `owner_login`. With `owner_id` set, the id alone
   decides who the root owner is: in comments, merges and tokens. A renamed root account keeps
@@ -49,8 +58,7 @@ Changed:
   login of the root owner, and warns on a board without `owner_id`. An agent follows a first pin
   in the board file only when the id is the one of the account that has `owner_login` at that
   moment; any later change of the pin is refused (`board-identity-changed`). A board without
-  `owner_id` works as before, by login. The edit rule of an owner comment still compares
-  logins (a later step). After a rename, `init` writes the new `owner_login`; each agent then
+  `owner_id` works as before, by login. After a rename, `init` writes the new `owner_login`; each agent then
   joins again, because `owner_login` belongs to the board identity. Upgrade: run
   `crewboard update` on every host (an older binary ignores `owner_id` and checks by login),
   then run `crewboard init` once as the root owner and merge its pull request to pin the id.

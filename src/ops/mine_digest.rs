@@ -904,7 +904,8 @@ mod tests {
         let mut edited = comment(15, "owner-login", "Ship it as it is.");
         edited.updated = "2026-10-15T14:09:00Z".into();
         edited.updated_epoch += 540;
-        edited.editors = Some(vec!["mallory".into()]);
+        edited.author_id = Some(1);
+        edited.set_editors(&[("mallory", 8)]);
         let cs = [
             comment(9, "mallory", "before the assignment, not counted here"),
             a(10, ME, Kind::Request, &assignment),
@@ -930,7 +931,7 @@ mod tests {
         assert!(text.ends_with("3 comments are not shown: not signed by the crew, a copy, or edited. They do not count.\n"), "{text}");
         // control: the owner's own edit keeps the comment
         let mut own_edit = cs.clone();
-        own_edit[6].editors = Some(vec!["owner-login".into()]);
+        own_edit[6].set_editors(&[("owner-login", 1)]);
         let msgs = verified_messages(&own_edit, &w.cfg, &w.trust);
         let d = build("example-org/app#2", 2, ME, &own_edit, &msgs).unwrap();
         assert_eq!(ids(&d), [16, 15, 12, 11, 10]);
