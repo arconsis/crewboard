@@ -995,3 +995,146 @@ fn no_command_reaches_two_levels_up_into_another_command() {
         .collect();
     assert!(bad.is_empty(), "`super::super::` in: {bad:?}");
 }
+
+// ---- the backend seam: which files outside `src/github/` still name a GitHub call ----------
+
+/// The marks of a GitHub call in production code: a REST path, a GraphQL call, a call of the
+/// HTTP client or of its paging, or a name of the typed REST calls (`github::api`). A file that
+/// only calls `board.rs` or `feed.rs` has no mark: these two are on the list themselves.
+const GITHUB_CALL_MARKS: &[&str] = &[
+    "\"repos/",
+    "repos/{",
+    "repo_path(",
+    "rest_base(",
+    ".graphql(",
+    "client.get(",
+    "client.send(",
+    "client.post(",
+    ".get_once(",
+    ".get_conditional(",
+    ".viewer_login(",
+    ".viewer_id(",
+    ".oauth_scopes(",
+    ".rate_limit_of(",
+    "paged(",
+    "paged_once(",
+    "paged_from(",
+    "github::api",
+];
+
+/// The marks of `GITHUB_CALL_MARKS` that the production code of `src` holds. A comment line does
+/// not count; a comment at the end of a code line does.
+fn github_call_marks(src: &str) -> Vec<&'static str> {
+    let text: String = production(src)
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    GITHUB_CALL_MARKS
+        .iter()
+        .copied()
+        .filter(|m| text.contains(m))
+        .collect()
+}
+
+/// The files of `src/` outside `src/github/` that still name a GitHub call, as paths from the
+/// repo root. The work on the backend seam (`docs/design/backend-contract.md`) moves these
+/// calls into `src/github/`. This list may only get shorter: a file that is not on it must not
+/// name a GitHub call, and a file that stopped must leave the list.
+const STILL_NAMES_GITHUB: &[&str] = &[
+    "src/board.rs",
+    "src/builtin_workflows.rs",
+    "src/ctx/mod.rs",
+    "src/ctx/token.rs",
+    "src/feed.rs",
+    "src/labels.rs",
+    "src/ops/agent/add/mod.rs",
+    "src/ops/agent/add/setup.rs",
+    "src/ops/agent/shim.rs",
+    "src/ops/approve.rs",
+    "src/ops/behind.rs",
+    "src/ops/crew_token/mod.rs",
+    "src/ops/doctor.rs",
+    "src/ops/init.rs",
+    "src/ops/init_ci.rs",
+    "src/ops/init_rule.rs",
+    "src/ops/join.rs",
+    "src/ops/late.rs",
+    "src/ops/maintainer.rs",
+    "src/ops/mine.rs",
+    "src/ops/needs_owner_sync.rs",
+    "src/ops/owner_move.rs",
+    "src/ops/pr_state.rs",
+    "src/ops/repo_migration.rs",
+    "src/ops/report_status.rs",
+    "src/ops/restart.rs",
+    "src/ops/retro.rs",
+    "src/ops/selftest.rs",
+    "src/ops/status.rs",
+    "src/ops/tickets/done.rs",
+    "src/ops/tickets/earlier_work.rs",
+    "src/ops/tickets/merge.rs",
+    "src/ops/tickets/new.rs",
+    "src/ops/tickets/owner_applied.rs",
+    "src/ops/tickets/owner_merge.rs",
+    "src/ops/tickets/owner_net.rs",
+    "src/ops/tickets/pr_evidence.rs",
+    "src/ops/tickets/pr_read.rs",
+    "src/ops/tickets/split.rs",
+    "src/ops/tickets/verify.rs",
+    "src/ops/update_cmd.rs",
+    "src/services/branch_guard.rs",
+    "src/services/ci_evidence.rs",
+    "src/services/ci_triggers.rs",
+    "src/services/ticket_index.rs",
+    "src/services/ticket_loader.rs",
+];
+
+fn files_that_name_github() -> BTreeSet<String> {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src" && !test_only(&f.path))
+        .filter(|f| f.module.first().is_none_or(|m| m != "github"))
+        .filter(|f| !github_call_marks(&fs::read_to_string(&f.path).unwrap()).is_empty())
+        .map(|f| {
+            f.path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect()
+}
+
+#[test]
+fn no_new_file_outside_the_github_module_names_a_github_call() {
+    let listed: BTreeSet<String> = STILL_NAMES_GITHUB.iter().map(|s| s.to_string()).collect();
+    assert!(
+        STILL_NAMES_GITHUB.windows(2).all(|w| w[0] < w[1]),
+        "STILL_NAMES_GITHUB must be sorted and unique"
+    );
+    let found = files_that_name_github();
+    let new: Vec<&String> = found.difference(&listed).collect();
+    let gone: Vec<&String> = listed.difference(&found).collect();
+    assert!(
+        new.is_empty(),
+        "these files name a GitHub call (a REST path, a GraphQL call or a call of the client) \
+         and are not in STILL_NAMES_GITHUB. Put the call into src/github/ instead: {new:#?}"
+    );
+    assert!(
+        gone.is_empty(),
+        "these files name no GitHub call any more. Remove them from STILL_NAMES_GITHUB: {gone:#?}"
+    );
+}
+
+#[test]
+fn the_github_call_check_sees_each_planted_mark_and_skips_comments_and_tests() {
+    for mark in GITHUB_CALL_MARKS {
+        let planted = format!("fn f() {{\n    let x = {mark}1);\n}}\n");
+        assert_eq!(github_call_marks(&planted), vec![*mark], "{mark}");
+    }
+    assert!(github_call_marks("// client.get(\"repos/x\")\nfn f() {}\n").is_empty());
+    let in_tests = "fn f() {}\n#[cfg(test)]\nmod tests {\n    fn g() { client.get(1); }\n}\n";
+    assert!(github_call_marks(in_tests).is_empty());
+}

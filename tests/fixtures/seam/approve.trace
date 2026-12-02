@@ -1,0 +1,16 @@
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+GET /repos/fake-owner/fake-repo/contents/AUTHORITY.md
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*3
+GET /user
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+POST /repos/fake-owner/fake-repo/issues/1/comments body=[body]
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+POST /graphql mutation updateProjectV2Field doc=a91fa4004a1ae039 vars=[f,o] f=PVTF_Agent
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+POST /graphql mutation updateProjectV2ItemFieldValue doc=e2b4896d1af2abf1 vars=[f,i,o,p] p=PVT_fake i=PVTI_dev_fake-new f=PVTF_Role o=PVTSSO_Role_Dev
+POST /graphql mutation updateProjectV2ItemFieldValue doc=e2b4896d1af2abf1 vars=[f,i,o,p] p=PVT_fake i=PVTI_dev_fake-new f=PVTF_State o=PVTSSO_State_approved
