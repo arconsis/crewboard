@@ -164,7 +164,8 @@ The second is `Hosting` (`src/backend/hosting.rs`, implemented in `src/github/ho
 reads of a pull request, the merge at the verified SHA and the delete of a branch, and four
 reads of a repo (how far a commit is behind a branch, the first branch that starts with a text,
 the default branch, the files of a comparison), one file of a repo and the names in a
-directory, and the reads and the creation of the rule of the default branch that `init` makes.
+directory, the commits of the default branch from a time on, and the reads and the creation of
+the rule of the default branch that `init` makes.
 The third is `BoardStore` (`src/backend/board.rs`, implemented in `src/github/board.rs`): the
 reads and the writes of the board and the calls for the built-in workflows of the project.
 `Board` (`src/board.rs`) is the one caller of a write of a value, a row or an option list, and

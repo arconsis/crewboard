@@ -4,9 +4,11 @@
 //! the rule of the default branch that `init` creates (`ruleset_body`): a security control.
 
 use super::api::{contents, pulls};
+use super::paging::paged_once;
 use super::{Client, GhError};
 use crate::backend::hosting::{
-    BranchDelete, BranchMatch, Hosting, Listed, Order, Pull, PullFile, PullSummary, RepoFile,
+    BranchDelete, BranchMatch, CommitInfo, Hosting, Listed, Order, Pull, PullFile, PullSummary,
+    RepoFile,
 };
 use crate::rules::text::url_encode;
 use serde_json::{Value, json};
@@ -239,6 +241,40 @@ impl Hosting for Client {
     ) -> Result<(), GhError> {
         self.post(&format!("repos/{repo}/rulesets"), &ruleset_body(name))?;
         Ok(())
+    }
+
+    fn commits_since(
+        &self,
+        repo: &str,
+        since: &str,
+        max_pages: usize,
+    ) -> Result<Listed<CommitInfo>, GhError> {
+        let path = format!("repos/{repo}/commits?since={since}&per_page=100");
+        let list = paged_once(self, &path, max_pages)?;
+        if list.truncated {
+            return Ok(Listed {
+                items: Vec::new(),
+                truncated: true,
+            });
+        }
+        let mut items = Vec::new();
+        for c in list.items("commits")? {
+            let text = |at: &str| {
+                c.pointer(at)
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .ok_or_else(|| GhError::Shape(format!("a commit of {repo} has no `{at}`")))
+            };
+            items.push(CommitInfo {
+                sha: text("/sha")?,
+                date: text("/commit/committer/date")?,
+                message: text("/commit/message")?,
+            });
+        }
+        Ok(Listed {
+            items,
+            truncated: false,
+        })
     }
 }
 

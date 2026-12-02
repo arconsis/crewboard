@@ -37,13 +37,14 @@
 
 use super::audit::parse_since;
 use super::{Ctx, Global, load_world};
+use crate::backend::hosting::Hosting;
 use crate::base::TicketRef;
 use crate::clock::{format_ts, now_epoch, parse_ts};
 use crate::comments::Comment;
 use crate::error::{CbError, CbResult};
 use crate::feed;
 use crate::github::GhError;
-use crate::github::paging::{MAX_PAGES, paged_once};
+use crate::github::paging::MAX_PAGES;
 use crate::registry::{CREW_PREFIX, Trust};
 use crate::retro::suggest::{Input as SuggestInput, Num, Suggestion, suggestions};
 use crate::retro::{
@@ -189,25 +190,21 @@ fn fault_of(e: &GhError) -> ReadFault {
 /// The commits of the default branch of the repo of `w`, from `w.since` on. A list of more than
 /// [`REVERT_PAGES`] pages is cut: no part of it counts.
 fn read_window(ctx: &Ctx, w: &Window) -> Result<Vec<BaseCommit>, ReadFault> {
-    let path = format!(
-        "repos/{}/commits?since={}&per_page=100",
-        w.repo,
-        format_ts(w.since)
-    );
-    let list = paged_once(&ctx.client, &path, REVERT_PAGES).map_err(|e| fault_of(&e))?;
+    let list = ctx
+        .client
+        .commits_since(&w.repo, &format_ts(w.since), REVERT_PAGES)
+        .map_err(|e| fault_of(&e))?;
     if list.truncated {
         return Err(ReadFault::Cut);
     }
     let bad = || ReadFault::Failed("bad answer".to_string());
-    list.items("commits")
-        .map_err(|_| bad())?
+    list.items
         .into_iter()
         .map(|c| {
-            let text = |at: &str| c.pointer(at).and_then(Value::as_str);
             Some(BaseCommit {
-                sha: text("/sha")?.to_string(),
-                at: parse_ts(text("/commit/committer/date")?)?,
-                message: text("/commit/message")?.to_string(),
+                sha: c.sha,
+                at: parse_ts(&c.date)?,
+                message: c.message,
             })
         })
         .collect::<Option<Vec<_>>>()
