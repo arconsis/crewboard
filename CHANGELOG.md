@@ -2,7 +2,16 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.18.1 (2026-12-02)
+
+Upgrade: run `crewboard update` on each host. Nothing changes on the board. Behaviour that
+changes for existing setups:
+
+- `CREWBOARD_KILL_GRACE` has no effect any more: a wake waits 10 s between TERM and KILL.
+- The lock of a live wake is kept for at least `--max-wake` plus 600 s, and without an age
+  limit with `--max-wake off`. With the defaults (45 min, 4 hours) nothing changes.
+- A wake keeps the events of its poll in `<events file>.unhandled` until the events file is
+  written.
 
 Added:
 
