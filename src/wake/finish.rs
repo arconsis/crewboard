@@ -177,28 +177,25 @@ impl Flow<'_, '_> {
         let mut anyway = false;
         match self.s.events_file.clone() {
             Some(ev) => {
-                // Read the unread events first: `poll` moves the cursor, the events
-                // go to the next wake (<events file>.unhandled), and `say` needs no --override-unread, so
-                // the message has no override line.
-                let (rc, out) = self.call("poll", &mut |s, o| s.poll(false, o));
-                if rc.code == 0 {
-                    let kept = events::unhandled_path(&ev);
-                    let text = format!(
-                        "== Events read at the time budget end ({}), not handled yet:\n{}\n",
-                        format_ts(self.clock.now()),
-                        String::from_utf8_lossy(&out)
-                    );
-                    let r = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&kept)
-                        .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
-                    if let Err(e) = r {
-                        self.log.line(&format!(
-                            "cannot keep the events in {}: {e}",
-                            kept.display()
-                        ));
-                    }
+                // Read the unread events first: `poll` moves the cursor, the events go to the
+                // next wake (<events file>.unhandled, written before the cursor moves), and `say`
+                // needs no --override-unread, so the message has no override line.
+                let kept = events::unhandled_path(&ev);
+                let ts = format_ts(self.clock.now());
+                let render = |t: &str| {
+                    format!("== Events read at the time budget end ({ts}), not handled yet:\n{t}\n")
+                };
+                let mut keep = super::wake_events::AppendKeep::new(&kept, &render);
+                let _ = self.call("poll", &mut |s, _| {
+                    keep.events.clear();
+                    keep.error = None;
+                    s.poll_events(&mut keep)
+                });
+                if let Some(e) = &keep.error {
+                    self.log.line(&format!(
+                        "cannot keep the events in {}: {e}; they stay unread for the next wake",
+                        kept.display()
+                    ));
                 }
             }
             // no events file to keep them in: post although a message is unread

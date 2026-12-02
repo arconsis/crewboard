@@ -128,8 +128,30 @@ pub fn run(input: &Input, steps: &mut dyn Steps, clock: &dyn Clock) -> Option<St
     ) {
         log_line(input, clock, &format!("cannot write the stamp: {e}"));
     }
-    let mut out = Vec::new();
-    let rc = steps.poll(false, &mut out);
+    // the events go into the events file before the cursor moves (the end-of-wake check reads
+    // them there); a file that cannot be written fails the poll, and they stay unread
+    let ts = format_ts(now);
+    let render = |t: &str| {
+        let t = t.trim_end_matches('\n');
+        if t.is_empty() {
+            String::new()
+        } else {
+            format!("\n== Events delivered during the wake (crewboard poll, {ts}):\n{t}\n")
+        }
+    };
+    let mut keep = super::wake_events::AppendKeep::new(events, &render);
+    let rc = steps.poll_events(&mut keep);
+    if let Some(e) = &keep.error {
+        log_line(
+            input,
+            clock,
+            &format!(
+                "cannot append the events to {}: {e}; no events delivered, they stay unread",
+                events.display()
+            ),
+        );
+        return None;
+    }
     match rc.code {
         0 => {}
         1 => return None,
@@ -142,27 +164,10 @@ pub fn run(input: &Input, steps: &mut dyn Steps, clock: &dyn Clock) -> Option<St
             return None;
         }
     }
-    let text = String::from_utf8_lossy(&out);
+    let text = String::from_utf8_lossy(&keep.events);
     let text = text.trim_end_matches('\n');
     if text.is_empty() {
         return None;
-    }
-    // the events file first: the end-of-wake check reads it
-    let block = format!(
-        "\n== Events delivered during the wake (crewboard poll, {}):\n{text}\n",
-        format_ts(now)
-    );
-    let r = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(events)
-        .and_then(|mut f| f.write_all(block.as_bytes()));
-    if let Err(e) = r {
-        log_line(
-            input,
-            clock,
-            &format!("cannot append the events to {}: {e}", events.display()),
-        );
     }
     log_line(
         input,
@@ -369,6 +374,23 @@ mod tests {
         let mut b = Board::new(&[(0, "\n\n")]);
         assert_eq!(rig.run(&mut b, Some("0")), None);
         assert_eq!(rig.events_text(), "== Events:\n");
+    }
+
+    #[test]
+    fn hk4b_an_events_file_that_cannot_be_written_fails_the_poll_and_delivers_nothing() {
+        let rig = Rig::new();
+        // a dir in place of the events file: the events cannot be added to it
+        std::fs::remove_file(rig.events()).unwrap();
+        std::fs::create_dir(rig.events()).unwrap();
+        let mut b = Board::new(&[(0, "EVENT 1: assign #12\n")]);
+        assert_eq!(rig.run(&mut b, Some("0")), None, "no hook output");
+        assert_eq!(b.polls, 1);
+        let log = rig.log();
+        assert!(
+            log.contains("cannot append the events to") && log.contains("they stay unread"),
+            "{log}"
+        );
+        assert!(!log.contains("delivered 1 line"), "{log}");
     }
 
     #[test]

@@ -410,7 +410,9 @@ are over their time (late waits). One rule says who hears of a late wait. `statu
 
 `poll` moves the cursor. Before it does, the wake writes the events of the poll to
 `<F>.unhandled`, so a run that ends before F is written loses none: the next wake gets them at
-the top of F. The wake removes `<F>.unhandled` when F is written.
+the top of F. The wake removes `<F>.unhandled` when F is written. The poll of the events hook
+(into F) and the poll at a budget stop (into `<F>.unhandled`) also write their events before the
+cursor moves; when that write fails, the cursor stays and the events stay unread.
 
 The cursor has also moved for an event that a wake with exit 0 did not act on. So
 `crewboard wake` (with `--events-file F`) keeps a receipt of each event. It works for every

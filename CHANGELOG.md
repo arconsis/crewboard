@@ -21,6 +21,13 @@ Fixed:
   (`status`, `audit`, `mine` and others) and a host whose `watch` did not see the original keep
   the old limit; `docs/design/spec/messages.md` lists them. An older binary ignores the new key
   in the state file.
+- `wake --events-file`: the poll of the events hook and the poll at the end of a wake at its
+  time budget no longer lose their events when the write fails. They appended the events to a
+  file after the poll had moved the cursor. Now they write the events first and the cursor moves
+  only after a good write, as the poll at the wake start does since 0.18.1. A failed write leaves
+  the events unread for the next poll; the hook delivers nothing then, and the log says
+  `cannot append the events to F` (hook) or `cannot keep the events in F.unhandled` (budget
+  stop). This closes the "not yet covered" note of 0.18.1.
 
 Changed:
 

@@ -120,6 +120,46 @@ fn tb7_with_an_events_file_the_unread_events_are_read_before_say_and_kept() {
     assert!(kept.contains("please rebase"), "{kept}");
 }
 
+#[test]
+fn a_budget_stop_whose_kept_events_cannot_be_written_says_so_in_the_log() {
+    let rig = Rig::new();
+    let evf = ev(&rig);
+    let mut st = Scripted::new(&[
+        "0||",
+        "0|EVENT 1|",
+        "0|MESSAGE from coordinator on #12: please rebase|",
+        "0||",
+    ])
+    .with_mine(&[(0, MINE12), (0, MINE12)]);
+    // the wake command makes a dir where the kept events go: the poll at the budget cannot
+    // keep its events there, so it fails before its cursor moves
+    let unhandled = rig.p("ev.txt.unhandled");
+    let cmd = format!("mkdir '{}'; sleep 30", unhandled.display());
+    let rc = rig.run(
+        &mut st,
+        &[
+            "--wake-cmd",
+            &cmd,
+            "--max-wake",
+            "1s",
+            "--events-file",
+            &evf,
+            "--agent",
+            "dev@host-a",
+            "--work-backoff",
+            "off",
+        ],
+    );
+    assert_eq!(rc, 0);
+    let log = rig.log();
+    assert!(
+        log.contains("cannot keep the events in")
+            && log.contains("they stay unread for the next wake"),
+        "{log}"
+    );
+    assert!(unhandled.is_dir(), "nothing was written in its place");
+}
+
 fn git_in(dir: &Path, args: &[&str]) -> String {
     let o = std::process::Command::new("git")
         .arg("-C")
