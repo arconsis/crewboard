@@ -60,6 +60,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("board", "github"),
     ("board", "items"),
     ("board", "rules"),
+    ("builtin_workflows", "backend"),
     ("builtin_workflows", "base"),
     ("builtin_workflows", "board"),
     ("builtin_workflows", "github"),
@@ -1066,7 +1067,6 @@ fn github_call_marks(src: &str) -> Vec<&'static str> {
 /// name a GitHub call, and a file that stopped must leave the list.
 const STILL_NAMES_GITHUB: &[&str] = &[
     "src/board.rs",
-    "src/builtin_workflows.rs",
     "src/ctx/mod.rs",
     "src/ctx/token.rs",
     "src/feed.rs",
@@ -1139,6 +1139,71 @@ fn no_new_file_outside_the_github_module_names_a_github_call() {
     assert!(
         gone.is_empty(),
         "these files name no GitHub call any more. Remove them from STILL_NAMES_GITHUB: {gone:#?}"
+    );
+}
+
+/// The writes of the board have one caller: `Board` in `src/board.rs`, which checks the rules
+/// of the crew first ("one writer per field", the size limits, the ids of the options). A file
+/// that names one of these calls and is not on this list fails the test.
+/// The delete of a built-in workflow has no rule of the crew: its one caller is
+/// `src/builtin_workflows.rs`.
+#[test]
+fn only_the_board_calls_the_board_writes_of_the_backend() {
+    let marks = [
+        "board_write(",
+        "board_add_issue(",
+        "board_add_draft(",
+        "board_set_draft_body(",
+        "board_add_number_field(",
+        "board_set_options(",
+    ];
+    let allowed = [
+        "src/backend/board.rs",
+        "src/board.rs",
+        "src/github/board.rs",
+    ];
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut callers: BTreeSet<String> = BTreeSet::new();
+    for f in source_files().iter().filter(|f| f.tree.dir == "src") {
+        let text = fs::read_to_string(&f.path).unwrap();
+        if marks.iter().any(|m| text.contains(m)) {
+            callers.insert(
+                f.path
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
+    }
+    let want: BTreeSet<String> = allowed.iter().map(|s| s.to_string()).collect();
+    assert_eq!(callers, want, "the files of src/ that name a board write");
+    let deleters: Vec<String> = source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src")
+        .filter(|f| {
+            fs::read_to_string(&f.path)
+                .unwrap()
+                .contains("board_delete_workflow(")
+        })
+        .map(|f| {
+            f.path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        deleters,
+        [
+            "src/backend/board.rs",
+            "src/builtin_workflows.rs",
+            "src/github/board.rs"
+        ],
+        "the files of src/ that name the delete of a workflow"
     );
 }
 

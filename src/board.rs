@@ -16,8 +16,8 @@
 //! - Known items are read by id (`nodes(ids:)`). The item listing is used only to
 //!   discover items and to report items that are missing from it.
 
-use crate::backend::board::{BoardSchema, BoardStore, Missing};
-use crate::base::{GhError, ids};
+use crate::backend::board::{BoardSchema, BoardStore, CellValue, Missing, OptionInput};
+use crate::base::ids;
 use crate::config::split_repo;
 use crate::error::{CbError, CbResult};
 use crate::github::Client;
@@ -30,13 +30,12 @@ use crate::rules::options::{
     verify_ids_kept, verify_ids_kept_except,
 };
 use crate::rules::status::Status;
-use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub use crate::backend::board::{
     Draft, FieldInfo, IssueBody, ListedValue, OptionInfo, OwnerInfo, OwnerKind,
 };
-pub use crate::github::board::graphql_root;
+pub use crate::github::board::{default_color, graphql_root};
 
 /// A field by its name on the board. Crew code names a field with a [`Field`]; a test can name a
 /// scratch field of its own. There is no impl for `str`, so a misspelt field name does not
@@ -263,30 +262,12 @@ impl Board {
     /// message body.
     pub fn set_draft_body(&self, client: &Client, draft_id: &str, body: &str) -> CbResult<()> {
         crate::rules::limits::check_body(body)?;
-        let d = client.graphql(
-            "mutation($d:ID!,$b:String!){updateProjectV2DraftIssue(input:{draftIssueId:$d,body:$b}){draftIssue{id}}}",
-            json!({"d": draft_id, "b": body}),
-        )?;
-        d.pointer("/updateProjectV2DraftIssue/draftIssue/id")
-            .and_then(Value::as_str)
-            .map(|_| ())
-            .ok_or_else(|| {
-                GhError::Shape("updateProjectV2DraftIssue returned no draft issue".into()).into()
-            })
+        Ok(client.board_set_draft_body(draft_id, body)?)
     }
 
     /// Create a draft item (an agent item). Returns its id.
     pub fn add_draft(&self, client: &Client, title: &str, body: &str) -> CbResult<String> {
-        let d = client.graphql(
-            "mutation($p:ID!,$t:String!,$b:String!){addProjectV2DraftIssue(input:{projectId:$p,title:$t,body:$b}){projectItem{id}}}",
-            json!({"p": self.project_id, "t": title, "b": body}),
-        )?;
-        d.pointer("/addProjectV2DraftIssue/projectItem/id")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .ok_or_else(|| {
-                GhError::Shape("addProjectV2DraftIssue returned no item id".into()).into()
-            })
+        Ok(client.board_add_draft(&self.project_id, title, body)?)
     }
 
     /// THE write of a field value (spec/board#fields, "One writer per field"). The field-writer
@@ -344,34 +325,19 @@ impl Board {
     fn set_text(&self, client: &Client, item_id: &str, field: Field, value: &str) -> CbResult<()> {
         check_text_field(value)?;
         let f = self.field(field)?;
-        client.graphql(
-            "mutation($p:ID!,$i:ID!,$f:ID!,$t:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{text:$t}}){projectV2Item{id}}}",
-            json!({"p": self.project_id, "i": item_id, "f": f.id, "t": value}),
-        )?;
-        Ok(())
+        Ok(client.board_write(&self.project_id, item_id, &f.id, CellValue::Text(value))?)
     }
 
     /// Add an issue to the project. Idempotent: an issue that is on the board returns its
     /// existing item id. Returns the item id.
     pub fn add_issue_item(&self, client: &Client, issue_node_id: &str) -> CbResult<String> {
-        let d = client.graphql(
-            "mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}",
-            json!({"p": self.project_id, "c": issue_node_id}),
-        )?;
-        d.pointer("/addProjectV2ItemById/item/id")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .ok_or_else(|| GhError::Shape("addProjectV2ItemById returned no item id".into()).into())
+        Ok(client.board_add_issue(&self.project_id, issue_node_id)?)
     }
 
     /// Clear a field value.
     fn clear_field(&self, client: &Client, item_id: &str, field: Field) -> CbResult<()> {
         let f = self.field(field)?;
-        client.graphql(
-            "mutation($p:ID!,$i:ID!,$f:ID!){clearProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f}){projectV2Item{id}}}",
-            json!({"p": self.project_id, "i": item_id, "f": f.id}),
-        )?;
-        Ok(())
+        Ok(client.board_write(&self.project_id, item_id, &f.id, CellValue::Clear)?)
     }
 
     /// Set a single-select value by option name. The option must exist.
@@ -389,11 +355,7 @@ impl Board {
                 format!("field {field} has no option '{option}'"),
             )
         })?;
-        client.graphql(
-            "mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}",
-            json!({"p": self.project_id, "i": item_id, "f": f.id, "o": oid}),
-        )?;
-        Ok(())
+        Ok(client.board_write(&self.project_id, item_id, &f.id, CellValue::OptionId(oid))?)
     }
 
     /// Set a number field. A number field has no options: nothing to keep or resend.
@@ -408,11 +370,7 @@ impl Board {
                 ),
             ));
         }
-        client.graphql(
-            "mutation($p:ID!,$i:ID!,$f:ID!,$n:Float!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{number:$n}}){projectV2Item{id}}}",
-            json!({"p": self.project_id, "i": item_id, "f": f.id, "n": value as f64}),
-        )?;
-        Ok(())
+        Ok(client.board_write(&self.project_id, item_id, &f.id, CellValue::Number(value))?)
     }
 
     /// Make sure a number field exists. A missing field is created; a field of another type is
@@ -422,10 +380,7 @@ impl Board {
         let name = field.name();
         match self.fields.get(name) {
             None => {
-                client.graphql(
-                    "mutation($p:ID!,$n:String!){createProjectV2Field(input:{projectId:$p,dataType:NUMBER,name:$n}){projectV2Field{... on ProjectV2Field{id}}}}",
-                    json!({"p": self.project_id, "n": name}),
-                )?;
+                client.board_add_number_field(&self.project_id, name)?;
                 self.reload(client)?;
                 Ok(true)
             }
@@ -533,12 +488,15 @@ impl Board {
             )?;
             // GitHub refuses more than 100 options with a raw GraphQL error: refuse first, by name.
             check_option_limit(field, desired.len())?;
-            let inputs = options_payload(&f, &desired);
-            client.graphql(
-                "mutation($f:ID!,$o:[ProjectV2SingleSelectFieldOptionInput!]!){updateProjectV2Field(input:{fieldId:$f,singleSelectOptions:$o}){projectV2Field{... on ProjectV2SingleSelectField{id}}}}",
-                json!({"f": f.id, "o": inputs}),
-            )?;
-            // Read back from GitHub and check that every earlier id survived.
+            let inputs: Vec<OptionInput> = desired
+                .iter()
+                .map(|d| OptionInput {
+                    id: d.id.clone(),
+                    name: d.name.clone(),
+                })
+                .collect();
+            client.board_set_options(&f, &inputs)?;
+            // Read back from the server and check that every earlier id survived.
             let after = self.read_options_by_name(client, field)?;
             let after_entries: Vec<OptionEntry> = after
                 .iter()
@@ -591,44 +549,6 @@ fn value_fits(field: Field, value: FieldValue<'_>) -> CbResult<()> {
     }
 }
 
-/// The option list of an `updateProjectV2Field` call. GitHub replaces the whole list, and an
-/// option sent without its id gets a new id, which empties that value on every item. So
-/// every option that has an id is sent WITH its id, its color and its description.
-pub fn options_payload(f: &FieldInfo, desired: &[DesiredOption]) -> Vec<Value> {
-    desired
-        .iter()
-        .map(|d| {
-            let known = d
-                .id
-                .as_ref()
-                .and_then(|id| f.options.iter().find(|o| &o.id == id));
-            let mut o = json!({
-                "name": d.name,
-                "color": known.map_or_else(|| default_color(&d.name).to_string(), |k| k.color.clone()),
-                "description": known.map(|k| k.description.clone()).unwrap_or_default(),
-            });
-            if let Some(id) = &d.id {
-                o["id"] = json!(id);
-            }
-            o
-        })
-        .collect()
-}
-
-/// Colors for the options we create. Others are gray.
-pub fn default_color(name: &str) -> &'static str {
-    match name {
-        "Work" | "Ready" | "requested" => "BLUE",
-        "Agent" | "Done" | "active" => "GREEN",
-        "Backlog" | "left" => "GRAY",
-        "In Progress" | "approved" | "paused" => "YELLOW",
-        "Review" | "Dev" => "PURPLE",
-        "Blocked" | "draining" => "RED",
-        "Coordinator" => "ORANGE",
-        _ => "GRAY",
-    }
-}
-
 /// Split `owner/repo` and build REST paths used by several commands.
 pub fn repo_path(repo: &str) -> CbResult<String> {
     let (o, r) = split_repo(repo)?;
@@ -638,6 +558,7 @@ pub fn repo_path(repo: &str) -> CbResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
 
     #[test]
     fn rest_paths_and_graphql_roots_differ_for_org_and_user() {
@@ -711,42 +632,6 @@ mod tests {
         assert_eq!(e.exit(), crate::exit::Exit::Config);
         assert!(e.to_string().contains("init"));
         assert!(board_of(&json!({"id": "x"}), "o", OwnerKind::Org).is_err());
-    }
-
-    #[test]
-    fn colors_are_known_for_our_names() {
-        assert_eq!(default_color("Blocked"), "RED");
-        assert_eq!(default_color("claude@host-a"), "GRAY");
-    }
-
-    #[test]
-    fn the_options_payload_keeps_every_existing_id_color_and_description() {
-        let b = board_of(&project_json(), "example-org", OwnerKind::Org).unwrap();
-        let f = b.field(Field::Kind).unwrap();
-        // an add: the complete list, the two old options with their ids, the new one without
-        let desired = crate::rules::options::merge_options(
-            &f.entries(),
-            &crate::rules::options::OptionChange::Add { name: "P9".into() },
-        )
-        .unwrap();
-        let p = options_payload(f, &desired);
-        assert_eq!(p.len(), 3);
-        assert_eq!(
-            (p[0]["id"].as_str(), p[0]["name"].as_str()),
-            (Some("o1"), Some("Work"))
-        );
-        assert_eq!(
-            (p[1]["id"].as_str(), p[1]["color"].as_str()),
-            (Some("o2"), Some("GREEN"))
-        );
-        assert_eq!(p[1]["description"], "d");
-        assert!(p[2].get("id").is_none(), "a new option has no id: {}", p[2]);
-        // control: a list built without the ids sends no ids (this is what wipes values)
-        let bad = vec![DesiredOption {
-            id: None,
-            name: "Work".into(),
-        }];
-        assert!(options_payload(f, &bad)[0].get("id").is_none());
     }
 
     #[test]
