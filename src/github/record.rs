@@ -4,7 +4,9 @@
 
 use super::api::issues;
 use super::{Client, GhError, is_already_exists, optional};
-use crate::backend::record::{IssueInfo, IssueState, IssueSummary, Record};
+use crate::backend::record::{
+    CloseReason, IssueInfo, IssueState, IssueSummary, Record, ReferringPulls,
+};
 use serde_json::{Value, json};
 
 /// The issue of one answer of the server.
@@ -58,6 +60,52 @@ fn encode_path(s: &str) -> String {
     o
 }
 
+/// The body of the write that closes an issue.
+fn close_body(reason: CloseReason) -> Value {
+    let state_reason = match reason {
+        CloseReason::Completed => "completed",
+        CloseReason::NotPlanned => "not_planned",
+    };
+    json!({"state": "closed", "state_reason": state_reason})
+}
+
+/// The PRs that the cross-references of an issue timeline name, in order, without repeats.
+/// A cross-reference from an issue (not a PR) is skipped.
+fn timeline_prs(timeline: &[Value]) -> Vec<(String, u64)> {
+    let mut out: Vec<(String, u64)> = Vec::new();
+    for e in timeline {
+        if e.get("event").and_then(Value::as_str) != Some("cross-referenced") {
+            continue;
+        }
+        let Some(issue) = e.pointer("/source/issue") else {
+            continue;
+        };
+        if issue.get("pull_request").is_none() {
+            continue;
+        }
+        let repo = issue
+            .pointer("/repository/full_name")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| {
+                // `repository_url` is `https://api.github.com/repos/<owner>/<repo>`
+                let u = issue.get("repository_url")?.as_str()?;
+                let (_, rest) = u.split_once("/repos/")?;
+                Some(rest.trim_end_matches('/').to_string())
+            });
+        let (Some(repo), Some(n)) = (repo, issue.get("number").and_then(Value::as_u64)) else {
+            continue;
+        };
+        if !out
+            .iter()
+            .any(|(r, m)| crate::base::same_repo(r, &repo) && *m == n)
+        {
+            out.push((repo, n));
+        }
+    }
+    out
+}
+
 impl Record for Client {
     fn issue(&self, repo: &str, number: u64) -> Result<IssueInfo, GhError> {
         let r = self.get(&format!("repos/{repo}/issues/{number}"))?;
@@ -94,6 +142,23 @@ impl Record for Client {
             Some(&json!({"state": "open"})),
         )?;
         Ok(())
+    }
+
+    fn close_issue(&self, repo: &str, number: u64, reason: CloseReason) -> Result<(), GhError> {
+        self.send(
+            "PATCH",
+            &format!("repos/{repo}/issues/{number}"),
+            Some(&close_body(reason)),
+        )?;
+        Ok(())
+    }
+
+    fn pulls_referring(&self, repo: &str, number: u64) -> Result<ReferringPulls, GhError> {
+        let tl = issues::timeline(self, repo, number)?;
+        Ok(ReferringPulls {
+            pulls: timeline_prs(&tl.items),
+            truncated: tl.truncated,
+        })
     }
 
     fn issues_labelled(
@@ -166,5 +231,45 @@ mod tests {
             "agent%3A%20hermes%40host-b"
         );
         assert_eq!(encode_path("needs-owner"), "needs-owner");
+    }
+
+    #[test]
+    fn the_close_write_has_the_state_and_its_reason() {
+        assert_eq!(
+            close_body(CloseReason::Completed),
+            json!({"state": "closed", "state_reason": "completed"})
+        );
+        assert_eq!(
+            close_body(CloseReason::NotPlanned),
+            json!({"state": "closed", "state_reason": "not_planned"})
+        );
+    }
+
+    #[test]
+    fn the_timeline_names_the_prs_that_refer_to_the_issue() {
+        let t = json!([
+            {"event": "labeled"},
+            // a PR, with the repo in the answer
+            {"event": "cross-referenced", "source": {"type": "issue", "issue": {
+                "number": 9, "pull_request": {}, "repository": {"full_name": "o/r"}}}},
+            // the same PR again: once
+            {"event": "cross-referenced", "source": {"type": "issue", "issue": {
+                "number": 9, "pull_request": {}, "repository": {"full_name": "O/R"}}}},
+            // a plain issue: skipped
+            {"event": "cross-referenced", "source": {"type": "issue", "issue": {
+                "number": 10, "repository": {"full_name": "o/r"}}}},
+            // a PR with only the repository URL
+            {"event": "cross-referenced", "source": {"type": "issue", "issue": {
+                "number": 11, "pull_request": {},
+                "repository_url": "https://api.github.com/repos/o/r2"}}},
+            // no repo at all: skipped
+            {"event": "cross-referenced", "source": {"type": "issue", "issue": {
+                "number": 12, "pull_request": {}}}},
+        ]);
+        assert_eq!(
+            timeline_prs(t.as_array().unwrap()),
+            vec![("o/r".to_string(), 9), ("o/r2".to_string(), 11)]
+        );
+        assert!(timeline_prs(&[]).is_empty());
     }
 }

@@ -46,6 +46,13 @@ Changed:
   (`src/domain/ci/evaluate.rs`) reads no JSON key. An answer with a wrong shape gives the same
   error, with the same text, at the same point of the judgement. The requests and their order
   are the same. No behaviour changes.
+- Code: two more calls of `close` are behind the trait `Record`: the write that closes an
+  issue (with its reason), and the read of the pull requests that refer to an issue (the
+  cross-references of its timeline). The parser of the timeline moved to
+  `src/github/record.rs` with its test. A rule of `tests/layering.rs` pins the one caller of
+  the close write. One more request trace covers a close after a merge by the owner. The list
+  of files outside `src/github/` that name a GitHub call went from 20 to 19. No behaviour
+  changes.
 - Code: the late scan (`status`, `poll`, the tick) reads through the traits of the backend:
   the open pull requests a page at a time (`Hosting::open_pull_pages`), and the checks of a
   head with a count of the requests (`Checks::counted`). The time since which a head is green

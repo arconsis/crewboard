@@ -1085,7 +1085,6 @@ const STILL_NAMES_GITHUB: &[&str] = &[
     "src/ops/repo_migration.rs",
     "src/ops/selftest.rs",
     "src/ops/status.rs",
-    "src/ops/tickets/owner_merge.rs",
     "src/ops/update_cmd.rs",
     "src/services/branch_guard.rs",
 ];
@@ -1222,14 +1221,20 @@ fn only_the_board_calls_the_board_writes_of_the_backend() {
 
 /// The writes of an issue have a fixed set of callers: `ticket new` and `ticket split` create
 /// one, `split` writes the body of the old one, and the owner `move` and the safety net of the
-/// owner route open a closed one again. A file that names one of these three calls of
+/// owner route open a closed one again, and `close` closes one (`owner_merge.rs`, the end of
+/// every close). A file that names one of these four calls of
 /// `Record` and is not on this list fails the test. The same holds for the three label writes
 /// of `Record`: `src/labels.rs` is the one file outside the seam that names them. The test
 /// does not see a request that a file builds itself (`init` and `selftest` create labels and
 /// issues that way); the ratchet list above is the guard for that.
 #[test]
 fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
-    let marks = ["create_issue(", "set_issue_body(", "reopen_issue("];
+    let marks = [
+        "create_issue(",
+        "set_issue_body(",
+        "reopen_issue(",
+        "close_issue(",
+    ];
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
     let callers: Vec<String> = source_files()
         .iter()
@@ -1255,6 +1260,7 @@ fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
             "src/github/record.rs",
             "src/ops/owner_move.rs",
             "src/ops/tickets/new.rs",
+            "src/ops/tickets/owner_merge.rs",
             "src/ops/tickets/owner_net.rs",
             "src/ops/tickets/split.rs",
         ],
