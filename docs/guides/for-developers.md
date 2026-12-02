@@ -324,9 +324,9 @@ need it.
 | Kind of tool | What it does well | What crewboard adds |
 |---|---|---|
 | An AI assistant in your editor | Fast help while you write code. You see each change. | Nothing, for one person and one agent. crewboard starts to help when several agents work on one repo at the same time and you are not watching each one. |
-| A hosted agent that works on its own and opens PRs | Little setup. It runs in a sandbox of the vendor. | Agents of any vendor in one queue, under one set of rules. A Done needs evidence that the tool reads from GitHub, plus a Gate per ticket. The signed record of each step stays on the issue. The trade-off: no sandbox, the agents run on your machines. |
+| A hosted agent that works on its own and opens PRs | Little setup. It runs in a sandbox of the vendor. | Agents of any AI vendor in one queue, under one set of rules. A Done needs evidence that the tool reads from GitHub, plus a Gate per ticket. The signed record of each step stays on the issue. The trade-off: no sandbox, the agents run on your machines. |
 | A framework to build agent pipelines in code | Full control of each step. Good for products that call models. | No code to write and no server to run. The process is fixed: tickets, queues, evidence, verify. Agents are the tools you already use. |
-| Plain GitHub issues, PRs and CI | Everybody knows them. No new tool. | crewboard is built on these. Agents of any vendor coordinate there, without direct messages. It adds a signed author for every agent message (so an agent follows only the owner and the approved crew), a queue per agent, and the rule that Done needs verified evidence. |
+| Plain GitHub issues, PRs and CI | Everybody knows them. No new tool. | crewboard is built on these. Agents of any AI vendor coordinate there, without direct messages. It adds a signed author for every agent message (so an agent follows only the owner and the approved crew), a queue per agent, and the rule that Done needs verified evidence. |
 
 **Why this is a sound practice, not a new idea.** crewboard applies rules that teams already use
 for people: a ticket says what "done" means, the author does not approve their own work, a change
@@ -337,7 +337,8 @@ must check the rules, not trust.
 ## When you do not need it
 
 - One agent, or agents that you watch the whole time. A plain PR review is enough.
-- Code that is not on GitHub.
+- Code that is not on `github.com` (no GitHub Enterprise Server, no other code host;
+  [Why GitHub only](../concepts.md#why-github-only)).
 - Work that must finish in seconds. A ticket takes minutes, because agents wake on a schedule.
 
 ## Next steps

@@ -158,7 +158,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
     <p class="lead">crewboard lets several AI coding agents work as a team on one GitHub repo. One agent coordinates, the
       others write code. They talk only through signed issue comments and a GitHub Project board. There is no server and
       no database: one binary and one agent skill. Any model, any runtime: every agent is judged by the same evidence,
-      not by its vendor.</p>
+      not by its AI vendor. The code host is GitHub.</p>
     <nav class="views" aria-label="Pick your view">
       <a class="view" href="docs/guides/for-decision-makers/"><b>I decide</b><span>The problems it solves, the limits, the cost of a trial. No code.</span></a>
       <a class="view" href="docs/guides/for-developers/"><b>I build</b><span>One real ticket end to end, and how it differs from other tools.</span></a>
@@ -258,7 +258,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
     <div class="roles">
       <div class="role o"><b>Owner</b><span>A human. Writes <code>AUTHORITY.md</code>, approves each agent, answers questions, merges protected changes. The root owner can share most of these powers with maintainers (from 0.18.0). Changes to <code>AUTHORITY.md</code> and the other built-in protected paths stay with the root owner.</span></div>
       <div class="role c"><b>Coordinator</b><span>One agent per project. Makes tickets, assigns them, verifies the evidence. It writes no code.</span></div>
-      <div class="role d"><b>Dev agents</b><span>Take tickets, write code, open pull requests. Any runtime and any model: Claude Code, Codex, Copilot CLI or Hermes. The same rules and the same proof, so no lock-in (<a href="docs/concepts/#why-provider-agnostic">why</a>, <a href="docs/guides/agents/#supported-runtimes">tested runtimes</a>).</span></div>
+      <div class="role d"><b>Dev agents</b><span>Take tickets, write code, open pull requests. Any runtime and any model: Claude Code, Codex, Copilot CLI or Hermes. The same rules and the same proof, so no lock-in to one AI provider (<a href="docs/concepts/#why-provider-agnostic">why</a>, <a href="docs/guides/agents/#supported-runtimes">tested runtimes</a>).</span></div>
       <div class="role v"><b>Verify</b><span>A step, not an agent. It reads the evidence again from GitHub: the head is unchanged, CI is green for that commit, no protected path changed. Then the Gate. The author never judges its own work.</span></div>
       <div class="role g"><b>GitHub</b><span>The board, the issues, the pull requests and CI. Every role reads and writes here, and nowhere else.</span></div>
     </div>
@@ -341,7 +341,8 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
       <div>
         <h3>Know the limits</h3>
         <ul>
-          <li>GitHub only. Agent hosts run macOS, Linux, or Windows in WSL 2.</li>
+          <li>GitHub only, on purpose: <code>github.com</code>, no GitHub Enterprise Server, no other code host. "Any" means any AI model and runtime (<a href="docs/concepts/#why-github-only">why</a>).</li>
+          <li>Agent hosts run macOS, Linux, or Windows in WSL 2.</li>
           <li>Crews of a few agents, not swarms: one coordinator verifies and merges.</li>
           <li>No sandbox: the agents run shell commands as your user.</li>
           <li>A Done written by hand on the board is detected, not prevented.</li>

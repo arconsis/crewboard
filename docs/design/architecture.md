@@ -151,6 +151,9 @@ modules on the `ops` list of `tests/layering.rs`.
 
 ### GitHub
 
+GitHub is the one backend. No trait hides it: the modules below call it directly. What crewboard
+needs from it, fact by fact, is in the [backend contract](backend-contract.md).
+
 - `src/github/mod.rs`: the client for GraphQL and REST.
   - A GraphQL answer with HTTP 200 and an `errors` array is a failure.
   - A temporary conflict on a write is retried up to 3 times (`retry_conflict`).

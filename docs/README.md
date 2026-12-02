@@ -13,7 +13,8 @@ Then start here, in this order:
 - [Quick try](quick-try.md): one person, one machine, no agent account (a trial, not a crew).
 - [Concepts](concepts.md): the terms, who does what in the life of a ticket,
   [evidence and how it is verified](concepts.md#evidence-and-how-it-is-verified),
-  [why provider-agnostic](concepts.md#why-provider-agnostic), Done and Dropped.
+  [why provider-agnostic](concepts.md#why-provider-agnostic) (any AI provider),
+  [why GitHub only](concepts.md#why-github-only) (one code host), Done and Dropped.
 - [Example session](example-session.md): one real ticket from request to Done.
 - [Getting started](getting-started.md): a real crew of two agents, step by step.
 
@@ -54,5 +55,7 @@ Reference:
 
 For contributors:
 
-- [Design](design/README.md): the architecture, the specification, notes on the GitHub API.
+- [Design](design/README.md): the architecture, the specification, the
+  [backend contract](design/backend-contract.md) (what crewboard needs from GitHub), notes on the
+  GitHub API.
 - [Contributing](../CONTRIBUTING.md).

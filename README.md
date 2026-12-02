@@ -32,11 +32,20 @@ Only a Gate of `ci` is checked by the program alone. In every other case the coo
 judges ([Concepts](docs/concepts.md#done-and-dropped)).
 
 **Any model, any runtime.** A dev agent can run in Claude Code, Codex, Hermes or the Copilot
-CLI, with the model of your choice. crewboard judges the work by its evidence, not by the vendor.
-So there is no lock-in. You can mix providers across agents and give each ticket to the agent
-that fits it. You can swap a runtime without a change to the process. Every agent follows the
-same rules and gives the same proof ([Why provider-agnostic](docs/concepts.md#why-provider-agnostic),
+CLI, with the model of your choice. crewboard judges the work by its evidence, not by the AI
+vendor. So there is no lock-in to one AI vendor. You can mix providers across agents and give
+each ticket to the agent that fits it. You can swap a runtime without a change to the process.
+Every agent follows the same rules and gives the same proof
+([Why provider-agnostic](docs/concepts.md#why-provider-agnostic),
 [how well each runtime is tested](docs/guides/agents.md#supported-runtimes)).
+
+**GitHub only, on purpose.** "Provider" means the AI provider and the agent runtime. The code
+host is fixed: crewboard works with GitHub only (GitHub Projects, issues, pull requests and
+checks on `github.com`; GitHub Enterprise Server is not supported). The security of a crew comes
+from facts that the server keeps: who wrote a comment, whether it was edited, that a change to
+the default branch needs a pull request, which commit was merged. GitHub gives all of them in
+one place, so a crew needs no server of its own
+([Why GitHub only](docs/concepts.md#why-github-only)).
 
 **Learn from the record.** `crewboard retro` reads the signed log and counts why work went
 back, by fault tag ([From a repeated fault to a rule](docs/guides/lessons.md)). Its last
@@ -137,8 +146,10 @@ From 0.17.0, `crewboard update` refuses a binary that a package manager owns
 - **One coordinator verifies and merges:** crews of a few agents, not swarms.
 - **A leaked agent token acts as its account**, but cannot sign as an agent without that agent's
   key ([Security](docs/guides/security.md#a-key-or-a-token-leaks)).
-- **GitHub only.** Agent hosts run macOS, Linux, or Windows in WSL 2
-  ([guide](docs/guides/windows.md)). Native Windows is not supported.
+- **GitHub only** ([why](docs/concepts.md#why-github-only)): `github.com`, no GitHub Enterprise
+  Server, no other code host.
+- **Agent hosts** run macOS, Linux, or Windows in WSL 2 ([guide](docs/guides/windows.md)).
+  Native Windows is not supported.
 - **Setup has manual steps:** GitHub has no API to give an account access or to make its token.
 - **No sandbox:** the agents run shell commands as your user.
 - **Only interactive Claude Code on macOS is fully tested** ([matrix](docs/guides/agents.md#supported-runtimes)).

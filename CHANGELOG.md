@@ -16,6 +16,14 @@ Fixed:
 
 Changed:
 
+- Docs: crewboard says plainly that it works with GitHub only (GitHub Projects, issues, pull
+  requests and checks on `github.com`; GitHub Enterprise Server is not supported), and why: the
+  security of a crew comes from facts that the server keeps. "Provider-agnostic" means the AI provider and
+  the agent runtime, not the code host. README, the landing page, Concepts (new section
+  [Why GitHub only](docs/concepts.md#why-github-only)) and the two audience pages say so. A new
+  design page, [The backend contract](docs/design/backend-contract.md), lists the twelve server
+  facts that crewboard needs, each with the security property that depends on it and the place in
+  the code. No behaviour changed.
 - Docs: the Homebrew tap is live. README, the landing page and the install guide name
   `brew install arconsis/tap/crewboard` (the formula starts with 0.18.1).
 - Docs: a design proposal, [Sandboxed checks](docs/design/proposals/sandboxed-checks.md). It
