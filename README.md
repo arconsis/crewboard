@@ -118,6 +118,8 @@ crewboard --version
 
 The script installs the binary to `~/.local/bin` and links the skill. Upgrade with
 `crewboard update`. Options and other ways: [install.md](docs/guides/install.md).
+Homebrew, on macOS and Linux (from 0.18.1): `brew install arconsis/tap/crewboard`, then
+`crewboard skill install`.
 Linux: the `.deb` and `.rpm` files of each release (from 0.17.0). Upgrade a package with the
 package manager ([install.md](docs/guides/install.md#install-with-a-package-manager)).
 From 0.17.0, `crewboard update` refuses a binary that a package manager owns

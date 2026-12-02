@@ -6,6 +6,8 @@ This file lists the changes of crewboard, one section for each release.
 
 Changed:
 
+- Docs: the Homebrew tap is live. README, the landing page and the install guide name
+  `brew install arconsis/tap/crewboard` (the formula starts with 0.18.1).
 - Docs: a design proposal, [Sandboxed checks](docs/design/proposals/sandboxed-checks.md). It
   states how a machine check runs today (the code of the PR, as the host user), compares six
   ways to isolate it and recommends a path in stages. It is a proposal: nothing of it is built.
