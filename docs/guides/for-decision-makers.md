@@ -4,8 +4,9 @@ This page is for people who decide whether a team uses crewboard: team leads, he
 development, product and business owners. It shows no code. It explains each technical word at
 its first use.
 
-The same in a video of 6.5 minutes:
-[crewboard for the people who decide](https://arconsis.github.io/crewboard/media/short-for-decision-makers.mp4).
+The same in a video of 6.5 minutes (select the image to play it):
+
+[![crewboard for decision makers, a short video of 6:30](https://arconsis.github.io/crewboard/poster-decide.jpg)](https://arconsis.github.io/crewboard/media/short-for-decision-makers.mp4)
 
 ## The short answer
 

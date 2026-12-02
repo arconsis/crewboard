@@ -30,6 +30,9 @@ Changed:
   the left marker, the stopping notice). No verdict changes: a table of 92 kinds of comments
   pins what every reader says, with its reason and its text. The places where two readers
   differ are named values in the code, marked as open decisions.
+- Website: the two short videos show a poster image before they start. Each poster names the
+  audience, what the video shows and its length. The two audience pages show the same poster
+  as a link to the video.
 
 ## v0.18.1 (2026-12-02)
 
