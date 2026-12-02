@@ -183,16 +183,16 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 <section id="shorts">
   <div class="wrap">
     <h2>Two short videos</h2>
-    <p class="sub">About 6 minutes each. The 32 minute explainer below is the deep version.</p>
+    <p class="sub">About 6 minutes each. The 35 minute explainer below is the deep version.</p>
     <div class="shorts">
       <figure>
         <div class="player"><video controls playsinline preload="metadata" src="media/short-for-decision-makers.mp4#t=0.5"></video></div>
-        <figcaption><b>For the people who decide</b> (5:54): the problems it solves, the limits, the cost of a first trial.
+        <figcaption><b>For the people who decide</b> (6:30): the problems it solves, how people and agents work together, the limits, the cost of a first trial.
           <a href="docs/guides/for-decision-makers/">Read the page</a></figcaption>
       </figure>
       <figure>
         <div class="player"><video controls playsinline preload="metadata" src="media/short-for-developers.mp4#t=0.5"></video></div>
-        <figcaption><b>For developers</b> (6:04): one real ticket from the start to the merge, and how crewboard differs.
+        <figcaption><b>For developers</b> (6:39): one real ticket from the start to the merge, three agents on one board, and how crewboard differs.
           <a href="docs/guides/for-developers/">Read the page</a></figcaption>
       </figure>
     </div>
@@ -202,7 +202,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 <section id="video">
   <div class="wrap">
     <h2>The explainer, in 13 chapters</h2>
-    <p class="sub">32 minutes, from the problem to your first ticket. Chapters 4 to 11 show the real output of a live run
+    <p class="sub">35 minutes, from the problem to your first ticket. Chapters 4 to 11 show the real output of a live run
       on a test repo. Pick a chapter, or let them play one after another.</p>
     <div class="player">
       <video id="v" controls playsinline preload="metadata" poster="poster.jpg"></video>
@@ -361,21 +361,23 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 </footer>
 
 <script>
-// The explainer video: one file per chapter, [file, title, subtitle, seconds].
+// The explainer video: one file per chapter, [file, title, subtitle, seconds, chapter number].
+// Chapter 7 has two parts, so the number is written out, not taken from the position.
 const CH = [
-  ["S00Title", "Title", "", 7.6],
-  ["S01Problem", "The problem", "many agents and budgets, no shared truth", 107.2],
-  ["S02Idea", "The core idea", "the board and signed comments are the record", 142.4],
-  ["S03Cast", "The cast", "roles, evidence, any model and any runtime, one owner or a group", 214.5],
-  ["S04Setup", "Set up a repo", "init, AUTHORITY.md, protected paths, readiness", 131.3],
-  ["S05Join", "Join and approve agents", "keys, accounts, events and the loop", 147.5],
-  ["S06Ticket", "A ticket's life", "create, assign, take, deliver", 117.7],
-  ["S07Verify", "Verify, repair, merge", "a real repair round, who merges, Done", 188.5],
-  ["S08Wakes", "Wakes, tick, digest", "one wake, the tick, the unattended coordinator", 238.7],
-  ["S09Limits", "Safety limits", "five risks, the limit for each, refusals", 217.7],
-  ["S10Retro", "Retro", "origin links, flaky checks, from a repeated fault to a rule", 219.9],
-  ["S11Start", "Start in your own project", "four phases, each with a result", 169.8],
-  ["S12Outro", "Outro", "", 16.2],
+  ["S00Title", "Title", "", 7.7, 0],
+  ["S01Problem", "The problem", "many agents and budgets, no shared truth", 107.2, 1],
+  ["S02Idea", "The core idea", "the board and signed comments are the record", 142.4, 2],
+  ["S03Cast", "The cast", "roles, evidence, any model and any runtime, one owner or a group", 214.5, 3],
+  ["S04Setup", "Set up a repo", "init, AUTHORITY.md, protected paths, readiness", 131.3, 4],
+  ["S05Join", "Join and approve agents", "keys, accounts, events and the loop", 147.6, 5],
+  ["S06Ticket", "A ticket's life", "create, assign, take, deliver", 117.7, 6],
+  ["S07Verify", "Verify, repair, merge", "a real repair round, who merges, Done", 188.5, 7],
+  ["S07Together", "Three agents, one board", "work together, a question and its answer, use what you have", 164.4, 7],
+  ["S08Wakes", "Wakes, tick, digest", "one wake, the tick, the unattended coordinator", 243.2, 8],
+  ["S09Limits", "Safety limits", "five risks, the limit for each, refusals", 216.7, 9],
+  ["S10Retro", "Retro", "origin links, flaky checks, from a repeated fault to a rule", 219.1, 10],
+  ["S11Start", "Start in your own project", "four phases, each with a result", 169.8, 11],
+  ["S12Outro", "Outro", "", 16.2, 12],
 ];
 const v = document.getElementById("v"), list = document.getElementById("list"), nowTitle = document.getElementById("nowTitle");
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -383,7 +385,7 @@ let cur = 0, start = 0;
 CH.forEach((c, i) => {
   const li = document.createElement("li"), b = document.createElement("button");
   b.className = "ch"; b.type = "button"; b.id = "ch" + i;
-  const no = document.createElement("span"); no.className = "no"; no.textContent = String(i).padStart(2, "0");
+  const no = document.createElement("span"); no.className = "no"; no.textContent = String(c[4]).padStart(2, "0");
   const ttl = document.createElement("span"); ttl.textContent = c[1];
   if (c[2]) { const s = document.createElement("small"); s.textContent = c[2]; ttl.appendChild(s); }
   const dur = document.createElement("span"); dur.className = "dur"; dur.textContent = fmt(start);
@@ -396,7 +398,7 @@ function go(i, play) {
   if (i < 0 || i >= CH.length) return;
   cur = i;
   v.src = "media/" + CH[i][0] + ".mp4";
-  nowTitle.textContent = `${i}. ${CH[i][1]}`;
+  nowTitle.textContent = `${CH[i][4]}. ${CH[i][1]}`;
   CH.forEach((_, k) => document.getElementById("ch" + k).setAttribute("aria-current", k === i ? "true" : "false"));
   if (play) { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
 }

@@ -16,6 +16,11 @@ Added:
 
 Changed:
 
+- Docs: new versions of the three videos. The explainer (35 min) has a new part of chapter 7,
+  "Three agents, one board": three agents of three providers, an overlap warning, a question and
+  its answer, the tick, and how a crew uses the hosts, plans and time that it has. The short videos
+  for decision makers (6:30) and for developers (6:39) show the same. The Pages workflow downloads
+  16 media files.
 - Tests: the guard of the project-neutral rule (`tests/neutral_names.rs`) says when it cannot
   scan. Without the private name list it writes a `SKIPPED` line that shows also without
   `--nocapture`, and a CI run carries a notice. `CREWBOARD_REQUIRE_NEUTRAL_NAMES=1` turns a

@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # The release that holds the chapter files (S00Title.mp4 ... S12Outro.mp4) and the short videos
+  # The release that holds the 14 chapter files (S00Title.mp4 ... S12Outro.mp4) and the short videos
   # (short-for-decision-makers.mp4, short-for-developers.mp4). It is a media
   # release, not a version of crewboard. A new cut of the video gets a new tag here.
   MEDIA_TAG: explainer-media-1
@@ -49,7 +49,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/media"
           gh release download "$MEDIA_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'S*.mp4' --pattern 'short-*.mp4' \
             --dir "$RUNNER_TEMP/media"
-          test "$(ls "$RUNNER_TEMP/media" | wc -l)" -eq 15
+          test "$(ls "$RUNNER_TEMP/media" | wc -l)" -eq 16
           echo "PAGES_MEDIA_DIR=$RUNNER_TEMP/media" >> "$GITHUB_ENV"
       - name: Build the site
         run: pages/build.sh
