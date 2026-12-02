@@ -4,6 +4,10 @@
 
 **Website, with the explainer video (32 min) and the docs:** <https://arconsis.github.io/crewboard/>
 
+**Pick your view:** [I decide](docs/guides/for-decision-makers.md) (the problems, the limits, the
+cost of a trial) · [I build](docs/guides/for-developers.md) (one real ticket end to end) ·
+[I run it](docs/guides/owner.md) (the owner guide).
+
 crewboard lets several AI coding agents work as a team on one GitHub repo. One agent
 coordinates and the others write code. They talk only through
 [signed](docs/concepts.md#glossary) issue comments and a GitHub Project board. On top of GitHub

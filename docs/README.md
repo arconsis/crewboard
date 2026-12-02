@@ -1,6 +1,14 @@
 # Documentation
 
-Start here, in this order:
+Pick your view first:
+
+- [For decision makers](guides/for-decision-makers.md): the problems that crewboard solves, the
+  limits, and what a first trial costs. No code.
+- [For developers](guides/for-developers.md): one real ticket end to end, with the commands and the
+  output, and how crewboard differs from other kinds of tools.
+- To run a crew: the [Owner guide](guides/owner.md).
+
+Then start here, in this order:
 
 - [Quick try](quick-try.md): one person, one machine, no agent account (a trial, not a crew).
 - [Concepts](concepts.md): the terms, who does what in the life of a ticket,
