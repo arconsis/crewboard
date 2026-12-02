@@ -30,6 +30,9 @@ Fixed:
 
 Changed:
 
+- Code: the error type of a call to GitHub is now named `BackendError` (`src/base.rs`); the old
+  name `GhError` stays as an alias, and the variants and their texts are the same. A first step
+  of the backend seam. No behaviour changes.
 - Code: a request trace (`tests/component/seam_trace.rs`, 17 trace files in
   `tests/fixtures/seam/`) pins which calls 12 key commands make to GitHub, in which order, and
   what each write writes. `tests/layering.rs` lists the 46 files outside `src/github/` that

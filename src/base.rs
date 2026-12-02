@@ -1,5 +1,5 @@
 //! Base types that every module may import: who acts ([`Role`], [`Actor`]), a rule said no
-//! ([`Refusal`], [`Verdict`]) and a GitHub failure ([`GhError`]). This module imports nothing
+//! ([`Refusal`], [`Verdict`]) and a GitHub failure ([`BackendError`]). This module imports nothing
 //! from the crate. [`ignore`] names the reasons for dropping a result on purpose (it lives in the
 //! crate `host-lock`, which needs it too, and is re-exported here). [`ids`] is the
 //! catalog of the rule ids that a refusal names. [`TicketRef`] names one ticket; [`fields::Field`]
@@ -109,9 +109,11 @@ impl std::error::Error for Refusal {}
 
 pub type Verdict = Result<(), Refusal>;
 
-/// Everything that can go wrong talking to GitHub.
+/// Everything that can go wrong in a call to the backend: the server that holds the record, the
+/// board, the repo and the checks. Today the one backend is GitHub
+/// (`docs/design/backend-contract.md`), and the texts of the variants name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GhError {
+pub enum BackendError {
     /// No token, or the token was refused (HTTP 401).
     Auth(String),
     /// Transport failure: DNS, TLS, timeout, connection reset.
@@ -146,23 +148,27 @@ pub enum GhError {
     Refused(Refusal),
 }
 
-impl GhError {
+/// The old name of `BackendError`. Code that is not yet behind the backend seam still uses it;
+/// new code names `BackendError`.
+pub type GhError = BackendError;
+
+impl BackendError {
     /// HTTP 404: the thing asked for is not there (or the token may not see it).
     pub fn is_not_found(&self) -> bool {
-        matches!(self, GhError::Http { status: 404, .. })
+        matches!(self, BackendError::Http { status: 404, .. })
     }
 }
 
-impl fmt::Display for GhError {
+impl fmt::Display for BackendError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            GhError::Auth(m) => write!(f, "GitHub authentication failed: {m}"),
-            GhError::Network(m) => write!(f, "network error: {m}"),
-            GhError::Http {
+            BackendError::Auth(m) => write!(f, "GitHub authentication failed: {m}"),
+            BackendError::Network(m) => write!(f, "network error: {m}"),
+            BackendError::Http {
                 status, message, ..
             } => write!(f, "GitHub HTTP {status}: {message}"),
-            GhError::GraphQl(m) => write!(f, "GitHub GraphQL error: {m}"),
-            GhError::InsufficientScopes {
+            BackendError::GraphQl(m) => write!(f, "GitHub GraphQL error: {m}"),
+            BackendError::InsufficientScopes {
                 needed,
                 granted,
                 other,
@@ -173,12 +179,12 @@ impl fmt::Display for GhError {
                 }
                 Ok(())
             }
-            GhError::Shape(m) => write!(f, "unexpected GitHub answer: {m}"),
-            GhError::PageLimit(m) => write!(f, "list too long: {m}"),
-            GhError::ConflictExhausted(m) => {
+            BackendError::Shape(m) => write!(f, "unexpected GitHub answer: {m}"),
+            BackendError::PageLimit(m) => write!(f, "list too long: {m}"),
+            BackendError::ConflictExhausted(m) => {
                 write!(f, "GitHub write conflict persisted after 3 retries: {m}")
             }
-            GhError::Refused(r) => write!(f, "{r}"),
+            BackendError::Refused(r) => write!(f, "{r}"),
         }
     }
 }
@@ -217,4 +223,4 @@ fn scope_message(needed: &[String], granted: &[String]) -> String {
     )
 }
 
-impl std::error::Error for GhError {}
+impl std::error::Error for BackendError {}
