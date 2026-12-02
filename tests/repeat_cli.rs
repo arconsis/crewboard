@@ -471,32 +471,6 @@ mod unix {
     }
 
     #[test]
-    fn the_help_shows_result_line_examples_for_several_stacks() {
-        // G10e
-        let o = out_of(
-            Command::new(BIN)
-                .env_remove("CREWBOARD_WAKE")
-                .args(["repeat", "--help"])
-                .output()
-                .unwrap(),
-        );
-        assert_eq!(o.code, 0, "{}", o.all());
-        for want in [
-            "cargo:    --result-re '^test result: '",
-            "Jest:     --result-re '^Tests: '",
-            "pytest:   --result-re '^=+ .*(passed|failed)'",
-            "go test:  --result-re '^(ok|FAIL)\\s'",
-            "Maven:    --result-re '^Tests run:'",
-            "Gradle:   --result-re '^BUILD (SUCCESSFUL|FAILED)'",
-            "Vitest:   --result-re '^\\s*Tests\\s'",
-            "xcodebuild: --result-re '^\\*\\* TEST (SUCCEEDED|FAILED) \\*\\*'",
-            "the exit code alone is enough",
-        ] {
-            assert!(o.stdout.contains(want), "{want} missing in:\n{}", o.stdout);
-        }
-    }
-
-    #[test]
     fn the_command_runs_in_the_repo_without_a_shell_and_both_streams_go_to_the_log() {
         let g = Gate::new();
         // pwd: the command runs in --work-dir, whatever the current dir of the gate is

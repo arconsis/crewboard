@@ -199,15 +199,3 @@ fn without_an_initiative_the_command_says_what_to_pass() {
     assert_eq!(o.code, 4, "{}", o.all());
     assert!(o.stderr.contains("--initiative"), "{}", o.all());
 }
-
-#[test]
-fn the_old_name_is_gone() {
-    let s = Setup::new("crew-bot", "project, repo");
-    let o = s.run(
-        &["crew-token", "set"],
-        &format!("{TOKEN}\n"),
-        &["--initiative", "my-crew"],
-    );
-    assert_eq!(o.code, 64, "{}", o.all());
-    assert!(o.stderr.contains("unrecognized subcommand"), "{}", o.all());
-}

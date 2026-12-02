@@ -31,7 +31,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// The `version:` of the `metadata:` map in the front matter of a `SKILL.md`. It equals the
-/// version of the binary of the same commit (`tests/skill_version.rs`). A top-level `version:`
+/// version of the binary of the same commit (`tests/skill_install.rs`). A top-level `version:`
 /// and a `version:` in the body do not count. One pair of quotes around the value
 /// is removed. `None` when there is no such line or its value is empty.
 pub fn skill_version(text: &str) -> Option<String> {

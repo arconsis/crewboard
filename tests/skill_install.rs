@@ -262,7 +262,8 @@ fn version_from_metadata_not_top_level() {
         run("---\nname: crewboard\n---\n\nversion: 9.9.9 in the body\n"),
         "skill version: unknown"
     );
-    // the embedded copy prints the version of the binary
+    // the embedded copy prints the version of the binary: the release guard "the skill version
+    // equals the package version" (CONTRIBUTING.md, Release process)
     let r = skill(&h, &["install", "--dry-run"]);
     let want = format!("skill version: {}", env!("CARGO_PKG_VERSION"));
     assert!(r.out.lines().any(|l| l == want), "{}", r.out);

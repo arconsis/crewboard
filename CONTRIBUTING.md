@@ -166,7 +166,8 @@ issue first and describe the failure it prevents and the workaround with the cur
 
 A release is a tag `vX.Y.Z` on a commit of `main`. The version in `Cargo.toml` (one line in
 `[workspace.package]`, which every crate of the workspace shares) must be `X.Y.Z`;
-`tests/skill_version.rs` keeps the skill version equal to it.
+the test `version_from_metadata_not_top_level` in `tests/skill_install.rs` keeps the skill version
+equal to it.
 
 1. Update `CHANGELOG.md`, set the version in `Cargo.toml`, run `scripts/third-party-licenses.sh`
    and merge the change.

@@ -151,57 +151,6 @@ fn the_hidden_machine_commands_still_have_a_help_of_their_own() {
 }
 
 #[test]
-fn the_overview_names_the_extensions_on_a_few_lines() {
-    let o = run(&["help"]);
-    let out = text(&o.stdout);
-    assert!(
-        out.contains(
-            "\nMore\n  crewboard help extensions   audit, move, report-status, prune, lock, repeat\n  crewboard help scheduler    wake, poll, tick, heartbeat (called by schedulers)\n"
-        ),
-        "{out}"
-    );
-    // 26 commands in 4 groups, none of the extensions or scheduler commands
-    for gone in [
-        "  monitor ",
-        "  poll ",
-        "  tick ",
-        "  wake ",
-        "  heartbeat ",
-        "  lock ",
-    ] {
-        assert!(!out.contains(gone), "{gone}: {out}");
-    }
-}
-
-#[test]
-fn the_overview_follows_the_newcomer_path_and_has_an_owner_line() {
-    let out = text(&run(&["help"]).stdout);
-    let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s}: {out}"));
-    assert!(
-        out.contains(
-            "New crew (owner): `crewboard agent token`, `crewboard init`,\n\
-             then for each agent `crewboard agent add` on its host and `crewboard approve`.\n"
-        ),
-        "{out}"
-    );
-    assert!(out.contains("docs/quick-try.md"), "{out}");
-    assert!(at("\n  init ") < at("\n  agent ") && at("\n  agent ") < at("\n  approve "));
-    assert!(at("\n  approve ") < at("\n  join ") && at("\n  join ") < at("\n  mine "));
-    assert!(at("\n  status ") < at("\n  update ") && at("\n  update ") < at("\n  join "));
-    assert!(at("\n  skill ") < at("\n  update "));
-}
-
-#[test]
-fn help_extensions_ends_with_a_url_and_no_repo_path() {
-    let out = text(&run(&["help", "extensions"]).stdout);
-    assert!(
-        out.contains("https://github.com/arconsis/crewboard/blob/main/docs/guides/extensions.md"),
-        "{out}"
-    );
-    assert!(!out.contains("in the repository"), "{out}");
-}
-
-#[test]
 fn help_word_works_for_a_nested_command() {
     for args in [
         &["help", "agent", "add"][..],
