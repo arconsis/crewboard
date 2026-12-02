@@ -28,7 +28,15 @@ pub enum SourceRead {
     Unreadable(String),
 }
 
-/// The reads of the checks of a commit.
+/// The read of the rules of a branch: the answer, or the refusal of the server with its HTTP
+/// status and text. The judge reads both: a plan without such rules answers with a refusal.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RulesRead {
+    Body(Value),
+    Refused { status: u16, message: String },
+}
+
+/// The reads of the checks of a commit, and of what decides whether checks run and are required.
 pub trait Checks {
     /// Read the source `which` of the commit `sha` in `repo`, every page. `declared` is true
     /// when the ticket declares that it has no CI.
@@ -50,4 +58,26 @@ pub trait Checks {
     /// The answer that lists the checks that the branch `base` of `repo` requires, or `None`
     /// when the branch has no such list or the token cannot read it.
     fn required(&self, repo: &str, base: &str) -> Result<Option<Value>, BackendError>;
+
+    /// The files of `repo` that define its checks, each with its name and its text, at the
+    /// commit `at` (`None`: the default branch). A repo without such files gives an empty list.
+    /// At most a fixed number of files is read. With `strict`, more files than that, an entry
+    /// without a path, or a file whose text cannot be read is an error; without it, such a
+    /// file is left out or read as empty.
+    fn definitions(
+        &self,
+        repo: &str,
+        at: Option<&str>,
+        strict: bool,
+    ) -> Result<Vec<(String, String)>, BackendError>;
+
+    /// The answer that describes the branch `branch` of `repo` and its protection.
+    fn branch(&self, repo: &str, branch: &str) -> Result<Value, BackendError>;
+
+    /// The rules that apply to the branch `branch` of `repo`. A refusal of the server is a
+    /// result; an error that is no answer of the server (the network) is returned.
+    fn branch_rules(&self, repo: &str, branch: &str) -> Result<RulesRead, BackendError>;
+
+    /// The name of the default branch of `repo`, or `None` when it cannot be read.
+    fn default_branch(&self, repo: &str) -> Option<String>;
 }

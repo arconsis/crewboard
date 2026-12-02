@@ -1,14 +1,13 @@
 //! Reads the workflow files of a repo and judges them for crew branches
 //! (spec/ci#ci-must-run-for-crew-branches). The reader and the judgement are in
-//! `domain::ci::triggers`; this module does the GET calls.
+//! `domain::ci::triggers`; this module asks the backend ([`Checks`]) for the files, the branch
+//! and its rules.
 
-use crate::base::GhError;
+use crate::backend::checks::{Checks, RulesRead};
 use crate::domain::ci::triggers::{
     MAX_JUDGED_FILES, MAX_SHOWN_PATTERNS, check_no_required_checks, judge, judge_ignored,
     judge_paths, paths_warning, warning,
 };
-use crate::github::{Client, Rest, optional};
-use serde_json::Value;
 
 /// `done` and `verify` without a CI run for the head (spec/ci#files-that-every-workflow-ignores):
 /// is that because every workflow ignores the files of the PR? `Ok`: the evidence text
@@ -20,7 +19,7 @@ use serde_json::Value;
 /// and its rules (2). An unreadable CI source or more than [`MAX_JUDGED_FILES`] files refuse
 /// before any read.
 pub fn judge_no_run(
-    get: &dyn Fn(&str) -> Result<Rest, GhError>,
+    checks: &dyn Checks,
     repo: &str,
     head_sha: &str,
     head_ref: &str,
@@ -40,24 +39,21 @@ pub fn judge_no_run(
             changed.len()
         ));
     }
-    let workflows = read_workflows_with(get, repo, Some(head_sha), true)
+    let workflows = checks
+        .definitions(repo, Some(head_sha), true)
         .map_err(|e| format!("the workflows of {repo} cannot be read ({e})"))?;
     let patterns = judge_ignored(&workflows, changed, head_ref, base)?;
-    let base_path = crate::rules::text::url_encode(base, true);
-    let branch = get(&format!("repos/{repo}/branches/{base_path}"))
+    let branch = checks
+        .branch(repo, base)
         .map_err(|e| format!("branch {base} cannot be read ({e})"))?;
-    let rules = match get(&format!(
-        "repos/{repo}/rules/branches/{base_path}?per_page=100"
-    )) {
-        Ok(r) => Ok(r.body),
-        Err(GhError::Http {
-            status, message, ..
-        }) => Err((status, message)),
+    let rules = match checks.branch_rules(repo, base) {
+        Ok(RulesRead::Body(b)) => Ok(b),
+        Ok(RulesRead::Refused { status, message }) => Err((status, message)),
         Err(e) => return Err(format!("the rules of branch {base} cannot be read ({e})")),
     };
     check_no_required_checks(
         base,
-        &branch.body,
+        &branch,
         rules.as_ref().map_err(|(s, m)| (*s, m.clone())),
     )?;
     let shown: Vec<&str> = patterns
@@ -77,93 +73,15 @@ pub fn judge_no_run(
     ))
 }
 
-/// Read the workflow files of a repo through the contents API. A repo without
-/// `.github/workflows` gives an empty list.
-fn read_workflows(client: &Client, repo: &str) -> Result<Vec<(String, String)>, GhError> {
-    read_workflows_with(&|p| client.get(p), repo, None, false)
-}
-
-/// At most this many workflow files are read.
-const MAX_WORKFLOWS: usize = 40;
-
-/// [`read_workflows`] over any GET function, at `git_ref` (a SHA; `None`: the default branch).
-/// With `strict`, more than [`MAX_WORKFLOWS`] workflow files, a listing entry without a path,
-/// or a file whose content is not base64 text is an error instead of being skipped or read as
-/// empty.
-fn read_workflows_with(
-    get: &dyn Fn(&str) -> Result<Rest, GhError>,
-    repo: &str,
-    git_ref: Option<&str>,
-    strict: bool,
-) -> Result<Vec<(String, String)>, GhError> {
-    use base64::Engine;
-    let at = git_ref
-        .map(|r| format!("?ref={}", crate::rules::text::url_encode(r, false)))
-        .unwrap_or_default();
-    let Some(r) = optional(get(&format!("repos/{repo}/contents/.github/workflows{at}")))? else {
-        return Ok(vec![]);
-    };
-    let list = r.body;
-    let Some(arr) = list.as_array() else {
-        return Err(GhError::Shape("workflow directory is not an array".into()));
-    };
-    let yml: Vec<&Value> = arr
-        .iter()
-        .filter(|f| {
-            let name = f.get("name").and_then(Value::as_str).unwrap_or("");
-            name.ends_with(".yml") || name.ends_with(".yaml")
-        })
-        .collect();
-    if strict && yml.len() > MAX_WORKFLOWS {
-        return Err(GhError::Shape(format!(
-            "{} workflow files; crewboard reads at most {MAX_WORKFLOWS}",
-            yml.len()
-        )));
-    }
-    let mut out = Vec::new();
-    for f in yml.into_iter().take(MAX_WORKFLOWS) {
-        let name = f.get("name").and_then(Value::as_str).unwrap_or("");
-        let path = f.get("path").and_then(Value::as_str).unwrap_or("");
-        if strict && path.is_empty() {
-            return Err(GhError::Shape(format!("workflow {name} has no path")));
-        }
-        let r = get(&format!("repos/{repo}/contents/{path}{at}"))?;
-        let b64 = r.body.get("content").and_then(Value::as_str).unwrap_or("");
-        let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
-        let text = base64::engine::general_purpose::STANDARD
-            .decode(clean)
-            .ok()
-            .and_then(|b| String::from_utf8(b).ok());
-        let text = match text {
-            Some(t) => t,
-            None if strict => {
-                return Err(GhError::Shape(format!(
-                    "the content of workflow {name} is not base64 text"
-                )));
-            }
-            None => String::new(),
-        };
-        out.push((name.to_string(), text));
-    }
-    Ok(out)
-}
-
 /// The warning lines for every repo of the initiative (empty if all are covered). A read
 /// error is a warning, never a failure: the check must not stop `init` or `start`.
-pub fn check_repos(client: &Client, repos: &[String], prefix: &str) -> String {
+pub fn check_repos(checks: &dyn Checks, repos: &[String], prefix: &str) -> String {
     let mut out = String::new();
     for repo in repos {
-        let base = client
-            .get(&format!("repos/{repo}"))
-            .ok()
-            .and_then(|r| {
-                r.body
-                    .get("default_branch")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string)
-            })
+        let base = checks
+            .default_branch(repo)
             .unwrap_or_else(|| "main".to_string());
-        match read_workflows(client, repo) {
+        match checks.definitions(repo, None, false) {
             Ok(files) => {
                 if let Some(w) = warning(repo, &judge(&files, prefix, &base), prefix) {
                     out.push_str(&w);
@@ -182,6 +100,10 @@ pub fn check_repos(client: &Client, repos: &[String], prefix: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::GhError;
+    use crate::github::Rest;
+    use crate::github::checks::OverGet;
+    use serde_json::Value;
 
     const CREW_PUSH: &str =
         "on:\n  push:\n    branches: [main, 'crew/**']\n    paths-ignore: ['docs/**', README.md]\n";
@@ -221,7 +143,7 @@ mod tests {
         };
         let files = |v: &[&str]| -> Vec<String> { v.iter().map(|s| s.to_string()).collect() };
         let r = judge_no_run(
-            &get,
+            &OverGet(&get),
             "o/r",
             "abc",
             "crew/a/1-x",
@@ -242,7 +164,7 @@ mod tests {
         // a refusal of the workflows stops before the branch reads
         log.borrow_mut().clear();
         let r = judge_no_run(
-            &get,
+            &OverGet(&get),
             "o/r",
             "abc",
             "crew/a/1-x",
@@ -255,7 +177,7 @@ mod tests {
         // an unreadable CI source and too many files refuse before any read
         log.borrow_mut().clear();
         let r = judge_no_run(
-            &get,
+            &OverGet(&get),
             "o/r",
             "abc",
             "crew/a/1-x",
@@ -265,14 +187,22 @@ mod tests {
         );
         assert!(r.unwrap_err().contains("check-runs cannot be read"));
         let many: Vec<String> = (0..301).map(|i| format!("docs/{i}.md")).collect();
-        let r = judge_no_run(&get, "o/r", "abc", "crew/a/1-x", "main", &many, &[]);
+        let r = judge_no_run(
+            &OverGet(&get),
+            "o/r",
+            "abc",
+            "crew/a/1-x",
+            "main",
+            &many,
+            &[],
+        );
         assert!(r.unwrap_err().contains("301 or more files"));
         assert!(log.borrow().is_empty(), "{:?}", log.borrow());
         // control: 300 files are judged
         let three_hundred: Vec<String> = (0..300).map(|i| format!("docs/{i}.md")).collect();
         assert!(
             judge_no_run(
-                &get,
+                &OverGet(&get),
                 "o/r",
                 "abc",
                 "crew/a/1-x",
