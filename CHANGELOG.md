@@ -22,6 +22,16 @@ Changed:
   origin links, a flaky check and the retro suggestions, chapter 11 the `.deb` and `.rpm` install
   and `crewboard maintainer add`.
 
+Fixed:
+
+- `wake --events-file`: a wake no longer loses the events of its poll when the run ends before
+  the events file is written (a signal, a failed `mine`, a write error). The poll moved the
+  cursor first, so the next wake did not see these events. Now the wake writes them to
+  `<events file>.unhandled` before the cursor moves, and the next wake gets them at the top of
+  its events file. Not yet covered: the poll of the events hook and the poll at the end of a
+  wake at its time budget append to a file after the poll; a failed append there still loses
+  the events.
+
 ## v0.18.0 (2026-12-02)
 
 Upgrade: run `crewboard update` on each host, first on every host that runs a coordinator.

@@ -224,8 +224,8 @@ fn the_kept_events_stay_when_the_new_file_cannot_be_written() {
     );
     assert_eq!(
         read(&rig.p("ev.txt.unhandled")),
-        "== kept\nEVENT 7\n",
-        "nothing is lost"
+        "== kept\nEVENT 7\n== Events (crewboard poll, 2023-11-14T22:13:20Z):\nEVENT 8\n",
+        "nothing is lost: the kept events and the events of this poll, whose cursor moved"
     );
     assert!(
         !rig.state().join("results/7.result.seen").exists(),
@@ -283,4 +283,163 @@ fn exit_4_while_the_events_file_is_built_stops_the_wakes() {
     );
     assert!(!rig.p("ev.txt").exists() && rig.has_no_temp_of("ev.txt"));
     assert_eq!(rig.wakes(), 0);
+}
+
+#[test]
+fn ev_a_run_that_ends_before_the_events_file_keeps_the_events_of_its_poll() {
+    // the poll moved the cursor, then `mine` fails with exit 4: no events file is written
+    let rig = Rig::new();
+    let evf = ev(&rig);
+    let mut st = Scripted::new(&["0||", "0|EVENT 7: question on #4|"]).with_mine(&[(4, "")]);
+    assert_eq!(
+        rig.run(&mut st, &["--events-file", &evf, "--wake-cmd", "exit 0"]),
+        4
+    );
+    assert!(!rig.p("ev.txt").exists(), "no events file was written");
+    let kept = read(&rig.p("ev.txt.unhandled"));
+    assert!(
+        kept.starts_with("== Events (crewboard poll, ")
+            && kept.ends_with("\nEVENT 7: question on #4\n"),
+        "{kept}"
+    );
+    // the next wake gets them at the top of its file, and the kept copy goes
+    let cmd = copy_events(&rig, "seen");
+    std::fs::remove_file(rig.state().join("stopped")).unwrap();
+    st.plan.push_back((0, String::new(), String::new()));
+    st.plan.push_back((1, String::new(), String::new()));
+    st.mine.push_back((0, "demo/app#4 In Progress P1\n".into()));
+    assert_eq!(
+        rig.run(&mut st, &["--events-file", &evf, "--wake-cmd", &cmd]),
+        0
+    );
+    let seen = read(&rig.p("seen"));
+    assert!(seen.starts_with(crate::wake::events::EARLIER), "{seen}");
+    assert_eq!(seen.matches("EVENT 7: question on #4").count(), 1, "{seen}");
+    assert!(!rig.p("ev.txt.unhandled").exists());
+}
+
+#[test]
+fn ev_a_poll_without_events_or_with_an_error_leaves_the_kept_events_as_they_were() {
+    for poll in ["1||", "2||refused", "3||network"] {
+        let rig = Rig::new();
+        let evf = ev(&rig);
+        std::fs::write(rig.p("ev.txt.unhandled"), "== kept\nEVENT 7\n").unwrap();
+        let mut st = Scripted::new(&["0||", poll]).with_mine(&[(4, "")]);
+        assert_eq!(
+            rig.run(
+                &mut st,
+                &[
+                    "--events-file",
+                    &evf,
+                    "--wake-cmd",
+                    "exit 0",
+                    "--retry-delays",
+                    ""
+                ]
+            ),
+            4,
+            "{poll}"
+        );
+        assert_eq!(
+            read(&rig.p("ev.txt.unhandled")),
+            "== kept\nEVENT 7\n",
+            "{poll}"
+        );
+    }
+}
+
+/// Steps whose poll for the events file hands its events over and then fails, as a poll does
+/// whose cursor write reached the board while the answer was lost. The next try finds nothing,
+/// or `newer`: an event that came after the first try.
+struct LostAnswer {
+    inner: Scripted,
+    tries: u32,
+    newer: Option<&'static str>,
+}
+
+impl Steps for LostAnswer {
+    fn poll(&mut self, q: bool, o: &mut Vec<u8>) -> StepRc {
+        self.inner.poll(q, o)
+    }
+    fn poll_events(&mut self, sink: &mut dyn std::io::Write) -> StepRc {
+        self.tries += 1;
+        if self.tries == 1 {
+            sink.write_all(b"EVENT 9: answer on #4\n").unwrap();
+            sink.flush().unwrap();
+            return StepRc::from_stderr(3, "timeout");
+        }
+        if let Some(n) = self.newer {
+            sink.write_all(n.as_bytes()).unwrap();
+            sink.flush().unwrap();
+        }
+        StepRc {
+            code: u8::from(self.newer.is_none()),
+            msg: String::new(),
+        }
+    }
+    fn mine_quiet(&mut self) -> StepRc {
+        self.inner.mine_quiet()
+    }
+    fn mine_text(&mut self, o: &mut Vec<u8>) -> StepRc {
+        self.inner.mine_text(o)
+    }
+    fn say(&mut self, t: &str, b: &str, a: bool) -> StepRc {
+        self.inner.say(t, b, a)
+    }
+    fn tick(&mut self, w: Option<&Path>, o: &mut Vec<u8>) -> StepRc {
+        self.inner.tick(w, o)
+    }
+    fn acted_list(&mut self, e: &Path, o: &mut Vec<u8>) -> StepRc {
+        self.inner.acted_list(e, o)
+    }
+    fn acted_check(&mut self, e: &Path, s: &str, r: &Path, o: &mut Vec<u8>) -> StepRc {
+        self.inner.acted_check(e, s, r, o)
+    }
+    fn heartbeat(&mut self) -> StepRc {
+        self.inner.heartbeat()
+    }
+    fn pr_head(&mut self, r: &str, n: u64) -> Result<Option<PrHead>, StepRc> {
+        self.inner.pr_head(r, n)
+    }
+    fn open_prs(&mut self, r: &str) -> Result<Vec<OpenPrRef>, StepRc> {
+        self.inner.open_prs(r)
+    }
+}
+
+#[test]
+fn ev_events_that_were_kept_are_delivered_when_the_poll_fails_after_them() {
+    // ("1", None): the retry finds no events (the cursor moved). ("", None): no retry, the poll
+    // ends with 3. ("1", Some): the retry gives only an event that came after the first try.
+    for (delays, newer) in [
+        ("1", None),
+        ("", None),
+        ("1", Some("EVENT 10: info on #4\n")),
+    ] {
+        let rig = Rig::new();
+        let evf = ev(&rig);
+        let mut st = LostAnswer {
+            inner: Scripted::new(&["0||"]).with_mine(&[(0, "demo/app#4 In Progress P1\n")]),
+            tries: 0,
+            newer,
+        };
+        let cmd = copy_events(&rig, "seen");
+        let args = [
+            "--events-file",
+            &evf,
+            "--wake-cmd",
+            &cmd,
+            "--retry-delays",
+            delays,
+        ];
+        assert_eq!(rig.run_with(&mut st, &args), 0, "{delays:?} {newer:?}");
+        let seen = read(&rig.p("seen"));
+        assert_eq!(seen.matches("EVENT 9: answer on #4").count(), 1, "{seen}");
+        assert_eq!(
+            seen.matches("EVENT 10: info on #4").count(),
+            usize::from(newer.is_some()),
+            "{seen}"
+        );
+        assert!(!seen.contains("(no new events)"), "{seen}");
+        assert!(!rig.p("ev.txt.unhandled").exists());
+    }
 }

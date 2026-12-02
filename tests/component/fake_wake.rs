@@ -383,6 +383,78 @@ fn events_wake(
     )
 }
 
+/// The poll of the events file moves the cursor. When the events file cannot be written after
+/// it, the events are in `<events file>.unhandled`, and the next wake delivers them.
+#[test]
+fn a_wake_that_cannot_write_its_events_file_keeps_the_events_for_the_next_wake() {
+    let (fake, c, b) = crew();
+    let st = tempfile::tempdir().unwrap();
+    let s = st.path();
+    let events = s.join("events.txt");
+    let _ = fake.poll_json(&b);
+    let t = ticket(&fake);
+    run_ok(&fake, &c, &["assign", &t.to_string(), "--to", &b.name]);
+    // a directory in the place of the events file: the rename of the new file fails
+    std::fs::create_dir(&events).unwrap();
+    std::fs::write(events.join("x"), "").unwrap();
+    let o = events_wake(&fake, &b, s, &events, "true");
+    assert_eq!(o.code, 4, "{}", o.all());
+    let kept = std::fs::read_to_string(s.join("events.txt.unhandled")).unwrap();
+    assert!(
+        kept.starts_with("== Events (crewboard poll, 20") && kept.contains(&format!("#{t}")),
+        "{kept}"
+    );
+    // the cursor moved: a poll gives the assignment no second time
+    let (again, _) = fake.poll_json(&b);
+    assert!(!again.to_string().contains("assignment"), "{again}");
+    // the fault is gone: the next wake gets the event at the top of its file
+    std::fs::remove_dir_all(&events).unwrap();
+    let o = events_wake(&fake, &b, s, &events, "true");
+    assert_eq!(o.code, 0, "{}", o.all());
+    let text = std::fs::read_to_string(&events).unwrap();
+    assert!(
+        text.starts_with("== An earlier wake ended early.") && text.contains(&format!("#{t}")),
+        "{text}"
+    );
+}
+
+/// The other direction: when the wake cannot keep the events, the poll fails before it moves
+/// the cursor, so a later poll gives the events again.
+#[test]
+fn a_wake_that_cannot_keep_its_events_does_not_move_the_cursor() {
+    use std::os::unix::fs::PermissionsExt;
+    let (fake, c, b) = crew();
+    let st = tempfile::tempdir().unwrap();
+    let s = st.path();
+    let closed = s.join("closed");
+    std::fs::create_dir(&closed).unwrap();
+    let events = closed.join("events.txt");
+    let _ = fake.poll_json(&b);
+    let t = ticket(&fake);
+    run_ok(&fake, &c, &["assign", &t.to_string(), "--to", &b.name]);
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(closed.join("probe"), "").is_ok() {
+        // a user that no mode stops (root): the case cannot be made here
+        eprintln!(
+            "SKIPPED a_wake_that_cannot_keep_its_events_does_not_move_the_cursor: the dir stays writable"
+        );
+        return;
+    }
+    let o = events_wake(&fake, &b, s, &events, "true");
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(o.code, 4, "{}", o.all());
+    let log = std::fs::read_to_string(s.join("wake.log")).unwrap_or_default();
+    assert!(log.contains("cannot keep the events in "), "{log}");
+    assert!(
+        !s.join("stopped").exists(),
+        "a local write fault is no stop"
+    );
+    assert!(!events.exists());
+    let (again, code) = fake.poll_json(&b);
+    assert_eq!(code, 0, "{again}");
+    assert!(again.to_string().contains(&format!("#{t}")), "{again}");
+}
+
 #[test]
 fn the_events_file_the_receipts_and_the_one_redelivery_against_the_fake_board() {
     let (fake, c, b) = crew();

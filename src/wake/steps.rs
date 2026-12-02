@@ -43,6 +43,21 @@ impl StepRc {
 pub trait Steps {
     /// `poll [--quiet]`: 0 events, 1 none, else an error. Without `quiet` the cursor moves.
     fn poll(&mut self, quiet: bool, out: &mut Vec<u8>) -> StepRc;
+    /// The `poll` of the events file: the cursor moves, and the events go to `sink` (written,
+    /// then flushed). The calls in this process hand them over before the cursor moves, so a
+    /// sink that keeps them on disk loses none when the run ends early. This default is for
+    /// calls that give text only (another binary, a test): there the cursor has moved when the
+    /// text arrives.
+    fn poll_events(&mut self, sink: &mut dyn std::io::Write) -> StepRc {
+        let mut out = Vec::new();
+        let rc = self.poll(false, &mut out);
+        if rc.code == 0
+            && let Err(e) = sink.write_all(&out).and_then(|()| sink.flush())
+        {
+            return StepRc::from_stderr(4, &format!("cannot keep the events: {e}"));
+        }
+        rc
+    }
     /// From now on the polls write no heartbeat (`true`), or write it again (`false`). The
     /// wake asks for it while its wake command fails.
     fn hold_heartbeat(&mut self, _hold: bool) {}
@@ -191,6 +206,22 @@ impl Steps for InProcess {
             hold_heartbeat: self.hold_heartbeat,
         };
         match self.with(|ac| ops::watch::poll(ac, opts, out)) {
+            Ok(exit) => StepRc {
+                code: exit.code(),
+                msg: String::new(),
+            },
+            Err(rc) => rc,
+        }
+    }
+
+    fn poll_events(&mut self, sink: &mut dyn std::io::Write) -> StepRc {
+        let opts = ops::watch::PollOpts {
+            json: false,
+            quiet: false,
+            reset_cursor: false,
+            hold_heartbeat: self.hold_heartbeat,
+        };
+        match self.with(|ac| ops::watch::poll_events(ac, opts, sink)) {
             Ok(exit) => StepRc {
                 code: exit.code(),
                 msg: String::new(),

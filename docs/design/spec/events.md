@@ -407,7 +407,11 @@ are over their time (late waits). One rule says who hears of a late wait. `statu
 ## Event receipts
 
 
-`poll` moves the cursor, so an event that a wake with exit 0 did not act on is lost. The wake
+`poll` moves the cursor. Before it does, the wake writes the events of the poll to
+`<F>.unhandled`, so a run that ends before F is written loses none: the next wake gets them at
+the top of F. The wake removes `<F>.unhandled` when F is written.
+
+The cursor has also moved for an event that a wake with exit 0 did not act on. So
 `crewboard wake` (with `--events-file F`) keeps a receipt of each event. It works for every
 runtime, because it runs in the wake command of crewboard and in the CLI, not in a hook of the runtime.
 
