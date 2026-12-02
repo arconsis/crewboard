@@ -1010,3 +1010,30 @@ fn on_the_owner_route_only_the_root_owner_s_merge_counts_also_with_a_maintainer_
     fake.merge_pr_by(o.pr.number, "maint-a");
     close_refused(&fake, &c, &o, "not by the owner");
 }
+
+/// The agent copy of the board config of `a` pins the root owner to the user id `id`.
+fn pin_owner(a: &Agent, id: u64) {
+    let cd = ConfigDir(a.dir.clone());
+    let mut cfg = cd.load_agent(crate::support::board::INITIATIVE).unwrap();
+    cfg.board.owner_id = Some(id);
+    cd.save_agent(&cfg).unwrap();
+}
+
+#[test]
+fn with_a_pinned_owner_id_only_that_account_merges_the_owner_route() {
+    // the fake owner has the user id 1
+    let (fake, c, b) = crew();
+    pin_owner(&c, 1);
+    // a stranger who registered the old login of the renamed owner merges: no owner merge
+    let o = delivered(&fake, &c, &b);
+    fake.pr_file(o.pr.number, ".github/workflows/ci.yml");
+    fake.merge_pr_as(o.pr.number, "fake-owner", 8);
+    close_refused(&fake, &c, &o, "was merged by fake-owner, not by the owner");
+    // control: the renamed owner, with the pinned id under a new login, ends the ticket
+    let o = delivered(&fake, &c, &b);
+    fake.pr_file(o.pr.number, ".github/workflows/ci.yml");
+    fake.merge_pr_as(o.pr.number, "owner-renamed", 1);
+    let r = fake.run(&c.dir, &["close", &o.ts]);
+    assert_eq!(r.code, 0, "{}", r.all());
+    assert_eq!(status(&fake, &o.item), "Done");
+}

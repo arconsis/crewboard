@@ -395,6 +395,7 @@ pub(super) fn post_pull(st: &mut State, repo: &str, body: &str) -> Resp {
         state: "open",
         merged: false,
         merged_by: None,
+        merged_by_id: None,
         mergeable_state: "clean".to_string(),
         behind_by: 0,
         files: Vec::new(),

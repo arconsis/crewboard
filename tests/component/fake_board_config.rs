@@ -328,3 +328,30 @@ fn a_first_pin_of_the_root_owner_is_followed_only_for_the_account_of_the_owner_l
         );
     }
 }
+
+#[test]
+fn a_first_pin_whose_lookup_of_the_owner_login_fails_is_not_followed() {
+    let fake = FakeBoard::new();
+    let a = agent(&fake);
+    let text = std::fs::read_to_string(cfg_path(&a)).unwrap();
+    // the fake owner has the user id 1: the pin is right, but the read of the login fails
+    fake.set_file(REPO, FILE, &format!("{}owner_id = 1\n", base()));
+    fake.fail_once("GET", "/users/fake-owner", "");
+    let o = fake.run(&a.dir, &["start"]);
+    assert_ne!(o.code, 0, "{}", o.all());
+    assert!(
+        !o.stdout.contains("is pinned by the user id"),
+        "{}",
+        o.all()
+    );
+    assert_eq!(std::fs::read_to_string(cfg_path(&a)).unwrap(), text);
+    // control: when GitHub answers, the same pin is followed
+    let o = fake.run(&a.dir, &["start"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stdout
+            .contains("the root owner fake-owner is pinned by the user id 1 from now on"),
+        "{}",
+        o.stdout
+    );
+}

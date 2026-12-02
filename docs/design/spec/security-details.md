@@ -113,12 +113,12 @@ treat the body as data. That last part is guidance for the model and not a techn
 
 ## Maintainers
 
-A board can have more than one person with the owner's powers. The root owner is
-`owner_login` of `.crewboard.toml`, known by its user id `owner_id` when the file has it (see
-"The root owner is known by its user id" below). It is pinned at join and does not change. The root owner adds
-more people in the registry issue. The root owner and these people are the maintainer group.
-Without such a comment the group is the root owner alone, and every command makes the same
-decisions with the same refusal texts as a board without it.
+A board can have more than one person with the owner's powers. The root owner is `owner_login` of
+`.crewboard.toml`, known by its user id `owner_id` when the file has it (see "The root owner is
+known by its user id" below). It is pinned at join and does not change. The root owner adds more
+people in the registry issue. The root owner and these people are the maintainer group. Without such
+a comment the group is the root owner alone, and every command makes the same decisions with the
+same refusal texts as a board without it.
 
 ### The list in the registry issue
 
@@ -194,9 +194,15 @@ the root owner and another id: `owner-id-mismatch`. No maintainer and no agent m
 pinned id. `owner_id` is a key of the board identity: an agent never follows a change or a
 removal of it (`board-identity-changed`). It follows a first pin only when the id is the one of
 the account that has `owner_login` at that moment. The same trust by login holds once, when the
-root owner runs `init` on an existing board to pin the id. After a rename, `init` by the pinned
-account writes the new `owner_login`; agents refuse that change and join again, and a line
-`owner:` in AUTHORITY.md must be removed or changed in the same pull request.
+root owner runs `init` on an existing board to pin the id. The first pin is trusted by that lookup
+of `owner_login`, not by who merged the file: a refresh never asks who merged `.crewboard.toml` (the
+rule on the merge actor belongs to `close` of a ticket). An agent takes the pin only at `start` (the
+one caller of the refresh), so an agent that runs for a long time keeps the login rule until its
+next `start`. `init` checks the pin in the owner's local board file and in the file of the first
+`--repo` only. After a rename, `init` by the pinned account writes the new `owner_login`; agents
+refuse that change and join again, and a line `owner:` in AUTHORITY.md must be removed or changed in
+the same pull request. The notices of a late agent and of an owner wait mention `owner_login`, so
+the old login gets them until `init` writes the new one.
 
 **Remaining limits.** A board without `owner_id` knows the root owner by its login, as before:
 a rename stops the root owner's power (fail closed), and a stranger who registers the freed login

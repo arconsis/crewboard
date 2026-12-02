@@ -93,6 +93,8 @@ struct Pr {
     merged: bool,
     /// `merged_by.login` of a merged PR.
     merged_by: Option<String>,
+    /// `merged_by.id` when a test sets it (`merge_pr_as`), else the id of the login.
+    merged_by_id: Option<u64>,
     mergeable_state: String,
     /// Commits that the head is behind the base (compare endpoint).
     behind_by: u64,
@@ -1614,6 +1616,17 @@ fn user_id(st: &State, login: &str) -> u64 {
         1
     } else {
         2
+    };
+    user_id_or(st, login, default)
+}
+
+/// The user id of the account `login` that merged a PR: the one of [`FakeBoard::set_user_id`],
+/// else the id of the owner for the owner, else 3.
+fn merger_id(st: &State, login: &str) -> u64 {
+    let default = if login.eq_ignore_ascii_case(OWNER) {
+        1
+    } else {
+        3
     };
     user_id_or(st, login, default)
 }

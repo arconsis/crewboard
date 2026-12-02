@@ -255,6 +255,7 @@ impl FakeBoard {
             state: "open",
             merged: false,
             merged_by: None,
+            merged_by_id: None,
             mergeable_state: "clean".to_string(),
             behind_by: 0,
             files: vec!["src/it.rs".to_string()],
@@ -308,6 +309,7 @@ impl FakeBoard {
             state: "open",
             merged: false,
             merged_by: None,
+            merged_by_id: None,
             mergeable_state: "clean".to_string(),
             behind_by: 0,
             files: vec!["src/it.rs".to_string()],
@@ -489,6 +491,15 @@ impl FakeBoard {
         p.merged = true;
         p.merged_by = Some(login.to_string());
         p.state = "closed";
+    }
+
+    /// The account with the user id `id` and the login `login` merges the PR: for example a
+    /// stranger who registered the old login of a renamed owner.
+    pub fn merge_pr_as(&self, number: u64, login: &str, id: u64) {
+        self.merge_pr_by(number, login);
+        let mut st = self.st.lock().unwrap();
+        let p = st.prs.iter_mut().find(|p| p.number == number).expect("PR");
+        p.merged_by_id = Some(id);
     }
 
     /// The PR is closed without a merge.
@@ -921,7 +932,7 @@ fn pull_json(st: &State, p: &Pr) -> Value {
         "base": {"label": format!("{OWNER}:{}", p.base_ref), "ref": p.base_ref,
                  "sha": format!("{:040x}", 0xba5e_u64), "repo": base_repo},
         "merged": p.merged,
-        "merged_by": p.merged_by.as_ref().map(|l| json!({"login": l, "id": super::user_id_or(st, l, 3), "type": "User"})),
+        "merged_by": p.merged_by.as_ref().map(|l| json!({"login": l, "id": p.merged_by_id.unwrap_or_else(|| super::merger_id(st, l)), "type": "User"})),
         "mergeable": !p.merged,
         "mergeable_state": p.mergeable_state,
         "comments": 0,
