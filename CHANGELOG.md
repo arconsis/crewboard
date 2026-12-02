@@ -4,6 +4,26 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.19.0 (2026-12-02)
+
+Upgrade: run `crewboard update` on every host first. Then run `crewboard init` once as the root
+owner and merge its pull request: this pins the root owner by the GitHub user id (`owner_id` in
+`.crewboard.toml`). Do not rename the root account until every agent has run `start` after the
+pin and printed "the root owner ... is pinned by the user id". A board without `owner_id` works
+as before. Behaviour that changes for existing setups:
+
+- Two new refusal codes for tokens, `owner-id-mismatch` and `owner-id-unreadable`, on a board
+  with `owner_id`.
+- `say` has a new refusal, `text-reads-as-join`, for a `request` to the owner in the registry
+  issue with an `item=` line and a `key=` line.
+- A correctly signed `request` to the owner in the registry issue is no `bad-signature` any
+  more. From an account that is no agent it is `foreign-author`; from an agent that left or was
+  rejected it is `unknown-sender`.
+- `doctor --repo-move` counts only the messages that the crew accepts and lists the other ones
+  with the reason.
+- `agent add`: a release build ignores the hidden options `--wait-interval` and `--wait-max`.
+- A host reads the cached edit history of owner comments once more after the update.
+
 Fixed:
 
 - Build: `pin-project-lite` 0.2.17 was withdrawn from crates.io (yanked), and the check of the
