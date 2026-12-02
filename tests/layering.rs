@@ -1087,7 +1087,6 @@ const STILL_NAMES_GITHUB: &[&str] = &[
     "src/ops/needs_owner_sync.rs",
     "src/ops/owner_move.rs",
     "src/ops/repo_migration.rs",
-    "src/ops/report_status.rs",
     "src/ops/retro.rs",
     "src/ops/selftest.rs",
     "src/ops/status.rs",
@@ -1146,7 +1145,7 @@ fn no_new_file_outside_the_github_module_names_a_github_call() {
 /// of the crew first ("one writer per field", the size limits, the ids of the options). A file
 /// that names one of these calls and is not on this list fails the test.
 /// The delete of a built-in workflow has no rule of the crew: its one caller is
-/// `src/builtin_workflows.rs`.
+/// `src/builtin_workflows.rs`. A status update has one caller: `src/ops/report_status.rs`.
 #[test]
 fn only_the_board_calls_the_board_writes_of_the_backend() {
     let marks = [
@@ -1204,6 +1203,33 @@ fn only_the_board_calls_the_board_writes_of_the_backend() {
             "src/github/board.rs"
         ],
         "the files of src/ that name the delete of a workflow"
+    );
+    let posters: Vec<String> = source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src")
+        .filter(|f| {
+            fs::read_to_string(&f.path)
+                .unwrap()
+                .contains("board_add_status_update(")
+        })
+        .map(|f| {
+            f.path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        posters,
+        [
+            "src/backend/board.rs",
+            "src/github/board.rs",
+            "src/ops/report_status.rs"
+        ],
+        "the files of src/ that name the post of a status update"
     );
 }
 
