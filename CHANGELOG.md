@@ -2,6 +2,14 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Changed:
+
+- `agent add`: a release build ignores the two hidden test options `--wait-interval` and
+  `--wait-max`. `--wait-approval` checks every 15 seconds for up to 30 minutes, as the help
+  says. The options were not in the help or in the docs.
+
 ## v0.18.1 (2026-12-02)
 
 Upgrade: run `crewboard update` on each host. Nothing changes on the board. Behaviour that

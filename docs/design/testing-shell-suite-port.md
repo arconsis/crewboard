@@ -42,6 +42,7 @@ GitHub server of `tests/support` or with fakes of the `Steps`, `Cycle`, clock an
 | `lock --crewboard BIN` | `component/agent_env`, the probe tests of `src/ops/lock_cmd` | read only by a build with debug assertions |
 | `monitor --crewboard BIN` | `component/agent_env`, `src/ops/monitor` | read only by a build with debug assertions |
 | `agent add --crewboard BIN` | `component/agent_add` | read only by a build with debug assertions |
+| `agent add --wait-interval`, `--wait-max` | `component/agent_add` | read only by a build with debug assertions; a release build checks every 15 s for up to 30 min |
 | `CREWBOARD_WAKE_OS` | `component/wake_install`, `component/agent_add` | read only by a build with debug assertions |
 | `HOST_LOCK_HOST` | `component/lock_*`, `tests/repeat_cli` | read only by a build with debug assertions |
 | `HOST_LOCK_PS_CMD`, `HOST_LOCK_PARENT_CMD` | `component/lock_*`, `tests/repeat_cli` | read only by a build with debug assertions; `lock --help` and `docs/reference/cli.md` say so |
