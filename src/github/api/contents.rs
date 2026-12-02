@@ -4,14 +4,7 @@ use super::repo_path;
 use crate::github::{Client, GhError};
 use serde_json::Value;
 
-/// One file of a repo, as the contents API gives it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RepoFile {
-    /// The text, or why there is none, as text that completes `<file> ...`.
-    pub text: Result<String, String>,
-    /// The blob SHA; empty when the answer has none.
-    pub sha: String,
-}
+pub use crate::backend::hosting::RepoFile;
 
 /// One file of `repo`, at `git_ref` (`None`: the default branch). `path` and `git_ref` go into
 /// the URL as they are: a caller encodes them when they may hold special characters. A file

@@ -6,6 +6,7 @@
 //! workflow that FAILS with a message until the owner puts the test command in: a green check
 //! that tests nothing would be worse than a red one.
 
+use crate::backend::hosting::Hosting;
 use crate::error::{CbError, CbResult};
 use crate::github::{Client, optional};
 
@@ -81,9 +82,7 @@ pub struct CiPlan {
 
 /// The names of the entries of a directory listing. A missing directory is empty.
 fn names_in(client: &Client, repo: &str, dir: &str, git_ref: &str) -> CbResult<Vec<String>> {
-    let names = optional(crate::github::api::contents::dir_names(
-        client, repo, dir, git_ref,
-    ))?;
+    let names = optional(client.dir_names(repo, dir, git_ref))?;
     Ok(names.unwrap_or_default())
 }
 

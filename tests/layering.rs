@@ -1080,7 +1080,6 @@ const STILL_NAMES_GITHUB: &[&str] = &[
     "src/ops/doctor.rs",
     "src/ops/init.rs",
     "src/ops/init_ci.rs",
-    "src/ops/init_rule.rs",
     "src/ops/join.rs",
     "src/ops/late.rs",
     "src/ops/maintainer.rs",
@@ -1088,7 +1087,6 @@ const STILL_NAMES_GITHUB: &[&str] = &[
     "src/ops/retro.rs",
     "src/ops/selftest.rs",
     "src/ops/status.rs",
-    "src/ops/tickets/owner_applied.rs",
     "src/ops/tickets/owner_merge.rs",
     "src/ops/update_cmd.rs",
     "src/services/branch_guard.rs",
@@ -1332,5 +1330,41 @@ fn only_merge_calls_the_merge_and_the_branch_delete_of_the_backend() {
     assert_eq!(
         callers, want,
         "the files of src/ that name merge_pull( or delete_branch("
+    );
+}
+
+/// The creation of the rule of the default branch has one caller outside the seam:
+/// `src/ops/init_rule.rs`, which `init` runs. The trait method has no parameter for the content
+/// of the rule. The test does not see a request that a file builds itself; the ratchet list is
+/// the guard for that.
+#[test]
+fn only_init_rule_calls_the_creation_of_the_branch_rule() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let rule_makers: Vec<String> = source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src")
+        .filter(|f| {
+            fs::read_to_string(&f.path)
+                .unwrap()
+                .contains("require_pull_request_on_default_branch(")
+        })
+        .map(|f| {
+            f.path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        rule_makers,
+        [
+            "src/backend/hosting.rs",
+            "src/github/hosting.rs",
+            "src/ops/init_rule.rs",
+        ],
+        "the files of src/ that name the creation of the branch rule"
     );
 }

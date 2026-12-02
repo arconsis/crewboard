@@ -40,6 +40,14 @@ Changed:
   scheduler unit that sets `CREWBOARD_WAKE_CMD` and runs `crewboard wake` without `--wake-cmd`
   now stops with "no wake command (--runtime, --wake-cmd or --tick)" (exit 64); put the command
   into `--wake-cmd`.
+- Code: six more calls are behind the trait `Hosting`: one file of a repo and the names in a
+  directory (the patch check of the owner route, the test command of `init --with-ci`), and
+  for the rule of the default branch that `init` makes the three reads (is the branch
+  protected, does a rule apply, does the rule of crewboard exist) and the creation. The request
+  body of that rule is now in `src/github/hosting.rs`; `src/ops/init_rule.rs` keeps the order
+  of the reads, the decision and the report lines. Two more request traces cover `init` on a
+  new board, without and with `--with-ci`. The list of files outside `src/github/` that name a
+  GitHub call went from 24 to 22. No behaviour changes.
 - Code: the label calls of `src/labels.rs` (does a label exist, create it, put it on an issue,
   take it off) are behind the trait `Record`. `src/labels.rs` keeps which label goes on which
   issue, the colors and the rule of the write cap, and names no REST path any more. `init` and

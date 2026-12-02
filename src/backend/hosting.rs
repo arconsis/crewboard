@@ -1,5 +1,7 @@
-//! Pull requests (fact 10 of `docs/design/backend-contract.md`): the reads of a pull request
-//! (one PR, the open ones, the files of one), the merge at a commit, and the delete of a branch.
+//! The repo and its pull requests (facts 8 to 10 of `docs/design/backend-contract.md`): the
+//! reads of a pull request (one PR, the open ones, the files of one), the merge at a commit, the
+//! delete of a branch, reads of a repo (a file, a directory, a comparison, the branches), and
+//! the rule of the default branch that `init` makes.
 
 use crate::base::BackendError;
 
@@ -65,6 +67,15 @@ pub enum Order {
 pub struct PullFile {
     pub filename: String,
     pub previous_filename: Option<String>,
+}
+
+/// One file of a repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoFile {
+    /// The text, or why there is none, as text that completes `<file> ...`.
+    pub text: Result<String, String>,
+    /// The blob SHA; empty when the answer has none.
+    pub sha: String,
 }
 
 /// The answer to "which branches start with this text" ([`Hosting::first_branch_starting`]).
@@ -164,4 +175,42 @@ pub trait Hosting {
         base: &str,
         head: &str,
     ) -> Result<Vec<PullFile>, BackendError>;
+
+    /// One file of `repo` at `git_ref` (`None`: the default branch). `path` and `git_ref` go
+    /// into the request as they are: a caller encodes them when they may hold special
+    /// characters. A file that is not there is the "not found" error of the server.
+    fn repo_file(
+        &self,
+        repo: &str,
+        path: &str,
+        git_ref: Option<&str>,
+    ) -> Result<RepoFile, BackendError>;
+
+    /// The names of the entries of the directory `dir` of `repo` at `git_ref` (`dir` empty:
+    /// the root). An answer that is no list gives no names. A directory that is not there is
+    /// the "not found" error of the server.
+    fn dir_names(&self, repo: &str, dir: &str, git_ref: &str) -> Result<Vec<String>, BackendError>;
+
+    /// Is the branch protected by the older kind of rule? `None`: the answer does not say, or
+    /// the read failed.
+    fn branch_protected(&self, repo: &str, branch: &str) -> Option<bool>;
+
+    /// Does a rule of the newer kind apply to the branch? `None`: the answer does not say, or
+    /// the read failed.
+    fn branch_has_rules(&self, repo: &str, branch: &str) -> Option<bool>;
+
+    /// The state of the rule `name` of `repo` (for example `active`), or `unknown` when the
+    /// rule names none. `None`: the answer of one read of the rules does not hold such a rule
+    /// (there is none, the answer is no list, or the list is longer than the answer), or the
+    /// read failed.
+    fn rule_state(&self, repo: &str, name: &str) -> Option<String>;
+
+    /// Create the rule `name` for the default branch of `repo`: a change needs a pull request
+    /// (no approval is required), no force push, no deletion. A repo admin can pass it, on a
+    /// pull request only.
+    fn require_pull_request_on_default_branch(
+        &self,
+        repo: &str,
+        name: &str,
+    ) -> Result<(), BackendError>;
 }
