@@ -66,8 +66,8 @@ imports neither `cli/` nor `wake/`. `tests/layering.rs` fails when:
 - the files of `ops/` or of `lock/` have an import cycle, or one of them uses `super::super::`.
 
 The rule of the design: modules that decide are pure. They take facts and return a verdict. The
-modules that call GitHub are `github/`, `board.rs`, `feed.rs`, `labels.rs`,
-`builtin_workflows.rs`, `services/`, `ctx/` and `ops/`. `domain/` imports no module that does
+modules that call GitHub, directly or through a trait of `backend/`, are `github/`, `board.rs`,
+`feed.rs`, `labels.rs`, `builtin_workflows.rs`, `services/`, `ctx/` and `ops/`. `domain/` imports no module that does
 I/O. `tests/layering.rs` freezes the import graph.
 
 ## Module map
@@ -163,8 +163,11 @@ run and are required.
 The second is `Hosting` (`src/backend/hosting.rs`, implemented in `src/github/hosting.rs`): the
 reads of a pull request, the merge at the verified SHA and the delete of a branch.
 The third is `BoardStore` (`src/backend/board.rs`, implemented in `src/github/board.rs`): the
-reads of the board. `Board` (`src/board.rs`) calls it and keeps the rules; the writes of the
-board are still in `src/board.rs`. Every other read and every write still calls GitHub directly.
+reads and the writes of the board and the calls for the built-in workflows of the project.
+`Board` (`src/board.rs`) is the one caller of a write of a value, a row or an option list, and
+it checks the rules first. The delete of a built-in workflow has no rule of the crew; its one
+caller is `src/builtin_workflows.rs`. Every other read and every write still calls GitHub
+directly.
 `tests/layering.rs` lists the files outside `src/github/` that name a GitHub call; the list may
 only get shorter.
 

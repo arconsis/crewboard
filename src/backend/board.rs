@@ -1,6 +1,7 @@
 //! The board: the shared table of tickets and agents (fact 12 of
-//! `docs/design/backend-contract.md`). This step has the reads: the schema, items by id, the
-//! item listing and the row of an agent.
+//! `docs/design/backend-contract.md`): the schema, items by id, the item listing, the row of an
+//! agent, the writes of a value, of a row and of the options of a field, and the automations of
+//! the board that write behind the crew.
 //!
 //! The rules of the board are not here. `crate::board::Board` keeps "one writer per field" and
 //! the size limits, and it calls this trait.
@@ -117,7 +118,35 @@ pub enum Missing {
     IsNone,
 }
 
-/// The reads of the board.
+/// A value for one field of one item, as the server takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellValue<'a> {
+    Text(&'a str),
+    /// A single-select option by its id.
+    OptionId(&'a str),
+    Number(i64),
+    Clear,
+}
+
+/// One option in a write of the whole option list of a field. `id: None` is a new option.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptionInput {
+    pub id: Option<String>,
+    pub name: String,
+}
+
+/// One automation of the board (on GitHub: a workflow of the project).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Workflow {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+}
+
+/// The reads and the writes of the board. A write of a value, a row or an option list checks no
+/// rule of the crew here: its one caller is `crate::board::Board`, which checks first. The
+/// delete of an automation has no rule of the crew; its one caller is
+/// `crate::builtin_workflows`.
 pub trait BoardStore {
     /// The owner of the boards of `login`.
     fn board_owner(&self, login: &str) -> Result<OwnerInfo, BackendError>;
@@ -148,4 +177,58 @@ pub trait BoardStore {
 
     /// The draft issue behind an item. `None` if the item is not a draft issue.
     fn board_draft(&self, item_id: &str) -> Result<Option<Draft>, BackendError>;
+
+    /// Write (or clear) the value of the field `field_id` on one item.
+    fn board_write(
+        &self,
+        project_id: &str,
+        item_id: &str,
+        field_id: &str,
+        value: CellValue<'_>,
+    ) -> Result<(), BackendError>;
+
+    /// Add the issue `content_id` to the board. An issue that is on the board returns its item
+    /// id. Returns the item id.
+    fn board_add_issue(&self, project_id: &str, content_id: &str) -> Result<String, BackendError>;
+
+    /// Create a draft item. Returns its item id.
+    fn board_add_draft(
+        &self,
+        project_id: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<String, BackendError>;
+
+    /// Write the body of a draft issue.
+    fn board_set_draft_body(&self, draft_id: &str, body: &str) -> Result<(), BackendError>;
+
+    /// Create the number field `name`.
+    fn board_add_number_field(&self, project_id: &str, name: &str) -> Result<(), BackendError>;
+
+    /// Replace the whole option list of the single-select field `field`. An option of `desired`
+    /// with an id keeps the color and the description that `field` has for that id.
+    fn board_set_options(
+        &self,
+        field: &FieldInfo,
+        desired: &[OptionInput],
+    ) -> Result<(), BackendError>;
+
+    /// The automations of the board `number` of `owner`.
+    fn board_workflows(
+        &self,
+        owner: &str,
+        kind: &OwnerKind,
+        number: u64,
+    ) -> Result<Vec<Workflow>, BackendError>;
+
+    /// Delete one automation of the board.
+    fn board_delete_workflow(&self, workflow_id: &str) -> Result<(), BackendError>;
+
+    /// The account that made the last `Status` change of an issue. `None`: the server cannot
+    /// tell (it has no such change, or its list of changes is cut).
+    fn board_last_status_actor(
+        &self,
+        repo: &str,
+        issue: u64,
+    ) -> Result<Option<String>, BackendError>;
 }

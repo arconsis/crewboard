@@ -67,6 +67,12 @@ Changed:
   `merge` prints a warning. Git permits no such branch name, so no real branch is affected. The
   list of files outside `src/github/` that name a GitHub call went from 38 to 37. No other
   behaviour changes.
+- Code: the writes of the board (a value, a row, the body of an agent row, a number field, the
+  options of a field) and the calls for the built-in workflows of the project are behind the
+  same trait (`BoardStore`). `Board` still checks the rules first and then calls the trait;
+  `tests/layering.rs` now fails when another file calls a board write. `src/board.rs` and
+  `src/builtin_workflows.rs` hold no GraphQL document any more. The list of files outside
+  `src/github/` that name a GitHub call lost `src/builtin_workflows.rs`. No behaviour changes.
 - Code: the reads of the board (the schema, items by id, the issue bodies, the item listing, the
   row of an agent) are behind a trait (`BoardStore` in `src/backend/board.rs`, implemented in
   `src/github/board.rs`). `Board` in `src/board.rs` keeps its methods and its rules and calls

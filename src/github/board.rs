@@ -1,10 +1,10 @@
-//! The board on GitHub (a Project v2): [`BoardStore`] for the client. The GraphQL documents of
-//! the reads and the parsers of their answers are here.
+//! The board on GitHub (a Project v2): [`BoardStore`] for the client. The GraphQL documents, the
+//! parsers of their answers and the read of the workflows of the project are here.
 
 use super::{Client, GhError};
 use crate::backend::board::{
-    BoardSchema, BoardStore, Draft, FieldInfo, IssueBody, ItemSnapshot, ListedValue, Missing,
-    OptionInfo, OwnerInfo, OwnerKind,
+    BoardSchema, BoardStore, CellValue, Draft, FieldInfo, IssueBody, ItemSnapshot, ListedValue,
+    Missing, OptionInfo, OptionInput, OwnerInfo, OwnerKind, Workflow,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -273,6 +273,81 @@ fn each_item_page(
     ))
 }
 
+/// The option list of an `updateProjectV2Field` call. GitHub replaces the whole list, and an
+/// option sent without its id gets a new id, which empties that value on every item. So
+/// every option that has an id is sent WITH its id, its color and its description.
+fn options_payload(f: &FieldInfo, desired: &[OptionInput]) -> Vec<Value> {
+    desired
+        .iter()
+        .map(|d| {
+            let known = d
+                .id
+                .as_ref()
+                .and_then(|id| f.options.iter().find(|o| &o.id == id));
+            let mut o = json!({
+                "name": d.name,
+                "color": known.map_or_else(|| default_color(&d.name).to_string(), |k| k.color.clone()),
+                "description": known.map(|k| k.description.clone()).unwrap_or_default(),
+            });
+            if let Some(id) = &d.id {
+                o["id"] = json!(id);
+            }
+            o
+        })
+        .collect()
+}
+
+/// Colors for the options we create. Others are gray.
+pub fn default_color(name: &str) -> &'static str {
+    match name {
+        "Work" | "Ready" | "requested" => "BLUE",
+        "Agent" | "Done" | "active" => "GREEN",
+        "Backlog" | "left" => "GRAY",
+        "In Progress" | "approved" | "paused" => "YELLOW",
+        "Review" | "Dev" => "PURPLE",
+        "Blocked" | "draining" => "RED",
+        "Coordinator" => "ORANGE",
+        _ => "GRAY",
+    }
+}
+
+/// The workflows in a `workflows(first:30){nodes{id number name enabled}}` answer.
+fn parse_workflows(v: &Value) -> Result<Vec<Workflow>, GhError> {
+    let nodes = v
+        .pointer("/workflows/nodes")
+        .and_then(Value::as_array)
+        .ok_or_else(|| GhError::Shape("project has no workflows.nodes".into()))?;
+    Ok(nodes
+        .iter()
+        .filter_map(|n| {
+            Some(Workflow {
+                id: n.get("id")?.as_str()?.to_string(),
+                name: n.get("name")?.as_str()?.to_string(),
+                enabled: n.get("enabled")?.as_bool()?,
+            })
+        })
+        .collect())
+}
+
+/// The actor of the last `project_v2_item_status_changed` event of a timeline. `None`: the
+/// timeline has no such event.
+fn last_status_actor(timeline: &[Value]) -> Option<String> {
+    timeline
+        .iter()
+        .rev()
+        .find(|e| e.get("event").and_then(Value::as_str) == Some("project_v2_item_status_changed"))
+        .and_then(|e| e.pointer("/actor/login").and_then(Value::as_str))
+        .map(str::to_string)
+}
+
+/// The id at `pointer` of the answer of a mutation, or a shape error that names `what`.
+fn id_at(d: &Value, pointer: &str, what: &str) -> Result<String, GhError> {
+    d.pointer(pointer)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| GhError::Shape(what.into()))
+}
+
 impl BoardStore for Client {
     fn board_owner(&self, login: &str) -> Result<OwnerInfo, GhError> {
         let u = super::api::users::get(self, login)?;
@@ -398,6 +473,127 @@ impl BoardStore for Client {
                 .to_string(),
         }))
     }
+
+    fn board_write(
+        &self,
+        project_id: &str,
+        item_id: &str,
+        field_id: &str,
+        value: CellValue<'_>,
+    ) -> Result<(), GhError> {
+        match value {
+            CellValue::Text(t) => self.graphql(
+                "mutation($p:ID!,$i:ID!,$f:ID!,$t:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{text:$t}}){projectV2Item{id}}}",
+                json!({"p": project_id, "i": item_id, "f": field_id, "t": t}),
+            )?,
+            CellValue::OptionId(o) => self.graphql(
+                "mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}",
+                json!({"p": project_id, "i": item_id, "f": field_id, "o": o}),
+            )?,
+            CellValue::Number(n) => self.graphql(
+                "mutation($p:ID!,$i:ID!,$f:ID!,$n:Float!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{number:$n}}){projectV2Item{id}}}",
+                json!({"p": project_id, "i": item_id, "f": field_id, "n": n as f64}),
+            )?,
+            CellValue::Clear => self.graphql(
+                "mutation($p:ID!,$i:ID!,$f:ID!){clearProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f}){projectV2Item{id}}}",
+                json!({"p": project_id, "i": item_id, "f": field_id}),
+            )?,
+        };
+        Ok(())
+    }
+
+    fn board_add_issue(&self, project_id: &str, content_id: &str) -> Result<String, GhError> {
+        let d = self.graphql(
+            "mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}",
+            json!({"p": project_id, "c": content_id}),
+        )?;
+        id_at(
+            &d,
+            "/addProjectV2ItemById/item/id",
+            "addProjectV2ItemById returned no item id",
+        )
+    }
+
+    fn board_add_draft(
+        &self,
+        project_id: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<String, GhError> {
+        let d = self.graphql(
+            "mutation($p:ID!,$t:String!,$b:String!){addProjectV2DraftIssue(input:{projectId:$p,title:$t,body:$b}){projectItem{id}}}",
+            json!({"p": project_id, "t": title, "b": body}),
+        )?;
+        id_at(
+            &d,
+            "/addProjectV2DraftIssue/projectItem/id",
+            "addProjectV2DraftIssue returned no item id",
+        )
+    }
+
+    fn board_set_draft_body(&self, draft_id: &str, body: &str) -> Result<(), GhError> {
+        let d = self.graphql(
+            "mutation($d:ID!,$b:String!){updateProjectV2DraftIssue(input:{draftIssueId:$d,body:$b}){draftIssue{id}}}",
+            json!({"d": draft_id, "b": body}),
+        )?;
+        id_at(
+            &d,
+            "/updateProjectV2DraftIssue/draftIssue/id",
+            "updateProjectV2DraftIssue returned no draft issue",
+        )
+        .map(|_| ())
+    }
+
+    fn board_add_number_field(&self, project_id: &str, name: &str) -> Result<(), GhError> {
+        self.graphql(
+            "mutation($p:ID!,$n:String!){createProjectV2Field(input:{projectId:$p,dataType:NUMBER,name:$n}){projectV2Field{... on ProjectV2Field{id}}}}",
+            json!({"p": project_id, "n": name}),
+        )?;
+        Ok(())
+    }
+
+    fn board_set_options(&self, field: &FieldInfo, desired: &[OptionInput]) -> Result<(), GhError> {
+        let inputs = options_payload(field, desired);
+        self.graphql(
+            "mutation($f:ID!,$o:[ProjectV2SingleSelectFieldOptionInput!]!){updateProjectV2Field(input:{fieldId:$f,singleSelectOptions:$o}){projectV2Field{... on ProjectV2SingleSelectField{id}}}}",
+            json!({"f": field.id, "o": inputs}),
+        )?;
+        Ok(())
+    }
+
+    fn board_workflows(
+        &self,
+        owner: &str,
+        kind: &OwnerKind,
+        number: u64,
+    ) -> Result<Vec<Workflow>, GhError> {
+        let root = graphql_root(kind);
+        let q = format!(
+            "query($l:String!,$n:Int!){{{root}(login:$l){{projectV2(number:$n){{workflows(first:30){{nodes{{id number name enabled}}}}}}}}}}"
+        );
+        let d = self.graphql(&q, json!({"l": owner, "n": number}))?;
+        let p = d
+            .pointer(&format!("/{root}/projectV2"))
+            .filter(|p| p.is_object())
+            .ok_or_else(|| GhError::Shape("project not found in the workflows answer".into()))?;
+        parse_workflows(p)
+    }
+
+    fn board_delete_workflow(&self, workflow_id: &str) -> Result<(), GhError> {
+        self.graphql(
+            "mutation($w:ID!){deleteProjectV2Workflow(input:{workflowId:$w}){deletedWorkflowId}}",
+            json!({"w": workflow_id}),
+        )?;
+        Ok(())
+    }
+
+    fn board_last_status_actor(&self, repo: &str, issue: u64) -> Result<Option<String>, GhError> {
+        let t = super::api::issues::timeline(self, repo, issue)?;
+        if t.truncated {
+            return Ok(None);
+        }
+        Ok(last_status_actor(&t.items))
+    }
 }
 
 #[cfg(test)]
@@ -470,5 +666,100 @@ mod tests {
         let mut n = node();
         n.as_object_mut().unwrap().remove("fieldValues");
         assert!(parse_item_node(&n).is_err());
+    }
+
+    fn project_json() -> Value {
+        json!({
+            "id": "PVT_x", "number": 15, "title": "t", "url": "https://x", "public": false,
+            "fields": {"nodes": [
+                {"__typename": "ProjectV2Field", "id": "F1", "name": "Gate", "dataType": "TEXT"},
+                {"__typename": "ProjectV2SingleSelectField", "id": "F2", "name": "Kind", "dataType": "SINGLE_SELECT",
+                 "options": [{"id": "o1", "name": "Work", "color": "BLUE", "description": ""},
+                             {"id": "o2", "name": "Agent", "color": "GREEN", "description": "d"}]},
+                {}
+            ]}
+        })
+    }
+
+    #[test]
+    fn colors_are_known_for_our_names() {
+        assert_eq!(default_color("Blocked"), "RED");
+        assert_eq!(default_color("claude@host-a"), "GRAY");
+    }
+
+    #[test]
+    fn the_options_payload_keeps_every_existing_id_color_and_description() {
+        let b = parse_schema(&project_json(), OwnerKind::Org).unwrap();
+        let f = &b.fields["Kind"];
+        let inputs = |d: &[crate::rules::options::DesiredOption]| -> Vec<OptionInput> {
+            d.iter()
+                .map(|d| OptionInput {
+                    id: d.id.clone(),
+                    name: d.name.clone(),
+                })
+                .collect()
+        };
+        // an add: the complete list, the two old options with their ids, the new one without
+        let desired = crate::rules::options::merge_options(
+            &f.options
+                .iter()
+                .map(|o| crate::rules::options::OptionEntry {
+                    id: o.id.clone(),
+                    name: o.name.clone(),
+                })
+                .collect::<Vec<_>>(),
+            &crate::rules::options::OptionChange::Add { name: "P9".into() },
+        )
+        .unwrap();
+        let p = options_payload(f, &inputs(&desired));
+        assert_eq!(p.len(), 3);
+        assert_eq!(
+            (p[0]["id"].as_str(), p[0]["name"].as_str()),
+            (Some("o1"), Some("Work"))
+        );
+        assert_eq!(
+            (p[1]["id"].as_str(), p[1]["color"].as_str()),
+            (Some("o2"), Some("GREEN"))
+        );
+        assert_eq!(p[1]["description"], "d");
+        assert!(p[2].get("id").is_none(), "a new option has no id: {}", p[2]);
+        // control: a list built without the ids sends no ids (this is what wipes values)
+        let bad = vec![OptionInput {
+            id: None,
+            name: "Work".into(),
+        }];
+        assert!(options_payload(f, &bad)[0].get("id").is_none());
+    }
+
+    #[test]
+    fn the_workflows_answer_is_parsed_and_a_wrong_shape_is_an_error() {
+        let v = json!({"workflows": {"nodes": [
+            {"id": "W1", "number": 1, "name": "Item closed", "enabled": true},
+            {"id": "W2", "number": 2, "name": "Item reopened", "enabled": false},
+        ]}});
+        let got = parse_workflows(&v).unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(
+            (got[0].id.as_str(), got[0].name.as_str()),
+            ("W1", "Item closed")
+        );
+        assert!(got[0].enabled && !got[1].enabled);
+        assert!(parse_workflows(&json!({"workflows": null})).is_err());
+    }
+
+    #[test]
+    fn the_last_status_change_names_the_actor() {
+        let t = [
+            json!({"event": "project_v2_item_status_changed", "actor": {"login": "crew-account"}}),
+            json!({"event": "commented", "actor": {"login": "someone"}}),
+            json!({"event": "project_v2_item_status_changed", "actor": {"login": "github-project-automation[bot]"}}),
+            json!({"event": "labeled", "actor": {"login": "crew-account"}}),
+        ];
+        assert_eq!(
+            last_status_actor(&t).as_deref(),
+            Some("github-project-automation[bot]")
+        );
+        assert_eq!(last_status_actor(&[json!({"event": "commented"})]), None);
+        assert_eq!(last_status_actor(&[]), None);
     }
 }

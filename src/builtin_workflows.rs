@@ -17,9 +17,12 @@
 //! last writer, so only the issue timeline (`project_v2_item_status_changed`, `actor.login`)
 //! names who changed `Status`.
 
-use crate::board::{Board, graphql_root};
-use crate::github::{Client, GhError};
-use serde_json::{Value, json};
+use crate::backend::board::BoardStore;
+use crate::base::GhError;
+use crate::board::Board;
+use crate::github::Client;
+
+pub use crate::backend::board::Workflow;
 
 /// The four built-in workflows that write `Status` on every new project. `init` deletes them. The names are GitHub's names (checked on 2026-10-25); the match
 /// ignores case and spacing ([`is_deleted`]).
@@ -78,45 +81,9 @@ pub const AUTOMATION_LOGIN: &str = "github-project-automation";
 /// The text that the watch adds to a `status-changed` event that GitHub automation made.
 pub const AUTOMATION_MARK: &str = "(by GitHub automation)";
 
-/// One workflow of a project.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Workflow {
-    pub id: String,
-    pub name: String,
-    pub enabled: bool,
-}
-
-/// The workflows in a `workflows(first:30){nodes{id number name enabled}}` answer.
-pub fn parse_workflows(v: &Value) -> Result<Vec<Workflow>, GhError> {
-    let nodes = v
-        .pointer("/workflows/nodes")
-        .and_then(Value::as_array)
-        .ok_or_else(|| GhError::Shape("project has no workflows.nodes".into()))?;
-    Ok(nodes
-        .iter()
-        .filter_map(|n| {
-            Some(Workflow {
-                id: n.get("id")?.as_str()?.to_string(),
-                name: n.get("name")?.as_str()?.to_string(),
-                enabled: n.get("enabled")?.as_bool()?,
-            })
-        })
-        .collect())
-}
-
-/// Read the workflows of the board. The owner type picks the GraphQL root, as `Board::load`
-/// does.
+/// Read the workflows of the board.
 pub fn read(client: &Client, board: &Board) -> Result<Vec<Workflow>, GhError> {
-    let root = graphql_root(&board.owner_kind);
-    let q = format!(
-        "query($l:String!,$n:Int!){{{root}(login:$l){{projectV2(number:$n){{workflows(first:30){{nodes{{id number name enabled}}}}}}}}}}"
-    );
-    let d = client.graphql(&q, json!({"l": board.owner, "n": board.number}))?;
-    let p = d
-        .pointer(&format!("/{root}/projectV2"))
-        .filter(|p| p.is_object())
-        .ok_or_else(|| GhError::Shape("project not found in the workflows answer".into()))?;
-    parse_workflows(p)
+    client.board_workflows(&board.owner, &board.owner_kind, board.number)
 }
 
 /// Is this workflow (by its name) one of [`DELETED`]? The match ignores case, and trims and
@@ -138,13 +105,9 @@ pub fn to_delete(workflows: &[Workflow]) -> Vec<&Workflow> {
     workflows.iter().filter(|w| is_deleted(&w.name)).collect()
 }
 
-/// Delete one workflow (`deleteProjectV2Workflow`). One way: the API cannot create it again.
+/// Delete one workflow. One way: the API cannot create it again.
 pub fn delete(client: &Client, workflow: &Workflow) -> Result<(), GhError> {
-    client.graphql(
-        "mutation($w:ID!){deleteProjectV2Workflow(input:{workflowId:$w}){deletedWorkflowId}}",
-        json!({"w": workflow.id}),
-    )?;
-    Ok(())
+    client.board_delete_workflow(&workflow.id)
 }
 
 /// Delete every workflow of [`DELETED`] that the board has, and call `on_deleted` with the name
@@ -218,17 +181,6 @@ pub fn is_automation(login: &str) -> bool {
     crate::base::Login::of(login.strip_suffix("[bot]").unwrap_or(login)).is(AUTOMATION_LOGIN)
 }
 
-/// The actor of the last `project_v2_item_status_changed` event of a timeline. `None`: the
-/// timeline has no such event.
-pub fn last_status_actor(timeline: &[Value]) -> Option<String> {
-    timeline
-        .iter()
-        .rev()
-        .find(|e| e.get("event").and_then(Value::as_str) == Some("project_v2_item_status_changed"))
-        .and_then(|e| e.pointer("/actor/login").and_then(Value::as_str))
-        .map(str::to_string)
-}
-
 /// Did GitHub automation make the last `Status` change of this issue? One timeline read, every
 /// page (100 events each). `Ok(None)`: it cannot tell, because the timeline has no status event
 /// or is cut at `MAX_PAGES` pages (the newest events are on the pages that were not read).
@@ -237,11 +189,9 @@ pub fn automation_changed_status(
     repo: &str,
     issue: u64,
 ) -> Result<Option<bool>, GhError> {
-    let t = crate::github::api::issues::timeline(client, repo, issue)?;
-    if t.truncated {
-        return Ok(None);
-    }
-    Ok(last_status_actor(&t.items).map(|a| is_automation(&a)))
+    Ok(client
+        .board_last_status_actor(repo, issue)?
+        .map(|a| is_automation(&a)))
 }
 
 #[cfg(test)]
@@ -351,42 +301,10 @@ mod tests {
     }
 
     #[test]
-    fn the_workflows_answer_is_parsed_and_a_wrong_shape_is_an_error() {
-        let v = json!({"workflows": {"nodes": [
-            {"id": "W1", "number": 1, "name": "Item closed", "enabled": true},
-            {"id": "W2", "number": 2, "name": "Item reopened", "enabled": false},
-        ]}});
-        let got = parse_workflows(&v).unwrap();
-        assert_eq!(got.len(), 2);
-        assert_eq!(
-            (got[0].id.as_str(), got[0].name.as_str()),
-            ("W1", "Item closed")
-        );
-        assert!(got[0].enabled && !got[1].enabled);
-        assert!(parse_workflows(&json!({"workflows": null})).is_err());
-    }
-
-    #[test]
     fn the_automation_login_is_known_with_and_without_the_bot_suffix() {
         assert!(is_automation("github-project-automation[bot]"));
         assert!(is_automation("github-project-automation"));
         assert!(!is_automation("crew-account"));
         assert!(!is_automation("github-actions[bot]"));
-    }
-
-    #[test]
-    fn the_last_status_change_names_the_actor() {
-        let t = [
-            json!({"event": "project_v2_item_status_changed", "actor": {"login": "crew-account"}}),
-            json!({"event": "commented", "actor": {"login": "someone"}}),
-            json!({"event": "project_v2_item_status_changed", "actor": {"login": "github-project-automation[bot]"}}),
-            json!({"event": "labeled", "actor": {"login": "crew-account"}}),
-        ];
-        assert_eq!(
-            last_status_actor(&t).as_deref(),
-            Some("github-project-automation[bot]")
-        );
-        assert_eq!(last_status_actor(&[json!({"event": "commented"})]), None);
-        assert_eq!(last_status_actor(&[]), None);
     }
 }
