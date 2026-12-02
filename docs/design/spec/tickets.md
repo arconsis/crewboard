@@ -364,7 +364,8 @@ and writes `Status`. The comment puts the move into the signed log. A drag on th
 - A target that the board and the log both show is no change. A target that only the board
   shows gets the comment and no `Status` write.
 
-Only a comment of the board's `owner_login` counts, and only if no other account edited it
+Only a comment of the root owner (the board's `owner_id`, else its `owner_login`) counts, and
+only if no other account edited it
 ([Edited owner comments](security-details.md#edited-owner-comments)). It also answers an open
 question to the owner. The move keeps the assignee.
 
@@ -665,7 +666,7 @@ to Done from any status but Done and Dropped when all of these hold:
 
 1. The issue is closed.
 2. A PR in a repo of the initiative is merged, and its body closes this issue.
-3. The merge actor is the board's `owner_login`.
+3. The merge actor is the root owner (the board's `owner_id`, else its `owner_login`).
 
 The PR comes from the latest `done` of the assignee, else from the cross-references of the issue
 (at most 8 PRs).

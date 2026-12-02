@@ -264,9 +264,13 @@ fn check_args(a: &InitArgs<'_>) -> CbResult<()> {
     Ok(())
 }
 
-/// The token must be the owner's, and it must have the `project` scope. Returns the owner login.
-/// Nothing is written yet.
-fn check_owner(client: &Client, a: &InitArgs<'_>, rep: &mut Report) -> CbResult<String> {
+/// The token must be the owner's, and it must have the `project` scope. Returns the owner login
+/// and the user id of the token, which `init` pins as `owner_id`. Nothing is written yet.
+fn check_owner(
+    client: &Client,
+    a: &InitArgs<'_>,
+    rep: &mut Report,
+) -> CbResult<(String, Option<u64>)> {
     let viewer = client.viewer_login()?;
     // the owner that init writes into the board config: the token must be that account
     let owner_login = a.owner_login.map_or(viewer.clone(), str::to_string);
@@ -279,7 +283,62 @@ fn check_owner(client: &Client, a: &InitArgs<'_>, rep: &mut Report) -> CbResult<
     // before any write: the board needs the `project` scope of the owner token
     check_owner_scope(client, &viewer)?;
     rep.line(format!("owner: {owner_login}"));
-    Ok(owner_login)
+    Ok((owner_login, client.viewer_id()?))
+}
+
+/// An existing board config (`tables`: the file and where it is) that pins the user id of the
+/// root owner (`owner_id`): only that account runs `init` again. A token of another user id, or
+/// without one, is refused before the first write. When the pinned account has a new login, the
+/// report says that `owner_login` changes to it. Returns the lines for the report.
+fn check_pinned_owner(
+    tables: &[(&str, &toml::Table)],
+    viewer: &str,
+    viewer_id: Option<u64>,
+) -> CbResult<Vec<String>> {
+    let mut lines = Vec::new();
+    for (what, t) in tables {
+        let Some(value) = t.get("owner_id") else {
+            continue;
+        };
+        // a key that is there but no user id is refused, never skipped (fail closed)
+        let pinned = value
+            .as_integer()
+            .and_then(|i| u64::try_from(i).ok())
+            .filter(|&i| i > 0)
+            .ok_or_else(|| {
+                CbError::config(format!(
+                    "{what}: owner_id must be a GitHub user id above 0 (it is {value}). Nothing was written"
+                ))
+            })?;
+        match viewer_id {
+            Some(id) if id == pinned => {
+                if let Some(old) = t.get("owner_login").and_then(toml::Value::as_str)
+                    && !crate::base::Login::of(old).is(viewer)
+                {
+                    lines.push(format!(
+                        "owner: {what} names the root owner {old}; the pinned user id {pinned} is {viewer} now, so owner_login changes to {viewer} (the name for display; the id decides)"
+                    ));
+                }
+            }
+            None => {
+                return Err(CbError::refused(
+                    ids::OWNER_ID_UNREADABLE,
+                    format!(
+                        "{what} pins the user id {pinned} of the root owner (owner_id), and GitHub gave no user id for the token of {viewer}. Only the root owner runs init again. Nothing was written"
+                    ),
+                ));
+            }
+            Some(id) => {
+                return Err(CbError::refused(
+                    ids::OWNER_ID_MISMATCH,
+                    format!(
+                        "{what} pins the user id {pinned} of the root owner (owner_id); this token is {viewer} with the user id {id}. Only the root owner runs init again. Nothing was written"
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(lines)
 }
 
 /// The lines of the identity mode of the run (after an init rerun kept the mode, the kept one).
@@ -572,7 +631,7 @@ pub fn run(g: &Global, a: InitArgs<'_>) -> CbResult<String> {
         .transpose()?;
     let client = new_owner_client()?;
     let mut rep = Report::default();
-    let owner_login = check_owner(&client, &a, &mut rep)?;
+    let (owner_login, owner_id) = check_owner(&client, &a, &mut rep)?;
     let (repo_ids, default_branch) = read_repos(&client, a.repos, &mut rep)?;
     let main = a.repos[0].clone();
     // The initiative file on the default branch: read once, and judged before the first write
@@ -583,6 +642,20 @@ pub fn run(g: &Global, a: InitArgs<'_>) -> CbResult<String> {
         .as_ref()
         .map(|(t, _)| existing_table(t, &repo_what))
         .transpose()?;
+    // A board config that pins the root owner: only that account runs init again.
+    let pinned: Vec<(&str, &toml::Table)> = [
+        (local_path.as_str(), local.as_ref()),
+        (repo_what.as_str(), repo_table.as_ref()),
+    ]
+    .into_iter()
+    .filter_map(|(w, t)| t.map(|t| (w, t)))
+    .collect();
+    for l in check_pinned_owner(&pinned, &owner_login, owner_id)? {
+        rep.line(l);
+    }
+    if owner_id.is_none() {
+        rep.line("owner id: GitHub names no user id for this token; the board knows the root owner by its login");
+    }
     // An init rerun keeps the identity mode of the board config; a flag of another mode is
     // refused here, before any write.
     let existing: Vec<(String, Mode)> = [(local_path, local), (repo_what, repo_table)]
@@ -644,6 +717,7 @@ pub fn run(g: &Global, a: InitArgs<'_>) -> CbResult<String> {
         project_number: board.number,
         repos: a.repos.to_vec(),
         owner_login,
+        owner_id,
         registry_issue: reg_number,
         authority: "AUTHORITY.md".into(),
         crew_login: a.crew_login.map(str::to_string),
@@ -1284,6 +1358,58 @@ fn open_pr(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_pinned_root_owner_runs_init_again() {
+        let pinned: toml::Table =
+            toml::from_str("owner_login = \"owner-login\"\nowner_id = 7\n").unwrap();
+        let open: toml::Table = toml::from_str("owner_login = \"owner-login\"\n").unwrap();
+        let tables = [("the board file", &pinned)];
+        let rule = |r: CbResult<Vec<String>>| match r {
+            Err(CbError::Refused(r)) => r.rule.as_str().to_string(),
+            other => panic!("{other:?}"),
+        };
+        // the pinned account, also under a new login (the report says that the login changes)
+        assert!(
+            check_pinned_owner(&tables, "owner-login", Some(7))
+                .unwrap()
+                .is_empty()
+        );
+        let l = check_pinned_owner(&tables, "renamed-login", Some(7)).unwrap();
+        assert!(
+            l[0].contains("owner_login changes to renamed-login"),
+            "{l:?}"
+        );
+        // must be refused: another account with the old login, an agent account, no user id
+        assert_eq!(
+            rule(check_pinned_owner(&tables, "owner-login", Some(8))),
+            "owner-id-mismatch"
+        );
+        assert_eq!(
+            rule(check_pinned_owner(&tables, "crew-bot", Some(9))),
+            "owner-id-mismatch"
+        );
+        assert_eq!(
+            rule(check_pinned_owner(&tables, "owner-login", None)),
+            "owner-id-unreadable"
+        );
+        // a key that is no user id is refused, never skipped
+        for bad in ["owner_id = \"7\"\n", "owner_id = 0\n", "owner_id = -7\n"] {
+            let t: toml::Table = toml::from_str(bad).unwrap();
+            let e = check_pinned_owner(&[("the board file", &t)], "owner-login", Some(7));
+            assert!(
+                e.as_ref()
+                    .is_err_and(|e| e.to_string().contains("owner_id must be")),
+                "{bad}: {e:?}"
+            );
+        }
+        // a board without the pin: no rule of its own
+        assert!(
+            check_pinned_owner(&[("the board file", &open)], "anyone", None)
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     #[test]
     fn a_config_spelling_that_differs_from_github_in_case_only_is_warned() {

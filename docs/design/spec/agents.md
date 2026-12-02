@@ -1191,11 +1191,15 @@ change of the file never reached an agent that had joined. Now:
    `board config updated from <repo>@<short blob sha>: stale, required_tools`. The line names each
    changed top-level key. A file that is equal to the copy writes nothing.
 2. **Identity keys.** These keys are never changed by a refresh: `initiative`, `project_owner`,
-   `project_number`, `owner_login`, `registry_issue`, `crew_login` and the first entry of `repos`
-   (the main repo). They say which board this agent works on and whose messages it trusts. A
+   `project_number`, `owner_login`, `owner_id`, `registry_issue`, `crew_login`,
+   `insecure_one_account` and the first entry of `repos` (the main repo). They say which board this agent works on and whose messages it trusts. A
    difference is refused with rule `board-identity-changed` (exit 2) before `start` changes
    anything. The copy stays. A moved board is a deliberate `crewboard join --repo <repo>`. The other
-   repos of the list are not identity: a repo that joins the initiative is a normal edit. Every
+   repos of the list are not identity: a repo that joins the initiative is a normal edit. One
+   exception: a first pin of the root owner (the file adds `owner_id` to a copy without it, and
+   changes no other identity key) is applied when the id is the user id of the account that has
+   `owner_login` now (one `GET /users/<owner_login>`). The output says so in one more line. Any
+   other id is refused with `board-identity-changed`. Every
    other key (`stale`, `required_tools`, `smoke_cmd`, `heartbeat_interval`, `authority`) is applied.
 3. **Write.** The agent config is written to a temp file next to it and renamed. Keys that are
    not the board table (`headless`, `[loop]`, `tools`) are kept as they are. The agent config also

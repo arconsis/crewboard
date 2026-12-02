@@ -1607,16 +1607,22 @@ fn user_id_or(st: &State, login: &str, default: u64) -> u64 {
         .unwrap_or(default)
 }
 
-/// The user id of `login`: the one of [`FakeBoard::set_user_id`], else 1.
+/// The user id of `login`: the one of [`FakeBoard::set_user_id`], else 1 for the owner and 2
+/// for any other login (so that `init` pins the owner, and an agent's token is not the owner's).
 fn user_id(st: &State, login: &str) -> u64 {
-    st.user_ids
-        .get(&login.to_ascii_lowercase())
-        .copied()
-        .unwrap_or(1)
+    let default = if login.eq_ignore_ascii_case(OWNER) {
+        1
+    } else {
+        2
+    };
+    user_id_or(st, login, default)
 }
 
 /// `GET /users/{login}`: a user of [`FakeBoard::add_user`], else the owner of the project.
 fn get_login(st: &State, login: &str) -> Resp {
+    if login.eq_ignore_ascii_case(OWNER) {
+        return get_owner(login, user_id(st, login));
+    }
     if let Some(id) = st.user_ids.get(&login.to_ascii_lowercase()) {
         return ok(
             json!({"login": login, "id": id, "type": "User", "node_id": format!("U_{login}")}),
@@ -1627,12 +1633,13 @@ fn get_login(st: &State, login: &str) -> Resp {
             json!({"login": login, "id": 3, "type": "User", "node_id": format!("U_{login}")}),
         );
     }
-    get_owner(login)
+    get_owner(login, 2)
 }
 
-/// `GET /users/{login}`: the owner of the project (an organisation).
-fn get_owner(login: &str) -> Resp {
-    ok(json!({"login": login, "id": 2, "type": "Organization", "node_id": "O_fake"}))
+/// `GET /users/{login}`: the owner of the project (an organisation in the fake; its `id` is the
+/// user id of the token of the owner, so that a pinned `owner_id` matches it).
+fn get_owner(login: &str, id: u64) -> Resp {
+    ok(json!({"login": login, "id": id, "type": "Organization", "node_id": "O_fake"}))
 }
 
 /// `GET /rate_limit`

@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 const FILE: &str = ".crewboard.toml";
 const NAME: &str = "claude@fake-a";
 const TOKEN: &str = "add-token-SECRET-123456";
-/// `GET users/{login}` of the fake answers id 2; `GET user` answers the owner.
-const EMAIL: &str = "2+fake-owner@users.noreply.github.com";
+/// The fake owner has the user id 1 (`GET user` and `GET users/{login}`).
+const EMAIL: &str = "1+fake-owner@users.noreply.github.com";
 
 pub(crate) fn write_exe(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -292,7 +292,7 @@ fn b1_seven_steps_join_posted_one_next_step() {
     );
     assert_eq!(
         std::fs::read_to_string(dir.join("crew-id")).unwrap(),
-        "fake-owner 2\n"
+        "fake-owner 1\n"
     );
     let stub = std::fs::read_to_string(dir.join("bin/gh")).unwrap();
     assert_eq!(

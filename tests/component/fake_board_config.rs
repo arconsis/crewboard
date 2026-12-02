@@ -282,3 +282,49 @@ fn status_shows_when_the_copy_differs_with_one_read_and_resume_clears_it() {
     assert!(!o.stdout.contains("board config differs"), "{}", o.stdout);
     assert!(fake.unhandled().is_empty(), "{:?}", fake.unhandled());
 }
+
+#[test]
+fn a_first_pin_of_the_root_owner_is_followed_only_for_the_account_of_the_owner_login() {
+    let fake = FakeBoard::new();
+    let a = agent(&fake);
+    fake.set_user_id("fake-owner", 4242);
+    let text = std::fs::read_to_string(cfg_path(&a)).unwrap();
+    // the pin names another account than the one that has the owner login now: refused
+    fake.set_file(REPO, FILE, &format!("{}owner_id = 99\n", base()));
+    let o = fake.run(&a.dir, &["start"]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(
+        o.stderr.contains("board-identity-changed")
+            && o.stderr.contains("the user id 99")
+            && o.stderr.contains("that account has the user id 4242"),
+        "{}",
+        o.stderr
+    );
+    assert_eq!(std::fs::read_to_string(cfg_path(&a)).unwrap(), text);
+
+    // the pin of the account that has the owner login: followed, with one line
+    fake.set_file(REPO, FILE, &format!("{}owner_id = 4242\n", base()));
+    let o = fake.run(&a.dir, &["start"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stdout
+            .contains("the root owner fake-owner is pinned by the user id 4242 from now on"),
+        "{}",
+        o.stdout
+    );
+    let c = ConfigDir(a.dir.clone()).load_agent(INITIATIVE).unwrap();
+    assert_eq!(c.board.owner_id, Some(4242));
+
+    // once pinned, any change of the pin is refused as before, whoever has the login now
+    fake.set_user_id("fake-owner", 77);
+    for to in ["owner_id = 77\n", ""] {
+        fake.set_file(REPO, FILE, &format!("{}{to}", base()));
+        let o = fake.run(&a.dir, &["start"]);
+        assert_eq!(o.code, 2, "{to:?}: {}", o.all());
+        assert!(
+            o.stderr.contains("board-identity-changed") && o.stderr.contains("owner_id"),
+            "{to:?}: {}",
+            o.stderr
+        );
+    }
+}

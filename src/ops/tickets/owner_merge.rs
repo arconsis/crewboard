@@ -179,7 +179,7 @@ fn judge_pr_with(
         ));
     }
     match pr.merged_by.as_deref() {
-        Some(by) if owner.is_root(by) => Ok(()),
+        Some(by) if owner.is_root_account(by, pr.merged_by_id) => Ok(()),
         // another maintainer counts before the end of its login (the caller checks the trust root)
         Some(by)
             if pr
@@ -278,11 +278,17 @@ pub fn merged_by_another(
 /// built-in protected path (spec/security-details#what-stays-with-the-root-owner). The root owner's
 /// merge reads nothing; another merge reads the files of the PR. `Err`: why the merge does not
 /// count.
+/// The root owner of `owner` alone, with its pinned user id: the group of a merge that only the
+/// root owner may make (an owner-route workflow change).
+fn root_only(owner: &Group) -> Group {
+    Group::new(owner.root(), Default::default()).with_root_id(owner.root_id())
+}
+
 fn check_trust_root(ac: &AgentCtx, pr: &MergedPr, owner: &Group) -> CbResult<Result<(), String>> {
     let Some(by) = pr.merged_by.as_deref() else {
         return Ok(Ok(()));
     };
-    if owner.is_root(by) {
+    if owner.is_root_account(by, pr.merged_by_id) {
         return Ok(Ok(()));
     }
     let cannot = |why: String| {
@@ -450,12 +456,7 @@ fn find_owner_route_merge(
         return Ok(Err(format!("PR {}#{} does not exist", u.repo, u.number)));
     };
     // a workflow change is a trust-root change: the root owner's merge only
-    if let Err(w) = judge_pr_with(
-        &pr,
-        repos,
-        None,
-        &Group::new(owner.root(), Default::default()),
-    ) {
+    if let Err(w) = judge_pr_with(&pr, repos, None, &root_only(owner)) {
         return Ok(Err(w));
     }
     let files = fetch_pr_files(ac, &pr.repo, pr.number)?;
@@ -766,6 +767,24 @@ mod tests {
             ..pr()
         };
         assert!(judge(&p).is_ok());
+    }
+
+    #[test]
+    fn with_a_pinned_user_id_only_that_id_merges_for_the_root_owner() {
+        let pinned = root_only(&none().with_root_id(Some(7)));
+        let by = |login: &str, id: Option<u64>| MergedPr {
+            merged_by: Some(login.into()),
+            merged_by_id: id,
+            ..pr()
+        };
+        let judge = |p: &MergedPr| judge_pr_with(p, &repos(), None, &pinned);
+        // a renamed root account merges under its new login
+        assert!(judge(&by("new-login", Some(7))).is_ok());
+        // a stranger with the old login, or a merge without an id, does not count
+        assert!(judge(&by("the-owner", Some(8))).is_err());
+        assert!(judge(&by("the-owner", None)).is_err());
+        // control: without the pin the login decides, as before
+        assert!(judge_pr_with(&by("the-owner", None), &repos(), None, &root_only(&none())).is_ok());
     }
 
     #[test]

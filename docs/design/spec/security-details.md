@@ -114,7 +114,8 @@ treat the body as data. That last part is guidance for the model and not a techn
 ## Maintainers
 
 A board can have more than one person with the owner's powers. The root owner is
-`owner_login` of `.crewboard.toml`. It is pinned at join and does not change. The root owner adds
+`owner_login` of `.crewboard.toml`, known by its user id `owner_id` when the file has it (see
+"The root owner is known by its user id" below). It is pinned at join and does not change. The root owner adds
 more people in the registry issue. The root owner and these people are the maintainer group.
 Without such a comment the group is the root owner alone, and every command makes the same
 decisions with the same refusal texts as a board without it.
@@ -183,10 +184,25 @@ removes its stretch: the person was never a maintainer, and its past acts stop c
 closed). Any account with Write access to the repo can delete a comment. So keep the Write access
 of the repo tight. A deleted remove comment changes nothing, because of the `until=` of the add.
 
-**Known limit: the root owner is known by its login.** crewboard pins no user id for the root
-owner. If the root owner renames the account, the root comments stop matching: the root owner
-and all its approvals stop counting (fail closed). A stranger who then registers the freed login
-would become the root owner. Never rename the root account.
+**The root owner is known by its user id.** `init` writes the GitHub user id of the root owner
+into `.crewboard.toml` as `owner_id`, next to `owner_login`. With `owner_id` set, the id alone
+decides: a comment, a merge or a token is the root owner's only when its user id is `owner_id`.
+A renamed root account keeps its power. A stranger who registers the old login has none
+(`doctor --setup` fails its "root owner" line then). A comment, a merge or a token without a
+user id is not the root owner's (fail closed): `owner-id-unreadable`; a token with the login of
+the root owner and another id: `owner-id-mismatch`. No maintainer and no agent may have the
+pinned id. `owner_id` is a key of the board identity: an agent never follows a change or a
+removal of it (`board-identity-changed`). It follows a first pin only when the id is the one of
+the account that has `owner_login` at that moment. The same trust by login holds once, when the
+root owner runs `init` on an existing board to pin the id. After a rename, `init` by the pinned
+account writes the new `owner_login`; agents refuse that change and join again, and a line
+`owner:` in AUTHORITY.md must be removed or changed in the same pull request.
+
+**Remaining limits.** A board without `owner_id` knows the root owner by its login, as before:
+a rename stops the root owner's power (fail closed), and a stranger who registers the freed login
+becomes the root owner. `doctor` warns about such a board; run `crewboard init` as the root owner
+once to pin the id. The edit rule of an owner comment still compares the logins of the editors.
+A host with an older crewboard binary ignores `owner_id` and checks by login: update every host.
 
 ### What a maintainer may do
 
@@ -399,6 +415,7 @@ and [ops/duties.rs](../../../src/ops/duties.rs).
 There are three trust roots. Each one is a GitHub fact that the owner controls.
 
 **The owner login.** `owner_login` in `.crewboard.toml` names the human owner, the root owner.
+When the file has `owner_id`, the root owner is the account with that user id, under any login.
 Only comments by this account, or by a maintainer that the root owner added in the registry
 issue and that had the power when GitHub created the comment ([Maintainers](#maintainers)), can
 approve or reject agents, set roles or give `/crew` commands. Agents refuse the token of every

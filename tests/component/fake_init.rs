@@ -376,6 +376,33 @@ fn init_reports_the_three_pin_limit_and_unpins_nothing() {
     assert!(fake.unhandled().is_empty(), "{:?}", fake.unhandled());
 }
 
+#[test]
+fn init_pins_the_user_id_of_the_root_owner_and_only_that_account_runs_it_again() {
+    // the fake owner has the user id 1
+    let fake = FakeBoard::new();
+    let owner = tempfile::tempdir().unwrap();
+    let o = init(&fake, owner.path(), "fake", &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    let local = owner.path().join("fake.board.toml");
+    let first = std::fs::read_to_string(&local).unwrap();
+    assert!(first.contains("owner_id = 1"), "{first}");
+    let pr_file = fake
+        .branch_file("crewboard/init-fake", ".crewboard.toml")
+        .unwrap();
+    assert!(pr_file.contains("owner_id = 1"), "{pr_file}");
+
+    // another account took the login (or a token of another account names it): refused
+    // before any write, and the file does not change
+    fake.set_user_id("fake-owner", 99);
+    let before = writes(&fake).len();
+    let o = init(&fake, owner.path(), "fake", &[]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(o.stderr.contains("owner-id-mismatch"), "{}", o.all());
+    assert!(o.stderr.contains("Nothing was written"), "{}", o.all());
+    assert_eq!(writes(&fake).len(), before, "nothing was written");
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), first);
+}
+
 /// Any write: a REST call that is not a GET, or a GraphQL mutation.
 fn writes(fake: &FakeBoard) -> Vec<String> {
     let mut w = rest_writes(fake);

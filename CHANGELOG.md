@@ -37,6 +37,23 @@ Fixed:
 
 Changed:
 
+- Security: the root owner is known by its GitHub user id. `init` writes it into
+  `.crewboard.toml` as `owner_id`, next to `owner_login`. With `owner_id` set, the id alone
+  decides who the root owner is: in comments, merges and tokens. A renamed root account keeps
+  its power, and a stranger who registers the old login gets none. A comment, merge or token
+  without a user id is not the root owner's (fail closed). Two new refusal codes:
+  `owner-id-mismatch` (a token with the root owner's login and another id) and
+  `owner-id-unreadable` (a token without an id). Only the pinned account runs `init` again; when
+  that account has a new login, `init` says so and writes the new `owner_login`. No maintainer
+  and no agent may have the pinned id. `doctor --setup` fails when another account has the
+  login of the root owner, and warns on a board without `owner_id`. An agent follows a first pin
+  in the board file only when the id is the one of the account that has `owner_login` at that
+  moment; any later change of the pin is refused (`board-identity-changed`). A board without
+  `owner_id` works as before, by login. The edit rule of an owner comment still compares
+  logins (a later step). After a rename, `init` writes the new `owner_login`; each agent then
+  joins again, because `owner_login` belongs to the board identity. Upgrade: run
+  `crewboard update` on every host (an older binary ignores `owner_id` and checks by login),
+  then run `crewboard init` once as the root owner and merge its pull request to pin the id.
 - Code: the reads of the checks of a commit are behind a trait (`Checks` in the new module
   `src/backend/`). The paths, the pages and the rule that says when a source is unreadable moved
   from `src/services/ci_evidence.rs` to `src/github/checks.rs`. The answers are still JSON; the
