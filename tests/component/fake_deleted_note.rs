@@ -80,7 +80,6 @@ fn a_deleted_close_note_raises_deleted_message_once_and_a_ticket_without_a_delet
     assert_eq!(deleted(&fake, &c), vec![(note, t)]);
     assert_eq!(owner_reports(&fake), 1);
     // the second cycle does not raise it again, and the owner hears of it once
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     assert_eq!(deleted(&fake, &c), vec![]);
     assert_eq!(owner_reports(&fake), 1);
 
@@ -161,7 +160,6 @@ fn the_headless_tick_sees_a_deleted_verify_report_of_its_own_on_a_ticket_it_load
     // somebody deletes the report and sets the board back to Review
     h.board.delete_comment(report);
     h.board.set_item("PVTI_ticket", "Status", "Review");
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     let o = h.headless(&["tick"]);
     assert_eq!(o.code, 0, "{}", o.all());
     let line = format!(
@@ -172,7 +170,6 @@ fn the_headless_tick_sees_a_deleted_verify_report_of_its_own_on_a_ticket_it_load
     assert_eq!(owner_reports(&h.board), 1);
     // once: the next tick on the same ticket in Review says nothing of it
     h.board.set_item("PVTI_ticket", "Status", "Review");
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     let o = h.headless(&["tick"]);
     assert_eq!(o.code, 0, "{}", o.all());
     assert!(!o.stdout.contains("deleted-message"), "{}", o.all());
@@ -214,7 +211,6 @@ fn a_failed_owner_report_in_watch_keeps_the_note_and_the_next_cycle_raises_it_ag
     );
     assert_eq!(owner_reports(&fake), 1);
     // shown and reported: forgotten now, so the next cycle says nothing of it
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     assert_eq!(deleted(&fake, &c), vec![]);
     assert_eq!(owner_reports(&fake), 1);
     no_unhandled(&fake);
@@ -234,10 +230,8 @@ fn a_failed_owner_report_in_poll_keeps_the_note_for_the_next_poll() {
     assert!(!o.stdout.contains("deleted_message"), "{}", o.all());
     assert_eq!(owner_reports(&fake), 0);
     // the next poll raises it again and reports it once
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     assert_eq!(deleted(&fake, &c), vec![(note, t)]);
     assert_eq!(owner_reports(&fake), 1);
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     assert_eq!(deleted(&fake, &c), vec![]);
     no_unhandled(&fake);
 }
@@ -256,14 +250,12 @@ fn a_failed_owner_report_in_tick_keeps_the_note_and_the_next_tick_raises_it_agai
     h.board.delete_comment(report);
     h.board.set_item("PVTI_ticket", "Status", "Review");
     fail_the_report(&h.board);
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     // the report fails, so the tick fails and shows nothing of the event
     let o = h.headless(&["tick"]);
     assert_ne!(o.code, 0, "{}", o.all());
     assert!(!o.stdout.contains("deleted-message"), "{}", o.all());
     assert_eq!(owner_reports(&h.board), 0);
     // the next tick raises it again, reports it and shows it
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     let o = h.headless(&["tick"]);
     assert_eq!(o.code, 0, "{}", o.all());
     let line = format!(
@@ -274,7 +266,6 @@ fn a_failed_owner_report_in_tick_keeps_the_note_and_the_next_tick_raises_it_agai
     assert_eq!(owner_reports(&h.board), 1);
     // settled: the next tick says nothing of it
     h.board.set_item("PVTI_ticket", "Status", "Review");
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     let o = h.headless(&["tick"]);
     assert_eq!(o.code, 0, "{}", o.all());
     assert!(!o.stdout.contains("deleted-message"), "{}", o.all());
@@ -322,7 +313,6 @@ fn a_ticket_whose_board_item_was_deleted_is_read_once_by_its_issue_number() {
         "the owner hears of each ticket once"
     );
     // once: the next cycle reads neither ticket again
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     let (v, _) = fake.poll_json(&c);
     assert_eq!(not_checked(&v), 0, "{v}");
     assert!(!v.to_string().contains("deleted_message"), "{v}");
@@ -413,7 +403,6 @@ fn a_comment_flood_keeps_the_notes_and_the_set_back_after_it_shows_the_deleted_c
     assert_eq!(not_checked_reports(&fake), 1);
     // told once: the next cycle does not read the list again and says nothing more
     let reads = list_reads(&fake, t);
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     let (v, _) = fake.poll_json(&c);
     assert_eq!(not_checked_events(&v), 0, "{v}");
     assert_eq!(list_reads(&fake, t), reads, "no read in every cycle");
@@ -458,7 +447,6 @@ fn a_false_done_on_a_flooded_ticket_stays_under_the_status_check() {
     // the flood goes and the board stays: the slow read judges the Done and reports it
     fake.end_flood(t);
     age_too_large(&c, 7 * 3600);
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     let (v, _) = fake.poll_json(&c);
     assert_eq!(mismatch(&fake), 1, "the false Done is reported: {v}");
     let kinds: Vec<&str> = v["events"]
@@ -493,7 +481,6 @@ fn a_failed_owner_report_of_a_flood_in_watch_raises_notes_not_checked_again() {
     assert!(w.stdout.contains("notes-not-checked"), "{}", w.all());
     assert_eq!(not_checked_reports(&fake), 1);
     // shown and reported: settled, so the next cycle says nothing of it
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     let (v, _) = fake.poll_json(&c);
     assert_eq!(not_checked_events(&v), 0, "{v}");
     assert_eq!(not_checked_reports(&fake), 1);

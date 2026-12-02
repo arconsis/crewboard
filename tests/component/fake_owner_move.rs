@@ -109,7 +109,7 @@ fn the_owner_moves_a_dropped_ticket_back_to_ready_and_status_and_audit_show_no_m
     // the assignee's acts count again after the move. The second ack has the body of the first;
     // in the same second its signed form is the same too, and the replay rule drops a copy. On a
     // real board the owner move comes minutes later, so the test waits into the next second.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    crate::support::next_second();
     run_ok(&fake, &b, &["take", &ts]);
     assert_eq!(
         fake.item_field(&item, "Status").as_deref(),

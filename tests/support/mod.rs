@@ -20,6 +20,17 @@ pub mod late;
 #[cfg(unix)]
 pub mod lock;
 
+/// Wait until the wall clock is in the next second. Signed messages and comment times have
+/// whole seconds: a step that must come after the last one in the log (a second ack with the
+/// same body, an owner comment after a note) needs a later second. This waits at most 1 s, and
+/// 0.5 s on average, where a fixed 1.1 s wait always took 1.1 s.
+pub fn next_second() {
+    let start = crewboard::clock::now_epoch();
+    while crewboard::clock::now_epoch() == start {
+        crewboard::clock::pause(std::time::Duration::from_millis(10));
+    }
+}
+
 /// One recorded request.
 #[derive(Debug, Clone)]
 pub struct Req {
