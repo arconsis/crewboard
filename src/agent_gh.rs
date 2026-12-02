@@ -158,7 +158,7 @@ pub fn judge(
         GhLogin::Failed(why) => Ok(format!(
             "warning: `gh api user` fails in the shell of this agent ({why}); its plain gh calls will fail, none will run as the owner. If the agent needs gh, put the crew shim first on its PATH (`crewboard agent shim`)\n"
         )),
-        GhLogin::Login(l) if l.eq_ignore_ascii_case(crew) => {
+        GhLogin::Login(l) if crate::base::Login::of(l).is(crew) => {
             Ok(format!("agent gh: plain `gh` acts as {crew}\n"))
         }
         GhLogin::Login(l) => {

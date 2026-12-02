@@ -53,7 +53,7 @@ pub fn check_authority(ctx: &Ctx) -> CbResult<AuthorityCheck> {
         Some(a) => {
             crate::authority::check_former_against_repos(&a.former_repos, &ctx.cfg.repos)?;
             match a.owner.as_deref() {
-                Some(o) if o.eq_ignore_ascii_case(&ctx.cfg.owner_login) => {
+                Some(o) if crate::base::Login::of(o).is(&ctx.cfg.owner_login) => {
                     out.push_str(&format!("{}: owner {o} matches\n", ctx.cfg.authority));
                     out.push_str(&owner_key_note(&ctx.cfg.authority));
                 }

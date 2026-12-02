@@ -21,7 +21,6 @@ impl Named {
     /// Is a comment of `login` with the user id `id` by one of them? Logins compare without
     /// letter case.
     pub fn has(&self, login: &str, id: Option<u64>) -> bool {
-        self.logins.iter().any(|l| l.eq_ignore_ascii_case(login))
-            || id.is_some_and(|i| self.ids.contains(&i))
+        super::Login::of(login).is_one_of(&self.logins) || id.is_some_and(|i| self.ids.contains(&i))
     }
 }

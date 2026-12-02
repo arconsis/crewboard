@@ -27,13 +27,13 @@ pub fn refuse_login(
     reg: &crate::registry::Registry,
     login: &str,
 ) -> Option<String> {
-    if login.eq_ignore_ascii_case(&cfg.owner_login) {
+    if crate::base::Login::of(login).is(&cfg.owner_login) {
         return Some(format!("{login} is the root owner already"));
     }
     if cfg
         .crew_login
         .as_deref()
-        .is_some_and(|c| c.eq_ignore_ascii_case(login))
+        .is_some_and(|c| crate::base::Login::of(c).is(login))
     {
         return Some(format!(
             "{login} is the shared agent account (crew_login); agents may not act as a maintainer"
@@ -44,7 +44,7 @@ pub fn refuse_login(
         .find(|a| {
             a.join
                 .as_ref()
-                .is_some_and(|j| j.login.eq_ignore_ascii_case(login))
+                .is_some_and(|j| crate::base::Login::of(&j.login).is(login))
         })
         .map(|a| {
             format!(
@@ -72,7 +72,7 @@ pub fn add(g: &Global, login: &str) -> CbResult<String> {
         .cfg
         .maintainers()
         .active(crate::clock::now_epoch())
-        .any(|m| m.login.eq_ignore_ascii_case(login))
+        .any(|m| crate::base::Login::of(&m.login).is(login))
     {
         return Err(refused(
             ids::MAINTAINER_LOGIN_REFUSED,
@@ -118,7 +118,7 @@ pub fn remove(g: &Global, login: &str) -> CbResult<String> {
     let group = ctx.cfg.maintainers();
     let Some(m) = group
         .active(crate::clock::now_epoch())
-        .find(|m| m.login.eq_ignore_ascii_case(login))
+        .find(|m| crate::base::Login::of(&m.login).is(login))
         .cloned()
     else {
         return Err(refused(

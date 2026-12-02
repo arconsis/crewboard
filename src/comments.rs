@@ -125,7 +125,7 @@ impl Comment {
         match &self.editors {
             Some(list) if !list.is_empty() => list
                 .iter()
-                .find(|e| !e.eq_ignore_ascii_case(owner))
+                .find(|e| !crate::base::Login::of(e).is(owner))
                 .cloned(),
             _ => Some(UNKNOWN_EDITOR.to_string()),
         }
@@ -205,7 +205,7 @@ impl Comment {
     }
 
     pub fn by(&self, login: &str) -> bool {
-        self.author.eq_ignore_ascii_case(login)
+        crate::base::Login::of(&self.author).is(login)
     }
 }
 

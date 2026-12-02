@@ -12,7 +12,7 @@ use crate::github::Client;
 /// where the token came from, so the fix names the right place. `action` completes "only the
 /// board owner X ACTION". Pure.
 pub fn judge_owner(viewer: &str, owner: &str, source: OwnerSource, action: &str) -> CbResult<()> {
-    if viewer.eq_ignore_ascii_case(owner) {
+    if crate::base::Login::of(viewer).is(owner) {
         return Ok(());
     }
     let why = match source {
@@ -99,7 +99,7 @@ pub fn judge_agent(viewer: &str, cfg: &BoardConfig) -> CbResult<()> {
 /// join (the owner's approval binds it). `bound` is that login. A token of another account
 /// would post messages that the crew drops, so `start` refuses it (`agent-token-not-crew`).
 pub fn judge_agent_account(viewer: &str, name: &str, bound: &str) -> CbResult<()> {
-    if viewer.eq_ignore_ascii_case(bound) {
+    if crate::base::Login::of(viewer).is(bound) {
         return Ok(());
     }
     Err(CbError::refused(
@@ -159,7 +159,7 @@ pub fn require_maintainer(ctx: &super::Ctx, action: &str) -> CbResult<()> {
 /// login of the token.
 pub fn require_root_owner(client: &Client, cfg: &BoardConfig, action: &str) -> CbResult<()> {
     let viewer = client.viewer_login()?;
-    if viewer.eq_ignore_ascii_case(&cfg.owner_login) {
+    if crate::base::Login::of(&viewer).is(&cfg.owner_login) {
         return Ok(());
     }
     Err(CbError::refused(

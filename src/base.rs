@@ -3,11 +3,12 @@
 //! from the crate. [`ignore`] names the reasons for dropping a result on purpose (it lives in the
 //! crate `host-lock`, which needs it too, and is re-exported here). [`ids`] is the
 //! catalog of the rule ids that a refusal names. [`TicketRef`] names one ticket; [`fields::Field`]
-//! names one field of the board.
+//! names one field of the board. [`Login`] is a GitHub login with the one rule to compare two.
 
 pub mod fields;
 pub mod ids;
 pub mod install_path;
+mod login;
 mod named;
 pub mod quoted;
 pub mod shell;
@@ -18,6 +19,7 @@ mod ticket_ref;
 pub use branch::is_ticket_branch;
 /// The one rule for repo names: ASCII lower case (spec/messages#repo-names).
 pub use crewboard_protocol::canonical::{repo_key, same_repo};
+pub use login::Login;
 pub use named::Named;
 pub use ticket_ref::TicketRef;
 

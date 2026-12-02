@@ -215,7 +215,7 @@ impl Registry {
             .values()
             .filter(|e| !e.spans.is_empty())
             .filter_map(AgentEntry::login)
-            .any(|l| l.eq_ignore_ascii_case(login))
+            .any(|l| crate::base::Login::of(l).is(login))
     }
 }
 
@@ -314,7 +314,7 @@ fn maintainer_list(
         else {
             continue;
         };
-        let done = if login.eq_ignore_ascii_case(&cfg.owner_login) {
+        let done = if crate::base::Login::of(&login).is(&cfg.owner_login) {
             Err(format!("{login} is the root owner"))
         } else if add {
             match until.as_deref().map(crate::config::epoch_of) {
@@ -365,7 +365,7 @@ pub fn maintainer_logins(cfg: &BoardConfig, comments: &[Comment]) -> crate::base
         .filter(|c| cfg.is_registry(&c.repo, c.issue) && c.by(&cfg.owner_login))
     {
         if let Ok(Some(OwnerCommand::Maintainer { login, id, .. })) = owner_cmd::parse(&c.body) {
-            if !v.logins.iter().any(|l| l.eq_ignore_ascii_case(&login)) {
+            if !crate::base::Login::of(&login).is_one_of(&v.logins) {
                 v.logins.push(login);
             }
             if !v.ids.contains(&id) {
@@ -390,14 +390,15 @@ pub fn maintainer_conflicts(cfg: &BoardConfig, reg: &Registry) -> Vec<String> {
         if cfg
             .crew_login
             .as_deref()
-            .is_some_and(|c| c.eq_ignore_ascii_case(&m.login))
+            .is_some_and(|c| crate::base::Login::of(c).is(&m.login))
         {
             out.push(format!(
                 "maintainer {} is the shared agent account (crew_login); agents may not act as a maintainer: remove it (`crewboard maintainer remove {}`)",
                 m.login, m.login
             ));
         } else if let Some(a) = reg.agents.values().find(|a| {
-            a.login().is_some_and(|l| l.eq_ignore_ascii_case(&m.login))
+            a.login()
+                .is_some_and(|l| crate::base::Login::of(l).is(&m.login))
                 || a.login_id() == Some(m.id)
         }) {
             out.push(format!(
@@ -674,7 +675,7 @@ fn apply_owner(
                 return;
             }
             if let Some(want) = &login
-                && !want.eq_ignore_ascii_case(&join.login)
+                && !crate::base::Login::of(want).is(&join.login)
             {
                 reg.notes.push(format!(
                     "approval of {n} (comment {comment_id}) is void: login {want} is not the account of the join ({})",
@@ -872,7 +873,7 @@ impl Trust {
         self.spans
             .values()
             .flatten()
-            .any(|s| s.login.eq_ignore_ascii_case(login))
+            .any(|s| crate::base::Login::of(&s.login).is(login))
     }
 }
 

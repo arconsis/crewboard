@@ -105,7 +105,7 @@ pub fn check(token: &str, want_login: Option<&str>, trial: bool) -> CbResult<Che
     let client = Client::new(Token::new(token))?;
     let login = client.viewer_login()?;
     if let Some(want) = want_login
-        && !want.eq_ignore_ascii_case(&login)
+        && !crate::base::Login::of(want).is(&login)
     {
         return Err(CbError::refused(
             ids::CREW_TOKEN_LOGIN,
