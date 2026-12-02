@@ -60,6 +60,13 @@ Changed:
   before a rename gets `board-identity-changed` and must join again. After a rename, run `init`
   soon: the notices about a late agent or an owner wait mention `owner_login`, so the old login
   gets them until then.
+- Code: the merge call and the delete of the branch after a merge are behind the trait
+  `Hosting`. The merge call has no form without the verified SHA. `merge` decides which branch
+  is its own to delete, and the backend builds the path. One new guard: for a branch name with
+  an empty segment or a dot segment (`.` or `..`) the backend sends no delete request, and
+  `merge` prints a warning. Git permits no such branch name, so no real branch is affected. The
+  list of files outside `src/github/` that name a GitHub call went from 38 to 37. No other
+  behaviour changes.
 - Code: the reads of a pull request (one PR, the open ones, the files of one) are behind a
   trait (`Hosting` in `src/backend/hosting.rs`, implemented in `src/github/hosting.rs`). `mine`,
   `resume`, `status`, `done`, `verify`, the search for earlier work and every command that reads

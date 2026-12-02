@@ -18,12 +18,12 @@ use super::{
     question_open_since, remember, to_agent,
 };
 use crate::authority::Authority;
+use crate::backend::hosting::{BranchDelete, Hosting};
+use crate::base::GhError;
 use crate::base::ids;
 use crate::clock::{Clock, SystemClock};
 use crate::domain::ci::evaluate::CiRuns;
 use crate::error::{CbError, CbResult};
-use crate::github::GhError;
-use crate::github::api::pulls;
 use crate::ops::{AgentCtx, parse_issue_arg};
 use crate::protocol::acts::{EvidenceMsg, is_local_gate};
 use crate::protocol::names::{Kind, Re};
@@ -36,8 +36,6 @@ use crate::services::ticket_loader::Ticket;
 use crate::ticket::{
     ci_none_declared, latest_done, passed_coordinator_local_gate, question_open, verify_result,
 };
-use serde_json::Value;
-use serde_json::json;
 
 /// The merge methods of GitHub.
 pub fn parse_method(m: &str) -> Result<&'static str, Refusal> {
@@ -349,20 +347,12 @@ pub fn classify_merge_refusal(status: u16, message: &str, pr: &str, sha: &str) -
     }
 }
 
-/// The merge call: path and body. `sha` is the verified head: GitHub refuses (409) if the
-/// head moved.
-pub fn merge_request(repo: &str, pr: u64, sha: &str, method: &str) -> (String, Value) {
-    (
-        format!("repos/{repo}/pulls/{pr}/merge"),
-        json!({"sha": sha, "merge_method": method}),
-    )
-}
-
-/// Delete the branch only if it is under `dev_branch_prefix` and not protected, and the PR
-/// comes from the same repo (a fork branch of the same name is not ours to delete). The branch
-/// must have the shape of a ticket branch with a safe slug ([`branch_ticket`]), and the path
-/// holds it percent-encoded per segment: the URL parser folds a dot segment, also `%2e%2e`, so
-/// a raw name could make the request reach another ref.
+/// The branch to delete after the merge, or `None` to keep it. Delete the branch only if it is
+/// under `dev_branch_prefix` and not protected, and the PR comes from the same repo (a fork
+/// branch of the same name is not ours to delete). The branch must have the shape of a ticket
+/// branch with a safe slug ([`branch_ticket`]): the URL parser folds a dot segment, also
+/// `%2e%2e`, so a raw name could make the delete request reach another ref. The backend encodes
+/// the name per segment and sends nothing for a dot segment ([`Hosting::delete_branch`]).
 pub fn branch_to_delete(
     auth: &Authority,
     repo: &str,
@@ -374,12 +364,7 @@ pub fn branch_to_delete(
         && head_ref.starts_with(&auth.branch_prefix())
         && branch_ticket(&auth.branch_prefix(), head_ref).is_some()
         && auth.check_head_branch(head_ref).is_ok())
-    .then(|| {
-        format!(
-            "repos/{repo}/git/refs/heads/{}",
-            crate::rules::text::url_encode(head_ref, true)
-        )
-    })
+    .then(|| head_ref.to_string())
 }
 
 /// What `merge` has loaded before it decides: the agent and the ticket.
@@ -659,7 +644,7 @@ fn read_merge(ac: &AgentCtx, l: &MergeLoad, pre: &MergePre) -> CbResult<MergeRea
 /// The branch of the PR after the merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum BranchStep {
-    /// Delete it: the path of the ref.
+    /// Delete it: the name of the branch.
     Delete(String),
     /// Keep it; the line of the answer.
     Keep(String),
@@ -742,7 +727,7 @@ impl MergeSteps {
 fn merge_steps(f: &StepFacts<'_>) -> MergeSteps {
     let prefix = f.auth.branch_prefix();
     let branch = match branch_to_delete(f.auth, f.pr_repo, f.head_repo, f.head_ref) {
-        Some(path) => BranchStep::Delete(path),
+        Some(branch) => BranchStep::Delete(branch),
         None => BranchStep::Keep(format!(
             "branch {} not deleted (not under {prefix} in {}, or protected)\n",
             f.head_ref, f.pr_repo
@@ -844,7 +829,7 @@ fn plan_mergeable(
         MERGEABLE_READS,
         || clock.sleep(MERGEABLE_WAIT),
         || -> CbResult<String> {
-            let r = pulls::get(&ac.ctx.client, &pr.repo, pr.number)?;
+            let r = ac.ctx.client.pull(&pr.repo, pr.number)?;
             Ok(r.mergeable_state.unwrap_or_default())
         },
     )?;
@@ -888,7 +873,7 @@ fn plan_merge(
     if let Some(action) = plan_mergeable(ac, l, &pre, &read, clock)? {
         return Ok(action);
     }
-    let head_repo = pulls::get(&ac.ctx.client, &read.pr.repo, read.pr.number)?.head_repo;
+    let head_repo = ac.ctx.client.pull(&read.pr.repo, read.pr.number)?.head_repo;
     Ok(MergeAction::Merge(Box::new(merge_steps(&StepFacts {
         auth: &pre.auth,
         ticket_key: t.key(),
@@ -944,9 +929,12 @@ fn act_merge(
 
 /// The merge call: the one write that cannot be undone, so it is the first write.
 fn put_merge(ac: &AgentCtx, s: &MergeSteps) -> CbResult<String> {
-    let (path, body) = merge_request(&s.pr_repo, s.pr_number, &s.sha, s.method);
-    let merged = match ac.ctx.client.send("PUT", &path, Some(&body)) {
-        Ok(r) => r.body,
+    let merged = match ac
+        .ctx
+        .client
+        .merge_pull(&s.pr_repo, s.pr_number, &s.sha, s.method)
+    {
+        Ok(commit) => commit,
         Err(e) => {
             // 405, 409 and 422 are refusals of the merge with their own names
             if let GhError::Http {
@@ -961,18 +949,17 @@ fn put_merge(ac: &AgentCtx, s: &MergeSteps) -> CbResult<String> {
             return Err(e.into());
         }
     };
-    Ok(merged
-        .get("sha")
-        .and_then(Value::as_str)
-        .unwrap_or("?")
-        .to_string())
+    Ok(merged.unwrap_or_else(|| "?".to_string()))
 }
 
 /// The line of the answer about the branch, after the delete call if there is one.
 fn act_branch(ac: &AgentCtx, s: &MergeSteps) -> String {
     match &s.branch {
-        BranchStep::Delete(p) => match ac.ctx.client.send("DELETE", p, None) {
-            Ok(_) => format!("branch {} deleted\n", s.head_ref),
+        BranchStep::Delete(branch) => match ac.ctx.client.delete_branch(&s.pr_repo, branch) {
+            Ok(BranchDelete::Deleted) => format!("branch {} deleted\n", s.head_ref),
+            Ok(BranchDelete::NotSent(why)) => {
+                format!("warning: branch {} not deleted: {why}\n", s.head_ref)
+            }
             // 404 and 422: already gone (GitHub can delete the head branch itself)
             Err(GhError::Http {
                 status: 404 | 422, ..
