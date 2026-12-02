@@ -1,5 +1,5 @@
-//! Pull requests (fact 10 of `docs/design/backend-contract.md`). This step has the reads of a
-//! pull request: one PR, the open ones, the files of one.
+//! Pull requests (fact 10 of `docs/design/backend-contract.md`): the reads of a pull request
+//! (one PR, the open ones, the files of one), the merge at a commit, and the delete of a branch.
 
 use crate::base::BackendError;
 
@@ -67,7 +67,16 @@ pub struct PullFile {
     pub previous_filename: Option<String>,
 }
 
-/// The reads of pull requests.
+/// What [`Hosting::delete_branch`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchDelete {
+    /// The server deleted the branch.
+    Deleted,
+    /// No request was sent; the text says why.
+    NotSent(String),
+}
+
+/// The reads of pull requests, the merge and the delete of a branch.
 pub trait Hosting {
     /// The pull request `number` of `repo`. One that is not there is the "not found" error of
     /// the backend ([`BackendError::is_not_found`]).
@@ -95,4 +104,24 @@ pub trait Hosting {
         number: u64,
         max_pages: usize,
     ) -> Result<Listed<PullFile>, BackendError>;
+
+    /// Merge the pull request `number` of `repo` with the merge method `method`, only if its
+    /// head is still the commit `sha`: when the head moved, the server refuses and nothing is
+    /// merged. There is no merge without a `sha`; the server makes the check, and the caller
+    /// gives the SHA that was verified. Returns the merge commit, if the answer names it. A
+    /// refusal of the server (not mergeable, head moved, method not allowed) is its HTTP error.
+    /// This is a write: the write cap of a wake can refuse it before it is sent.
+    fn merge_pull(
+        &self,
+        repo: &str,
+        number: u64,
+        sha: &str,
+        method: &str,
+    ) -> Result<Option<String>, BackendError>;
+
+    /// Delete the branch `branch` of `repo`. The caller decides whether the branch is its own
+    /// to delete. For a name with an empty segment or a dot segment (`.` or `..`) nothing is
+    /// sent ([`BranchDelete::NotSent`]): such a name could reach another ref, and no real
+    /// branch has one. A branch that is gone already is the HTTP error of the server.
+    fn delete_branch(&self, repo: &str, branch: &str) -> Result<BranchDelete, BackendError>;
 }

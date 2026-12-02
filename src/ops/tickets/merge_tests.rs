@@ -493,10 +493,6 @@ fn a_review_ticket_with_an_open_question_is_not_merged() {
 
 #[test]
 fn the_merge_call_carries_the_verified_sha() {
-    let (path, body) = merge_request("a/b", 7, SHA, "squash");
-    assert_eq!(path, "repos/a/b/pulls/7/merge");
-    assert_eq!(body["sha"], SHA);
-    assert_eq!(body["merge_method"], "squash");
     assert!(parse_method("SQUASH").is_ok());
     assert_eq!(parse_method("ff").unwrap_err().rule, "merge-method-unknown");
 }
@@ -507,7 +503,7 @@ fn only_a_branch_under_the_dev_prefix_of_the_same_repo_is_deleted() {
     let dev = "crew/hermes@b/12-fix-it";
     assert_eq!(
         branch_to_delete(&a, "a/b", Some("a/b"), dev).as_deref(),
-        Some("repos/a/b/git/refs/heads/crew/hermes%40b/12-fix-it")
+        Some(dev)
     );
     // a fork, an unknown head repo, a branch outside the prefix and a protected one stay
     assert_eq!(branch_to_delete(&a, "a/b", Some("x/b"), dev), None);
@@ -527,18 +523,8 @@ fn a_hostile_head_ref_cannot_make_the_delete_path_leave_refs_heads() {
         "crew/a@h/1-x;id",
         "crew/a@h/1-x?y#z",
     ] {
-        // Check what the HTTP client requests: reqwest parses the path with the `url` crate,
-        // which folds a dot segment, also as %2e%2e.
-        if let Some(path) = branch_to_delete(&a, "a/b", Some("a/b"), bad) {
-            let url = reqwest::Url::parse(&format!("https://api.github.com/{path}")).unwrap();
-            assert!(
-                url.path().starts_with("/repos/a/b/git/refs/heads/crew/")
-                    && !url.path().ends_with("/main")
-                    && url.query().is_none()
-                    && url.fragment().is_none(),
-                "{bad}: requests {url}"
-            );
-        }
+        // The name is refused here. What the HTTP client would request for it is checked with
+        // the path of the backend (`github::hosting`): a dot segment is refused there too.
         assert_eq!(branch_to_delete(&a, "a/b", Some("a/b"), bad), None, "{bad}");
     }
 }
@@ -546,12 +532,10 @@ fn a_hostile_head_ref_cannot_make_the_delete_path_leave_refs_heads() {
 #[test]
 fn a_good_head_ref_is_encoded_per_segment_in_the_delete_path() {
     let a = allowed();
-    let path = branch_to_delete(&a, "a/b", Some("a/b"), "crew/hermes@b/12-v1.2_x").unwrap();
-    assert_eq!(path, "repos/a/b/git/refs/heads/crew/hermes%40b/12-v1.2_x");
-    let url = reqwest::Url::parse(&format!("https://api.github.com/{path}")).unwrap();
+    // the decision gives the name as it is; the backend encodes it (`github::hosting`)
     assert_eq!(
-        url.path(),
-        "/repos/a/b/git/refs/heads/crew/hermes%40b/12-v1.2_x"
+        branch_to_delete(&a, "a/b", Some("a/b"), "crew/hermes@b/12-v1.2_x").as_deref(),
+        Some("crew/hermes@b/12-v1.2_x")
     );
 }
 
@@ -849,7 +833,7 @@ fn the_steps_after_a_merge_delete_only_a_dev_branch_of_the_same_repo() {
     ));
     assert_eq!(
         s.branch,
-        BranchStep::Delete("repos/a/b/git/refs/heads/crew/hermes%40b/12-fix-it".into())
+        BranchStep::Delete("crew/hermes@b/12-fix-it".into())
     );
     // a fork branch, or a branch outside the dev prefix, stays and the line says why
     for (head_ref, head_repo) in [

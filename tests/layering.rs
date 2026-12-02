@@ -1091,7 +1091,6 @@ const STILL_NAMES_GITHUB: &[&str] = &[
     "src/ops/selftest.rs",
     "src/ops/status.rs",
     "src/ops/tickets/earlier_work.rs",
-    "src/ops/tickets/merge.rs",
     "src/ops/tickets/new.rs",
     "src/ops/tickets/owner_applied.rs",
     "src/ops/tickets/owner_merge.rs",
@@ -1151,4 +1150,34 @@ fn the_github_call_check_sees_each_planted_mark_and_skips_comments_and_tests() {
     assert!(github_call_marks("// client.get(\"repos/x\")\nfn f() {}\n").is_empty());
     let in_tests = "fn f() {}\n#[cfg(test)]\nmod tests {\n    fn g() { client.get(1); }\n}\n";
     assert!(github_call_marks(in_tests).is_empty());
+}
+
+/// The merge call and the delete of a branch have one caller: `merge`. A file that names
+/// `merge_pull(` or `delete_branch(` and is not on this list fails the test.
+#[test]
+fn only_merge_calls_the_merge_and_the_branch_delete_of_the_backend() {
+    let allowed = [
+        "src/backend/hosting.rs",
+        "src/github/hosting.rs",
+        "src/ops/tickets/merge.rs",
+    ];
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut callers: BTreeSet<String> = BTreeSet::new();
+    for f in source_files().iter().filter(|f| f.tree.dir == "src") {
+        let text = fs::read_to_string(&f.path).unwrap();
+        if text.contains("merge_pull(") || text.contains("delete_branch(") {
+            callers.insert(
+                f.path
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
+    }
+    let want: BTreeSet<String> = allowed.iter().map(|s| s.to_string()).collect();
+    assert_eq!(
+        callers, want,
+        "the files of src/ that name merge_pull( or delete_branch("
+    );
 }
