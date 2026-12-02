@@ -103,7 +103,8 @@ pub trait Checks {
     /// The name of the default branch of `repo`, or `None` when it cannot be read.
     fn default_branch(&self, repo: &str) -> Option<String>;
 
-    /// The same reads, and `on_request` is called once before each request to the server (a
-    /// read of a list is one request per page). For a caller that has a budget of requests.
+    /// The same reads, and `on_request` is called once before each read of one answer (a read
+    /// of a list is one call per page; a repeat that the backend makes by itself after a fault
+    /// of the network is not counted again). For a caller that has a budget of requests.
     fn counted<'a>(&'a self, on_request: &'a dyn Fn()) -> Box<dyn Checks + 'a>;
 }
