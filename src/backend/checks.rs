@@ -1,4 +1,6 @@
-//! The results of the checks of one commit (fact 11 of `docs/design/backend-contract.md`).
+//! The results of the checks of one commit (fact 11 of `docs/design/backend-contract.md`), and
+//! the reads that say whether checks run and are required: the files that define the checks, a
+//! branch and its rules.
 //!
 //! The answers are still JSON in the shape of GitHub, because the judge
 //! (`domain::ci::evaluate`) reads that shape. The paths, the pages and the rule that says when
@@ -61,9 +63,10 @@ pub trait Checks {
 
     /// The files of `repo` that define its checks, each with its name and its text, at the
     /// commit `at` (`None`: the default branch). A repo without such files gives an empty list.
-    /// At most a fixed number of files is read. With `strict`, more files than that, an entry
-    /// without a path, or a file whose text cannot be read is an error; without it, such a
-    /// file is left out or read as empty.
+    /// At most a fixed number of files is read. A file that cannot be fetched is always an
+    /// error. With `strict`, more files than the limit, an entry without a path, or a text that
+    /// cannot be decoded is an error too; without it, the files past the limit are left out and
+    /// such a text is read as empty.
     fn definitions(
         &self,
         repo: &str,
@@ -74,8 +77,9 @@ pub trait Checks {
     /// The answer that describes the branch `branch` of `repo` and its protection.
     fn branch(&self, repo: &str, branch: &str) -> Result<Value, BackendError>;
 
-    /// The rules that apply to the branch `branch` of `repo`. A refusal of the server is a
-    /// result; an error that is no answer of the server (the network) is returned.
+    /// The rules that apply to the branch `branch` of `repo`. Only the first page (100 rules)
+    /// is read. A refusal of the server is a result; any other error (the network, the login, a
+    /// bad answer) is returned.
     fn branch_rules(&self, repo: &str, branch: &str) -> Result<RulesRead, BackendError>;
 
     /// The name of the default branch of `repo`, or `None` when it cannot be read.
