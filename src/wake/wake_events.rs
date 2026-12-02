@@ -93,11 +93,13 @@ impl std::io::Write for Keep<'_> {
 
 /// The sink of a poll whose events are added to a file that already exists or may exist: the
 /// events file of a running wake (the events hook) or `<events file>.unhandled` (the poll at the
-/// time budget). A flush writes the file as it is now plus the block of the events (`render`;
-/// an empty block writes nothing), as a temp file that is renamed. The poll stores its cursor
-/// only after the flush, so the events are on disk before the cursor moves; a flush that fails
-/// sets `error` and fails the poll, and the events stay unread on the board. A flush of the same
-/// events as the last one writes nothing, so a retry adds a block only for other events.
+/// time budget). A flush appends the block of the events (`render`; an empty block writes
+/// nothing) and syncs it to disk. It appends and does not rename, so two hooks that poll at the
+/// same time both keep their block, and a reader that holds the file open still sees it. The
+/// poll stores its cursor only after the flush, so the events are on disk before the cursor
+/// moves; a flush that fails sets `error` and fails the poll, and the events stay unread on the
+/// board. A flush of the same events as the last one writes nothing; a retry of the poll gives a
+/// new status line, so an event may still be in the file twice (as with `Keep`), never lost.
 pub(crate) struct AppendKeep<'a> {
     path: &'a Path,
     render: &'a dyn Fn(&str) -> String,
@@ -121,17 +123,17 @@ impl<'a> AppendKeep<'a> {
     }
 
     fn append(&self) -> std::io::Result<bool> {
+        use std::io::Write;
         let block = (self.render)(&String::from_utf8_lossy(&self.events));
         if block.is_empty() {
             return Ok(false);
         }
-        let mut text = match std::fs::read(self.path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(e),
-        };
-        text.extend_from_slice(block.as_bytes());
-        crate::fsutil::write_atomic(self.path, &text, crate::fsutil::Mode::Default)?;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.path)?;
+        f.write_all(block.as_bytes())?;
+        f.sync_all()?;
         Ok(true)
     }
 }
@@ -445,18 +447,19 @@ mod append_keep_tests {
         k.write_all(b"\n").unwrap();
         k.flush().unwrap();
         assert!(!fresh.exists());
+        k.events.clear();
         k.write_all(b"EVENT 3\n").unwrap();
         k.flush().unwrap();
         assert_eq!(
             std::fs::read_to_string(&fresh).unwrap(),
-            "== block:\n\nEVENT 3\n"
+            "== block:\nEVENT 3\n"
         );
     }
 
     #[test]
     fn a_file_that_cannot_be_written_fails_the_flush_and_names_the_error() {
         let dir = tempfile::tempdir().unwrap();
-        // a dir in place of the file: the read fails with another error than "not there"
+        // a dir in place of the file: it cannot be opened to append
         let path = dir.path().join("ev.txt");
         std::fs::create_dir(&path).unwrap();
         let mut k = AppendKeep::new(&path, &render);

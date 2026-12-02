@@ -426,3 +426,82 @@ fn tb11_a_budget_stop_keeps_a_detached_job_and_its_lock_tb11b_the_job_releases_i
     );
     assert!(until(5, || !hl.exists()), "the lock is released");
 }
+
+/// The poll at a budget stop writes its events to `<events file>.unhandled` before the cursor
+/// moves. When that file cannot be written, the cursor stays: a later poll still gives the
+/// message, and the coordinator still hears of the stop.
+#[test]
+fn a_budget_stop_that_cannot_keep_its_events_leaves_them_unread() {
+    let (fake, c, b) = crew();
+    let t = working(&fake, &c, &b);
+    let st = tempfile::tempdir().unwrap();
+    let s = st.path();
+    let events = s.join("events.txt");
+    let (ready, go) = (s.join("ready"), s.join("go"));
+    // the wake command puts a dir where the kept events go, then waits for the message
+    let cmd = format!(
+        "mkdir '{}.unhandled'; touch '{}'; while [ ! -e '{}' ]; do sleep 0.1; done; sleep 300",
+        events.display(),
+        ready.display(),
+        go.display()
+    );
+    let child = wake_cmd(
+        &fake,
+        &b,
+        s,
+        &[
+            "--wake-cmd",
+            &cmd,
+            "--max-wake",
+            "8s",
+            "--heartbeat-every",
+            "0",
+            "--events-file",
+            events.to_str().unwrap(),
+        ],
+    )
+    .stderr(std::process::Stdio::piped())
+    .spawn()
+    .unwrap();
+    assert!(until(8, || ready.exists()), "the wake command started");
+    // after the poll of the wake start: a message to the agent that the wake has not read
+    let _ = fake.poll_json(&c);
+    run_ok(
+        &fake,
+        &c,
+        &[
+            "say",
+            &t.to_string(),
+            "--to",
+            &b.name,
+            "--kind",
+            "request",
+            "--body",
+            "please rebase",
+        ],
+    );
+    std::fs::write(&go, "").unwrap();
+    let o = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&o.stderr).to_string();
+    assert_eq!(o.status.code(), Some(0), "{stderr}");
+    let log = format!(
+        "{stderr}{}",
+        std::fs::read_to_string(s.join("wake.log")).unwrap_or_default()
+    );
+    assert!(
+        log.contains("wake stopped at the time budget of 8s"),
+        "{log}"
+    );
+    assert!(log.contains("cannot keep the events in "), "{log}");
+    // the coordinator heard of the stop
+    assert!(
+        fake.requests().iter().any(|r| r.method == "POST"
+            && r.body
+                .contains("stopped at the time budget (8s) of the wake wrapper")),
+        "no budget message on #{t}"
+    );
+    // the cursor did not move: the message is still unread
+    let (again, code) = fake.poll_json(&b);
+    assert_eq!(code, 0, "{again}");
+    assert!(again.to_string().contains("please rebase"), "{again}");
+}

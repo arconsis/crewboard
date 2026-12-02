@@ -158,6 +158,14 @@ fn a_budget_stop_whose_kept_events_cannot_be_written_says_so_in_the_log() {
         "{log}"
     );
     assert!(unhandled.is_dir(), "nothing was written in its place");
+    // the events stay unread: the coordinator still hears of the stop, with the override
+    assert!(
+        st.calls
+            .iter()
+            .any(|c| c.starts_with("say demo/app#12 anyway=true stopped at the time budget")),
+        "{:?}",
+        st.calls
+    );
 }
 
 fn git_in(dir: &Path, args: &[&str]) -> String {
