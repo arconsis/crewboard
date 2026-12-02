@@ -349,11 +349,19 @@ crewboard on every host. `doctor` warns while the board has no `owner_id`. Witho
 knows you by your login only: after a rename nothing of yours counts, and a stranger who registers
 your old login becomes the root owner.
 
+**Do not rename your account until every agent has taken the pin.** An agent takes the pin only
+when it runs `start`; it then prints "the root owner ... is pinned by the user id ...". Until that
+`start`, an agent that runs for a long time still knows you by your login. An agent that did not
+take the pin before your rename refuses the board file after it (`board-identity-changed`) and
+must join again. So wait until each agent has run `start` once after the pin.
+
 **After a rename of your account.** Your power stays, because the id decides. To show the new
 name, run `crewboard init` once with your token: it says that `owner_login` changes and writes
 it. Remove a line `owner:` from `AUTHORITY.md` in the same pull request (it must match
 `owner_login`). `owner_login` belongs to the identity of the board, so every agent refuses the
-new file (`board-identity-changed`) and must join again: `crewboard join --repo <repo>`.
+new file (`board-identity-changed`) and must join again: `crewboard join --repo <repo>`. Run
+`init` soon after the rename: the notices about a late agent or a wait for you mention
+`owner_login`, so your old login gets them until then.
 
 **What stays with you.** Only the root owner runs `init`, adds and removes maintainers, approves the
 coordinator role, and merges a pull request that changes a built-in protected path

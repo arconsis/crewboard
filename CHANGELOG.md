@@ -54,6 +54,12 @@ Changed:
   joins again, because `owner_login` belongs to the board identity. Upgrade: run
   `crewboard update` on every host (an older binary ignores `owner_id` and checks by login),
   then run `crewboard init` once as the root owner and merge its pull request to pin the id.
+  Do not rename the root account until every agent has run `start` after the pin and printed
+  "the root owner ... is pinned by the user id": an agent takes the pin only at `start`, a
+  long-running agent keeps the login rule until then, and an agent that did not take the pin
+  before a rename gets `board-identity-changed` and must join again. After a rename, run `init`
+  soon: the notices about a late agent or an owner wait mention `owner_login`, so the old login
+  gets them until then.
 - Code: the reads of the checks of a commit are behind a trait (`Checks` in the new module
   `src/backend/`). The paths, the pages and the rule that says when a source is unreadable moved
   from `src/services/ci_evidence.rs` to `src/github/checks.rs`. The answers are still JSON; the

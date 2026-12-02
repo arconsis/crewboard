@@ -335,10 +335,23 @@ pub const NO_DROPPED_OPTION: &str = "warning: the Status field has no option Dro
 /// The warning of a board that knows the root owner by its login only (no `owner_id`).
 pub const NO_OWNER_ID: &str = "warning: the board knows the root owner by its login only (no owner_id): an account that takes that login after a rename or a deletion would be the root owner; the root owner runs `crewboard init` once more to pin the user id";
 
+/// The "root owner" line from the read of the account `owner_login` (`read`: its user id,
+/// `None` for no such account). A failed read is no verdict on the login: a skip that names the
+/// error, never the "renamed?" line of a missing account.
+pub fn judge_owner_read(
+    owner_login: &str,
+    pinned: u64,
+    read: CbResult<Option<u64>>,
+) -> CheckVerdict {
+    match read {
+        Ok(now) => judge_owner_login(owner_login, pinned, now),
+        Err(e) => CheckVerdict::Skip(format!("cannot read the account {owner_login} ({e})")),
+    }
+}
+
 /// The login `owner_login` of the board against the pinned user id `pinned` of the root owner.
-/// `now`: the user id that GitHub gives for that login now (`None`: no account has it, or the
-/// read failed). A login of another user id is the attack that the pin stops: another account
-/// took the login. Pure.
+/// `now`: the user id that GitHub gives for that login now (`None`: no account has it). A login
+/// of another user id is the attack that the pin stops: another account took the login. Pure.
 pub fn judge_owner_login(owner_login: &str, pinned: u64, now: Option<u64>) -> CheckVerdict {
     match now {
         Some(id) if id == pinned => {
@@ -1257,19 +1270,16 @@ fn check_board_side(
         None => rep.warnings.push(NO_OWNER_ID.to_string()),
         Some(pinned) => {
             // a 404 is "no account has the login"; any other error is no verdict on the login
-            let verdict = match crate::github::optional(crate::github::api::users::get(
+            let read = crate::github::optional(crate::github::api::users::get(
                 &ctx.client,
                 &ctx.cfg.owner_login,
-            )) {
-                Ok(user) => {
-                    judge_owner_login(&ctx.cfg.owner_login, pinned, user.and_then(|u| u.id))
-                }
-                Err(e) => CheckVerdict::Skip(format!(
-                    "cannot read the account {} ({e})",
-                    ctx.cfg.owner_login
-                )),
-            };
-            rep.push("root owner", verdict);
+            ))
+            .map(|user| user.and_then(|u| u.id))
+            .map_err(CbError::from);
+            rep.push(
+                "root owner",
+                judge_owner_read(&ctx.cfg.owner_login, pinned, read),
+            );
         }
     }
     let join_cmd = format!(
@@ -1366,6 +1376,19 @@ pub fn setup(g: &Global, work_dir: &Path, extra: &ExtraChecks) -> (String, CbRes
 mod tests {
     use super::*;
     use crate::agent_gh::GhLogin;
+
+    #[test]
+    fn a_failed_read_of_the_owner_login_is_a_skip_not_a_rename() {
+        let e = CbError::config("fake: injected failure");
+        assert!(matches!(
+            judge_owner_read("owner-login", 7, Err(e)),
+            CheckVerdict::Skip(t) if t.contains("cannot read the account owner-login")
+        ));
+        assert!(matches!(
+            judge_owner_read("owner-login", 7, Ok(Some(7))),
+            CheckVerdict::Ok(_)
+        ));
+    }
 
     #[test]
     fn a_login_of_the_root_owner_that_another_account_took_fails() {
