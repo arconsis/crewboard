@@ -7,6 +7,7 @@
 //! writes the board. It runs with the owner's token only (`owner-command-not-owner`).
 
 use super::{Ctx, Global, load_world, new_owner_client, parse_issue_arg, require_maintainer};
+use crate::backend::record::Record;
 use crate::base::ids;
 use crate::board::FieldValue;
 use crate::board::ItemRef;
@@ -20,7 +21,6 @@ use crate::rules::{Actor, Refusal};
 use crate::services::ticket_loader::load_ticket;
 use crate::state::StateCache;
 use crate::ticket::log::{Expected, fold_ticket};
-use serde_json::json;
 
 /// What the move writes after its comment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,11 +102,7 @@ pub fn run(g: &Global, issue: &str, status: &str, why: Option<&str>) -> CbResult
         to.name()
     );
     if !t.info.open {
-        ctx.client.send(
-            "PATCH",
-            &format!("repos/{}/issues/{}", tref.repo, tref.issue),
-            Some(&json!({"state": "open"})),
-        )?;
+        ctx.client.reopen_issue(&tref.repo, tref.issue)?;
         out.push_str(&format!("{key}: issue reopened\n"));
     }
     if let Some(a) = &p.set_agent {

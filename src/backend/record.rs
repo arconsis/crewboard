@@ -1,0 +1,76 @@
+//! The record: the threads that hold the signed messages (facts 1 to 7 of
+//! `docs/design/backend-contract.md`). This step has the issue itself: read one, create one,
+//! write its body, open it again, and the lists by label. The comments of an issue are not
+//! behind this trait yet.
+
+use crate::base::BackendError;
+
+/// One issue as a read of it or its creation gives it.
+#[derive(Debug, Clone)]
+pub struct IssueInfo {
+    pub node_id: String,
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub open: bool,
+    pub labels: Vec<String>,
+    pub is_pr: bool,
+}
+
+/// One issue as a list or a read of the issue shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueSummary {
+    pub number: u64,
+    pub node_id: String,
+    pub title: String,
+    pub body: String,
+    pub open: bool,
+    /// The conversation is locked.
+    pub locked: bool,
+}
+
+/// Which issues a whole list holds. The closed ones come as a sample ([`Record::newest_closed_issues`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueState {
+    Open,
+    All,
+}
+
+/// The reads and the writes of an issue.
+pub trait Record {
+    /// Issue `number` of `repo`. An answer without an id or a number is an error.
+    fn issue(&self, repo: &str, number: u64) -> Result<IssueInfo, BackendError>;
+
+    /// Create an issue with the labels `labels`. Returns it as the server made it.
+    fn create_issue(
+        &self,
+        repo: &str,
+        title: &str,
+        body: &str,
+        labels: &[&str],
+    ) -> Result<IssueInfo, BackendError>;
+
+    /// Replace the body of issue `number`.
+    fn set_issue_body(&self, repo: &str, number: u64, body: &str) -> Result<(), BackendError>;
+
+    /// Open the closed issue `number` again.
+    fn reopen_issue(&self, repo: &str, number: u64) -> Result<(), BackendError>;
+
+    /// Every issue of `repo` with `label` in `state`, without pull requests. A list that is
+    /// too long to read whole is an error.
+    fn issues_labelled(
+        &self,
+        repo: &str,
+        label: &str,
+        state: IssueState,
+    ) -> Result<Vec<IssueSummary>, BackendError>;
+
+    /// The closed issues of `repo` with `label`, newest change first, at most `n`: a sample of
+    /// the recent ones, not the list.
+    fn newest_closed_issues(
+        &self,
+        repo: &str,
+        label: &str,
+        n: usize,
+    ) -> Result<Vec<IssueSummary>, BackendError>;
+}

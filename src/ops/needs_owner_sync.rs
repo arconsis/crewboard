@@ -9,7 +9,7 @@
 //! owner. The comments are read only for the few labelled tickets. Only the real poll or watch cycle of the interactive coordinator runs it.
 
 use super::{AgentCtx, World};
-use crate::github::api::issues::{self, State};
+use crate::backend::record::{IssueState, Record};
 use crate::late::CHECK_EVERY_S;
 use crate::services::ticket_loader::read_messages;
 use crate::state::StateCache;
@@ -49,7 +49,10 @@ fn sync_repo(
     repo: &str,
     warnings: &mut Vec<String>,
 ) -> Result<(), crate::error::CbError> {
-    let list = issues::list_labelled(&ac.ctx.client, repo, crate::labels::NEEDS_OWNER, State::All)?;
+    let list = ac
+        .ctx
+        .client
+        .issues_labelled(repo, crate::labels::NEEDS_OWNER, IssueState::All)?;
     for i in list {
         let (n, closed) = (i.number, !i.open);
         let row = rows.iter().find(|r| r.tref().is(repo, n));
