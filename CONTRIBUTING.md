@@ -22,9 +22,10 @@ cargo test --workspace --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 ```
 
-CI also runs clippy on Windows. Code that is `#[cfg(unix)]` on one side only can pass on a Mac
-and fail there. Type-check the Windows target on a Mac or Linux host before you push such a
-change:
+CI also builds the workspace for Windows (the binary and the test targets; no clippy and no test
+run there, because crewboard runs on Windows only in WSL 2). Code that is `#[cfg(unix)]` on one
+side only can pass on a Mac and fail there. Type-check the Windows target on a Mac or Linux host
+before you push such a change:
 
 ```sh
 rustup target add x86_64-pc-windows-msvc
@@ -139,7 +140,7 @@ worse than no check.
    says "step k of #n" and does not close the issue.
 3. Run the gate (see "Build") before you push.
 4. Wait for CI. The workflow `.github/workflows/ci.yml` runs format, clippy, the tests and the
-   docs build on Ubuntu and the same tests on Windows, and the shell tests on Ubuntu. These checks
+   docs build on Ubuntu, a build of all targets on Windows, and the shell tests on Ubuntu. These checks
    must be green. macOS is covered by `.github/workflows/build.yml`, which builds the release
    binaries, and by a local run of the gate on a Mac.
 5. A maintainer reviews the PR. The maintainer merges with the full head SHA of the reviewed

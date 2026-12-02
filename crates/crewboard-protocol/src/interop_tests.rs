@@ -3,7 +3,7 @@
 //!
 //! These tests need `ssh-keygen` with `-Y` support. If it is missing they print a clear
 //! SKIPPED line and pass, unless `CREWBOARD_REQUIRE_SSH_KEYGEN=1` is set (CI sets it on
-//! Linux and macOS), in which case a missing tool is a failure. Each direction has a
+//! Linux), in which case a missing tool is a failure. Each direction has a
 //! planted negative case, so the check can fail.
 
 use super::SIG_NAMESPACE;

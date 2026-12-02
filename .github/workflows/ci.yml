@@ -27,26 +27,17 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # Format, clippy, the tests and the docs build, on Linux. This workflow has no macOS job:
+  # build.yml builds and checks the macOS release binaries, and the maintainer runs the full gate
+  # on a Mac. The job name is the name of the required check; keep it.
   check:
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    name: ubuntu-latest
+    runs-on: ubuntu-latest
     # The slowest pass takes about 15 min. A test run that hangs must not hold a runner for hours.
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # This workflow has no macOS job. build.yml builds and checks the macOS release binaries, and
-          # the maintainer runs the full gate on a Mac.
-          - os: ubuntu-latest
-            require_ssh_keygen: "1"
-          # Windows: the interop tests run if OpenSSH's ssh-keygen is in PATH and skip
-          # with a SKIPPED line if it is not.
-          - os: windows-latest
-            require_ssh_keygen: "0"
     env:
       # "1" turns a missing ssh-keygen from a skip into a failure.
-      CREWBOARD_REQUIRE_SSH_KEYGEN: ${{ matrix.require_ssh_keygen }}
+      CREWBOARD_REQUIRE_SSH_KEYGEN: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install stable toolchain
@@ -64,10 +55,31 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked -- --nocapture
-      # Broken intra-doc links and bad HTML in doc comments fail here. One OS is enough.
+      # Broken intra-doc links and bad HTML in doc comments fail here.
       - name: Doc
-        if: matrix.os == 'ubuntu-latest'
         run: RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+
+  # Native Windows is not a supported host: crewboard runs there in WSL 2 (docs/guides/windows.md),
+  # which is Linux. This job only proves that the workspace still compiles for Windows, the
+  # binary and the test targets, so the `cfg(unix)` and `cfg(windows)` sides stay in step. It
+  # runs no format check, no clippy and no test. The job name is the name of the required check;
+  # keep it.
+  windows-build:
+    name: windows-latest
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # No clippy runs here, so a warning (an unused import on the Windows side) fails the build.
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install stable toolchain
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build
+        run: cargo build --workspace --all-targets --locked
 
   # Advisories, licenses, banned and duplicate crates, and crate sources (deny.toml).
   cargo-deny:

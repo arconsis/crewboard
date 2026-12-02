@@ -18,6 +18,10 @@ Changed:
   maintainer group and link to [Maintainers](docs/guides/owner.md#maintainers). The retro
   suggestions and the maintainer group are marked "from 0.18.0". The design page says that both
   designs are built.
+- CI: the Windows job only builds the workspace (the binary and the test targets, warnings are
+  errors). It runs no format check, no clippy and no test. crewboard runs on Windows in WSL 2,
+  which the Linux job covers; native Windows is not a supported host. The code paths for native
+  Windows are compiled from now on, not run.
 - Docs: the explainer video is 32 min. Chapter 3 shows the maintainer group, chapter 10 the
   origin links, a flaky check and the retro suggestions, chapter 11 the `.deb` and `.rpm` install
   and `crewboard maintainer add`.

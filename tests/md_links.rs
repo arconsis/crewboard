@@ -5,8 +5,9 @@
 //! GitHub slug must exist. Links with a scheme (`https:`, `mailto:`) are not checked, and
 //! neither are links inside fenced code blocks or inline code.
 //!
-//! This is a Rust test (not a shell script) so it runs on every OS in CI, needs no extra
-//! tool except `git`, and uses the `regex` crate that the project already has.
+//! This is a Rust test (not a shell script) so it runs with the other tests (Linux in CI, and
+//! the Mac of the maintainer), needs no extra tool except `git`, and uses the `regex` crate that
+//! the project already has.
 
 #![allow(
     clippy::unwrap_used,
