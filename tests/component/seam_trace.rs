@@ -239,6 +239,8 @@ const TRACES: &[&str] = &[
     "headless-tick-ci-red",
     "headless-verify-ci",
     "init",
+    "init-crew-login",
+    "init-rerun",
     "init-with-ci",
     "late-scan-poll",
     "late-scan-status",
@@ -839,6 +841,40 @@ fn the_calls_of_a_close_after_an_owner_merge() {
         std::slice::from_ref(&pr.head),
         || run_ok(&fake, &c, &["close", &t.to_string()]),
     );
+    no_unhandled(&fake);
+}
+
+/// `init` with an agent account, and the same `init` again: the first run reads the account
+/// and its permission and gives it the board; the second run finds the registry issue of the
+/// first one, with its lock and its pin.
+#[test]
+fn the_calls_of_init_with_a_crew_login_and_of_a_rerun() {
+    let fake = FakeBoard::new();
+    fake.add_user("crew-account");
+    let owner = tempfile::tempdir().unwrap();
+    let args = [
+        "init",
+        "--initiative",
+        INITIATIVE,
+        "--repo",
+        REPO,
+        "--project",
+        "15",
+        "--crew-login",
+        "crew-account",
+        "--no-pr",
+    ];
+    for name in ["init-crew-login", "init-rerun"] {
+        traced(
+            || fake.requests(),
+            name,
+            &[],
+            || {
+                let o = fake.run(owner.path(), &args);
+                assert_eq!(o.code, 0, "{}", o.all());
+            },
+        );
+    }
     no_unhandled(&fake);
 }
 
