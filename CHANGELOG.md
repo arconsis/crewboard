@@ -12,6 +12,15 @@ Fixed:
   `status-changed` event was then missing, and the change looked as if an agent made it. The
   check now reads every comment of the ticket in the feed window (as the events already do) and
   keeps only the fresh messages; a copy explains nothing.
+- `watch`, the selftest rule and the daily counts of the unattended coordinator: a byte-equal
+  copy of a signed message whose original was deleted (or was outside the read) counted as a
+  valid message again, up to 20 minutes after the original. Each host now keeps a memory of the
+  signatures that its `watch` saw (`seen_signatures` in the state cache, each entry for 40
+  minutes), and these readers start their copy rule from it, as does the status-change check of
+  `watch`. The memory only marks copies; it never makes a message valid. One-shot readers
+  (`status`, `audit`, `mine` and others) and a host whose `watch` did not see the original keep
+  the old limit; `docs/design/spec/messages.md` lists them. An older binary ignores the new key
+  in the state file.
 
 Changed:
 

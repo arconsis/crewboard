@@ -111,7 +111,8 @@ fn load_day(ac: &AgentCtx, world: &World, now: i64, cache: &mut StateCache) -> C
         let count = match crate::feed::feed_since_unresolved(&ac.ctx.client, repo, since, etag)? {
             None => seen_count,
             Some(feed) => {
-                let read = count_of_day(feed.comments, cfg, &world.trust, start);
+                let memory = crate::protocol::replay::Seen::with_firsts(cache.signatures.firsts());
+                let read = count_of_day(feed.comments, cfg, &world.trust, start, &memory);
                 let count = read.at_least(seen_count);
                 cache.tick.unattended_feed.insert(
                     crate::base::repo_key(repo),
@@ -150,12 +151,15 @@ fn day_read_since(start: i64) -> i64 {
 }
 
 /// The stamped messages of the day from `start` in `comments`, the comments of one repo
-/// ([`day_read_since`]).
+/// ([`day_read_since`]). The copy set starts from `memory`, the first uses that `watch` of this
+/// host remembered ([`crate::state::SignatureMemory`]): a copy whose original was deleted is no
+/// message of the day.
 fn count_of_day(
     comments: Vec<Comment>,
     cfg: &crate::config::BoardConfig,
     trust: &crate::registry::Trust,
     start: i64,
+    memory: &crate::protocol::replay::Seen,
 ) -> DayCount {
     let mut by_issue: BTreeMap<u64, Vec<Comment>> = BTreeMap::new();
     for c in comments {
@@ -163,7 +167,7 @@ fn count_of_day(
     }
     let mut read = DayCount::default();
     for comments in by_issue.values() {
-        let msgs = verified_messages(comments, cfg, trust);
+        let msgs = crate::ticket::verified_messages_from(comments, cfg, trust, memory.clone());
         read = read.with(verdicts_on_day(&msgs, start));
     }
     read
@@ -808,6 +812,7 @@ mod tests {
         copy.id = 11;
         copy.created_epoch = start;
         copy.updated_epoch = start;
+        let none = crate::protocol::replay::Seen::default();
         let read_from = |since: i64| -> Vec<Comment> {
             [original.clone(), copy.clone()]
                 .into_iter()
@@ -817,16 +822,59 @@ mod tests {
         // the read of the day sees the original, so the copy is no message
         let read = read_from(day_read_since(start));
         assert_eq!(read.len(), 2);
-        assert_eq!(count_of_day(read, &cfg, &trust, start).messages, 0);
+        assert_eq!(count_of_day(read, &cfg, &trust, start, &none).messages, 0);
         // control: a read from the start of the day alone counts the copy
         let from_start = read_from(start);
         assert_eq!(from_start.len(), 1);
-        assert_eq!(count_of_day(from_start, &cfg, &trust, start).messages, 1);
+        assert_eq!(
+            count_of_day(from_start, &cfg, &trust, start, &none).messages,
+            1
+        );
         // a genuine message of the day still counts
         let today = stamped(&key, 12, start + 60, 0);
         let mut both = read_from(day_read_since(start));
         both.push(today);
-        assert_eq!(count_of_day(both, &cfg, &trust, start).messages, 1);
+        assert_eq!(count_of_day(both, &cfg, &trust, start, &none).messages, 1);
+    }
+
+    #[test]
+    fn a_copy_whose_original_was_deleted_is_no_message_when_watch_saw_the_original() {
+        let (cfg, trust, key) = coordinator_board();
+        let start = 1_792_108_800; // a UTC midnight
+        let original = stamped(&key, 10, start + 60, 0);
+        let mut copy = original.clone();
+        copy.id = 11;
+        copy.created_epoch = start + 120;
+        copy.updated_epoch = start + 120;
+        // `watch` of this host saw the original; then the original was deleted
+        let (_, firsts) = crate::events::copy_map_from(
+            std::slice::from_ref(&original),
+            &cfg,
+            &trust,
+            crate::protocol::replay::Seen::default(),
+        );
+        let mut memory = crate::state::SignatureMemory::default();
+        memory.record(
+            firsts.firsts(),
+            |_| Some(original.created_epoch),
+            start + 130,
+        );
+        assert_eq!(memory.seen_signatures.len(), 1);
+        let read = vec![copy.clone()];
+        assert_eq!(
+            count_of_day(
+                read.clone(),
+                &cfg,
+                &trust,
+                start,
+                &crate::protocol::replay::Seen::with_firsts(memory.firsts())
+            )
+            .messages,
+            0
+        );
+        // control: without the memory the copy counts (the gap that the memory closes)
+        let none = crate::protocol::replay::Seen::default();
+        assert_eq!(count_of_day(read, &cfg, &trust, start, &none).messages, 1);
     }
 
     #[test]

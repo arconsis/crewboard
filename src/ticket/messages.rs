@@ -54,10 +54,20 @@ pub struct VMsg {
 /// same sender and signature as an earlier valid one ([`Seen`]). The rules are the ones of
 /// [`signed::check`]; the copy set covers `comments`, what the caller passes.
 pub fn verified_messages(comments: &[Comment], cfg: &BoardConfig, trust: &Trust) -> Vec<VMsg> {
+    verified_messages_from(comments, cfg, trust, Seen::default())
+}
+
+/// [`verified_messages`] with a copy set that starts from `seen` (the memory of the host,
+/// [`crate::state::SignatureMemory`]): a copy whose original is not in `comments` is a copy too.
+pub fn verified_messages_from(
+    comments: &[Comment],
+    cfg: &BoardConfig,
+    trust: &Trust,
+    mut seen: Seen,
+) -> Vec<VMsg> {
     let mut sorted: Vec<&Comment> = comments.iter().collect();
     sorted.sort_by_key(|c| c.id);
     let mut out = Vec::new();
-    let mut seen = Seen::default();
     let group = cfg.maintainers();
     for c in sorted {
         if c.body.starts_with(CREW_PREFIX) {

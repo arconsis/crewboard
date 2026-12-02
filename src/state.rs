@@ -58,6 +58,96 @@ pub struct StateCache {
     pub owner: OwnerState,
     #[serde(flatten)]
     pub notes: NoteState,
+    #[serde(flatten)]
+    pub signatures: SignatureMemory,
+}
+
+/// The first comment of each valid signed message that `watch` saw on this host (the copy rule,
+/// spec/messages#replay-window). The copy sets of `watch`, the selftest rule and the unattended
+/// counts start from it, so a copy stays a copy when its original was deleted or is outside the
+/// read. An entry is kept for [`SIGNATURE_KEEP_SECS`] after the creation of its comment: a copy
+/// fails the replay window after 20 minutes, and the rest allows for a host clock
+/// that runs ahead of GitHub and for a late feed. An older binary ignores the key (and drops it
+/// when it writes the file); a file without the key is an empty memory.
+/// How long the memory keeps an entry after the creation of its comment: twice the 20 minutes
+/// of `protocol::replay::COPY_LOOKBACK_SECS` (a test pins this). The prune compares the time of
+/// GitHub with the clock of the host.
+pub const SIGNATURE_KEEP_SECS: i64 = 2400;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SignatureMemory {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seen_signatures: Vec<SeenSignature>,
+}
+
+/// One remembered first use: the sender and the signature of a message, the id of the comment
+/// that carried it first, and the `created_at` of that comment (Unix seconds).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SeenSignature {
+    pub from: String,
+    pub sig: String,
+    pub comment_id: u64,
+    pub created: i64,
+}
+
+impl SignatureMemory {
+    /// The remembered first uses: `(sender, signature, comment id)`, to start the copy rule of a
+    /// read from (`protocol::replay::Seen::with_firsts`).
+    pub fn firsts(&self) -> impl Iterator<Item = (&str, &str, u64)> {
+        self.seen_signatures
+            .iter()
+            .map(|s| (s.from.as_str(), s.sig.as_str(), s.comment_id))
+    }
+
+    /// Remember the first uses of a read (`firsts`: `(sender, signature, comment id)`, from the
+    /// copy rule of the read). `created_of` gives the `created_at` of a comment of the read; a
+    /// first use whose comment the read lacks keeps what the memory has. Then drop what is older
+    /// than [`SIGNATURE_KEEP_SECS`] at `now`.
+    pub fn record<'a>(
+        &mut self,
+        firsts: impl IntoIterator<Item = (&'a str, &'a str, u64)>,
+        created_of: impl Fn(u64) -> Option<i64>,
+        now: i64,
+    ) {
+        for (from, sig, id) in firsts {
+            if let Some(created) = created_of(id) {
+                self.add(SeenSignature {
+                    from: from.to_string(),
+                    sig: sig.to_string(),
+                    comment_id: id,
+                    created,
+                });
+            }
+        }
+        self.prune(now);
+    }
+
+    /// The entries of a cache that another command saved in the meantime (`disk`): their union,
+    /// the lower comment id for one signature, then the prune at `now`.
+    pub fn merge_disk(&mut self, disk: &SignatureMemory, now: i64) {
+        for s in &disk.seen_signatures {
+            self.add(s.clone());
+        }
+        self.prune(now);
+    }
+
+    fn add(&mut self, new: SeenSignature) {
+        match self
+            .seen_signatures
+            .iter_mut()
+            .find(|s| s.from == new.from && s.sig == new.sig)
+        {
+            Some(s) if new.comment_id < s.comment_id => *s = new,
+            Some(_) => {}
+            None => self.seen_signatures.push(new),
+        }
+    }
+
+    fn prune(&mut self, now: i64) {
+        self.seen_signatures
+            .retain(|s| s.created + SIGNATURE_KEEP_SECS >= now);
+        self.seen_signatures.sort_by_key(|s| s.comment_id);
+    }
 }
 
 /// ETags, poll statistics and cursors of `poll` and `watch`.
@@ -1009,6 +1099,8 @@ impl StateCache {
         out.liveness.deferred = merged;
         out.notes.merge_disk(&disk.notes, crate::clock::now_epoch());
         out.tick.merge_unattended(&disk.tick);
+        out.signatures
+            .merge_disk(&disk.signatures, crate::clock::now_epoch());
         // the later model run wins; inside one run a message that one command showed stays
         // shown. A mark of an earlier run that an old copy brings back does not count, and it
         // is dropped here.
@@ -1459,6 +1551,86 @@ mod tests {
             serde_json::to_value(StateCache::default()).unwrap(),
             fixture
         );
+    }
+
+    #[test]
+    fn the_signature_memory_keeps_the_first_use_for_forty_minutes() {
+        use crate::protocol::replay::{COPY_LOOKBACK_SECS, Seen};
+        assert_eq!(SIGNATURE_KEEP_SECS, 2 * COPY_LOOKBACK_SECS);
+        let mut m = SignatureMemory::default();
+        let now = 1_792_072_800;
+        // a read saw two messages; the second one was created 41 minutes ago
+        let seen = Seen::with_firsts([("a@h", "SIG1", 10), ("a@h", "SIG2", 11)]);
+        let created = |id: u64| Some(if id == 10 { now - 60 } else { now - 2460 });
+        m.record(seen.firsts(), created, now);
+        assert_eq!(
+            m.seen_signatures,
+            [SeenSignature {
+                from: "a@h".into(),
+                sig: "SIG1".into(),
+                comment_id: 10,
+                created: now - 60,
+            }]
+        );
+        // a later read without the comment (deleted) keeps what the memory has
+        let later = Seen::with_firsts(m.firsts());
+        m.record(later.firsts(), |_| None, now + 60);
+        assert_eq!(m.seen_signatures.len(), 1);
+        // a read that saw an earlier comment with the same signature keeps the lower id
+        let earlier = Seen::with_firsts([("a@h", "SIG1", 9)]);
+        m.record(earlier.firsts(), |_| Some(now - 90), now + 60);
+        assert_eq!(m.seen_signatures[0].comment_id, 9);
+        // a cache that another command saved meanwhile: the union, the lower id wins
+        let mut other = SignatureMemory::default();
+        other.record(
+            [("a@h", "SIG3", 20), ("a@h", "SIG1", 30)],
+            |_| Some(now),
+            now,
+        );
+        let mut merged = m.clone();
+        merged.merge_disk(&other, now + 60);
+        let ids: Vec<u64> = merged
+            .seen_signatures
+            .iter()
+            .map(|s| s.comment_id)
+            .collect();
+        assert_eq!(ids, [9, 20]);
+        // still there with a host clock 5 minutes ahead after 20 minutes
+        m.record([], |_| None, now - 90 + COPY_LOOKBACK_SECS + 300);
+        assert_eq!(m.seen_signatures.len(), 1);
+        // 40 minutes after the creation of the comment the entry is gone
+        m.record([], |_| None, now - 90 + SIGNATURE_KEEP_SECS + 1);
+        assert!(m.seen_signatures.is_empty());
+    }
+
+    #[test]
+    fn a_state_file_with_or_without_the_memory_reads_in_both_directions() {
+        let (d, p) = fixture_file();
+        // a file of an older binary has no memory: an empty one
+        let mut c = StateCache::load(&p);
+        assert!(c.signatures.seen_signatures.is_empty());
+        // a file with the memory: an older binary reads it as a file with one unknown key
+        c.signatures.seen_signatures.push(SeenSignature {
+            from: "a@h".into(),
+            sig: "SIG1".into(),
+            comment_id: 10,
+            created: 1_792_072_800,
+        });
+        let out = d.path().join("with-memory.json");
+        c.save(&out).unwrap();
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        assert!(v.get("seen_signatures").is_some(), "{v}");
+        assert_eq!(StateCache::load(&out), c);
+        // what an older binary sees: the same file under a key that it does not know
+        let memory = v
+            .as_object_mut()
+            .unwrap()
+            .remove("seen_signatures")
+            .unwrap();
+        v["a_key_of_a_later_binary"] = memory;
+        let old: StateCache = serde_json::from_value(v).unwrap();
+        assert!(old.signatures.seen_signatures.is_empty());
+        assert_eq!(old.poll, c.poll);
     }
 
     #[test]

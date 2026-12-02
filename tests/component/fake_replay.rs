@@ -313,3 +313,44 @@ fn an_owner_command_is_applied_and_acked_once_while_github_stamps_comments_late(
     assert_eq!(acks.len(), 1, "{acks:?}");
     assert!(fake.unhandled().is_empty(), "{:?}", fake.unhandled());
 }
+
+fn delivered(v: &Value, id: u64) -> bool {
+    v["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["comment_id"].as_u64() == Some(id))
+}
+
+#[test]
+fn a_copy_whose_original_was_deleted_stays_a_copy_for_a_host_that_saw_the_original() {
+    let (fake, c, b) = crew();
+    // the host of hermes@b sees the original; then the original is deleted and copied
+    let (original, _) = fake.signed(&c.key, &c.name, &b.name, Kind::Info, THREAD, "deploy now");
+    let (v, code) = fake.poll_json(&b);
+    assert_eq!(code, 0, "{v}");
+    assert!(delivered(&v, original), "{v}");
+    let text = fake.comment_body(original);
+    fake.delete_comment(original);
+    let copy = post_copy(&fake, THREAD, &text);
+    let (v, code) = fake.poll_json(&b);
+    assert_eq!(code, 0, "{v}");
+    assert!(!delivered(&v, copy), "the copy was delivered again: {v}");
+    assert_eq!(reasons(&v, copy), vec!["replayed"], "{v}");
+    assert!(
+        v["security"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("earlier comment {original}")),
+        "{v}"
+    );
+
+    // the remaining limit: a message that this host never saw before its original was deleted
+    let (unseen, _) = fake.signed(&c.key, &c.name, &b.name, Kind::Info, THREAD, "stop now");
+    let text = fake.comment_body(unseen);
+    fake.delete_comment(unseen);
+    let copy = post_copy(&fake, THREAD, &text);
+    let (v, _) = fake.poll_json(&b);
+    assert!(delivered(&v, copy), "{v}");
+    assert!(fake.unhandled().is_empty(), "{:?}", fake.unhandled());
+}
