@@ -57,10 +57,10 @@ use super::owner_applied::{Proof, names_this_ticket, patch_applied, tied};
 use super::pr_evidence::{fetch_pr_files, fetch_pr_files_upto};
 use super::pr_read::{MergedPr, read_pr};
 use super::{Me, load_world_cached, me_of, needs_owner_lines, post, remember, to_agent};
+use crate::backend::record::{CloseReason, Record};
 use crate::base::ids;
 use crate::config::Group;
 use crate::error::CbResult;
-use crate::github::api::issues;
 use crate::github::paging::MAX_PAGES;
 use crate::ops::say::check_body_text;
 use crate::ops::{AgentCtx, parse_issue_arg};
@@ -75,7 +75,6 @@ use crate::rules::text::closes_ticket;
 use crate::services::ticket_loader::{Ticket, load_ticket};
 use crate::ticket::latest_done;
 use crate::ticket::log::{fold_ticket, unsigned_end, unsigned_end_remedy};
-use serde_json::{Value, json};
 
 /// Cap on the PRs that one close reads.
 const MAX_CANDIDATES: usize = 8;
@@ -207,43 +206,6 @@ fn judge_pr_with(
     }
 }
 
-/// The PRs that the cross-references of an issue timeline name, in order, without repeats.
-/// A cross-reference from an issue (not a PR) is skipped.
-pub fn timeline_prs(timeline: &[Value]) -> Vec<(String, u64)> {
-    let mut out: Vec<(String, u64)> = Vec::new();
-    for e in timeline {
-        if e.get("event").and_then(Value::as_str) != Some("cross-referenced") {
-            continue;
-        }
-        let Some(issue) = e.pointer("/source/issue") else {
-            continue;
-        };
-        if issue.get("pull_request").is_none() {
-            continue;
-        }
-        let repo = issue
-            .pointer("/repository/full_name")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .or_else(|| {
-                // `repository_url` is `https://api.github.com/repos/<owner>/<repo>`
-                let u = issue.get("repository_url")?.as_str()?;
-                let (_, rest) = u.split_once("/repos/")?;
-                Some(rest.trim_end_matches('/').to_string())
-            });
-        let (Some(repo), Some(n)) = (repo, issue.get("number").and_then(Value::as_u64)) else {
-            continue;
-        };
-        if !out
-            .iter()
-            .any(|(r, m)| crate::base::same_repo(r, &repo) && *m == n)
-        {
-            out.push((repo, n));
-        }
-    }
-    out
-}
-
 /// The group whose merge counts: the maintainers of the board config (spec/security-details#maintainers). The
 /// root owner is `owner_login`, the one source (`owner:` of AUTHORITY.md only ever agreed with
 /// it, because `start` refuses a mismatch).
@@ -352,14 +314,14 @@ fn find_merged_pr(
     for round in 0..2 {
         if round == 1 {
             // 2. the cross-references on the issue timeline
-            candidates = match issues::timeline(&ac.ctx.client, &t.repo, t.issue) {
+            candidates = match ac.ctx.client.pulls_referring(&t.repo, t.issue) {
                 Ok(tl) => {
                     if tl.truncated {
                         why.push(format!(
                             "the timeline of the issue has more than {MAX_PAGES} pages; the newest events were not read"
                         ));
                     }
-                    timeline_prs(&tl.items)
+                    tl.pulls
                 }
                 Err(e) => {
                     why.push(format!("the timeline of the issue cannot be read ({e})"));
@@ -666,12 +628,12 @@ enum IssueEnd {
 }
 
 impl IssueEnd {
-    /// `state_reason` of the PATCH; `None`: no PATCH.
-    fn state_reason(self) -> Option<&'static str> {
+    /// The reason of the close write; `None`: no write.
+    fn close_reason(self) -> Option<CloseReason> {
         match self {
             IssueEnd::Keep => None,
-            IssueEnd::Completed => Some("completed"),
-            IssueEnd::NotPlanned => Some("not_planned"),
+            IssueEnd::Completed => Some(CloseReason::Completed),
+            IssueEnd::NotPlanned => Some(CloseReason::NotPlanned),
         }
     }
 }
@@ -697,14 +659,10 @@ fn finish_close(ac: &AgentCtx, t: &Ticket, end: &End<'_>) -> CbResult<String> {
     if let Ok(from) = t.status() {
         super::check_status_unchanged(ac, &t.item_id, &t.key(), from, Some(end.to))?;
     }
-    if let Some(state_reason) = end.end_issue.state_reason() {
+    if let Some(reason) = end.end_issue.close_reason() {
         // The owner route (GitHub did not close the issue, because the PR has no closing
         // keyword), or a drop. A rerun after a failed post finds the issue closed and skips this.
-        ac.ctx.client.send(
-            "PATCH",
-            &format!("repos/{}/issues/{}", t.repo, t.issue),
-            Some(&json!({"state": "closed", "state_reason": state_reason})),
-        )?;
+        ac.ctx.client.close_issue(&t.repo, t.issue, reason)?;
     }
     let p = post(ac, t, to, Kind::Info, Re::None, end.note)?;
     super::set_select_status(ac, &t.item_id, end.to)?;
@@ -719,7 +677,6 @@ fn finish_close(ac: &AgentCtx, t: &Ticket, end: &End<'_>) -> CbResult<String> {
 mod tests {
     use super::*;
     use crate::error::CbError;
-    use serde_json::json;
 
     const REPOS: [&str; 2] = ["o/r", "o/r2"];
 
@@ -971,9 +928,15 @@ mod tests {
 
     #[test]
     fn only_a_close_that_ends_the_issue_names_a_state_reason() {
-        assert_eq!(IssueEnd::Keep.state_reason(), None);
-        assert_eq!(IssueEnd::Completed.state_reason(), Some("completed"));
-        assert_eq!(IssueEnd::NotPlanned.state_reason(), Some("not_planned"));
+        assert_eq!(IssueEnd::Keep.close_reason(), None);
+        assert_eq!(
+            IssueEnd::Completed.close_reason(),
+            Some(CloseReason::Completed)
+        );
+        assert_eq!(
+            IssueEnd::NotPlanned.close_reason(),
+            Some(CloseReason::NotPlanned)
+        );
     }
 
     #[test]
@@ -998,33 +961,5 @@ mod tests {
             };
             assert_eq!(e.rule, "close-needs-reason");
         }
-    }
-
-    #[test]
-    fn the_timeline_names_the_prs_that_refer_to_the_issue() {
-        let t = json!([
-            {"event": "labeled"},
-            // a PR, with the repo in the answer
-            {"event": "cross-referenced", "source": {"type": "issue", "issue": {
-                "number": 9, "pull_request": {}, "repository": {"full_name": "o/r"}}}},
-            // the same PR again: once
-            {"event": "cross-referenced", "source": {"type": "issue", "issue": {
-                "number": 9, "pull_request": {}, "repository": {"full_name": "O/R"}}}},
-            // a plain issue: skipped
-            {"event": "cross-referenced", "source": {"type": "issue", "issue": {
-                "number": 10, "repository": {"full_name": "o/r"}}}},
-            // a PR with only the repository URL
-            {"event": "cross-referenced", "source": {"type": "issue", "issue": {
-                "number": 11, "pull_request": {},
-                "repository_url": "https://api.github.com/repos/o/r2"}}},
-            // no repo at all: skipped
-            {"event": "cross-referenced", "source": {"type": "issue", "issue": {
-                "number": 12, "pull_request": {}}}},
-        ]);
-        assert_eq!(
-            timeline_prs(t.as_array().unwrap()),
-            vec![("o/r".to_string(), 9), ("o/r2".to_string(), 11)]
-        );
-        assert!(timeline_prs(&[]).is_empty());
     }
 }

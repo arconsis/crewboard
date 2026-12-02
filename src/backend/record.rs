@@ -1,6 +1,7 @@
 //! The record: the threads that hold the signed messages (facts 1 to 7 of
 //! `docs/design/backend-contract.md`). This step has the issue itself: read one, create one,
-//! write its body, open it again, the lists by label, and the labels of an issue. The comments
+//! write its body, open it again, close it, the lists by label, the labels of an issue, and the
+//! pull requests that refer to it. The comments
 //! of an issue are not behind this trait yet.
 
 use crate::base::BackendError;
@@ -36,6 +37,24 @@ pub enum IssueState {
     All,
 }
 
+/// Why an issue is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseReason {
+    /// The work is done.
+    Completed,
+    /// The work is not done and will not be.
+    NotPlanned,
+}
+
+/// The pull requests that refer to one issue ([`Record::pulls_referring`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferringPulls {
+    /// Repo and number of each, oldest reference first, without repeats.
+    pub pulls: Vec<(String, u64)>,
+    /// The history of the issue was too long to read whole: the newest references are missing.
+    pub truncated: bool,
+}
+
 /// The reads and the writes of an issue.
 pub trait Record {
     /// Issue `number` of `repo`. An answer without an id or a number is an error.
@@ -55,6 +74,14 @@ pub trait Record {
 
     /// Open the closed issue `number` again.
     fn reopen_issue(&self, repo: &str, number: u64) -> Result<(), BackendError>;
+
+    /// Close issue `number` with the reason `reason`.
+    fn close_issue(&self, repo: &str, number: u64, reason: CloseReason)
+    -> Result<(), BackendError>;
+
+    /// The pull requests whose text refers to issue `number`, as the history of the issue
+    /// names them. A reference from an issue that is no pull request is left out.
+    fn pulls_referring(&self, repo: &str, number: u64) -> Result<ReferringPulls, BackendError>;
 
     /// Every issue of `repo` with `label` in `state`, without pull requests. A list that is
     /// too long to read whole is an error.
