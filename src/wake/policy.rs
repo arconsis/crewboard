@@ -9,8 +9,13 @@ use std::time::SystemTime;
 pub const DEFAULT_WORK_BACKOFF: u64 = 900;
 /// Delays before the retries of a call that exited with 3.
 pub const DEFAULT_RETRY_DELAYS: &str = "10 30";
-/// A wake lock that is held for longer than this is stale.
+/// A wake lock that is held for longer than this is stale (see [`lock_age_limit`]).
 pub const DEFAULT_STALE_AFTER: i64 = 14_400;
+/// The seconds that a wake holds its lock outside its time budget: the events file before the
+/// wake command starts, and after the budget the grace between TERM and KILL, the report to the
+/// coordinator with its retries and the release of the lock. A margin for the usual case, not a
+/// bound: with a failing network these calls can take longer.
+pub const AFTER_BUDGET: i64 = 600;
 /// A lock directory without a pid file is stale after this many seconds.
 pub const DEFAULT_EMPTY_GRACE: i64 = 30;
 /// The longest line of the first stderr line of a call, in characters.
@@ -52,6 +57,21 @@ pub fn parse_max_wake(s: &str) -> Option<u64> {
         return Some(0);
     }
     crate::clock::parse_secs(s)
+}
+
+/// The age from which the wake lock of a live process is stale (`too-old`), in seconds.
+///
+/// A wake that is inside its time budget keeps its lock: a second wake in the same checkout
+/// would work on the same files, and the takeover does not stop the first one. So the limit is
+/// `stale_after` (`--stale-after`), but never less than the budget (`max_wake`, seconds of
+/// `--max-wake`) plus [`AFTER_BUDGET`]. Without a budget (`--max-wake off`, 0) there is no
+/// limit, `None`: only a dead process or an empty lock directory makes the lock stale.
+pub fn lock_age_limit(stale_after: i64, max_wake: u64) -> Option<i64> {
+    if max_wake == 0 {
+        return None;
+    }
+    let budget_end = i64::try_from(max_wake).map_or(i64::MAX, |m| m.saturating_add(AFTER_BUDGET));
+    Some(stale_after.max(budget_end))
 }
 
 /// `--retry-delays`: whole seconds, separated by blanks. An empty list means no retry.
@@ -599,6 +619,24 @@ pub fn coord_fail_text(fails: u64, rc: u8) -> String {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn the_lock_of_a_live_wake_is_never_stale_inside_its_time_budget() {
+        // the defaults (4 h, 45 min): the flag decides
+        assert_eq!(lock_age_limit(DEFAULT_STALE_AFTER, 2700), Some(14_400));
+        // a budget longer than the flag: the budget and the time after it decide
+        assert_eq!(lock_age_limit(14_400, 18_000), Some(18_600));
+        assert_eq!(lock_age_limit(10, 2700), Some(3300));
+        assert_eq!(lock_age_limit(0, 1), Some(601));
+        // exactly at the border the larger value stays
+        assert_eq!(lock_age_limit(3300, 2700), Some(3300));
+        assert_eq!(lock_age_limit(3301, 2700), Some(3301));
+        // no budget: no age makes the lock of a live wake stale
+        assert_eq!(lock_age_limit(14_400, 0), None);
+        assert_eq!(lock_age_limit(0, 0), None);
+        // a budget that does not fit the number type gives the largest limit, no overflow
+        assert_eq!(lock_age_limit(10, u64::MAX), Some(i64::MAX));
+    }
 
     #[test]
     fn the_values_of_the_options_parse() {

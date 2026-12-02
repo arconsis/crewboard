@@ -280,7 +280,7 @@ fn p5b_a_live_lock_is_stale_only_over_the_budget() {
     let lock = rig.p("lock.d");
     let l = lock.to_str().unwrap();
     let mut live = sleeper();
-    plant(&lock, live.id(), now() - 100);
+    plant(&lock, live.id(), now() - 1000);
     let young = rig.run(&[
         "--wake-cmd",
         &quick_wake(&rig),
@@ -291,6 +291,19 @@ fn p5b_a_live_lock_is_stale_only_over_the_budget() {
     ]);
     assert_eq!(rig.wakes(), 0, "{}", young.all());
     assert!(young.stderr.contains("already runs"), "{}", young.all());
+    // a live wake inside its time budget (45 min by default) keeps its lock, whatever
+    // `--stale-after` says
+    let inside = rig.run(&[
+        "--wake-cmd",
+        &quick_wake(&rig),
+        "--lock-dir",
+        l,
+        "--stale-after",
+        "10",
+    ]);
+    assert_eq!(rig.wakes(), 0, "{}", inside.all());
+    assert!(inside.stderr.contains("already runs"), "{}", inside.all());
+    // over the budget (60 s and the 600 s after it): taken
     let old = rig.run(&[
         "--wake-cmd",
         &quick_wake(&rig),
@@ -298,6 +311,8 @@ fn p5b_a_live_lock_is_stale_only_over_the_budget() {
         l,
         "--stale-after",
         "10",
+        "--max-wake",
+        "60s",
     ]);
     assert_eq!(rig.wakes(), 1, "{}", old.all());
     assert!(

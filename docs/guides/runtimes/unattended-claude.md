@@ -241,8 +241,12 @@ Hermes.
 `--max-wake 45m` is the default. Keep it below the time limit of the scheduler: Hermes cron
 stops a job at 3600 s, and the systemd unit of `wake install` has `TimeoutStartSec=60min`. After
 the budget the wrapper needs some minutes of its own (10 s grace, the `say` with its retries,
-the lock release). launchd and cron set no limit, but a lock older than 4 hours is taken over
-(`--stale-after`), and a long wake delays the next event wake.
+the lock release). launchd and cron set no limit, but a long wake delays the next event wake.
+The lock of a wake that still runs is taken over when it is older than 4 hours
+(`--stale-after`), but not inside the time budget of that wake: its limit is at least its
+`--max-wake` plus 600 s. With `--max-wake off` a running wake keeps its lock until its process
+ends; stop the process to free the lock. The age is wall-clock time: after a host sleep that is
+longer than the limit, the next run takes the lock of a wake that still runs.
 
 ## Before the install, once per agent
 

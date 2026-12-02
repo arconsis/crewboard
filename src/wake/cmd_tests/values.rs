@@ -42,9 +42,21 @@ fn bad_values_are_refused_with_the_texts_of_the_shell() {
             &[],
         )
         .unwrap();
+    // `--stale-after 0` with the default budget of 45 min: the lock of a live wake is stale
+    // only after the budget and the 600 s after it
     assert_eq!(
         (s.stale_after, s.empty_grace, s.retry_delays.clone()),
-        (0, 0, vec![1, 2])
+        (Some(3300), 0, vec![1, 2])
+    );
+    let off = rig
+        .settings(&["--stale-after", "0", "--max-wake", "off"], &[])
+        .unwrap();
+    assert_eq!(off.stale_after, None, "no budget: no age limit");
+    let long = rig.settings(&["--max-wake", "5h"], &[]).unwrap();
+    assert_eq!(
+        long.stale_after,
+        Some(18_600),
+        "5 h and 600 s, over the default of 4 h"
     );
     // the environment gives the same default as the flag, and the same refusal
     assert_eq!(
@@ -163,7 +175,7 @@ fn the_defaults_and_the_environment_fill_the_options() {
     let rig = Rig::new();
     let s = rig.settings(&["--retry-delays", "10 30"], &[]).unwrap();
     assert_eq!(s.retry_delays, vec![10, 30]);
-    assert_eq!((s.stale_after, s.empty_grace), (14_400, 30));
+    assert_eq!((s.stale_after, s.empty_grace), (Some(14_400), 30));
     assert_eq!(s.work_backoff, WorkBackoff::Secs(900));
     // environment: set but empty means no retry
     let a = parse(&["--state-dir", "/s", "--wake-cmd", "x"]);

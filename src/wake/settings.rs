@@ -39,7 +39,9 @@ pub struct WakeArgs {
     /// $CREWBOARD_RETRY_DELAYS; an empty value means no retry).
     #[arg(long, hide = true)]
     pub retry_delays: Option<String>,
-    /// A wake lock held longer than this many seconds is stale (default 14400).
+    /// A wake lock held longer than this many seconds is stale (default 14400). A live wake
+    /// inside its time budget keeps its lock: the limit is never under --max-wake plus 600 s,
+    /// and with --max-wake off there is no limit.
     #[arg(long, allow_negative_numbers = true, hide = true)]
     pub stale_after: Option<i64>,
     /// A lock directory without a pid file is stale after this many seconds (default 30, or
@@ -111,7 +113,9 @@ pub struct Settings {
     pub config_dir: Option<PathBuf>,
     pub env_file: Option<PathBuf>,
     pub paths: Paths,
-    pub stale_after: i64,
+    /// The age from which the lock of a live wake is stale; `None`: never
+    /// ([`policy::lock_age_limit`]).
+    pub stale_after: Option<i64>,
     pub empty_grace: i64,
     pub work_backoff: WorkBackoff,
     pub retry_delays: Vec<u64>,
@@ -346,7 +350,7 @@ struct Numbers {
     empty_grace: i64,
     heartbeat_every: u64,
     max_wake: MaxWake,
-    stale_after: i64,
+    stale_after: Option<i64>,
 }
 
 fn numbers(
@@ -427,6 +431,7 @@ fn numbers(
             ));
         }
     }
+    let stale_after = policy::lock_age_limit(stale_after, max_wake.secs);
     Ok(Numbers {
         work_backoff,
         retry_delays,
