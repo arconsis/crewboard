@@ -10,9 +10,9 @@ use super::AgentCtx;
 use super::behind::{behind_by, mine_hint};
 use super::lifecycle::my_rows;
 use super::tickets::load_world_cached;
+use crate::backend::hosting::{Hosting, Order};
 use crate::domain::ci::evaluate::not_green_is_pending;
 use crate::error::CbResult;
-use crate::github::api::pulls::{self, Order};
 use crate::rules::evidence::{CiFacts, parse_pr_url};
 use crate::rules::status::Status;
 use crate::services::ci_evidence::{CiQuery, fetch_ci};
@@ -280,7 +280,7 @@ pub struct OpenPrRef {
 /// The head of a PR, for the message of a wake that ended at its time budget. `None` when the
 /// PR does not exist.
 pub fn pr_head(ac: &AgentCtx, repo: &str, number: u64) -> CbResult<Option<PrHead>> {
-    let got = crate::github::optional(pulls::get(&ac.ctx.client, repo, number))?;
+    let got = crate::backend::optional(ac.ctx.client.pull(repo, number))?;
     Ok(got.and_then(|p| {
         Some(PrHead {
             head_ref: p.head_ref?,
@@ -291,7 +291,10 @@ pub fn pr_head(ac: &AgentCtx, repo: &str, number: u64) -> CbResult<Option<PrHead
 
 /// The open PRs of a repo, every page.
 pub fn open_prs(ac: &AgentCtx, repo: &str) -> CbResult<Vec<OpenPrRef>> {
-    Ok(pulls::list_open(&ac.ctx.client, repo, Order::Created)?
+    Ok(ac
+        .ctx
+        .client
+        .open_pulls(repo, Order::Created)?
         .into_iter()
         .map(|p| OpenPrRef {
             number: p.number,
@@ -313,7 +316,7 @@ fn find_pr(
     if let Some((_, ev)) = latest_done(msgs, me)
         && let Ok(u) = parse_pr_url(&ev.pr)
     {
-        let pr = pulls::get(&ac.ctx.client, &u.repo, u.number)?;
+        let pr = ac.ctx.client.pull(&u.repo, u.number)?;
         if let (Some(head), Some(base)) = (pr.head_sha, pr.base_ref) {
             return Ok(Some((format!("{}#{}", u.repo, u.number), head, base)));
         }
@@ -321,7 +324,7 @@ fn find_pr(
     let mut repos: Vec<&String> = ac.ctx.cfg.repos.iter().collect();
     repos.sort_by_key(|x| !crate::base::same_repo(x, &r.repo));
     for repo in repos {
-        if let Some(p) = pulls::find_open(&ac.ctx.client, repo, Order::Created, |p| {
+        if let Some(p) = ac.ctx.client.find_open_pull(repo, Order::Created, &|p| {
             crate::base::is_ticket_branch(&p.head_ref, me, r.issue)
         })? {
             return Ok(Some((

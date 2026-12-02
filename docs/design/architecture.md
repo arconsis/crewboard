@@ -156,7 +156,9 @@ GitHub is the one backend. What crewboard needs from it, fact by fact, is in the
 a trait there names no path and no call of GitHub, and `src/github/` implements it. The first
 trait is `Checks` (`src/backend/checks.rs`, implemented in `src/github/checks.rs`): the reads of
 the checks of a commit, and of the workflow files and branch rules that decide whether checks
-run and are required. Every other module below still calls GitHub directly.
+run and are required.
+The second is `Hosting` (`src/backend/hosting.rs`, implemented in `src/github/hosting.rs`): the
+reads of a pull request. Every other read and every write still calls GitHub directly.
 `tests/layering.rs` lists the files outside `src/github/` that name a GitHub call; the list may
 only get shorter.
 

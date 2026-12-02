@@ -5,3 +5,15 @@
 //! The seam is built in steps. A command that is not behind it yet still calls `github/`.
 
 pub mod checks;
+pub mod hosting;
+
+use crate::base::BackendError;
+
+/// Turn the "not found" error of the backend into `None`; every other error stays an error.
+pub fn optional<T>(r: Result<T, BackendError>) -> Result<Option<T>, BackendError> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.is_not_found() => Ok(None),
+        Err(e) => Err(e),
+    }
+}

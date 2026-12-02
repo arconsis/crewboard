@@ -11,6 +11,7 @@
 
 use super::restart::ci_word;
 use super::tickets::merge::{Mergeable, judge_mergeable};
+use crate::backend::hosting::Hosting;
 use crate::comments::Comment;
 use crate::config::BoardConfig;
 use crate::github::Client;
@@ -122,7 +123,7 @@ pub fn done_pr(
 /// Read one PR: the PR (head, base, merge state) and the CI of the head.
 pub fn read_pr(client: &Client, repo: &str, number: u64) -> PrView {
     let pr = format!("{repo}#{number}");
-    let Ok(r) = crate::github::api::pulls::get(client, repo, number) else {
+    let Ok(r) = client.pull(repo, number) else {
         return PrView {
             pr,
             head: None,

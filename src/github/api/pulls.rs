@@ -1,39 +1,10 @@
 //! Pull requests: one PR, the open list and the files of one PR.
 
 use super::{Listed, repo_path};
+pub use crate::backend::hosting::{Order, Pull, PullFile, PullSummary};
 use crate::github::paging::{MAX_PAGES, paged};
 use crate::github::{Client, GhError, Rest};
 use serde_json::Value;
-
-/// One PR as `GET repos/<owner>/<name>/pulls/<n>` gives it. A field that the answer does not
-/// have (or has as null or of another type) is `None`; each caller decides what that means.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Pull {
-    /// `open` or `closed`.
-    pub state: Option<String>,
-    pub title: Option<String>,
-    pub body: Option<String>,
-    /// `head.ref`: the branch of the head.
-    pub head_ref: Option<String>,
-    /// `head.sha`.
-    pub head_sha: Option<String>,
-    /// `head.repo.full_name`: the repo of the head branch (another one for a PR from a fork).
-    pub head_repo: Option<String>,
-    /// `base.ref`: the branch that the PR merges into.
-    pub base_ref: Option<String>,
-    /// `base.repo.default_branch`: the default branch of the repo of the PR.
-    pub base_default: Option<String>,
-    pub mergeable_state: Option<String>,
-    /// `merged` is true, or `merged_at` is set.
-    pub merged: bool,
-    /// `merged_by.login`.
-    pub merged_by: Option<String>,
-    /// `merged_by.id`.
-    pub merged_by_id: Option<u64>,
-    /// `merged_at`: when the PR was merged (ISO 8601, UTC).
-    pub merged_at: Option<String>,
-    pub merge_commit_sha: Option<String>,
-}
 
 impl Pull {
     fn from_json(v: &Value) -> Pull {
@@ -65,17 +36,6 @@ pub fn get(client: &Client, repo: &str, number: u64) -> Result<Pull, GhError> {
     Ok(Pull::from_json(&r.body))
 }
 
-/// One PR as the list shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PullSummary {
-    pub number: u64,
-    /// The branch of the head.
-    pub head_ref: String,
-    pub head_sha: String,
-    /// The branch that the PR merges into.
-    pub base_ref: String,
-}
-
 impl PullSummary {
     /// `None` for an entry without a number, head branch, head SHA or base branch.
     fn from_json(p: &Value) -> Option<PullSummary> {
@@ -87,15 +47,6 @@ impl PullSummary {
             base_ref: s("/base/ref")?,
         })
     }
-}
-
-/// The order of the open PR list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Order {
-    /// The order of GitHub: the newest PR first.
-    Created,
-    /// The PR with the newest change first.
-    Updated,
 }
 
 fn open_path(repo: &str, order: Order) -> Result<String, GhError> {
@@ -196,13 +147,6 @@ pub fn find_open(
     hit: impl Fn(&PullSummary) -> bool,
 ) -> Result<Option<PullSummary>, GhError> {
     OpenPrPages::first(client, repo, order)?.find(client, repo, hit)
-}
-
-/// One file of a PR: its path, and the old path of a renamed file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PullFile {
-    pub filename: String,
-    pub previous_filename: Option<String>,
 }
 
 /// The files of PR `number`, at most `max_pages` pages of 100. `truncated`: more files were
