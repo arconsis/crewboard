@@ -1,0 +1,42 @@
+GET /user
+GET /repos/fake-owner/fake-repo
+GET /repos/fake-owner/fake-repo/contents/.crewboard.toml?ref=main
+GET /users/fake-owner
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+POST /graphql query node doc=72223b02266deead vars=[p] p=PVT_fake
+POST /graphql mutation linkProjectV2ToRepository doc=ef181f1a9c6f64c1 vars=[p,r] p=PVT_fake
+POST /graphql query node doc=ca63002e3e017de5 vars=[p] p=PVT_fake
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+POST /graphql mutation updateProjectV2Field doc=a91fa4004a1ae039 vars=[f,o] f=PVTF_Status
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+POST /graphql mutation updateProjectV2Field doc=a91fa4004a1ae039 vars=[f,o] f=PVTF_State
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+POST /graphql query node doc=8c90f21668ccac56 vars=[p] p=PVT_fake
+GET /orgs/fake-owner/projectsVN/N/fields?per_page=100
+POST /orgs/fake-owner/projectsVN/N/views body=[filter,layout,name,sort_by,vertical_group_by,visible_fields] name=Board
+POST /orgs/fake-owner/projectsVN/N/views body=[filter,layout,name,sort_by,vertical_group_by,visible_fields] name=By Agent
+POST /orgs/fake-owner/projectsVN/N/views body=[filter,layout,name,visible_fields] name=Crew
+POST /orgs/fake-owner/projectsVN/N/views body=[filter,layout,name,sort_by,visible_fields] name=Needs Owner
+POST /graphql query organization doc=76d41873a6264d69 vars=[l,n]
+POST /repos/fake-owner/fake-repo/labels body=[color,description,name] name=crew:registry
+POST /repos/fake-owner/fake-repo/labels body=[color,description,name] name=crew:work
+POST /repos/fake-owner/fake-repo/labels body=[color,description,name] name=needs-owner
+GET /repos/fake-owner/fake-repo/issues?labels=crew:registry&per_page=100&state=open
+POST /repos/fake-owner/fake-repo/issues body=[body,labels,title] labels=crew:registry
+POST /graphql query repository doc=524a242bd45be642 vars=[n,o] o=fake-owner
+POST /graphql mutation pinIssue doc=e4427c70ee438ede vars=[i] i=I_kwDO_fake-owner_fake-repo_N
+PUT /repos/fake-owner/fake-repo/issues/10/lock body=[]
+GET /repos/fake-owner/fake-repo
+GET /repos/fake-owner/fake-repo/contents/.github/workflows
+GET /repos/fake-owner/fake-repo/branches/main
+GET /repos/fake-owner/fake-repo/rules/branches/main
+GET /repos/fake-owner/fake-repo/rulesets
+POST /repos/fake-owner/fake-repo/rulesets body=[bypass_actors,conditions,enforcement,name,rules,target] name=crewboard: default branch
