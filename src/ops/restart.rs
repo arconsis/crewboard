@@ -246,7 +246,7 @@ fn open_crew_prs(ac: &AgentCtx, prefix: &str) -> CbResult<Vec<PrLine>> {
                 base: &pr.base_ref,
                 ..CiQuery::default()
             };
-            let ci = match fetch_ci(&|p| ac.ctx.client.get(p), &q) {
+            let ci = match fetch_ci(&ac.ctx.client, &q) {
                 Ok((f, _)) => ci_word(&f),
                 Err(_) => "unreadable".to_string(),
             };

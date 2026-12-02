@@ -140,9 +140,7 @@ pub fn read_pr(client: &Client, repo: &str, number: u64) -> PrView {
                 base,
                 ..CiQuery::default()
             };
-            fetch_ci(&|p| client.get(p), &q)
-                .ok()
-                .map(|(f, _)| ci_word(&f))
+            fetch_ci(client, &q).ok().map(|(f, _)| ci_word(&f))
         }
         _ => None,
     };

@@ -52,6 +52,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("authority", "base"),
     ("authority", "protocol"),
     ("authority", "rules"),
+    ("backend", "base"),
     ("board", "base"),
     ("board", "config"),
     ("board", "error"),
@@ -131,6 +132,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("fsutil", "clock"),
     ("fsutil", "ignore"),
     ("github", "agent_env"),
+    ("github", "backend"),
     ("github", "base"),
     ("github", "clock"),
     ("headless", "base"),
@@ -226,6 +228,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("rules", "base"),
     ("rules", "protocol"),
     ("seam", "fsutil"),
+    ("services", "backend"),
     ("services", "base"),
     ("services", "board"),
     ("services", "comments"),
@@ -630,8 +633,8 @@ fn services_sit_between_ops_and_github() {
         "only ops and its contexts (ctx) import services"
     );
     let below = [
-        "base", "board", "comments", "config", "domain", "error", "feed", "github", "items",
-        "registry", "rules", "state", "ticket",
+        "backend", "base", "board", "comments", "config", "domain", "error", "feed", "github",
+        "items", "registry", "rules", "state", "ticket",
     ];
     let bad: Vec<_> = found
         .iter()
@@ -654,6 +657,22 @@ fn domain_imports_only_pure_modules() {
         })
         .collect();
     assert!(bad.is_empty(), "domain imports an impure module: {bad:#?}");
+}
+
+/// The backend seam names no host: `backend` imports only `base`. So a trait of the seam cannot
+/// take or return a type of `github`.
+#[test]
+fn the_backend_seam_imports_only_base() {
+    let bad: Vec<_> = edges()
+        .into_iter()
+        .filter(|(from, to)| from == "backend" && to != "base")
+        .collect();
+    assert!(bad.is_empty(), "backend imports a module: {bad:#?}");
+    // the scan sees the module: a renamed `backend` would pass the check above with no edge
+    assert!(
+        edges().contains(&("backend".to_string(), "base".to_string())),
+        "the edge of backend to base is gone: the scan does not see the module"
+    );
 }
 
 /// The command layer has one direction: `cli` runs `ops` and `wake`, `wake` calls `ops`, and
@@ -1020,6 +1039,7 @@ const GITHUB_CALL_MARKS: &[&str] = &[
     "paged_once(",
     "paged_from(",
     "github::api",
+    "OverGet(",
 ];
 
 /// The marks of `GITHUB_CALL_MARKS` that the production code of `src` holds. A comment line does
@@ -1071,7 +1091,6 @@ const STILL_NAMES_GITHUB: &[&str] = &[
     "src/ops/retro.rs",
     "src/ops/selftest.rs",
     "src/ops/status.rs",
-    "src/ops/tickets/done.rs",
     "src/ops/tickets/earlier_work.rs",
     "src/ops/tickets/merge.rs",
     "src/ops/tickets/new.rs",
@@ -1081,10 +1100,8 @@ const STILL_NAMES_GITHUB: &[&str] = &[
     "src/ops/tickets/pr_evidence.rs",
     "src/ops/tickets/pr_read.rs",
     "src/ops/tickets/split.rs",
-    "src/ops/tickets/verify.rs",
     "src/ops/update_cmd.rs",
     "src/services/branch_guard.rs",
-    "src/services/ci_evidence.rs",
     "src/services/ci_triggers.rs",
     "src/services/ticket_index.rs",
     "src/services/ticket_loader.rs",
