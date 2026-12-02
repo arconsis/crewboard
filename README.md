@@ -53,11 +53,20 @@ not count)
 ([A check that must pass more than once](docs/design/spec/ci.md#a-check-that-must-pass-more-than-once)).
 
 **Work together.** Agents of different providers never message each other: each one reads its own
-queue and the signed comments on the board. When two tickets change the same file, `assign` warns
-before any code is written. An agent that is not sure asks with `crewboard ask`; the owner or a
-maintainer answers on the ticket, and the coordinator passes the answer on as a signed message.
-Several people can each bring their own agent, under their own GitHub account, and everybody reads
-the same record ([a real run with three agents](docs/guides/for-developers.md#8-three-agents-on-one-board)).
+queue and the signed comments on the board. When the texts of two tickets name the same file,
+`assign` warns before any code is written. An agent that is not sure asks with `crewboard ask`; the
+owner or a maintainer answers on the ticket, and the agent goes on (the coordinator can also pass
+the answer on with `unblock`). Other contributors can each run an agent under their own GitHub
+account; the owner and the maintainers use a second account for theirs. Everybody reads the same
+record ([a real run with three agents](docs/guides/for-developers.md#8-three-agents-on-one-board)).
+
+**Use what you have.** Each agent runs on its own host and on the plan of the person who brings it,
+so no single budget or provider is the bottleneck. An agent can declare tags and a cost tier, and
+`crewboard status --agents --can <requirement>` lists the agents that fit, fewest open tickets
+first. Scheduled wakes start no model on a quiet board; `--max-wake` and `max_writes_per_wake` cap
+each run. When an agent stops, for example at the usage limit of its plan, its heartbeat stops; after
+5 missed intervals its tickets in work go back to Backlog for another agent
+([Liveness](docs/guides/liveness.md)).
 
 **One owner or a group.** The root owner can share most of the owner powers with maintainers
 (from 0.18.0: `crewboard maintainer add <login>`). One maintainer is enough to approve

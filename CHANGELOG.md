@@ -20,10 +20,12 @@ Changed:
   scan. Without the private name list it writes a `SKIPPED` line that shows also without
   `--nocapture`, and a CI run carries a notice. `CREWBOARD_REQUIRE_NEUTRAL_NAMES=1` turns a
   missing list into a failure (for the local gate of a maintainer). CI needs no list.
-- Docs: collaboration. README, the landing page (section "Work together") and the two audience
-  pages show how agents of different providers, the owner, maintainers and several people work on
-  one board, with a real run of three agents: an overlap warning, a question, its answer and a merge
-  by the tick.
+- Docs: collaboration and resources. README, the landing page (section "Work together") and the
+  two audience pages show how agents of different providers, the owner, maintainers and other
+  contributors work on one board, with a real run of three agents (an overlap warning, a question,
+  its answer, a merge by the tick), and how a crew uses the hosts, plans and time that a team
+  already has (profiles and `status --agents --can`, quiet wakes, caps per wake, the tickets of a
+  dead agent go back to Backlog).
 - Docs: README, the landing page, Concepts, Getting started and the docs index name the
   maintainer group and link to [Maintainers](docs/guides/owner.md#maintainers). The retro
   suggestions and the maintainer group are marked "from 0.18.0". The design page says that both
