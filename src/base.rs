@@ -11,6 +11,7 @@ pub mod install_path;
 mod login;
 mod named;
 pub mod quoted;
+pub mod runtime;
 pub mod shell;
 pub use host_lock::ignore;
 mod branch;

@@ -5,8 +5,9 @@
 //! ([`build_coordinator`]): the tick runs first, and this command starts only when the judgment
 //! list needs a model.
 
+use crate::base::runtime::Runtime;
 use crate::fsutil::{find_on_path, is_executable};
-use crate::wake::adapters::{self, Hook, Runtime, Spec};
+use crate::wake::adapters::{self, Hook, Spec};
 use crate::wake::state::Paths;
 use crate::wake::words;
 use clap::Args;
@@ -70,8 +71,8 @@ pub struct Direct {
     pub text: String,
     /// The `PATH` that finds the runtime: the one of the wake child.
     pub path: Option<String>,
-    /// The name of the runtime.
-    pub runtime: &'static str,
+    /// The runtime.
+    pub runtime: Runtime,
 }
 
 /// What the options are made from.
@@ -213,8 +214,8 @@ fn runtime_bin(a: &AgentArgs, runtime: Runtime, path: Option<&str>) -> Result<St
     Ok(bin)
 }
 
-/// The settings of the events hook of a Claude wake; `None` for another runtime or with
-/// `--no-events-hook`.
+/// The settings of the events hook of a wake whose runtime has one (Claude Code); `None` for
+/// another runtime or with `--no-events-hook`.
 fn events_hook_settings(
     i: &Inputs,
     runtime: Runtime,
@@ -223,7 +224,7 @@ fn events_hook_settings(
     config_dir: Option<&Path>,
 ) -> Result<Option<String>, String> {
     let a = i.a;
-    Ok(if runtime == Runtime::Claude && !a.no_events_hook {
+    Ok(if runtime.has_events_hook() && !a.no_events_hook {
         let exe = i.exe.ok_or_else(|| {
             "cannot find the path of this program for the events hook".to_string()
         })?;
@@ -343,7 +344,7 @@ pub fn build(i: &Inputs) -> Result<Option<Direct>, String> {
         cwd: work_dir.to_path_buf(),
         env,
         path,
-        runtime: runtime.name(),
+        runtime,
     }))
 }
 
@@ -429,7 +430,7 @@ fn build_coordinator(i: &Inputs, runtime: Runtime) -> Result<Direct, String> {
         cwd: work_dir.to_path_buf(),
         env,
         path,
-        runtime: runtime.name(),
+        runtime,
     })
 }
 
@@ -1155,7 +1156,7 @@ mod coordinator_tests {
                 None,
             ));
             assert_eq!(d.argv, want, "{rt}");
-            assert_eq!(d.runtime, rt);
+            assert_eq!(d.runtime.name(), rt);
             assert_eq!(d.cwd, r.dir.path().join("wd"), "{rt}");
             assert!(
                 !d.argv.contains(&"--settings".to_string()),

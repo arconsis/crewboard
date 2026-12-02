@@ -155,7 +155,7 @@ pub(super) fn step_join(p: &Plan, run: &mut Run) -> Result<(Ok_, Option<PathBuf>
         code,
     }
     };
-    let mut title = format!("join --agent {} --runtime {}", p.name, p.runtime.bin());
+    let mut title = format!("join --agent {} --runtime {}", p.name, p.runtime.name());
     if let Some(m) = &p.model {
         title.push_str(&format!(" --model {m}"));
     }
@@ -167,7 +167,7 @@ pub(super) fn step_join(p: &Plan, run: &mut Run) -> Result<(Ok_, Option<PathBuf>
             "--name",
             &p.name,
             "--runtime",
-            p.runtime.bin(),
+            p.runtime.name(),
         ]);
         if let Some(m) = &p.model {
             c.args(["--model", m]);

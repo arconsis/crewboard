@@ -1,6 +1,7 @@
 //! The plan of `agent add`: every value of the run, from the flags and the derived defaults.
 
 use crate::agent_env;
+use crate::base::runtime::Runtime;
 use crate::config::{BoardConfig, split_repo};
 use crate::error::CbError;
 use crate::fsutil::find_on_path;
@@ -9,21 +10,21 @@ use crate::ops::agent::install_wake::{Installer, WakeSpec};
 use crate::ops::agent::scheduler::AddScheduler;
 use crate::ops::agent::shim::{scrub_tokens, valid_login};
 use crate::ops::agent::wait::Wait;
-use crate::ops::agent::{AddRole, AgentRuntime, absolute};
+use crate::ops::agent::{AddRole, absolute};
 use crate::ops::join;
 use crate::protocol::names::AgentName;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-impl AgentRuntime {
+impl Runtime {
     /// The order in which `agent add` without `--runtime` looks for a runtime on the PATH. The
     /// Copilot CLI came last, so a host keeps the runtime that an earlier version picked.
-    pub(super) fn all() -> [AgentRuntime; 4] {
+    pub(super) fn all() -> [Runtime; 4] {
         [
-            AgentRuntime::Claude,
-            AgentRuntime::Codex,
-            AgentRuntime::Hermes,
-            AgentRuntime::Copilot,
+            Runtime::Claude,
+            Runtime::Codex,
+            Runtime::Hermes,
+            Runtime::Copilot,
         ]
     }
 }
@@ -36,7 +37,7 @@ pub struct AddArgs {
     pub repo: Option<String>,
     pub agent_dir: Option<PathBuf>,
     pub name: Option<String>,
-    pub runtime: Option<AgentRuntime>,
+    pub runtime: Option<Runtime>,
     pub work_dir: Option<PathBuf>,
     /// The global `--env-file`.
     pub env_file: Option<PathBuf>,
@@ -175,18 +176,18 @@ fn hostname_output() -> String {
 }
 
 /// The agent name `<runtime>@<short host>`. It must pass `AgentName::parse`.
-pub(super) fn default_name(rt: AgentRuntime, host: &str) -> Result<String, String> {
-    let n = format!("{}@{}", rt.bin(), short_host(host));
+pub(super) fn default_name(rt: Runtime, host: &str) -> Result<String, String> {
+    let n = format!("{}@{}", rt.name(), short_host(host));
     AgentName::parse(&n)
         .map_err(|e| format!("the default agent name '{n}' is not valid ({e}); pass --agent"))?;
     Ok(n)
 }
 
 /// The first of `claude`, `codex` and `hermes` that `path` finds.
-pub(super) fn first_runtime(path: &std::ffi::OsStr) -> Option<AgentRuntime> {
-    AgentRuntime::all()
+pub(super) fn first_runtime(path: &std::ffi::OsStr) -> Option<Runtime> {
+    Runtime::all()
         .into_iter()
-        .find(|r| find_on_path(r.bin(), path).is_some())
+        .find(|r| find_on_path(r.name(), path).is_some())
 }
 
 pub(super) fn basename(p: &Path) -> String {
@@ -212,7 +213,7 @@ pub(super) struct Plan {
     pub board_file: Option<PathBuf>,
     pub repo: String,
     pub initiative: String,
-    pub runtime: AgentRuntime,
+    pub runtime: Runtime,
     pub name: String,
     pub agent_dir: PathBuf,
     pub work_dir: PathBuf,
@@ -234,11 +235,11 @@ pub(super) struct HostFacts {
 }
 
 /// The default paths. Pure.
-pub(super) fn default_agent_dir(home: &Path, init: &str, rt: AgentRuntime) -> PathBuf {
+pub(super) fn default_agent_dir(home: &Path, init: &str, rt: Runtime) -> PathBuf {
     home.join(".config")
         .join("crewboard")
         .join("agents")
-        .join(format!("{init}-{}", rt.bin()))
+        .join(format!("{init}-{}", rt.name()))
 }
 pub(super) fn default_work_dir(home: &Path, init: &str, agent_dir: &Path) -> PathBuf {
     home.join("crew")

@@ -5,6 +5,7 @@
 use super::sys::Sys;
 use super::units::{self, UnitVars, cron_marker, sq};
 use super::{Os, Scheduler};
+use crate::base::runtime::Runtime;
 use crate::wake::job::{self, abs, program};
 use crate::wake::settings::WakeArgs;
 use crate::wake::state::safe_key;
@@ -229,12 +230,12 @@ pub fn pick_scheduler(
     want: Scheduler,
     host: &Host,
     sys: &dyn Sys,
-    runtime: Option<&str>,
+    runtime: Option<Runtime>,
 ) -> Scheduler {
     if want != Scheduler::Auto {
         return want;
     }
-    if runtime == Some("hermes") {
+    if runtime.is_some_and(Runtime::has_own_scheduler) {
         return Scheduler::Hermes;
     }
     match host.os {
@@ -256,7 +257,7 @@ pub fn pick_scheduler(
 
 /// The checks of a unit that starts a model (a dev agent, or a coordinator with `--runtime`);
 /// the text of the first wrong option. Every runtime of the table is allowed for both.
-fn check_model(a: &WakeArgs, t: &Target, sys: &dyn Sys) -> Result<String, String> {
+fn check_model(a: &WakeArgs, t: &Target, sys: &dyn Sys) -> Result<Runtime, String> {
     if is_dev(a) && t.agent.is_none() {
         return Err("--agent is required for a dev agent".into());
     }
@@ -292,7 +293,7 @@ fn check_model(a: &WakeArgs, t: &Target, sys: &dyn Sys) -> Result<String, String
         None => return Err("--work-dir must be an existing directory: ".into()),
     }
     let runtime = j.runtime.clone().unwrap_or_default();
-    let Some(rt) = crate::wake::adapters::Runtime::parse(&runtime) else {
+    let Some(rt) = Runtime::parse(&runtime) else {
         return Err(crate::wake::job::RUNTIME_REFUSAL.into());
     };
     if let Some(e) = &j.events_every
@@ -303,13 +304,13 @@ fn check_model(a: &WakeArgs, t: &Target, sys: &dyn Sys) -> Result<String, String
     if let Some(e) = crate::wake::adapters::allow_refusal(rt, &j.allow) {
         return Err(e.into());
     }
-    Ok(runtime)
+    Ok(rt)
 }
 
 /// The words after `crewboard wake` in the wrapper: the options that the run needs, in a fixed
 /// order, paths made absolute. A coordinator gets only the options of the tick, and with
 /// `--runtime` also the options of its model wake.
-fn wake_words(i: &InstallIn, runtime: Option<&str>, rt_bin: Option<&Path>) -> Vec<String> {
+fn wake_words(i: &InstallIn, runtime: Option<Runtime>, rt_bin: Option<&Path>) -> Vec<String> {
     let a = i.run;
     let j = &a.agent_job;
     let mut w: Vec<String> = Vec::new();
@@ -332,7 +333,7 @@ fn wake_words(i: &InstallIn, runtime: Option<&str>, rt_bin: Option<&Path>) -> Ve
     }
     put("--config-dir", p(&i.target.config_dir));
     if has_model(a) {
-        put("--runtime", runtime.map(str::to_string));
+        put("--runtime", runtime.map(|r| r.name().to_string()));
         put("--work-dir", j.work_dir.as_deref().and_then(p));
         if let Some(s) = &j.shim_dir {
             put("--shim-dir", p(s));
@@ -356,7 +357,7 @@ fn wake_words(i: &InstallIn, runtime: Option<&str>, rt_bin: Option<&Path>) -> Ve
     if is_dev(a) {
         if j.no_events_hook {
             put("--no-events-hook", None);
-        } else if runtime == Some("claude")
+        } else if runtime.is_some_and(Runtime::has_events_hook)
             && let Some(e) = &j.events_every
         {
             put("--events-every", Some(e.clone()));
@@ -428,9 +429,9 @@ fn pick_name(host: &Host, t: &Target, sys: &dyn Sys, s: Scheduler) -> (String, O
 /// would refuse to start (see `adapters::copilot_login_conflict`). The env file is `--env-file`,
 /// else `agent.env` of the config dir. No env file, or one that does not parse: no warning
 /// (the wake says what is wrong).
-fn copilot_login_note(i: &InstallIn, runtime: Option<&str>, sys: &dyn Sys) -> Option<String> {
-    use crate::wake::adapters::{COPILOT_TOKEN_VAR, Runtime};
-    if runtime != Some(Runtime::Copilot.name()) {
+fn copilot_login_note(i: &InstallIn, runtime: Option<Runtime>, sys: &dyn Sys) -> Option<String> {
+    use crate::wake::adapters::COPILOT_TOKEN_VAR;
+    if runtime != Some(Runtime::Copilot) {
         return None;
     }
     let file = i
@@ -465,24 +466,27 @@ pub fn plan_install(host: &Host, sys: &dyn Sys, i: &InstallIn) -> Result<Install
     } else {
         None
     };
-    let sched = pick_scheduler(i.scheduler, host, sys, runtime.as_deref());
+    let sched = pick_scheduler(i.scheduler, host, sys, runtime);
     if sched == Scheduler::Launchd && host.os != Os::Mac {
         return Err(
             "launchd is the scheduler of macOS; use --scheduler systemd or cron here".into(),
         );
     }
-    if sched == Scheduler::Cron && host.os == Os::Mac && runtime.as_deref() == Some("claude") {
+    if sched == Scheduler::Cron
+        && host.os == Os::Mac
+        && runtime.is_some_and(Runtime::login_in_keychain)
+    {
         return Err(
             "cron on macOS cannot read the keychain login of claude; use --scheduler launchd"
                 .into(),
         );
     }
     let rt_bin = match &runtime {
-        Some(r) => Some(runtime_bin(a, r, host, sys)?),
+        Some(r) => Some(runtime_bin(a, r.name(), host, sys)?),
         None => None,
     };
     let (name, note) = pick_name(host, i.target, sys, sched);
-    let note = join_notes(note, copilot_login_note(i, runtime.as_deref(), sys));
+    let note = join_notes(note, copilot_login_note(i, runtime, sys));
     let w = wrapper_path(host, i.target, sched, &name);
     let path = job::with_install_dirs(&host.path, host.home.to_str(), &|d| sys.is_dir(d));
     let script = units::wrapper(
@@ -490,7 +494,7 @@ pub fn plan_install(host: &Host, sys: &dyn Sys, i: &InstallIn) -> Result<Install
         i.ts,
         &path,
         &i.crewboard.to_string_lossy(),
-        &wake_words(i, runtime.as_deref(), rt_bin.as_deref()),
+        &wake_words(i, runtime, rt_bin.as_deref()),
     );
     let w_text = w.to_string_lossy().into_owned();
     let err_log = i.state_dir.join("scheduler.err");

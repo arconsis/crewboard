@@ -45,6 +45,12 @@ Changed:
   issue, the colors and the rule of the write cap, and names no REST path any more. `init` and
   `selftest` still create their labels with a request of their own. The list of files outside
   `src/github/` that name a GitHub call went from 25 to 24. No behaviour changes.
+- Code: one `Runtime` type (`src/base/runtime.rs`) for `agent add`, `join`, `wake` and
+  `wake install`, in place of two enums with the same four variants. Each runtime has one row of
+  facts (its name, its label words, a list of tools, the events hook, its own scheduler, a login
+  in the keychain, how it takes a first prompt), and the code decides on these facts. Five
+  compares of a runtime name as text are now compares of the type. No behaviour changes; the
+  command lines of every runtime stay byte-equal.
 - Code: the calls for an issue are behind a new trait, `Record` (`src/backend/record.rs`,
   implemented in `src/github/record.rs`): the read of one issue, its creation, the write of its
   body, the reopen, and the lists by label. `ticket new`, `ticket split`, the owner `move`, the

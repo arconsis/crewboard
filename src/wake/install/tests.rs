@@ -7,6 +7,7 @@ use super::plan::*;
 use super::sys::{Ran, Sys};
 use super::units::{self, fill};
 use super::{Os, Scheduler};
+use crate::base::runtime::Runtime;
 use crate::wake::job::AgentArgs;
 use crate::wake::settings::WakeArgs;
 use std::cell::RefCell;
@@ -681,16 +682,26 @@ fn a_coordinator_with_a_runtime_refuses_what_cannot_work() {
 fn auto_picks_launchd_on_macos_systemd_when_it_works_else_cron_and_hermes_for_hermes() {
     let sys = fake();
     assert_eq!(
-        pick_scheduler(Scheduler::Auto, &host(Os::Mac), &sys, Some("claude")),
+        pick_scheduler(Scheduler::Auto, &host(Os::Mac), &sys, Some(Runtime::Claude)),
         Scheduler::Launchd
     );
     assert_eq!(
-        pick_scheduler(Scheduler::Auto, &host(Os::Linux), &sys, Some("hermes")),
+        pick_scheduler(
+            Scheduler::Auto,
+            &host(Os::Linux),
+            &sys,
+            Some(Runtime::Hermes)
+        ),
         Scheduler::Hermes
     );
     // `systemctl --user` does not work: the fake answers not ok
     assert_eq!(
-        pick_scheduler(Scheduler::Auto, &host(Os::Linux), &sys, Some("codex")),
+        pick_scheduler(
+            Scheduler::Auto,
+            &host(Os::Linux),
+            &sys,
+            Some(Runtime::Codex)
+        ),
         Scheduler::Cron
     );
     let mut ok = fake();
@@ -702,7 +713,7 @@ fn auto_picks_launchd_on_macos_systemd_when_it_works_else_cron_and_hermes_for_he
         },
     );
     assert_eq!(
-        pick_scheduler(Scheduler::Auto, &host(Os::Linux), &ok, Some("codex")),
+        pick_scheduler(Scheduler::Auto, &host(Os::Linux), &ok, Some(Runtime::Codex)),
         Scheduler::Systemd
     );
     assert_eq!(

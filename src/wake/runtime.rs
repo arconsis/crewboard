@@ -118,9 +118,10 @@ impl Flow<'_, '_> {
     /// word is `copilot` (a name or a path)? A `--wake-cmd` that starts it later in a shell line
     /// is not seen.
     pub(in crate::wake) fn starts_copilot(&self, cmd: &str) -> bool {
-        let copilot = super::adapters::Runtime::Copilot.name();
+        use crate::base::runtime::Runtime;
+        let copilot = Runtime::Copilot.name();
         match &self.s.direct {
-            Some(d) => d.runtime == copilot,
+            Some(d) => d.runtime == Runtime::Copilot,
             None => super::words::split(cmd)
                 .ok()
                 .and_then(|w| w.into_iter().next())

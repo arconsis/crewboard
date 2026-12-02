@@ -33,7 +33,7 @@ impl Flow<'_, '_> {
     /// `tick_quiet`: the tick gave no new line, so a reason for "no model" is no news either.
     /// The result is the exit code.
     pub(super) fn coordinator(&mut self, listed: Option<&Listed>, tick_quiet: bool) -> u8 {
-        let Some(runtime) = self.s.direct.as_ref().map(|d| d.runtime) else {
+        let Some(runtime) = self.s.direct.as_ref().map(|d| d.runtime.name()) else {
             return 0;
         };
         let now = self.clock.now();
