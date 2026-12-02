@@ -12,7 +12,7 @@
 //! The read is a help: a read that fails never blocks the reassign.
 
 use super::pr_evidence::fetch_pr;
-use crate::backend::hosting::{Hosting, Order, PullSummary};
+use crate::backend::hosting::{BranchMatch, Hosting, Order, PullSummary};
 use crate::base::ids::{self, RuleId};
 use crate::error::{CbError, CbResult};
 use crate::ops::AgentCtx;
@@ -21,7 +21,6 @@ use crate::rules::evidence::{branch_ticket, parse_pr_url};
 use crate::rules::text::closes_ticket;
 use crate::rules::text::mentions_ticket;
 use crate::services::ticket_loader::{Ticket, check_repo};
-use serde_json::Value;
 
 /// The PR that `agent` left for ticket `issue`, from the open PR list: an open PR whose head
 /// branch is a crew branch of this ticket, `<prefix><any agent>/<issue>-<slug>`. The branch of
@@ -46,18 +45,12 @@ fn pr_in_list(
     })
 }
 
-/// The branch `<prefix><agent>/<issue>-...` from a `matching-refs` answer. Pure.
-fn branch_in_refs(refs: &Value) -> Option<EarlierWork> {
-    let name = refs
-        .as_array()?
-        .first()?
-        .get("ref")?
-        .as_str()?
-        .strip_prefix("refs/heads/")?;
-    Some(EarlierWork {
-        pr: None,
-        branch: name.to_string(),
-    })
+/// The branch `<prefix><agent>/<issue>-...` as earlier work, when the answer names one. Pure.
+fn branch_in_refs(found: BranchMatch) -> Option<EarlierWork> {
+    match found {
+        BranchMatch::First(Some(branch)) => Some(EarlierWork { pr: None, branch }),
+        _ => None,
+    }
 }
 
 /// What `agent` left on GitHub for ticket `repo#issue`: the open PR of its crew branch (or of the
@@ -80,15 +73,13 @@ pub(crate) fn find(ac: &AgentCtx, repo: &str, issue: u64, agent: &str) -> Option
     if let Some(found) = pr_in_list(&prs, repo, &prefix, agent, issue) {
         return Some(found);
     }
-    let refs = ac
+    let found = ac
         .ctx
         .client
-        .get(&format!(
-            "repos/{repo}/git/matching-refs/heads/{prefix}{agent}/{issue}-"
-        ))
+        .first_branch_starting(repo, &format!("{prefix}{agent}/{issue}-"))
         .map_err(warn)
         .ok()?;
-    branch_in_refs(&refs.body)
+    branch_in_refs(found)
 }
 
 /// `key`, with the earlier PR or branch when there is one: for the lists of a report.
@@ -249,7 +240,6 @@ pub(super) fn check_adopt(ac: &AgentCtx, t: &Ticket, url: &str) -> CbResult<Adop
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn the_pr_of_the_old_agent_is_found_by_its_branch_name_only() {
@@ -296,9 +286,15 @@ mod tests {
 
     #[test]
     fn a_branch_without_a_pr_comes_from_the_refs_answer() {
-        let e = branch_in_refs(&json!([{"ref": "refs/heads/crew/old@h/5-x"}])).unwrap();
+        let e = branch_in_refs(BranchMatch::First(Some("crew/old@h/5-x".into()))).unwrap();
         assert_eq!((e.pr, e.branch.as_str()), (None, "crew/old@h/5-x"));
-        assert!(branch_in_refs(&json!([])).is_none());
+        for none in [
+            BranchMatch::Empty,
+            BranchMatch::NoList,
+            BranchMatch::First(None),
+        ] {
+            assert!(branch_in_refs(none).is_none());
+        }
     }
 
     #[test]

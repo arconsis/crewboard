@@ -3,7 +3,10 @@
 
 use super::api::pulls;
 use super::{Client, GhError};
-use crate::backend::hosting::{BranchDelete, Hosting, Listed, Order, Pull, PullFile, PullSummary};
+use crate::backend::hosting::{
+    BranchDelete, BranchMatch, Hosting, Listed, Order, Pull, PullFile, PullSummary,
+};
+use crate::rules::text::url_encode;
 use serde_json::{Value, json};
 
 /// The merge call: path and body. `sha` is the verified head: GitHub refuses (409) if the
@@ -31,6 +34,23 @@ fn branch_ref_path(repo: &str, branch: &str) -> Option<String> {
         "repos/{repo}/git/refs/heads/{}",
         crate::rules::text::url_encode(branch, true)
     ))
+}
+
+/// The first branch of a `matching-refs` answer.
+fn first_branch(refs: &Value) -> BranchMatch {
+    let Some(list) = refs.as_array() else {
+        return BranchMatch::NoList;
+    };
+    let Some(first) = list.first() else {
+        return BranchMatch::Empty;
+    };
+    BranchMatch::First(
+        first
+            .get("ref")
+            .and_then(Value::as_str)
+            .and_then(|r| r.strip_prefix("refs/heads/"))
+            .map(str::to_string),
+    )
 }
 
 impl Hosting for Client {
@@ -84,6 +104,66 @@ impl Hosting for Client {
         };
         self.send("DELETE", &path, None)
             .map(|_| BranchDelete::Deleted)
+    }
+
+    fn commits_behind(&self, repo: &str, base: &str, head: &str) -> Result<Option<u64>, GhError> {
+        // `per_page=1` keeps the answer small: only `behind_by` is read.
+        let r = self.get(&format!(
+            "repos/{repo}/compare/{}...{}?per_page=1",
+            url_encode(base, true),
+            url_encode(head, true)
+        ))?;
+        Ok(r.body.get("behind_by").and_then(Value::as_u64))
+    }
+
+    fn first_branch_starting(&self, repo: &str, start: &str) -> Result<BranchMatch, GhError> {
+        let r = self.get(&format!("repos/{repo}/git/matching-refs/heads/{start}"))?;
+        Ok(first_branch(&r.body))
+    }
+
+    fn default_branch_of(&self, repo: &str) -> Result<Option<String>, GhError> {
+        Ok(self
+            .get(&format!("repos/{repo}"))?
+            .body
+            .get("default_branch")
+            .and_then(Value::as_str)
+            .map(str::to_string))
+    }
+
+    fn compare_files(&self, repo: &str, base: &str, head: &str) -> Result<Vec<PullFile>, GhError> {
+        // The branch is named as `heads/<base>`: a short name could mean a tag of the same
+        // name. GitHub gives the files of the whole comparison with the first page and has no
+        // further page of files.
+        let path = format!(
+            "repos/{repo}/compare/heads/{}...{}?per_page=1&page=1",
+            url_encode(base, true),
+            url_encode(head, true)
+        );
+        let r = self.get(&path)?;
+        let files = r
+            .body
+            .get("files")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                GhError::Shape(format!(
+                    "the comparison {base}...{head} of {repo} has no file list"
+                ))
+            })?;
+        let mut list = Vec::with_capacity(files.len());
+        for f in files {
+            let s = |k: &str| f.get(k).and_then(Value::as_str).map(str::to_string);
+            // a file without a name is a shape that proves nothing: no silent skip
+            let filename = s("filename").ok_or_else(|| {
+                GhError::Shape(format!(
+                    "a file of the comparison {base}...{head} of {repo} has no name"
+                ))
+            })?;
+            list.push(PullFile {
+                filename,
+                previous_filename: s("previous_filename"),
+            });
+        }
+        Ok(list)
     }
 }
 
@@ -159,6 +239,26 @@ mod tests {
             );
             // nothing was folded
             assert_eq!(url.path(), format!("/{path}"), "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_branch_comes_from_the_refs_answer() {
+        assert_eq!(
+            first_branch(&json!([{"ref": "refs/heads/crew/old@h/5-x"}, {"ref": "refs/heads/z"}])),
+            BranchMatch::First(Some("crew/old@h/5-x".into()))
+        );
+        assert_eq!(first_branch(&json!([])), BranchMatch::Empty);
+        // an entry that names no branch still says that there is one
+        for odd in [
+            json!([{}]),
+            json!([{"ref": 7}]),
+            json!([{"ref": "refs/tags/v1"}]),
+        ] {
+            assert_eq!(first_branch(&odd), BranchMatch::First(None), "{odd}");
+        }
+        for no_list in [json!({}), json!(null), json!("x")] {
+            assert_eq!(first_branch(&no_list), BranchMatch::NoList, "{no_list}");
         }
     }
 }

@@ -161,7 +161,9 @@ trait is `Checks` (`src/backend/checks.rs`, implemented in `src/github/checks.rs
 the checks of a commit, and of the workflow files and branch rules that decide whether checks
 run and are required.
 The second is `Hosting` (`src/backend/hosting.rs`, implemented in `src/github/hosting.rs`): the
-reads of a pull request, the merge at the verified SHA and the delete of a branch.
+reads of a pull request, the merge at the verified SHA and the delete of a branch, and four
+reads of a repo (how far a commit is behind a branch, the first branch that starts with a text,
+the default branch, the files of a comparison).
 The third is `BoardStore` (`src/backend/board.rs`, implemented in `src/github/board.rs`): the
 reads and the writes of the board and the calls for the built-in workflows of the project.
 `Board` (`src/board.rs`) is the one caller of a write of a value, a row or an option list, and

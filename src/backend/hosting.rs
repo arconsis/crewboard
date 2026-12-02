@@ -67,6 +67,18 @@ pub struct PullFile {
     pub previous_filename: Option<String>,
 }
 
+/// The answer to "which branches start with this text" ([`Hosting::first_branch_starting`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchMatch {
+    /// The answer is no list: nothing is known.
+    NoList,
+    /// No branch starts with the text.
+    Empty,
+    /// At least one branch does. The name of the first one, or `None` when its entry names no
+    /// branch.
+    First(Option<String>),
+}
+
 /// What [`Hosting::delete_branch`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchDelete {
@@ -124,4 +136,32 @@ pub trait Hosting {
     /// sent ([`BranchDelete::NotSent`]): such a name could reach another ref, and no real
     /// branch has one. A branch that is gone already is the HTTP error of the server.
     fn delete_branch(&self, repo: &str, branch: &str) -> Result<BranchDelete, BackendError>;
+
+    /// How many commits the commit `head` is behind the branch `base`. `None`: the answer does
+    /// not say.
+    fn commits_behind(
+        &self,
+        repo: &str,
+        base: &str,
+        head: &str,
+    ) -> Result<Option<u64>, BackendError>;
+
+    /// The branches of `repo` whose name starts with `start`: whether there is one, and the
+    /// name of the first.
+    fn first_branch_starting(&self, repo: &str, start: &str) -> Result<BranchMatch, BackendError>;
+
+    /// The name of the default branch of `repo`. `None`: the answer names none. A read that
+    /// fails is an error here (the same read in `Checks` gives `None`).
+    fn default_branch_of(&self, repo: &str) -> Result<Option<String>, BackendError>;
+
+    /// The files that differ between the merge base of the branch `base` and `head` and the
+    /// commit `head`, in one request. The server lists a bounded number of files and has no
+    /// further page; the caller knows the bound. The branch is named so that a tag of the same
+    /// name cannot be meant. A file without a name is an error, not a skip.
+    fn compare_files(
+        &self,
+        repo: &str,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<PullFile>, BackendError>;
 }
