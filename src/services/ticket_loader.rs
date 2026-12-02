@@ -3,6 +3,7 @@
 //! read by id. [`read_messages`] is the first half for a command that needs only the messages.
 
 use super::Reader;
+use crate::backend::record::Record;
 use crate::base::Refusal;
 use crate::base::TicketRef;
 use crate::base::ids;
@@ -10,61 +11,16 @@ use crate::comments::Comment;
 use crate::config::BoardConfig;
 use crate::error::{CbError, CbResult};
 use crate::feed;
-use crate::github::{Client, GhError};
+use crate::github::Client;
 use crate::items::ItemSnapshot;
 use crate::registry::Trust;
 use crate::rules::fields::Field;
 use crate::rules::status::Status;
 use crate::ticket::{VMsg, WORK_LABEL, find_item_id, out_of_window_messages, verified_messages};
-use serde_json::Value;
 
-/// The issue as GitHub returns it.
-#[derive(Debug, Clone)]
-pub(crate) struct IssueInfo {
-    pub(crate) node_id: String,
-    pub(crate) number: u64,
-    pub(crate) title: String,
-    pub(crate) body: String,
-    pub(crate) open: bool,
-    pub(crate) labels: Vec<String>,
-    pub(crate) is_pr: bool,
-}
-
-pub(crate) fn parse_issue(v: &Value) -> Result<IssueInfo, GhError> {
-    let shape = |m: &str| GhError::Shape(format!("issue: {m}"));
-    Ok(IssueInfo {
-        node_id: v
-            .get("node_id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| shape("`node_id` missing"))?
-            .to_string(),
-        number: v
-            .get("number")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| shape("`number` missing"))?,
-        title: v
-            .get("title")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-        body: v
-            .get("body")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-        open: v.get("state").and_then(Value::as_str) == Some("open"),
-        labels: v
-            .get("labels")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|l| l.get("name").and_then(Value::as_str).map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        is_pr: v.get("pull_request").is_some(),
-    })
-}
+pub(crate) use crate::backend::record::IssueInfo;
+#[cfg(test)]
+pub(crate) use crate::github::record::parse_issue;
 
 /// spec/tickets#ticket-content: a ticket is an issue with the label `crew:work`, in a repo of the
 /// initiative.
@@ -85,8 +41,7 @@ pub(crate) fn check_work_issue(i: &IssueInfo, repo: &str) -> Result<(), Refusal>
 }
 
 pub(crate) fn fetch_issue(client: &Client, repo: &str, n: u64) -> CbResult<IssueInfo> {
-    let r = client.get(&format!("repos/{repo}/issues/{n}"))?;
-    Ok(parse_issue(&r.body)?)
+    Ok(client.issue(repo, n)?)
 }
 
 /// A ticket lives in a repo of the initiative (in any case of the repo name).
@@ -221,7 +176,7 @@ pub(crate) fn load_ticket(r: &Reader, trust: &Trust, t: &TicketRef) -> CbResult<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn issue_json() -> Value {
         json!({"node_id": "I_x", "number": 12, "title": "t", "body": null, "state": "open",

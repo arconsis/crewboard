@@ -1083,21 +1083,14 @@ const STILL_NAMES_GITHUB: &[&str] = &[
     "src/ops/join.rs",
     "src/ops/late.rs",
     "src/ops/maintainer.rs",
-    "src/ops/needs_owner_sync.rs",
-    "src/ops/owner_move.rs",
     "src/ops/repo_migration.rs",
     "src/ops/retro.rs",
     "src/ops/selftest.rs",
     "src/ops/status.rs",
-    "src/ops/tickets/new.rs",
     "src/ops/tickets/owner_applied.rs",
     "src/ops/tickets/owner_merge.rs",
-    "src/ops/tickets/owner_net.rs",
-    "src/ops/tickets/split.rs",
     "src/ops/update_cmd.rs",
     "src/services/branch_guard.rs",
-    "src/services/ticket_index.rs",
-    "src/services/ticket_loader.rs",
 ];
 
 fn files_that_name_github() -> BTreeSet<String> {
@@ -1227,6 +1220,46 @@ fn only_the_board_calls_the_board_writes_of_the_backend() {
             "src/ops/report_status.rs"
         ],
         "the files of src/ that name the post of a status update"
+    );
+}
+
+/// The writes of an issue have a fixed set of callers: `ticket new` and `ticket split` create
+/// one, `split` writes the body of the old one, and the owner `move` and the safety net of the
+/// owner route open a closed one again. A file that names one of these three calls of
+/// `Record` and is not on this list fails the test. The test does not see a request that a
+/// file builds itself; the ratchet list above is the guard for that.
+#[test]
+fn the_issue_writes_of_the_backend_have_a_fixed_set_of_callers() {
+    let marks = ["create_issue(", "set_issue_body(", "reopen_issue("];
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let callers: Vec<String> = source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src")
+        .filter(|f| {
+            let text = fs::read_to_string(&f.path).unwrap();
+            marks.iter().any(|m| text.contains(m))
+        })
+        .map(|f| {
+            f.path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        callers,
+        [
+            "src/backend/record.rs",
+            "src/github/record.rs",
+            "src/ops/owner_move.rs",
+            "src/ops/tickets/new.rs",
+            "src/ops/tickets/owner_net.rs",
+            "src/ops/tickets/split.rs",
+        ],
+        "the files of src/ that name a write of an issue"
     );
 }
 

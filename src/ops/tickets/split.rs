@@ -16,17 +16,15 @@ use super::assign::assign;
 use super::assign_checks::CapOverride;
 use super::new::{adopt_info, check_new_ticket, precheck_assign};
 use super::{Me, load_world_cached, me_of, post, to_agent};
+use crate::backend::record::{IssueState, Record};
 use crate::base::ids;
 use crate::error::{CbError, CbResult};
-use crate::github::api::issues::{self, State};
 use crate::ops::say::prepare_body;
 use crate::ops::{AgentCtx, World, parse_issue_arg};
 use crate::protocol::names::{Kind, Re};
 use crate::rules::fields::Field;
 use crate::rules::status::{Status, Transition, check_status_transition};
-use crate::services::ticket_loader::{
-    IssueInfo, Ticket, check_repo, fetch_issue, load_ticket, parse_issue,
-};
+use crate::services::ticket_loader::{IssueInfo, Ticket, check_repo, fetch_issue, load_ticket};
 use crate::ticket::{WORK_LABEL, body_field};
 use crate::ticket::{is_split_note, split_line, split_note, split_off_lines};
 
@@ -257,12 +255,12 @@ fn ensure_new_issue(ac: &AgentCtx, p: &SplitPlan, done: &mut Done) -> CbResult<I
             i
         }
         None => {
-            let r = ac.ctx.client.post(
-                &format!("repos/{}/issues", p.repo),
-                &serde_json::json!({"title": p.title, "body": p.body, "labels": [WORK_LABEL]}),
-            )?;
+            let i = ac
+                .ctx
+                .client
+                .create_issue(&p.repo, &p.title, &p.body, &[WORK_LABEL])?;
             done.now.push("created".into());
-            parse_issue(&r.body)?
+            i
         }
     })
 }
@@ -278,11 +276,7 @@ fn link_old_body(ac: &AgentCtx, p: &SplitPlan, new_key: &str, done: &mut Done) -
         old_body.push('\n');
     }
     old_body.push_str(&format!("\n{}\n", split_line(new_key, &p.title)));
-    ac.ctx.client.send(
-        "PATCH",
-        &format!("repos/{}/issues/{}", p.repo, p.n),
-        Some(&serde_json::json!({"body": old_body})),
-    )?;
+    ac.ctx.client.set_issue_body(&p.repo, p.n, &old_body)?;
     done.now.push("linked".into());
     Ok(())
 }
@@ -364,7 +358,10 @@ fn find_split_issue(
     old_key: &str,
     title: &str,
 ) -> CbResult<Option<u64>> {
-    let list = issues::list_labelled(&ac.ctx.client, repo, WORK_LABEL, State::Open)?;
+    let list = ac
+        .ctx
+        .client
+        .issues_labelled(repo, WORK_LABEL, IssueState::Open)?;
     let back = format!("Split from: {old_key}");
     Ok(list
         .iter()
