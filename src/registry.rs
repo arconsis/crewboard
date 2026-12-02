@@ -306,12 +306,13 @@ pub fn join_replay(c: &Comment, former: &[FormerRepo]) -> Option<Replay> {
     c.check_ts(&msg).err()
 }
 
-/// A comment of the root owner that counts: no crew header, and never edited or edited by the
-/// root owner only.
+/// A comment of the root owner that counts: no crew header, by the root owner
+/// ([`BoardConfig::is_root_owner`]: the pinned user id, else the login), and never edited or
+/// edited by the root owner only.
 fn of_root(cfg: &BoardConfig, c: &Comment) -> bool {
     !c.body.starts_with(CREW_PREFIX)
-        && c.by(&cfg.owner_login)
-        && c.untrusted_owner_edit(&cfg.owner_login).is_none()
+        && cfg.is_root_owner(&c.author, c.author_id)
+        && c.untrusted_owner_edit(&c.author).is_none()
 }
 
 /// The maintainer group from the `/crew maintainer add|remove` comments of the root owner, in
@@ -332,26 +333,27 @@ fn maintainer_list(
         else {
             continue;
         };
-        let done = if crate::base::Login::of(&login).is(&cfg.owner_login) {
-            Err(format!("{login} is the root owner"))
-        } else if add {
-            match until.as_deref().map(crate::config::epoch_of) {
-                // a time that does not read: no stretch (fail closed)
-                Some(None) => Err(format!(
-                    "its until= {} does not read",
-                    until.unwrap_or_default()
-                )),
-                u => list
-                    .add(&login, id, c.created_epoch, u.flatten())
-                    .map(|()| {
-                        if let Some(m) = list.members.last_mut() {
-                            m.add_comment = c.id;
-                        }
-                    }),
-            }
-        } else {
-            list.remove(&login, id, c.created_epoch)
-        };
+        let done =
+            if crate::base::Login::of(&login).is(&cfg.owner_login) || cfg.owner_id == Some(id) {
+                Err(format!("{login} is the root owner"))
+            } else if add {
+                match until.as_deref().map(crate::config::epoch_of) {
+                    // a time that does not read: no stretch (fail closed)
+                    Some(None) => Err(format!(
+                        "its until= {} does not read",
+                        until.unwrap_or_default()
+                    )),
+                    u => list
+                        .add(&login, id, c.created_epoch, u.flatten())
+                        .map(|()| {
+                            if let Some(m) = list.members.last_mut() {
+                                m.add_comment = c.id;
+                            }
+                        }),
+                }
+            } else {
+                list.remove(&login, id, c.created_epoch)
+            };
         if let Err(why) = done {
             notes.push(format!(
                 "maintainer comment {} changes nothing: {why}",
@@ -378,9 +380,10 @@ pub fn standing_of(group: &Group, c: &Comment) -> Standing {
 /// edit. The feed reads the editors of the edited comments of these persons.
 pub fn maintainer_logins(cfg: &BoardConfig, comments: &[Comment]) -> crate::base::Named {
     let mut v = crate::base::Named::logins_only(vec![cfg.owner_login.clone()]);
+    v.ids.extend(cfg.owner_id);
     for c in comments
         .iter()
-        .filter(|c| cfg.is_registry(&c.repo, c.issue) && c.by(&cfg.owner_login))
+        .filter(|c| cfg.is_registry(&c.repo, c.issue) && cfg.is_root_owner(&c.author, c.author_id))
     {
         if let Ok(Some(OwnerCommand::Maintainer { login, id, .. })) = owner_cmd::parse(&c.body) {
             if !crate::base::Login::of(&login).is_one_of(&v.logins) {
@@ -443,7 +446,8 @@ pub fn resolve(cfg: &BoardConfig, comments: &[Comment]) -> Registry {
     let group = Group::new(
         &cfg.owner_login,
         std::sync::Arc::new(reg.maintainers.clone()),
-    );
+    )
+    .with_root_id(cfg.owner_id);
     let mut seen = Seen::default();
     for c in sorted {
         if c.body.starts_with(CREW_PREFIX) {
@@ -607,7 +611,7 @@ fn coordinator_by_other(
         } => ("role change", name),
         _ => return None,
     };
-    (!group.is_root(&c.author)).then(|| {
+    (!group.is_root_account(&c.author, c.author_id)).then(|| {
         format!(
             "{what} of {name} as coordinator (comment {}) is void: only the root owner {} gives the coordinator role, not {}",
             c.id, cfg.owner_login, c.author
@@ -620,7 +624,7 @@ fn coordinator_by_other(
 /// role from another maintainer. `None`: it applies.
 fn owner_gate(cfg: &BoardConfig, group: &Group, c: &Comment, cmd: &OwnerCommand) -> Option<String> {
     if let OwnerCommand::Maintainer { .. } = cmd {
-        return Some(if group.is_root(&c.author) {
+        return Some(if group.is_root_account(&c.author, c.author_id) {
             String::new()
         } else {
             format!(
@@ -849,15 +853,18 @@ pub fn owner_account_refusal(
     if cfg.insecure_one_account || !(group.named(login) || id.is_some_and(|i| group.named_id(i))) {
         return None;
     }
-    Some(if group.is_root(login) {
-        format!(
-            "the join is a comment of the owner account {login}; agents may not act as the owner on a crew board (only a one-person trial with insecure_one_account allows it)"
-        )
-    } else {
-        format!(
-            "the join is a comment of {login}, a maintainer of the board (added in the registry issue); agents may not act as a maintainer"
-        )
-    })
+    // the login or the pinned user id of the root owner (a renamed root account keeps its id)
+    Some(
+        if group.is_root(login) || group.is_root_account(login, id) {
+            format!(
+                "the join is a comment of the owner account {login}; agents may not act as the owner on a crew board (only a one-person trial with insecure_one_account allows it)"
+            )
+        } else {
+            format!(
+                "the join is a comment of {login}, a maintainer of the board (added in the registry issue); agents may not act as a maintainer"
+            )
+        },
+    )
 }
 
 /// The item States that fit an approved agent whose span is open. Any other State is a
@@ -2165,6 +2172,59 @@ insecure_one_account = true
             T0 + 10,
         ));
         assert!(!resolve(&crew_cfg(None), &taken).agents["claude@a"].approved());
+    }
+
+    #[test]
+    fn with_a_pinned_owner_id_the_user_id_is_the_root_owner_and_the_login_is_not() {
+        let k = generate_key().unwrap();
+        let mut cfg = crew_cfg(None);
+        cfg.owner_id = Some(7);
+        let join = by(join_comment(1, "claude@a", &k, "PVTI_a"), "dev-a");
+        let approve = |login: &str, id: u64| {
+            vec![
+                join.clone(),
+                of(owner(2, "/crew approve claude@a"), login, id, T0 + 10),
+            ]
+        };
+        // the root owner renamed the account: the pinned id under a new login approves
+        assert!(resolve(&cfg, &approve("owner-new", 7)).agents["claude@a"].approved());
+        // a stranger who took the old login of the root owner has another id: void
+        assert!(!resolve(&cfg, &approve("owner-login", 8)).agents["claude@a"].approved());
+        // a comment of the old login without an id is void too (fail closed)
+        let mut no_id = approve("owner-login", 8);
+        no_id[1].author_id = None;
+        assert!(!resolve(&cfg, &no_id).agents["claude@a"].approved());
+        // control: without the pin the login decides, as before
+        assert!(resolve(&crew_cfg(None), &approve("owner-login", 8)).agents["claude@a"].approved());
+        // a maintainer entry with the pinned id is refused, under any login
+        let add = |id: u64| {
+            let text = format!("/crew maintainer add other id={id}");
+            vec![of(owner(1, &text), "owner-new", 7, T0)]
+        };
+        let reg = resolve(&cfg, &add(7));
+        assert!(reg.maintainers.members.is_empty(), "{:?}", reg.notes);
+        assert!(
+            reg.notes.iter().any(|n| n.contains("is the root owner")),
+            "{:?}",
+            reg.notes
+        );
+        // control: the same comment of the root owner adds another id
+        assert_eq!(resolve(&cfg, &add(8)).maintainers.members.len(), 1);
+        // a join of the account with the pinned id is the owner account under any login
+        let mut own = by(join_comment(1, "claude@a", &k, "PVTI_a"), "owner-new");
+        own.author_id = Some(7);
+        let ok = of(owner(2, "/crew approve claude@a"), "owner-new", 7, T0 + 10);
+        let reg = resolve(&cfg, &[own, ok.clone()]);
+        assert!(!reg.agents["claude@a"].approved(), "{:?}", reg.notes);
+        assert!(
+            reg.notes
+                .iter()
+                .any(|n| n.contains("void") && n.contains("owner account owner-new")),
+            "{:?}",
+            reg.notes
+        );
+        // control: the same approval binds the join of another account
+        assert!(resolve(&cfg, &[join.clone(), ok]).agents["claude@a"].approved());
     }
 
     #[test]

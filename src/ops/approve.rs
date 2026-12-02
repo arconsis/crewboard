@@ -179,8 +179,12 @@ pub fn ensure_agent_option(ctx: &mut Ctx, world: &World, name: &str) -> CbResult
 
 /// The coordinator role is the root owner's to give (spec/security-details#what-stays-with-the-root-owner):
 /// another maintainer approves dev agents only. Pure.
-pub fn check_coordinator_approver(viewer: &str, cfg: &crate::config::BoardConfig) -> CbResult<()> {
-    if cfg.maintainers().is_root(viewer) {
+pub fn check_coordinator_approver(
+    viewer: &str,
+    viewer_id: Option<u64>,
+    cfg: &crate::config::BoardConfig,
+) -> CbResult<()> {
+    if cfg.maintainers().is_root_account(viewer, viewer_id) {
         return Ok(());
     }
     Err(CbError::refused(
@@ -234,7 +238,11 @@ pub fn run(g: &Global, name: &str, role: Role) -> CbResult<Approval> {
     // the group of this registry read decides (spec/security-details#maintainers)
     super::require_maintainer(&ctx, "may approve")?;
     if role == Role::Coordinator {
-        check_coordinator_approver(&ctx.client.viewer_login()?, &ctx.cfg)?;
+        check_coordinator_approver(
+            &ctx.client.viewer_login()?,
+            ctx.client.viewer_id()?,
+            &ctx.cfg,
+        )?;
     }
     let entry = world.reg.agents.get(name.as_str()).ok_or_else(|| {
         CbError::refused(

@@ -332,6 +332,30 @@ pub fn protected_paths_warning(headless: bool, a: &crate::authority::Authority) 
 /// the option existed): `close --why` is refused there until `init` runs again.
 pub const NO_DROPPED_OPTION: &str = "warning: the Status field has no option Dropped, so `close --why` is refused (dropped-option-missing); the owner runs `crewboard init` once more (it adds the option and keeps every other one)";
 
+/// The warning of a board that knows the root owner by its login only (no `owner_id`).
+pub const NO_OWNER_ID: &str = "warning: the board knows the root owner by its login only (no owner_id): an account that takes that login after a rename or a deletion would be the root owner; the root owner runs `crewboard init` once more to pin the user id";
+
+/// The login `owner_login` of the board against the pinned user id `pinned` of the root owner.
+/// `now`: the user id that GitHub gives for that login now (`None`: no account has it, or the
+/// read failed). A login of another user id is the attack that the pin stops: another account
+/// took the login. Pure.
+pub fn judge_owner_login(owner_login: &str, pinned: u64, now: Option<u64>) -> CheckVerdict {
+    match now {
+        Some(id) if id == pinned => {
+            CheckVerdict::Ok(format!("{owner_login}, pinned by the user id {pinned}"))
+        }
+        Some(id) => CheckVerdict::Fail {
+            what: format!(
+                "the login {owner_login} belongs to the user id {id} now; the board pins the user id {pinned} for the root owner, so the root account was renamed or deleted and another account has its login. That account gets no power of the root owner"
+            ),
+            fix: "the root owner logs in with the account of the pinned id and runs `crewboard init` once more (it sets owner_login to the new login); then every agent joins again".into(),
+        },
+        None => CheckVerdict::Ok(format!(
+            "pinned by the user id {pinned}; GitHub names no account {owner_login} now (renamed?): the root owner runs `crewboard init` once more to set the new login"
+        )),
+    }
+}
+
 /// The warning for this board, if it applies.
 pub fn dropped_option_warning(has_option: bool) -> Option<String> {
     (!has_option).then(|| NO_DROPPED_OPTION.to_string())
@@ -1229,6 +1253,25 @@ fn check_board_side(
     ) {
         rep.warnings.push(w);
     }
+    match ctx.cfg.owner_id {
+        None => rep.warnings.push(NO_OWNER_ID.to_string()),
+        Some(pinned) => {
+            // a 404 is "no account has the login"; any other error is no verdict on the login
+            let verdict = match crate::github::optional(crate::github::api::users::get(
+                &ctx.client,
+                &ctx.cfg.owner_login,
+            )) {
+                Ok(user) => {
+                    judge_owner_login(&ctx.cfg.owner_login, pinned, user.and_then(|u| u.id))
+                }
+                Err(e) => CheckVerdict::Skip(format!(
+                    "cannot read the account {} ({e})",
+                    ctx.cfg.owner_login
+                )),
+            };
+            rep.push("root owner", verdict);
+        }
+    }
     let join_cmd = format!(
         "crewboard --config-dir {} join --agent {} {} --repo {}",
         cd.0.display(),
@@ -1323,6 +1366,28 @@ pub fn setup(g: &Global, work_dir: &Path, extra: &ExtraChecks) -> (String, CbRes
 mod tests {
     use super::*;
     use crate::agent_gh::GhLogin;
+
+    #[test]
+    fn a_login_of_the_root_owner_that_another_account_took_fails() {
+        assert!(matches!(
+            judge_owner_login("owner-login", 7, Some(7)),
+            CheckVerdict::Ok(_)
+        ));
+        let CheckVerdict::Fail { what, fix } = judge_owner_login("owner-login", 7, Some(8)) else {
+            panic!("another account with the login must fail");
+        };
+        assert!(
+            what.contains("user id 8") && what.contains("no power"),
+            "{what}"
+        );
+        assert!(fix.contains("crewboard init"), "{fix}");
+        // no account has the login now: the pin still holds
+        assert!(matches!(
+            judge_owner_login("owner-login", 7, None),
+            CheckVerdict::Ok(_)
+        ));
+        assert!(NO_OWNER_ID.contains("crewboard init"));
+    }
 
     fn judge_scopes(header: Option<&str>) -> CheckVerdict {
         judge_scopes_in(header, false)

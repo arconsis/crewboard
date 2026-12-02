@@ -100,6 +100,12 @@ pub fn add(g: &Global, login: &str) -> CbResult<String> {
             format!("GitHub names no user id for {login}"),
         )
     })?;
+    if ctx.cfg.owner_id == Some(id) {
+        return Err(refused(
+            ids::MAINTAINER_LOGIN_REFUSED,
+            format!("{login} has the pinned user id {id} of the root owner already"),
+        ));
+    }
     let text = maintainer_text(true, login, id);
     let (cid, url) =
         feed::post_comment(&ctx.client, ctx.main_repo(), ctx.cfg.registry_issue, &text)?;

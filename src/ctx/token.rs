@@ -7,6 +7,37 @@ use crate::config::BoardConfig;
 use crate::error::{CbError, CbResult};
 use crate::github::Client;
 
+/// The decision of the pinned user id of the root owner (`owner_id`) for a token with the login
+/// `viewer` and the user id `viewer_id`. `None`: the board pins no id, or the token is neither
+/// the pinned id nor the login of the root owner; the caller decides by its own rule. Else the
+/// id decides: `Ok` for the pinned id (also under a new login); `owner-id-unreadable` when GitHub
+/// names no id; `owner-id-mismatch` for another account that has the login of the root owner
+/// (a renamed or deleted root account whose login somebody took). Pure.
+pub fn judge_root_id(
+    viewer: &str,
+    viewer_id: Option<u64>,
+    group: &crate::config::Group,
+) -> Option<CbResult<()>> {
+    let root = group.root_id()?;
+    match viewer_id {
+        Some(id) if id == root => Some(Ok(())),
+        None => Some(Err(CbError::refused(
+            ids::OWNER_ID_UNREADABLE,
+            format!(
+                "the board pins the user id {root} of the root owner (owner_id), and GitHub gave no user id for the token of {viewer}; crewboard cannot tell it is the root owner. Use a personal token of the root owner (`gh auth login`)"
+            ),
+        ))),
+        Some(id) if group.is_root(viewer) => Some(Err(CbError::refused(
+            ids::OWNER_ID_MISMATCH,
+            format!(
+                "the token is {viewer} with the user id {id}, but the board pins the user id {root} for the root owner {}. Another account has this login now (the root account was renamed or deleted): it gets no power of the root owner. If the root account was renamed, log in with it; owner_login is only the name for display",
+                group.root()
+            ),
+        ))),
+        Some(_) => None,
+    }
+}
+
 /// Owner commands (init, approve, audit, move, `pause|resume|stop --agent`, `stop --force` of the
 /// owner, `agent profile set --agent`) need the token of the board owner `owner`. `source` says
 /// where the token came from, so the fix names the right place. `action` completes "only the
@@ -125,6 +156,9 @@ pub fn judge_maintainer(
     if group.counts_at(viewer, viewer_id, now) {
         return Ok(());
     }
+    if let Some(Err(e)) = judge_root_id(viewer, viewer_id, group) {
+        return Err(e);
+    }
     let refused = judge_owner(viewer, group.root(), source, action);
     if !group.has_others() {
         return refused;
@@ -155,11 +189,14 @@ pub fn require_maintainer(ctx: &super::Ctx, action: &str) -> CbResult<()> {
 }
 
 /// The commands that change the group (`crewboard maintainer add|remove`) need the token of the
-/// root owner: refused with `maintainer-needs-root-owner` for any other token. It reads only the
-/// login of the token.
+/// root owner: refused with `maintainer-needs-root-owner` for any other token. The pinned user
+/// id decides when the board has one (`judge_root_id`), else the login of the token.
 pub fn require_root_owner(client: &Client, cfg: &BoardConfig, action: &str) -> CbResult<()> {
     let viewer = client.viewer_login()?;
-    if crate::base::Login::of(&viewer).is(&cfg.owner_login) {
+    if let Some(decided) = judge_root_id(&viewer, client.viewer_id()?, &cfg.maintainers()) {
+        return decided;
+    }
+    if cfg.owner_id.is_none() && crate::base::Login::of(&viewer).is(&cfg.owner_login) {
         return Ok(());
     }
     Err(CbError::refused(
@@ -188,10 +225,13 @@ pub fn require_agent(client: &Client, cfg: &BoardConfig) -> CbResult<()> {
 /// too (fail closed). Pure.
 pub fn judge_agent_id(viewer: &str, id: Option<u64>, cfg: &BoardConfig) -> CbResult<()> {
     let group = cfg.maintainers();
-    if cfg.insecure_one_account || !group.has_others() {
+    if cfg.insecure_one_account || (!group.has_others() && group.root_id().is_none()) {
         return Ok(());
     }
     let why = match id {
+        Some(id) if group.root_id() == Some(id) => {
+            format!("this token is {viewer}, the pinned user id {id} of the root owner (owner_id)")
+        }
         Some(id) if group.named_id(id) => format!(
             "this token is {viewer}, the user id {id} of a maintainer of the board (added in the registry issue under another login)"
         ),
@@ -212,6 +252,52 @@ pub fn judge_agent_id(viewer: &str, id: Option<u64>, cfg: &BoardConfig) -> CbRes
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pinned_root_owner_is_known_by_the_user_id_of_the_token() {
+        let mut cfg = board(None);
+        cfg.owner_id = Some(7);
+        let group = cfg.maintainers();
+        let rule = |r: Option<CbResult<()>>| match r {
+            Some(Err(CbError::Refused(r))) => r.rule.as_str().to_string(),
+            other => format!("{other:?}"),
+        };
+        assert!(matches!(
+            judge_root_id("owner-login", Some(7), &group),
+            Some(Ok(()))
+        ));
+        assert!(matches!(
+            judge_root_id("renamed-login", Some(7), &group),
+            Some(Ok(()))
+        ));
+        assert_eq!(
+            rule(judge_root_id("owner-login", Some(8), &group)),
+            "owner-id-mismatch"
+        );
+        assert_eq!(
+            rule(judge_root_id("owner-login", None, &group)),
+            "owner-id-unreadable"
+        );
+        assert_eq!(
+            rule(judge_root_id("mallory", None, &group)),
+            "owner-id-unreadable"
+        );
+        // another login with another id: the caller's own rule refuses it
+        assert!(judge_root_id("mallory", Some(9), &group).is_none());
+        // no pin: no decision here
+        assert!(judge_root_id("owner-login", Some(8), &board(None).maintainers()).is_none());
+        // an owner command of a maintainer-only kind
+        let gh = OwnerSource::GhLogin;
+        assert!(judge_maintainer("renamed-login", Some(7), &group, 1, gh, "may approve").is_ok());
+        let e = judge_maintainer("owner-login", Some(8), &group, 1, gh, "may approve").unwrap_err();
+        assert!(e.to_string().contains("owner-id-mismatch"), "{e}");
+        // an agent token with the pinned id of the root owner is refused, also renamed
+        let e = judge_agent_id("renamed-login", Some(7), &cfg).unwrap_err();
+        assert!(e.to_string().contains("agent-uses-owner-token"), "{e}");
+        assert!(judge_agent_id("crew-bot", Some(9), &cfg).is_ok());
+        // fail closed: a token without a user id on a board with a pin
+        assert!(judge_agent_id("crew-bot", None, &cfg).is_err());
+    }
 
     fn board(crew: Option<&str>) -> BoardConfig {
         let mut c = BoardConfig::parse(

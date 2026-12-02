@@ -28,13 +28,57 @@ pub fn read_note(repo: &str, e: &CbError) -> String {
     )
 }
 
-/// Compare a fetched file with the copy and write the change. Pure apart from the file write.
-pub fn apply(ac: &AgentCtx, repo: &str, f: &FetchedBoard) -> CbResult<String> {
+/// The user id of a first pin of the root owner: the fresh file adds `owner_id` to a copy
+/// without one, and changes no other identity key (`ident`: the identity changes).
+fn first_pin(copy: &BoardConfig, fresh: &BoardConfig, ident: &[String]) -> Option<u64> {
+    (copy.owner_id.is_none() && ident == ["owner_id"])
+        .then_some(fresh.owner_id)
+        .flatten()
+}
+
+/// Judge a first pin (`pin`) against the user id that the login `owner_login` has now
+/// (`now`). The agent follows the pin only when the id is the one of the account that the board
+/// knows as its root owner today: the same trust by login that `init` uses for the first pin.
+/// Any other id is refused with `board-identity-changed`.
+fn judge_first_pin(owner_login: &str, pin: u64, now: Option<u64>) -> CbResult<()> {
+    if now == Some(pin) {
+        return Ok(());
+    }
+    let has = now.map_or_else(
+        || "GitHub names no account with a user id for it".to_string(),
+        |id| format!("that account has the user id {id}"),
+    );
+    Err(CbError::refused(
+        ids::BOARD_IDENTITY_CHANGED,
+        format!(
+            "{INITIATIVE_FILE} pins the root owner to the user id {pin}, but the root owner of this agent is the login {owner_login}, and {has}; an agent never follows a pin to another account. The local copy stays as it is. If the change is right, join again"
+        ),
+    ))
+}
+
+/// Compare a fetched file with the copy and write the change. Pure apart from the file write
+/// and, for a first pin of the root owner, one read of the user id of `owner_login`
+/// (`user_id_of`).
+pub fn apply(
+    ac: &AgentCtx,
+    repo: &str,
+    f: &FetchedBoard,
+    user_id_of: &dyn Fn(&str) -> CbResult<Option<u64>>,
+) -> CbResult<String> {
     let copy = &ac.agent.board;
     if &f.cfg == copy {
         return Ok(String::new());
     }
-    let ident = copy.identity_changes(&f.cfg);
+    let mut ident = copy.identity_changes(&f.cfg);
+    let mut pinned = String::new();
+    if let Some(pin) = first_pin(copy, &f.cfg, &ident) {
+        judge_first_pin(&copy.owner_login, pin, user_id_of(&copy.owner_login)?)?;
+        ident.clear();
+        pinned = format!(
+            "the root owner {} is pinned by the user id {pin} from now on\n",
+            copy.owner_login
+        );
+    }
     if !ident.is_empty() {
         return Err(CbError::refused(
             ids::BOARD_IDENTITY_CHANGED,
@@ -50,7 +94,7 @@ pub fn apply(ac: &AgentCtx, repo: &str, f: &FetchedBoard) -> CbResult<String> {
         .cd
         .update_board(&ac.ctx.cfg.initiative, &f.cfg, &f.sha)?;
     Ok(format!(
-        "board config updated from {repo}@{}: {}\n",
+        "board config updated from {repo}@{}: {}\n{pinned}",
         f.short_sha(),
         keys.join(", ")
     ))
@@ -61,7 +105,9 @@ pub fn refresh(ac: &AgentCtx) -> CbResult<Refresh> {
     let repo = ac.ctx.main_repo();
     match fetch_board_file(&ac.ctx.client, repo) {
         Ok(f) => Ok(Refresh {
-            text: apply(ac, repo, &f)?,
+            text: apply(ac, repo, &f, &|login| {
+                super::join::user_id_of(&ac.ctx.client, login)
+            })?,
             fresh: Some(f.cfg),
         }),
         Err(e) => Ok(Refresh {
@@ -84,4 +130,35 @@ pub fn differs(ac: &AgentCtx) -> Result<Option<String>, String> {
         "board config differs from {repo} default branch; run crewboard resume ({})",
         ac.agent.board.changed_keys(&f.cfg).join(", ")
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_first_pin_of_the_account_of_the_owner_login_is_followed() {
+        let none = crate::registry::tests::crew_cfg(None);
+        let mut pin = none.clone();
+        pin.owner_id = Some(7);
+        let mut other = pin.clone();
+        other.owner_id = Some(8);
+        let ident = |a: &BoardConfig, b: &BoardConfig| a.identity_changes(b);
+        assert_eq!(first_pin(&none, &pin, &ident(&none, &pin)), Some(7));
+        // a changed or a removed pin is no first pin
+        assert_eq!(first_pin(&pin, &other, &ident(&pin, &other)), None);
+        assert_eq!(first_pin(&pin, &none, &ident(&pin, &none)), None);
+        // a first pin together with another identity change is no first pin
+        let mut moved = pin.clone();
+        moved.registry_issue += 1;
+        assert_eq!(first_pin(&none, &moved, &ident(&none, &moved)), None);
+        // the id must be the one of the account that has the owner login now
+        assert!(judge_first_pin("o", 7, Some(7)).is_ok());
+        for now in [Some(8), None] {
+            let Err(CbError::Refused(r)) = judge_first_pin("o", 7, now) else {
+                panic!("{now:?}: a pin to another account is refused");
+            };
+            assert_eq!(r.rule, ids::BOARD_IDENTITY_CHANGED);
+        }
+    }
 }
