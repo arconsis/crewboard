@@ -368,7 +368,7 @@ fn in_progress_facts(ac: &AgentCtx, msgs: &[VMsg], o: &mut Owned) {
         .map(|n| (base.clone(), n));
     o.ci = Some(pr_ci(
         pr,
-        fetch_ci(&|p| ac.ctx.client.get(p), &q).map(|(facts, _)| facts),
+        fetch_ci(&ac.ctx.client, &q).map(|(facts, _)| facts),
     ));
 }
 

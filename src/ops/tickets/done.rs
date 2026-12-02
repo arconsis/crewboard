@@ -281,7 +281,7 @@ fn read_done_ci(ac: &AgentCtx, l: &DoneLoad, pre: &DonePre, p: &DonePr) -> CbRes
             ignore: &pre.auth.ci_ignore,
             ..CiQuery::default()
         };
-        fetch_ci(&|p| ac.ctx.client.get(p), &q).map(|(facts, _)| facts)?
+        fetch_ci(&ac.ctx.client, &q).map(|(facts, _)| facts)?
     } else {
         CiFacts::NoCi(vec![])
     };

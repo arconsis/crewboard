@@ -623,7 +623,7 @@ fn read_merge(ac: &AgentCtx, l: &MergeLoad, pre: &MergePre) -> CbResult<MergeRea
             evidence: &pre.named.evidence,
             ignore: &pre.auth.ci_ignore,
         };
-        let (ci, run_findings) = fetch_ci(&|p| ac.ctx.client.get(p), &q)?;
+        let (ci, run_findings) = fetch_ci(&ac.ctx.client, &q)?;
         if let Some(r) = run_findings.into_iter().next() {
             return Err(r.into());
         }

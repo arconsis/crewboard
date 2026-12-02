@@ -37,6 +37,11 @@ Fixed:
 
 Changed:
 
+- Code: the reads of the checks of a commit are behind a trait (`Checks` in the new module
+  `src/backend/`). The paths, the pages and the rule that says when a source is unreadable moved
+  from `src/services/ci_evidence.rs` to `src/github/checks.rs`. The answers are still JSON; the
+  judge is the same. The list of files outside `src/github/` that name a GitHub call went from
+  46 to 43. No behaviour changes.
 - Code: the error type of a call to GitHub is now named `BackendError` (`src/base.rs`); the old
   name `GhError` stays as an alias, and the variants and their texts are the same. A first step
   of the backend seam. No behaviour changes.
