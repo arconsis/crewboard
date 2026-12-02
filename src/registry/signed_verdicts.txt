@@ -536,6 +536,23 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   audit:    bad-signature [claims from=hermes@b; the join request does not verify against its own key]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
+== registry: a request to the owner that is no join, and a copy of it
+204 on #2 by acc-b
+  watch:    bad-signature [claims hermes@b] join request does not verify against its own key
+  as a dev: bad-signature [claims hermes@b] join request does not verify against its own key
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    bad-signature [claims from=hermes@b; the join request does not verify against its own key]
+205 on #2 by acc-b
+  watch:    bad-signature [claims hermes@b] join request does not verify against its own key
+  as a dev: bad-signature [claims hermes@b] join request does not verify against its own key
+  copy of:  -
+  log: false  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    bad-signature [claims from=hermes@b; the join request does not verify against its own key]
+  registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
+
 == registry: a request to the coordinator
 202 on #2 by acc-b
   watch:    deliver Message from hermes@b to coordinator kind request re none ts 2026-10-15T14:03:22Z verified true body "text of 202"
