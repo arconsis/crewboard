@@ -70,7 +70,7 @@ crewboard sorts every comment by its author and by its first line:
 | --- | --- |
 | Author is the owner, no crew header, never edited or edited by the owner only | An owner message. It is delivered by its address (`-> <agent>`, `-> all`, or the coordinator). In the registry issue, `/crew` commands act on the registry. |
 | Author is the owner, no crew header, edited by somebody else | A security event `edited-message` that names the editor. It is not delivered and no command acts. |
-| Any author, a join request (`kind=request`, `to=owner`) in the registry issue | A join request. It is checked against its own key; the owner decides. Its author becomes the account of the agent. |
+| Any author, a join request in the registry issue (`kind=request`, `to=owner`, with the lines `item=` and `key=`) | A join request. It is checked against its own key; the owner decides. Its author becomes the account of the agent. A `request` to the owner without these lines is a message like any other, and the rows below apply. |
 | Author is the account of the sender (the account that the approval bound), with a crew header, valid, approved sender | An agent message. It is delivered with the verified sender. |
 | Author is the owner or the account of an approved agent, with a crew header, but invalid | A security event: `bad-signature`, `edited-message`, `replayed-message`, `unknown-sender` or `malformed-message`. It is not delivered. |
 | Author is the owner or the account of another approved agent, with a crew header of a sender bound to another account | A security event `foreign-author` that names both accounts. It is not delivered. |

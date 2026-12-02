@@ -437,7 +437,7 @@ pub fn resolve(cfg: &BoardConfig, comments: &[Comment]) -> Registry {
             // Two kinds of signed comments change the log: a join request, and a left marker
             // or a stopping notice of an agent. Only these go to the check, so only these
             // count for the copy rule of the log.
-            let joinish = msg.header.kind == Kind::Request && msg.header.to == To::Owner;
+            let joinish = join_shaped(c, &msg, cfg);
             let marker = Marker::of(&msg);
             if !joinish && marker.is_none() {
                 continue;
@@ -773,13 +773,17 @@ fn apply_owner(
     }
 }
 
-/// A comment of the registry issue with the header of a join request (`kind=request`,
-/// `to=owner`). Whether it is a valid join, the signature decides later. Any account may post
-/// one.
+/// A comment of the registry issue that is a join request: `kind=request`, `to=owner`, and
+/// the lines of a join in its body (`item=` and `key=`, [`parse_join`]). Whether it is a valid
+/// join, the signature decides later. Any account may post one. A `request` to the owner
+/// without these lines is a message like any other.
 pub fn is_join_request(c: &Comment, cfg: &BoardConfig) -> bool {
-    cfg.is_registry(&c.repo, c.issue)
-        && Message::parse(&c.body)
-            .is_ok_and(|m| m.header.kind == Kind::Request && m.header.to == To::Owner)
+    Message::parse(&c.body).is_ok_and(|m| join_shaped(c, &m, cfg))
+}
+
+/// [`is_join_request`] for the comment `c` with its message `msg`.
+pub fn join_shaped(c: &Comment, msg: &Message, cfg: &BoardConfig) -> bool {
+    cfg.is_registry(&c.repo, c.issue) && parse_join(msg, c.id, &c.author).is_some()
 }
 
 /// The detail of a signed message that another account than the sender's posted.
@@ -1185,6 +1189,42 @@ insecure_one_account = true
             &[join, owner(3, "/crew approve claude@a role=coordinator")],
         );
         assert!(reg.agents["claude@a"].approved());
+    }
+
+    #[test]
+    fn a_join_request_is_a_request_to_the_owner_in_the_registry_issue_with_the_join_lines() {
+        let k = generate_key().unwrap();
+        let cfg = cfg();
+        let post = |to: &str, kind: Kind, body: &str| {
+            signed(20, "owner-login", &k, "claude@a", to, kind, body)
+        };
+        let is = |c: &Comment| is_join_request(c, &cfg);
+        let join = "Join request.\nitem=PVTI_x\nkey=ssh-ed25519 AAAA\n";
+        assert!(is(&post("owner", Kind::Request, join)));
+        // the lines after free text, and with CRLF
+        assert!(is(&post(
+            "owner",
+            Kind::Request,
+            "hello\r\nitem=x\r\nkey=y\r\n"
+        )));
+        // must be no join: a line is missing, empty or blank; the last of two lines counts
+        for body in [
+            "please look at this",
+            "item=PVTI_x",
+            "key=ssh-ed25519 AAAA",
+            "item=\nkey=y",
+            "item=x\nkey=   ",
+            "item=x\nkey=y\nkey=",
+            "item =x\nkey=y",
+        ] {
+            assert!(!is(&post("owner", Kind::Request, body)), "{body:?}");
+        }
+        // must be no join: another kind, another addressee, another issue
+        assert!(!is(&post("owner", Kind::Info, join)));
+        assert!(!is(&post("coordinator", Kind::Request, join)));
+        let mut ticket = post("owner", Kind::Request, join);
+        ticket.issue = 7;
+        assert!(!is(&ticket));
     }
 
     #[test]

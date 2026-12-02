@@ -204,7 +204,7 @@ enum Judged {
     Bad(FindingKind, String),
 }
 
-/// `is_join` is true for a join request (registry, `kind=request`, `to=owner`): it is signed
+/// `is_join` is true for a join request ([`crate::registry::is_join_request`]): it is signed
 /// with the key it carries, and the registry decides later.
 fn judge(c: &Comment, cfg: &BoardConfig, reg: &Registry, seen: &mut Seen) -> Judged {
     if !cfg.maintainers().named(&c.author)
