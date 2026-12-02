@@ -637,7 +637,7 @@ pub fn audit(
             }
         } else if let (true, Some(editor)) = (
             crate::registry::standing_of(&cfg.maintainers(), c).grants(),
-            c.untrusted_owner_edit(&c.author),
+            c.untrusted_owner_edit(),
         ) {
             // An owner comment that somebody else edited (spec/security-details#edited-owner-comments).
             let key = event_key(&c.repo, c.issue, c.id, FindingKind::Edited.word());

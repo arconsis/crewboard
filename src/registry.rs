@@ -312,7 +312,7 @@ pub fn join_replay(c: &Comment, former: &[FormerRepo]) -> Option<Replay> {
 fn of_root(cfg: &BoardConfig, c: &Comment) -> bool {
     !c.body.starts_with(CREW_PREFIX)
         && cfg.is_root_owner(&c.author, c.author_id)
-        && c.untrusted_owner_edit(&c.author).is_none()
+        && c.untrusted_owner_edit().is_none()
 }
 
 /// The maintainer group from the `/crew maintainer add|remove` comments of the root owner, in
@@ -525,7 +525,7 @@ pub fn resolve(cfg: &BoardConfig, comments: &[Comment]) -> Registry {
             }
             // a maintainer comment (spec/security-details#maintainers): only its author may have
             // edited it
-            if let Some(editor) = c.untrusted_owner_edit(&c.author) {
+            if let Some(editor) = c.untrusted_owner_edit() {
                 reg.notes.push(format!(
                     "owner comment {} ignored: it was edited by {editor}",
                     c.id
@@ -1140,10 +1140,12 @@ insecure_one_account = true
     }
 
     /// An edited owner comment, as the feed shows it after the editors were read.
-    fn edited_by(mut c: Comment, editors: &[&str]) -> Comment {
+    fn edited_by(mut c: Comment, editors: &[(&str, u64)]) -> Comment {
         c.updated = "2026-10-15T14:09:00Z".into();
         c.updated_epoch += 540;
-        c.editors = Some(editors.iter().map(|e| e.to_string()).collect());
+        // the owner account has the user id 1
+        c.author_id.get_or_insert(1);
+        c.set_editors(editors);
         c
     }
 
@@ -1152,8 +1154,8 @@ insecure_one_account = true
         let k = generate_key().unwrap();
         let text = format!("/crew approve claude@a role=dev key={} item=PVTI_a", fp(&k));
         for (editors, approved) in [
-            (vec!["owner-login"], true),
-            (vec!["owner-login", "crew-bot"], false),
+            (vec![("owner-login", 1)], true),
+            (vec![("owner-login", 1), ("crew-bot", 9)], false),
             (vec![], false),
         ] {
             let reg = resolve(
@@ -2074,7 +2076,7 @@ insecure_one_account = true
         let mut e = edited.remove(3);
         e.updated = "2026-10-15T15:00:00Z".into();
         e.updated_epoch = T0 + 150;
-        e.editors = Some(vec!["maint-a".into()]);
+        e.set_editors(&[("maint-a", 501)]);
         edited.insert(3, e.clone());
         assert!(!resolve(&crew_cfg(None), &edited).agents["claude@a"].approved());
         // control: the same edit inside the stretch keeps it
@@ -2096,7 +2098,9 @@ insecure_one_account = true
         );
         c.updated = "2026-10-15T15:00:00Z".into();
         c.updated_epoch = until;
-        c.editors = Some(vec!["owner-login".into()]);
+        // the root owner (user id 1) edited it
+        c.author_id = Some(1);
+        c.set_editors(&[("owner-login", 1)]);
         c
     }
 
@@ -2142,7 +2146,7 @@ insecure_one_account = true
         assert!(!reg.agents["claude@a"].approved());
         // an until= edited by somebody else voids the add comment
         let mut forged = add_until(2, T0, T0 + 100);
-        forged.editors = Some(vec!["owner-login".into(), "maint-a".into()]);
+        forged.set_editors(&[("owner-login", 1), ("maint-a", 501)]);
         let reg = resolve(&crew_cfg(None), &[forged]);
         assert!(reg.maintainers.members.is_empty());
     }

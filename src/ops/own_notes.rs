@@ -606,7 +606,7 @@ mod tests {
             body: String::new(),
             url: String::new(),
             node_id: String::new(),
-            editors: None,
+            edits: None,
         }
     }
 

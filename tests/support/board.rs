@@ -1940,8 +1940,8 @@ fn graphql(st: &mut State, r: &Req) -> Resp {
     ok(json!({"data": data}))
 }
 
-/// The editors query of `feed::resolve_owner_edits`: `editor` is the last editor,
-/// `userContentEdits` lists every edit.
+/// The editors query of `feed::resolve_owner_edits`: the author, `editor` (the last editor) and
+/// `userContentEdits` (every edit), each with the user id of its login (`databaseId`).
 fn gql_comment_editors(st: &State, vars: &Value) -> Value {
     let nodes: Vec<Value> = vars["ids"]
         .as_array()
@@ -1956,14 +1956,18 @@ fn gql_comment_editors(st: &State, vars: &Value) -> Value {
                 .find(|c| format!("IC_{}", c.id) == id)
             {
                 None => Value::Null,
-                Some(c) => json!({
-                    "id": id,
-                    "editor": c.editors.last().map(|l| json!({"login": l})),
-                    "userContentEdits": {
-                        "totalCount": c.editors.len(),
-                        "nodes": c.editors.iter().map(|l| json!({"editor": {"login": l}})).collect::<Vec<_>>(),
-                    },
-                }),
+                Some(c) => {
+                    let user = |l: &String| json!({"login": l, "databaseId": user_id(st, l)});
+                    json!({
+                        "id": id,
+                        "author": user(&c.login),
+                        "editor": c.editors.last().map(user),
+                        "userContentEdits": {
+                            "totalCount": c.editors.len(),
+                            "nodes": c.editors.iter().map(|l| json!({"editor": user(l)})).collect::<Vec<_>>(),
+                        },
+                    })
+                }
             }
         })
         .collect();

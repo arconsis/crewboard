@@ -728,14 +728,16 @@ fn an_owner_move_is_in_the_log_and_an_edited_or_foreign_one_is_not() {
     let backlog = view(&[(&key, "Backlog", Some("hermes@b"))], vec![]);
     // control: a drag to Backlog without the command is a mismatch
     assert_eq!(with_board(&w, &cs, &backlog).len(), 1);
-    let mv = |author: &str, editors: Option<&[&str]>| {
+    let mv = |author: &str, editors: Option<&[(&str, u64)]>| {
         let mut c = at(
             comment(12, author, "/crew move Backlog\nnot this sprint"),
             12,
         );
         if let Some(e) = editors {
             c.updated = "2026-10-15T14:09:00Z".into();
-            c.editors = Some(e.iter().map(|x| x.to_string()).collect());
+            // the owner has the user id 1
+            c.author_id = Some(1);
+            c.set_editors(e);
         }
         let mut all = cs.clone();
         all.push(c);
@@ -743,7 +745,14 @@ fn an_owner_move_is_in_the_log_and_an_edited_or_foreign_one_is_not() {
     };
     // the owner's move supports Backlog, also after an edit by the owner
     assert!(with_board(&w, &mv("owner-login", None), &backlog).is_empty());
-    assert!(with_board(&w, &mv("owner-login", Some(&["owner-login"])), &backlog).is_empty());
+    assert!(
+        with_board(
+            &w,
+            &mv("owner-login", Some(&[("owner-login", 1)])),
+            &backlog
+        )
+        .is_empty()
+    );
     // a board that did not follow the move is a mismatch against the move
     let ready = view(&[(&key, "Ready", Some("hermes@b"))], vec![]);
     let got = with_board(&w, &mv("owner-login", None), &ready);
@@ -753,7 +762,7 @@ fn an_owner_move_is_in_the_log_and_an_edited_or_foreign_one_is_not() {
     );
     // an edit by another account, and the line of another account, are not the owner's move
     assert_eq!(
-        with_board(&w, &mv("owner-login", Some(&["crew-bot"])), &backlog).len(),
+        with_board(&w, &mv("owner-login", Some(&[("crew-bot", 9)])), &backlog).len(),
         1
     );
     assert_eq!(with_board(&w, &mv("crew-bot", None), &backlog).len(), 1);

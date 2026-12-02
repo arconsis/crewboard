@@ -86,8 +86,9 @@ in its snapshot already), and the tickets that an earlier cycle could not settle
 - A comment with `updated_at != created_at` was edited. Its signature then fails the
   body hash, and crewboard treats it as invalid ([Signature](messages.md#signature)). An
   edited comment of the owner is judged by its editors: REST does not name them, so the
-  feed reads them with one batched GraphQL query (`IssueComment.editor` and
-  `userContentEdits`), only when an edited owner comment is in the batch. Normal runs make
+  feed reads them with one batched GraphQL query (`IssueComment.author`, `editor` and
+  `userContentEdits`, each with its user id), only when an edited owner comment is in the
+  batch. Every editor must have the user id of the author. Normal runs make
   no extra call. A failed read fails the poll, so the cursor does not move.
 - Writes to project items can fail with "temporary conflict". crewboard retries them
   with backoff (at most 3 times) and then reports exit 3.

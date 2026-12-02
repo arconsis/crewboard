@@ -84,17 +84,21 @@ fn msgs(w: &W, cs: &[Comment]) -> Vec<VMsg> {
 #[test]
 fn an_owner_comment_counts_unless_somebody_but_the_owner_edited_it() {
     let w = w();
-    let edited = |id: u64, editors: Option<&[&str]>| {
+    let edited = |id: u64, editors: Option<&[(&str, u64)]>| {
         let mut c = crate::comments::tests::comment(id, "owner-login", "go");
         c.updated = "2026-10-15T14:09:00Z".into();
-        c.editors = editors.map(|e| e.iter().map(|x| x.to_string()).collect());
+        // the owner has the user id 1
+        c.author_id = Some(1);
+        if let Some(e) = editors {
+            c.set_editors(e);
+        }
         c
     };
     let cs = [
         crate::comments::tests::comment(1, "owner-login", "go"),
-        edited(2, Some(&["owner-login"])),
-        edited(3, Some(&["owner-login", "crew-bot"])),
-        edited(4, Some(&["crew-bot"])),
+        edited(2, Some(&[("owner-login", 1)])),
+        edited(3, Some(&[("owner-login", 1), ("crew-bot", 9)])),
+        edited(4, Some(&[("crew-bot", 9)])),
         edited(5, None),
     ];
     let ids: Vec<u64> = msgs(&w, &cs).iter().map(|m| m.comment_id).collect();
@@ -1218,10 +1222,12 @@ fn an_owner_move_counts_only_from_the_owner_and_not_after_an_edit_by_another_acc
         cs.push(extra);
         fold_ticket(&msgs(&w, &cs)).status
     };
-    let edited = |editors: &[&str]| {
+    let edited = |editors: &[(&str, u64)]| {
         let mut c = comment(12, "owner-login", "/crew move Backlog");
         c.updated = "2026-10-15T14:09:00Z".into();
-        c.editors = Some(editors.iter().map(|x| x.to_string()).collect());
+        // the owner has the user id 1
+        c.author_id = Some(1);
+        c.set_editors(editors);
         c
     };
     // control: the owner's move counts, also after an edit by the owner
@@ -1230,12 +1236,12 @@ fn an_owner_move_counts_only_from_the_owner_and_not_after_an_edit_by_another_acc
         Expected::Is(Status::Backlog)
     );
     assert_eq!(
-        status_with(edited(&["owner-login"])),
+        status_with(edited(&[("owner-login", 1)])),
         Expected::Is(Status::Backlog)
     );
     // an edit by another account, and the same line by another account, change nothing
     assert_eq!(
-        status_with(edited(&["owner-login", "crew-bot"])),
+        status_with(edited(&[("owner-login", 1), ("crew-bot", 9)])),
         Expected::Is(Status::InProgress)
     );
     assert_eq!(

@@ -45,7 +45,7 @@ pub fn owner_commands(
     let mut v: Vec<(u64, OwnerCommand)> = registry_comments
         .iter()
         .filter(|c| !c.body.starts_with(CREW_PREFIX))
-        .filter(|c| c.untrusted_owner_edit(&c.author).is_none())
+        .filter(|c| c.untrusted_owner_edit().is_none())
         .filter_map(|c| {
             let standing = crate::registry::standing_of(&group, c);
             match owner_cmd::parse(&c.body) {

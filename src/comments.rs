@@ -40,14 +40,66 @@ pub struct Comment {
     /// GraphQL node id (`node_id` of the REST comment); empty when the feed lacks it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub node_id: String,
-    /// Who edited the comment: the logins of its edits. Read lazily, only for an edited
-    /// comment of the owner (`feed::resolve_owner_edits`); `None` = not read.
+    /// Who edited the comment, with user ids. Read lazily, only for an edited comment of a
+    /// maintainer (`feed::resolve_owner_edits`); `None` = not read. Stored as `edits`: a cache
+    /// entry of an older binary (the key `editors`, logins only) has none, so it is read again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub editors: Option<Vec<String>>,
+    pub edits: Option<Edits>,
 }
 
 /// The editor that stands for "GitHub did not name one" (deleted account, history cut off).
 pub const UNKNOWN_EDITOR: &str = "(unknown)";
+
+/// One account that edited a comment: its login (for the text) and its GitHub user id (for the
+/// rule). `id` is `None` when GitHub named no user (a deleted account, a bot, a cut history).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Editor {
+    pub login: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+}
+
+impl Editor {
+    pub fn new(login: &str, id: Option<u64>) -> Self {
+        Editor {
+            login: login.to_string(),
+            id,
+        }
+    }
+
+    /// GitHub named no editor for an edit (deleted account, history longer than the page).
+    pub fn unknown() -> Self {
+        Editor::new(UNKNOWN_EDITOR, None)
+    }
+}
+
+#[cfg(test)]
+impl Comment {
+    /// Test helper: the edits as the feed reads them: each editor with its login and user id,
+    /// and the author with the `author_id` of the comment. Panics when the comment has no
+    /// `author_id`, so that a test states every id it relies on.
+    pub(crate) fn set_editors(&mut self, editors: &[(&str, u64)]) {
+        let author = self
+            .author_id
+            .expect("set_editors needs a comment with an author_id");
+        self.edits = Some(Edits {
+            author_id: Some(author),
+            editors: editors
+                .iter()
+                .map(|(login, id)| Editor::new(login, Some(*id)))
+                .collect(),
+        });
+    }
+}
+
+/// The edits of a comment from one read of GitHub: the user id of the author as that read
+/// names it, and every editor (the last editor plus each recorded edit).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edits {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_id: Option<u64>,
+    pub editors: Vec<Editor>,
+}
 
 impl Comment {
     /// Build from one element of `GET /repos/{r}/issues/comments`. Every field that the
@@ -103,7 +155,7 @@ impl Comment {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string(),
-            editors: None,
+            edits: None,
         })
     }
 
@@ -112,23 +164,33 @@ impl Comment {
         self.updated != self.created
     }
 
-    /// An owner comment is trusted when it was never edited, or when every edit was made by
-    /// the owner (spec/security-details#edited-owner-comments). For a maintainer comment
-    /// (spec/security-details#maintainers) `owner` is the author of the comment: an edit of another maintainer
-    /// voids it too. `None`: trusted. `Some(editor)`: the
-    /// first editor who is not the owner, or [`UNKNOWN_EDITOR`] when the editors were not read
-    /// (fail closed). Call it for comments of the owner only.
-    pub fn untrusted_owner_edit(&self, owner: &str) -> Option<String> {
+    /// A comment of the root owner or of a maintainer is trusted when it was never edited, or
+    /// when its author made every edit (spec/security-details#edited-owner-comments). The rule
+    /// compares GitHub user ids, never logins: every editor must have the user id of the author.
+    /// The author id is the one of the read of the edits, and it must be the `author_id` of the
+    /// comment itself; a missing id on either side is no match (fail closed). `None`: trusted.
+    /// `Some(editor)`: the login of the first editor that is not the author, or
+    /// [`UNKNOWN_EDITOR`] when the edits were not read or the author has no id.
+    pub fn untrusted_owner_edit(&self) -> Option<String> {
         if !self.edited() {
             return None;
         }
-        match &self.editors {
-            Some(list) if !list.is_empty() => list
-                .iter()
-                .find(|e| !crate::base::Login::of(e).is(owner))
-                .cloned(),
-            _ => Some(UNKNOWN_EDITOR.to_string()),
+        let unknown = || Some(UNKNOWN_EDITOR.to_string());
+        let Some(edits) = &self.edits else {
+            return unknown();
+        };
+        if edits.editors.is_empty() {
+            return unknown();
         }
+        let author = match (self.author_id, edits.author_id) {
+            (Some(a), Some(b)) if a == b => a,
+            _ => return unknown(),
+        };
+        edits
+            .editors
+            .iter()
+            .find(|e| e.id != Some(author))
+            .map(|e| e.login.clone())
     }
 
     /// Does the body start with the crew header? Such a comment is judged by its signature.
@@ -141,7 +203,7 @@ impl Comment {
     /// header, as long as the editors are not known.
     pub fn needs_editor_read(&self, maintainers: &crate::base::Named) -> bool {
         self.edited()
-            && self.editors.is_none()
+            && self.edits.is_none()
             && !self.node_id.is_empty()
             && !self.has_crew_header()
             && maintainers.has(&self.author, self.author_id)
@@ -228,7 +290,7 @@ pub(crate) mod tests {
             body: body.into(),
             url: format!("https://github.com/example-org/app/issues/2#issuecomment-{id}"),
             node_id: format!("IC_{id}"),
-            editors: None,
+            edits: None,
         }
     }
 
@@ -294,27 +356,64 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_owner_comment_counts_when_unedited_or_edited_by_the_owner_only() {
+    fn an_owner_comment_counts_when_unedited_or_edited_by_the_author_id_only() {
         let mut c = comment(1, "Owner-Login", "x");
-        assert_eq!(c.untrusted_owner_edit("owner-login"), None);
+        c.author_id = Some(7);
+        assert_eq!(c.untrusted_owner_edit(), None);
         c.updated = "2026-10-15T14:09:00Z".into();
         // edited, editors not read: fail closed
-        assert_eq!(
-            c.untrusted_owner_edit("owner-login").as_deref(),
-            Some(UNKNOWN_EDITOR)
+        assert_eq!(c.untrusted_owner_edit().as_deref(), Some(UNKNOWN_EDITOR));
+        let edits = |author: Option<u64>, editors: &[(&str, Option<u64>)]| {
+            Some(Edits {
+                author_id: author,
+                editors: editors.iter().map(|(l, i)| Editor::new(l, *i)).collect(),
+            })
+        };
+        c.edits = edits(Some(7), &[]);
+        assert_eq!(c.untrusted_owner_edit().as_deref(), Some(UNKNOWN_EDITOR));
+        // the author's own edits, under any login (a rename between the edits)
+        c.edits = edits(Some(7), &[("owner-login", Some(7)), ("new-login", Some(7))]);
+        assert_eq!(c.untrusted_owner_edit(), None);
+        // another account, even with the author's login, voids it
+        c.edits = edits(
+            Some(7),
+            &[("owner-login", Some(7)), ("Owner-Login", Some(8))],
         );
-        c.editors = Some(vec![]);
-        assert_eq!(
-            c.untrusted_owner_edit("owner-login").as_deref(),
-            Some(UNKNOWN_EDITOR)
-        );
-        c.editors = Some(vec!["owner-login".into(), "OWNER-login".into()]);
-        assert_eq!(c.untrusted_owner_edit("owner-login"), None);
-        c.editors = Some(vec!["owner-login".into(), "crew-bot".into()]);
-        assert_eq!(
-            c.untrusted_owner_edit("owner-login").as_deref(),
-            Some("crew-bot")
-        );
+        assert_eq!(c.untrusted_owner_edit().as_deref(), Some("Owner-Login"));
+        c.edits = edits(Some(7), &[("owner-login", Some(7)), ("crew-bot", Some(9))]);
+        assert_eq!(c.untrusted_owner_edit().as_deref(), Some("crew-bot"));
+        // an editor without an id (deleted account, bot, cut history) voids it
+        c.edits = edits(Some(7), &[("owner-login", Some(7)), (UNKNOWN_EDITOR, None)]);
+        assert_eq!(c.untrusted_owner_edit().as_deref(), Some(UNKNOWN_EDITOR));
+        // the author ids of the two reads must agree, and both must be there
+        for (rest, read) in [
+            (Some(7), Some(8)),
+            (Some(7), None),
+            (None, Some(7)),
+            (None, None),
+        ] {
+            c.author_id = rest;
+            c.edits = edits(read, &[("owner-login", read)]);
+            assert_eq!(
+                c.untrusted_owner_edit().as_deref(),
+                Some(UNKNOWN_EDITOR),
+                "{rest:?} {read:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cache_entry_of_an_older_binary_has_no_edits_and_is_read_again() {
+        let mut c = comment(1, "owner-login", "x");
+        c.author_id = Some(7);
+        c.updated = "2026-10-15T14:09:00Z".into();
+        let mut v = serde_json::to_value(&c).unwrap();
+        v["editors"] = json!(["owner-login"]);
+        let old: Comment = serde_json::from_value(v).unwrap();
+        assert_eq!(old.edits, None);
+        let named = crate::base::Named::logins_only(vec!["owner-login".into()]);
+        assert!(old.needs_editor_read(&named));
+        assert_eq!(old.untrusted_owner_edit().as_deref(), Some(UNKNOWN_EDITOR));
     }
 
     #[test]
