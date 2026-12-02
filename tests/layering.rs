@@ -1222,7 +1222,8 @@ fn only_the_board_calls_the_board_writes_of_the_backend() {
 /// The writes of an issue have a fixed set of callers: `ticket new` and `ticket split` create
 /// one, `split` writes the body of the old one, and the owner `move` and the safety net of the
 /// owner route open a closed one again, and `close` closes one (`owner_merge.rs`, the end of
-/// every close). A file that names one of these four calls of
+/// every close; the close write is checked on its own, so only that file may name it). A file
+/// that names one of these four calls of
 /// `Record` and is not on this list fails the test. The same holds for the three label writes
 /// of `Record`: `src/labels.rs` is the one file outside the seam that names them. The test
 /// does not see a request that a file builds itself (`init` and `selftest` create labels and
@@ -1265,6 +1266,34 @@ fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
             "src/ops/tickets/split.rs",
         ],
         "the files of src/ that name a write of an issue"
+    );
+    // the close of an issue has one caller of its own: the end of every close
+    let closers: Vec<String> = source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src")
+        .filter(|f| {
+            fs::read_to_string(&f.path)
+                .unwrap()
+                .contains("close_issue(")
+        })
+        .map(|f| {
+            f.path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        closers,
+        [
+            "src/backend/record.rs",
+            "src/github/record.rs",
+            "src/ops/tickets/owner_merge.rs",
+        ],
+        "the files of src/ that name the close of an issue"
     );
     // the label writes of `Record`
     let label_marks = ["create_label(", "add_label(", "remove_label("];

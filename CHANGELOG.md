@@ -49,8 +49,8 @@ Changed:
 - Code: two more calls of `close` are behind the trait `Record`: the write that closes an
   issue (with its reason), and the read of the pull requests that refer to an issue (the
   cross-references of its timeline). The parser of the timeline moved to
-  `src/github/record.rs` with its test. A rule of `tests/layering.rs` pins the one caller of
-  the close write. One more request trace covers a close after a merge by the owner. The list
+  `src/github/record.rs` with its test. A rule of `tests/layering.rs` holds that only
+  `src/ops/tickets/owner_merge.rs` names the close write. One more request trace covers a close after a merge by the owner. The list
   of files outside `src/github/` that name a GitHub call went from 20 to 19. No behaviour
   changes.
 - Code: the late scan (`status`, `poll`, the tick) reads through the traits of the backend:
