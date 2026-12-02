@@ -1046,7 +1046,9 @@ pub enum HostCmd {
         board: bool,
         /// Dry run for a repo transfer or rename (read only): count the signed messages that
         /// verify under the current repo name and under each `former_repos` name of
-        /// AUTHORITY.md, and list the ones that verify under no name. Exit 0 whatever it finds.
+        /// AUTHORITY.md and how many the crew accepts, and list the ones that verify under no name
+        /// and the ones that verify but that the crew does not accept (with the reason). Exit 0
+        /// whatever it finds.
         #[arg(long = "repo-move", conflicts_with_all = ["setup", "readiness"])]
         repo_move: bool,
         /// How ready the main repo is to run as a software factory (read only): one line per

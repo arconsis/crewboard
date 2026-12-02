@@ -1159,24 +1159,30 @@ fn table() -> String {
                 pings.contains(&c.id)
             )
             .unwrap();
+            // one comment alone: the copy rule of the dry run cannot fire here (see `alone`)
             let moved = count_issue(
                 "example-org/app",
                 c.issue,
                 std::slice::from_ref(c),
-                "owner-login",
+                &cfg,
+                &reg,
                 &keys,
                 &[],
             );
+            let whys = |list: &[crate::ops::repo_migration::Orphan]| {
+                list.iter().map(|o| o.why.clone()).collect::<Vec<_>>()
+            };
             writeln!(
                 out,
-                "  repo move: messages {} accepted {} orphans {:?}",
+                "  repo move: messages {} accepted {} orphans {:?}{}",
                 moved.messages,
                 moved.accepted,
-                moved
-                    .orphans
-                    .iter()
-                    .map(|o| o.why.as_str())
-                    .collect::<Vec<_>>()
+                whys(&moved.orphans),
+                if moved.refused.is_empty() {
+                    String::new()
+                } else {
+                    format!(" refused {:?}", whys(&moved.refused))
+                }
             )
             .unwrap();
             writeln!(

@@ -6,6 +6,12 @@ This file lists the changes of crewboard, one section for each release.
 
 Fixed:
 
+- `doctor --repo-move` counted as "accepted" every message that verified under a name with a
+  key of a join of its author: also a message of an agent that was rejected, had left or was not
+  yet approved, a message by another account, a message outside the replay window, and a copy.
+  It now counts only what the crew accepts, and lists the other messages in a second list with
+  the reason. A join request is checked with the key that it carries (a second join with a new
+  key was listed as "signature fails under every name").
 - `watch`: a byte-equal copy of a genuine selftest ping counted as one more genuine ping, so the
   10-minute window in which a selftest forgery stays quiet started again from the copy. A copy
   of a ping is now no ping, as a copy of any other message is no message.

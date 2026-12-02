@@ -242,8 +242,12 @@ Rules (`protocol::former`, `Comment::verify`):
    (`evidence-pr-foreign-repo`).
 
 `crewboard doctor --repo-move` is a read-only dry run: per issue it counts the messages that
-verify under the current name and under each former name, and lists the messages that verify
-under no name ([Move the repository](../../guides/repo-move.md)).
+verify under the current name and under each former name, and how many the crew accepts: a
+message that verifies under a name that counts for it and passes the other rules of a signed
+comment (an approved agent at that comment, its bound account and the key of its approved join,
+the replay window, no copy; a join request with the key that it carries). It lists the messages
+that verify under no name, and the messages that verify but that the crew does not accept, with
+the reason ([Move the repository](../../guides/repo-move.md)).
 
 ## Repo names
 
