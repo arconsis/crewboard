@@ -474,12 +474,12 @@ pub fn plan_install(host: &Host, sys: &dyn Sys, i: &InstallIn) -> Result<Install
     }
     if sched == Scheduler::Cron
         && host.os == Os::Mac
-        && runtime.is_some_and(Runtime::login_in_keychain)
+        && let Some(rt) = runtime.filter(|r| r.login_in_keychain())
     {
-        return Err(
-            "cron on macOS cannot read the keychain login of claude; use --scheduler launchd"
-                .into(),
-        );
+        return Err(format!(
+            "cron on macOS cannot read the keychain login of {}; use --scheduler launchd",
+            rt.name()
+        ));
     }
     let rt_bin = match &runtime {
         Some(r) => Some(runtime_bin(a, r.name(), host, sys)?),

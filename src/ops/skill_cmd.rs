@@ -11,6 +11,7 @@
 //! file of a clone. Unix only (symlinks).
 
 use crate::base::ids;
+use crate::base::runtime::Runtime;
 use crate::error::{CbError, CbResult};
 use crate::fsutil::{self, Mode};
 use crate::skill_embed::{FILES, canonical_dir, sha256_hex, skill_version};
@@ -18,9 +19,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-
-/// The runtimes that get a link, in the order of the output.
-pub const RUNTIMES: [&str; 4] = ["claude", "codex", "copilot", "hermes"];
 
 /// The file in the shared copy that lists what an install wrote.
 pub const MANIFEST: &str = ".crewboard-skill.json";
@@ -50,13 +48,8 @@ pub fn installed(home: &Path) -> Option<(String, PathBuf)> {
     Some((m.version, canon))
 }
 
-fn skills_dir(home: &Path, runtime: &str) -> PathBuf {
-    match runtime {
-        "claude" => home.join(".claude/skills"),
-        "codex" => home.join(".codex/skills"),
-        "copilot" => home.join(".copilot/skills"),
-        _ => home.join(".hermes/skills/shared"),
-    }
+fn skills_dir(home: &Path, runtime: Runtime) -> PathBuf {
+    home.join(runtime.skills_dir())
 }
 
 /// The home directory: `$HOME`.
@@ -74,7 +67,7 @@ pub fn path_line() -> CbResult<String> {
 
 fn check_runtimes(names: &[String]) -> CbResult<()> {
     for n in names {
-        if !RUNTIMES.contains(&n.as_str()) {
+        if Runtime::parse(n).is_none() {
             return Err(CbError::refused(
                 ids::UNKNOWN_RUNTIME,
                 format!("unknown runtime: {n} (use claude, codex, copilot or hermes)"),
@@ -278,8 +271,9 @@ fn place_shared(r: &mut Run<'_>, canon: &Path, src: Option<&Path>) {
 
 /// Is the runtime on this host? Its skills directory or its config directory (`~/.claude`, ...)
 /// exists, or its binary is on `PATH`.
-fn runtime_present(home: &Path, rt: &str) -> bool {
-    skills_dir(home, rt).is_dir() || home.join(format!(".{rt}")).is_dir() || on_path(rt)
+fn runtime_present(home: &Path, runtime: Runtime) -> bool {
+    let rt = runtime.name();
+    skills_dir(home, runtime).is_dir() || home.join(format!(".{rt}")).is_dir() || on_path(rt)
 }
 
 /// Is an executable file `name` in a directory of `PATH`?
@@ -292,11 +286,12 @@ fn on_path(name: &str) -> bool {
 /// have one) and those that were skipped.
 fn link_runtimes(r: &mut Run<'_>, home: &Path, canon: &Path, wanted: &[String]) -> LinkResult {
     let mut res = LinkResult::default();
-    for rt in RUNTIMES {
-        let dir = skills_dir(home, rt);
+    for runtime in Runtime::ALL {
+        let rt = runtime.name();
+        let dir = skills_dir(home, runtime);
         if !dir.is_dir() {
             let named = wanted.iter().any(|w| w == rt);
-            if !named && !runtime_present(home, rt) {
+            if !named && !runtime_present(home, runtime) {
                 r.say(format!(
                     "skip: {rt}: not found (no ~/.{rt}, no `{rt}` on PATH; add --runtime {rt} to link it anyway)"
                 ));
@@ -372,7 +367,7 @@ fn summary(r: &mut Run<'_>, canon: &Path, res: &LinkResult) {
         join(&res.linked)
     };
     r.say(format!("skill {verb}:{names}"));
-    if res.linked.is_empty() && res.skipped.len() == RUNTIMES.len() {
+    if res.linked.is_empty() && res.skipped.len() == Runtime::ALL.len() {
         r.say(format!(
             "no agent runtime found on this host: only the shared copy is installed ({}). Use --runtime <name> to link a runtime anyway.",
             canon.display()

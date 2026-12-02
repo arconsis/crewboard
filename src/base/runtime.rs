@@ -42,8 +42,11 @@ struct Row {
     own_scheduler: bool,
     /// The login of the runtime is in the macOS keychain, which a cron job cannot read.
     keychain_login: bool,
-    /// The runtime offers the Monitor tool that an interactive session runs `watch` under.
-    monitor_tool: bool,
+    /// The first prompt of an interactive session says to run `watch` under the Monitor tool
+    /// (a tool of Claude Code; Codex gets the same text, as before).
+    watch_under_monitor: bool,
+    /// The skills directory of the runtime, relative to the home directory.
+    skills_dir: &'static str,
     first_prompt: FirstPrompt,
 }
 
@@ -56,7 +59,7 @@ impl Runtime {
         Runtime::Hermes,
     ];
 
-    /// The one table. Codex gets the Monitor text of Claude Code, as before.
+    /// The one table.
     fn row(self) -> &'static Row {
         match self {
             Runtime::Claude => &Row {
@@ -67,7 +70,8 @@ impl Runtime {
                 events_hook: true,
                 own_scheduler: false,
                 keychain_login: true,
-                monitor_tool: true,
+                watch_under_monitor: true,
+                skills_dir: ".claude/skills",
                 first_prompt: FirstPrompt::Argument,
             },
             Runtime::Codex => &Row {
@@ -78,7 +82,8 @@ impl Runtime {
                 events_hook: false,
                 own_scheduler: false,
                 keychain_login: false,
-                monitor_tool: true,
+                watch_under_monitor: true,
+                skills_dir: ".codex/skills",
                 first_prompt: FirstPrompt::Argument,
             },
             Runtime::Copilot => &Row {
@@ -89,7 +94,8 @@ impl Runtime {
                 events_hook: false,
                 own_scheduler: false,
                 keychain_login: false,
-                monitor_tool: false,
+                watch_under_monitor: false,
+                skills_dir: ".copilot/skills",
                 first_prompt: FirstPrompt::AfterFlag("-i"),
             },
             Runtime::Hermes => &Row {
@@ -100,7 +106,8 @@ impl Runtime {
                 events_hook: false,
                 own_scheduler: true,
                 keychain_login: false,
-                monitor_tool: false,
+                watch_under_monitor: false,
+                skills_dir: ".hermes/skills/shared",
                 first_prompt: FirstPrompt::None,
             },
         }
@@ -136,9 +143,14 @@ impl Runtime {
         self.row().keychain_login
     }
 
-    /// Does an interactive session of the runtime have the Monitor tool?
-    pub fn has_monitor_tool(self) -> bool {
-        self.row().monitor_tool
+    /// Does the first prompt of an interactive session say to run `watch` under Monitor?
+    pub fn watch_under_monitor(self) -> bool {
+        self.row().watch_under_monitor
+    }
+
+    /// The skills directory of the runtime, relative to the home directory.
+    pub fn skills_dir(self) -> &'static str {
+        self.row().skills_dir
     }
 
     /// How an interactive session takes its first prompt.
@@ -239,7 +251,7 @@ mod tests {
         assert_eq!(with(Runtime::has_own_scheduler), [Runtime::Hermes]);
         assert_eq!(with(Runtime::login_in_keychain), [Runtime::Claude]);
         assert_eq!(
-            with(Runtime::has_monitor_tool),
+            with(Runtime::watch_under_monitor),
             [Runtime::Claude, Runtime::Codex]
         );
         assert_eq!(

@@ -693,13 +693,17 @@ pub fn judge_agent_gh(
 }
 
 /// The executable of a runtime label (that `join` wrote): `claude-code/...` is `claude`,
-/// `codex/...` is `codex`, `hermes/...` is `hermes`; any other runtime is its first part.
+/// `codex/...` is `codex`, `hermes/...` is `hermes` (see `Runtime::from_label`); any other
+/// runtime is its first part.
 pub fn runtime_binary(runtime: &str) -> String {
-    let first = runtime.split('/').next().unwrap_or(runtime).trim();
-    match first {
-        "claude-code" | "claude" => "claude".into(),
-        "hermes-agent" => "hermes".into(),
-        other => other.to_string(),
+    match crate::base::runtime::Runtime::from_label(runtime) {
+        Some((rt, _)) => rt.name().to_string(),
+        None => runtime
+            .split('/')
+            .next()
+            .unwrap_or(runtime)
+            .trim()
+            .to_string(),
     }
 }
 
