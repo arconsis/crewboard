@@ -306,8 +306,11 @@ The test `tests/neutral_names.rs` keeps private names out of the tree. A failure
 and the hit. The comments in the test say how to extend it.
 Maintainers keep a private name list for this test, outside the tree (the path in
 `CREWBOARD_NEUTRAL_NAMES_FILE`, default `~/.config/crewboard-dev/neutral-names.txt`). Without that
-file the list check prints `neutral_names: no list at <path>; skipped` and passes, so your run is
-green. The word check and the structure checks need no list and always run.
+file the scan for these names cannot run. The list check then writes a line that starts with
+`SKIPPED` to standard error and passes, so your run is green. CI has no list: its run shows the
+notice "The scan for private names did not run", and a maintainer runs the scan in the local gate
+with `CREWBOARD_REQUIRE_NEUTRAL_NAMES=1`, which turns a missing list into a failure. The word check
+and the structure checks need no list and always run.
 
 ## Host lock for heavy jobs
 
