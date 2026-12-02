@@ -50,8 +50,8 @@ pub fn fetch_ci(checks: &dyn Checks, q: &CiQuery) -> CbResult<(CiFacts, Vec<Refu
 }
 
 /// The lists that one judgement of the CI read: the runs, the check runs and the statuses of
-/// the commit. A source that could not be read whole, or whose answer had another shape, is
-/// empty.
+/// the commit. A list that could not be read whole, or whose answer had another shape, is
+/// empty. The list of the statuses is kept also when the combined status could not be read.
 #[derive(Debug, Clone, Default)]
 pub struct CiSeen {
     pub runs: Vec<Run>,

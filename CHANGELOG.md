@@ -51,9 +51,12 @@ Changed:
   head with a count of the requests (`Checks::counted`). The time since which a head is green
   comes from the typed lists of the judgement. Two more request traces cover the scan. The
   list of files outside `src/github/` that name a GitHub call went from 21 to 20. One
-  difference: when a source of the checks could not be read whole (more than 50 pages, or a
-  later page was refused) and the other sources were green, the green time used the entries of
-  the pages that were read; now it uses no entry of that source. No other behaviour changes.
+  difference: when a list of the checks (runs, check runs or statuses) could not be read whole
+  (more than 50 pages, a later page refused with HTTP 403, or a later page that is no list) and
+  the other sources were green, the green time used the entries of the pages that were read;
+  now it uses no entry of that list. The time is then earlier or unknown, never later. With an
+  unknown time the scan keeps no green time for that head and reads its checks again at the
+  next scan that is due. No other behaviour changes for an answer that GitHub sends.
 - Code: the read of the commits of the default branch that `retro` makes (the reverts in the
   window of the report) is behind the trait `Hosting`. One more request trace covers `retro`.
   The list of files outside `src/github/` that name a GitHub call went from 22 to 21. No
