@@ -24,6 +24,11 @@ Fixed:
 
 Changed:
 
+- Code: a request trace (`tests/component/seam_trace.rs`, 17 trace files in
+  `tests/fixtures/seam/`) pins which calls 12 key commands make to GitHub, in which order, and
+  what each write writes. `tests/layering.rs` lists the 46 files outside `src/github/` that
+  still name a GitHub call; the list may only get shorter. This is the safety net for the work
+  on the backend seam. No behaviour changes.
 - Docs: crewboard says plainly that it works with GitHub only (GitHub Projects, issues, pull
   requests and checks on `github.com`; GitHub Enterprise Server is not supported), and why: the
   security of a crew comes from facts that the server keeps. "Provider-agnostic" means the AI provider and

@@ -211,6 +211,9 @@ mod owner_token;
 #[path = "component/request_budget.rs"]
 mod request_budget;
 #[cfg(unix)]
+#[path = "component/seam_trace.rs"]
+mod seam_trace;
+#[cfg(unix)]
 #[path = "component/wake_budget.rs"]
 mod wake_budget;
 
