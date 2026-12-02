@@ -1,8 +1,14 @@
-//! The wake lock: a directory made with `mkdir` that holds `owner`, `pid` (of the wake) and
-//! `started` (epoch). A waiter calls it STALE for a named reason only:
+//! The wake lock: a directory made with `mkdir` that holds `owner`, `pid` (of the wake),
+//! `started` (epoch) and `limit` (the age limit of this holder in seconds, or `none`). A waiter
+//! calls it STALE for a named reason only:
 //!
 //! - `pid-dead`: the pid in the lock is gone,
-//! - `too-old`: the lock is held for longer than `stale_after` seconds,
+//! - `too-old`: the lock is held for longer than its age limit. The limit is the one that the
+//!   holder wrote (`limit`): it follows the time budget of that wake, and a wake without a
+//!   budget has none (`policy::lock_age_limit`). A lock without a readable `limit` file (an
+//!   older build wrote it) is judged by the limit of the waiter. The age is wall-clock time and
+//!   the budget is not: after a host sleep that is longer than the limit, the lock of a wake
+//!   that still runs is `too-old`,
 //! - `empty-after-grace`: there is no pid file and the directory is older than the grace (a fresh
 //!   empty directory is a waker between `mkdir` and its first write, never stale).
 //!
@@ -25,7 +31,9 @@ const ATTEMPTS: u32 = 3;
 /// When a lock is stale.
 #[derive(Debug, Clone, Copy)]
 pub struct Rules {
-    pub stale_after: i64,
+    /// The age from which the lock of a live process is stale; `None`: never. `acquire` writes
+    /// it into the lock that it takes; `judge` uses it for a lock that names no limit.
+    pub stale_after: Option<i64>,
     pub empty_grace: i64,
 }
 
@@ -79,6 +87,21 @@ fn read(p: &Path) -> Option<String> {
     )
 }
 
+/// The text of the `limit` file.
+fn limit_text(limit: Option<i64>) -> String {
+    limit.map_or_else(|| "none".to_string(), |n| n.to_string())
+}
+
+/// The age limit that the holder wrote: `Some(None)` for `none`, `Some(Some(n))` for seconds.
+/// `None` when the lock has no `limit` file or the text is neither.
+fn holder_limit(dir: &Path) -> Option<Option<i64>> {
+    let text = read(&dir.join("limit"))?;
+    match text.trim() {
+        "none" => Some(None),
+        n => n.parse::<i64>().ok().filter(|n| *n >= 0).map(Some),
+    }
+}
+
 /// Is the lock stale? `None` when it is held, or when it does not exist.
 pub fn judge(dir: &Path, rules: &Rules, now: i64, pids: &dyn Procs) -> Option<Stale> {
     let pid = read(&dir.join("pid")).unwrap_or_default();
@@ -106,17 +129,17 @@ pub fn judge(dir: &Path, rules: &Rules, now: i64, pids: &dyn Procs) -> Option<St
         });
     }
     let started: Option<i64> = read(&dir.join("started")).and_then(|s| s.trim().parse().ok());
-    if let Some(s) = started
-        && now - s > rules.stale_after
-    {
-        return Some(Stale {
-            name: "too-old",
-            text: format!(
-                "owner pid {pid} holds it for {} s, over the budget of {} s",
-                now - s,
-                rules.stale_after
-            ),
-        });
+    let limit = holder_limit(dir).unwrap_or(rules.stale_after);
+    if let (Some(s), Some(limit)) = (started, limit) {
+        let age = now.saturating_sub(s);
+        if age > limit {
+            return Some(Stale {
+                name: "too-old",
+                text: format!(
+                    "owner pid {pid} holds it for {age} s, over the age limit of {limit} s"
+                ),
+            });
+        }
     }
     None
 }
@@ -140,6 +163,12 @@ pub fn acquire(
                 let me = pids.pid();
                 let wrote = std::fs::write(dir.join("owner"), format!("{owner}\n"))
                     .and_then(|()| std::fs::write(dir.join("pid"), format!("{me}\n")))
+                    .and_then(|()| {
+                        std::fs::write(
+                            dir.join("limit"),
+                            format!("{}\n", limit_text(rules.stale_after)),
+                        )
+                    })
                     .and_then(|()| {
                         std::fs::write(dir.join("started"), format!("{}\n", clock.now()))
                     });
@@ -256,7 +285,7 @@ mod tests {
 
     fn rules() -> Rules {
         Rules {
-            stale_after: 14_400,
+            stale_after: Some(14_400),
             empty_grace: 30,
         }
     }
@@ -345,7 +374,7 @@ mod tests {
         let live = Table::new(&[77]);
         // young: respected
         let young = Rules {
-            stale_after: 3600,
+            stale_after: Some(3600),
             empty_grace: 30,
         };
         assert!(matches!(
@@ -354,14 +383,14 @@ mod tests {
         ));
         // over the budget: taken, with the named reason
         let old = Rules {
-            stale_after: 10,
+            stale_after: Some(10),
             empty_grace: 30,
         };
         let (r, said) = go(&dir, &clock, &live, &old);
         assert!(matches!(r, Acquired::Held(_)));
         assert!(
             said[0].starts_with(
-                "STALE lock (too-old: owner pid 77 holds it for 100 s, over the budget of 10 s"
+                "STALE lock (too-old: owner pid 77 holds it for 100 s, over the age limit of 10 s"
             ),
             "{said:?}"
         );
@@ -386,7 +415,7 @@ mod tests {
         set_mtime(&dir, NOW - 100);
         let clock = FakeClock::at(NOW);
         let five = Rules {
-            stale_after: 14_400,
+            stale_after: Some(14_400),
             empty_grace: 5,
         };
         let (r, said) = go(&dir, &clock, &Table::new(&[]), &five);
@@ -495,7 +524,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let live = Table::new(&[77]);
         let r = Rules {
-            stale_after: 100,
+            stale_after: Some(100),
             empty_grace: 30,
         };
         // too-old: exactly the budget is not over it, one second more is
@@ -506,6 +535,45 @@ mod tests {
             judge(&dir, &r, NOW + 1, &live).map(|s| s.name),
             Some("too-old")
         );
+        // no limit (a wake without a time budget): no age makes the lock of a live process
+        // stale, and a dead process still does
+        let none = Rules {
+            stale_after: None,
+            empty_grace: 30,
+        };
+        assert_eq!(judge(&dir, &none, NOW + 1_000_000, &live), None);
+        assert_eq!(
+            judge(&dir, &none, NOW, &Table::new(&[])).map(|s| s.name),
+            Some("pid-dead")
+        );
+        // the limit that the holder wrote decides, not the limit of the waiter: a holder with a
+        // longer limit or with none keeps its lock, one with a shorter limit loses it
+        std::fs::write(dir.join("limit"), "5000\n").unwrap();
+        assert_eq!(judge(&dir, &r, NOW + 1, &live), None);
+        assert_eq!(judge(&dir, &r, NOW + 4900, &live), None);
+        assert_eq!(
+            judge(&dir, &r, NOW + 4901, &live).map(|s| s.name),
+            Some("too-old")
+        );
+        std::fs::write(dir.join("limit"), "none\n").unwrap();
+        assert_eq!(judge(&dir, &r, NOW + 1_000_000, &live), None);
+        std::fs::write(dir.join("limit"), "50\n").unwrap();
+        assert_eq!(
+            judge(&dir, &none, NOW, &live).map(|s| s.name),
+            Some("too-old"),
+            "a waiter without a limit still judges by the limit of the holder"
+        );
+        // a `limit` file that is no limit: the limit of the waiter
+        for bad in ["", "soon\n", "-5\n"] {
+            std::fs::write(dir.join("limit"), bad).unwrap();
+            assert_eq!(judge(&dir, &r, NOW, &live), None, "{bad:?}");
+            assert_eq!(
+                judge(&dir, &r, NOW + 1, &live).map(|s| s.name),
+                Some("too-old"),
+                "{bad:?}"
+            );
+        }
+        std::fs::remove_file(dir.join("limit")).unwrap();
         // empty-after-grace: exactly the grace is not over it
         let empty = t.path().join("b.lock");
         std::fs::create_dir(&empty).unwrap();

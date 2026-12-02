@@ -60,11 +60,18 @@ fn p5_a_stale_lock_of_a_dead_pid_is_taken_over_and_said() {
 #[test]
 fn p5b_a_live_lock_over_the_budget_is_taken_a_young_one_is_not() {
     let rig = Rig::new();
-    plant_lock(&rig.lock(), std::process::id(), NOW - 100);
-    let mut st = Scripted::new(&rep(2, "0||"));
+    plant_lock(&rig.lock(), std::process::id(), NOW - 1000);
+    let mut st = Scripted::new(&rep(4, "0||"));
     rig.run(&mut st, &["--stale-after", "3600"]);
     assert_eq!(rig.wakes(), 0);
+    // inside the time budget of the wake (45 min by default) the lock stays, whatever
+    // `--stale-after` says; so does the lock of a wake without a budget
     rig.run(&mut st, &["--stale-after", "10"]);
+    rig.run(&mut st, &["--stale-after", "10", "--max-wake", "off"]);
+    assert_eq!(rig.wakes(), 0);
+    assert!(!rig.log().contains("STALE lock"));
+    // over the budget (60 s and the 600 s after it): taken
+    rig.run(&mut st, &["--stale-after", "10", "--max-wake", "60s"]);
     assert_eq!(rig.wakes(), 1);
     assert!(rig.log().contains("STALE lock (too-old: "));
 }

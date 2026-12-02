@@ -43,6 +43,16 @@ Changed:
 
 Fixed:
 
+- `wake`: a wake that still runs inside its time budget keeps its lock. The lock of a live wake
+  was taken over after `--stale-after` (4 hours) also when `--max-wake` was longer or `off`;
+  a second wake then started in the same checkout while the first one still ran. Now the age
+  limit is at least `--max-wake` plus 600 s, and with `--max-wake off` the lock of a live wake
+  has no age limit (a dead process and an empty lock directory still free it). The wake writes
+  its limit into the lock, so a later run with other options judges the lock by the limit of
+  the wake that holds it. No flag changes. Upgrade: with the defaults (45 min, 4 hours) nothing
+  changes. A setup with `--max-wake off`, or with `--stale-after` under `--max-wake` plus 600 s
+  (also `--stale-after 0`), gets the longer limit. The age is wall-clock time: a host sleep
+  that is longer than the limit still frees the lock of a wake that runs.
 - Four test seams of the wake are off in release builds, like the test seams of `lock`,
   `monitor` and `agent add`: the hidden `--crewboard BIN` of `wake` and of
   `hook post-tool-use`, and the variables `CREWBOARD_AGENT_GH` and `CREWBOARD_KILL_GRACE`. A
