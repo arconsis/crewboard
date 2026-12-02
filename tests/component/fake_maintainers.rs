@@ -825,3 +825,70 @@ fn a_group_that_never_acts_changes_no_output_and_no_request_of_the_owner_paths()
     assert_eq!(strip(&group), strip(&base));
     assert_ne!(group, base, "control: the refusal names the group");
 }
+
+#[test]
+fn with_a_pinned_owner_id_a_maintainer_with_the_old_owner_login_cannot_merge_a_trust_root_path() {
+    let (fake, c, b) = crew();
+    add_at(&fake, MAINT, MID, now_epoch() - 600);
+    // the copy of the coordinator pins the root owner (the fake owner has the user id 1)
+    let cd = ConfigDir(c.dir.clone());
+    let mut cfg = cd.load_agent(INITIATIVE).unwrap();
+    cfg.board.owner_id = Some(1);
+    cd.save_agent(&cfg).unwrap();
+    // the maintainer took the old login of the renamed owner and merges a trust-root change
+    let ts = merged_ticket_as(&fake, &c, &b, (OWNER, MID));
+    let o = run_refused(&fake, &c, &["close", &ts], "close-needs-reason");
+    assert!(
+        o.stderr.contains("AUTHORITY.md")
+            && o.stderr.contains(&format!(
+                "was merged by the maintainer {OWNER}; only the root owner {OWNER} merges a PR that changes a trust-root path"
+            )),
+        "{}",
+        o.all()
+    );
+    // control: the renamed root owner (the pinned id under a new login) merges the same change
+    let ts = merged_ticket_as(&fake, &c, &b, ("owner-renamed", 1));
+    run_ok(&fake, &c, &["close", &ts]);
+    no_unhandled(&fake);
+}
+
+/// A ticket of `b` whose PR renames AUTHORITY.md (a trust-root path), merged by the account
+/// `(login, id)`.
+fn merged_ticket_as(fake: &FakeBoard, c: &Agent, b: &Agent, (login, id): (&str, u64)) -> String {
+    let body = format!("Goal: integration test ticket.\n\n{GATE}CI: none\n");
+    let t = fake.ticket_issue("IT maintainer merge", &body, &["crew:work"]);
+    let ts = t.to_string();
+    item_in(&run_ok(fake, c, &["assign", &ts, "--to", &b.name]));
+    run_ok(fake, b, &["take", &ts]);
+    let pr = fake.pr_for(t, &b.name);
+    let _ = fake.poll_json(b);
+    run_ok(fake, b, &["done", &ts, "--pr", &pr.url, "--sha", &pr.head]);
+    fake.pr_rename(pr.number, "docs/AUTHORITY-old.md", "AUTHORITY.md");
+    fake.merge_pr_as(pr.number, login, id);
+    fake.close_issue(t);
+    ts
+}
+
+#[test]
+fn with_a_pinned_owner_id_no_account_with_that_id_becomes_a_maintainer() {
+    let (fake, dir) = own_board();
+    let d = dir.path();
+    // the board file of the root owner pins its user id (the fake owner has the id 1)
+    let path = ConfigDir(d.to_path_buf()).board_config_path(INITIATIVE);
+    std::fs::write(&path, format!("{}owner_id = 1\n", own_toml())).unwrap();
+    // another login of the root account (a second login name that GitHub resolves to id 1)
+    fake.set_user_id("owner-alias", 1);
+    let o = as_person(&fake, d, OWNER, &["maintainer", "add", "owner-alias"]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(
+        o.stderr.contains("maintainer-login-refused")
+            && o.stderr
+                .contains("has the pinned user id 1 of the root owner"),
+        "{}",
+        o.all()
+    );
+    // control: an account with another id is added
+    fake.set_user_id(MAINT, MID);
+    let o = as_person(&fake, d, OWNER, &["maintainer", "add", MAINT]);
+    assert_eq!(o.code, 0, "{}", o.all());
+}
