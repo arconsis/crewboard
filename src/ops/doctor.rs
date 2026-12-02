@@ -619,10 +619,10 @@ pub fn judge_agent_gh(
         return CheckVerdict::Skip("needs a working token".into());
     };
     let what = match got {
-        GhLogin::Login(l) if l.eq_ignore_ascii_case(crew) => {
+        GhLogin::Login(l) if crate::base::Login::of(l).is(crew) => {
             return CheckVerdict::Ok(format!("plain `gh` acts as {crew}"));
         }
-        GhLogin::Login(l) if l.eq_ignore_ascii_case(&cfg.owner_login) => {
+        GhLogin::Login(l) if crate::base::Login::of(l).is(&cfg.owner_login) => {
             format!("plain `gh` acts as the owner {l}, not as {crew}")
         }
         GhLogin::Login(l) if cfg.maintainers().named(l) => {
@@ -732,7 +732,8 @@ pub fn judge_git(
     if !id
         .name
         .as_deref()
-        .is_some_and(|n| n.eq_ignore_ascii_case(crew))
+        // the shim sets `user.name` to the crew login
+        .is_some_and(|n| crate::base::Login::of(n).is(crew))
     {
         wrong.push(format!(
             "user.name is {}",
@@ -817,7 +818,7 @@ pub fn judge_registry(
 ) -> CheckVerdict {
     let bound = world.reg.agents.get(me).and_then(|e| e.login());
     if let (Some(b), Some(t)) = (bound, token)
-        && !b.eq_ignore_ascii_case(t)
+        && !crate::base::Login::of(b).is(t)
     {
         return fail(
             format!("the registry binds {me} to the account {b}, but the token is {t}"),
@@ -1000,7 +1001,7 @@ fn check_token(
                     _ if cfg.insecure_one_account => format!(
                         "acts as {login}; identity: ONE ACCOUNT (insecure), a one-person trial, so any token passes"
                     ),
-                    Some(crew) if crew.eq_ignore_ascii_case(&login) => {
+                    Some(crew) if crate::base::Login::of(crew).is(&login) => {
                         format!("acts as {login}, the shared agent account")
                     }
                     _ => format!(

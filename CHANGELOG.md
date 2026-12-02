@@ -20,6 +20,9 @@ Changed:
   maintainer group and link to [Maintainers](docs/guides/owner.md#maintainers). The retro
   suggestions and the maintainer group are marked "from 0.18.0". The design page says that both
   designs are built.
+- Code: every compare of two GitHub logins goes through one type (`base::Login`, without ASCII
+  letter case, as GitHub compares). It replaces 32 hand-written compares in 13 files. No
+  behaviour changes.
 - Docs: the explainer video is 32 min. Chapter 3 shows the maintainer group, chapter 10 the
   origin links, a flaky check and the retro suggestions, chapter 11 the `.deb` and `.rpm` install
   and `crewboard maintainer add`.

@@ -57,6 +57,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("board", "github"),
     ("board", "items"),
     ("board", "rules"),
+    ("builtin_workflows", "base"),
     ("builtin_workflows", "board"),
     ("builtin_workflows", "github"),
     ("capabilities", "agent_env"),
