@@ -1399,10 +1399,10 @@ pub enum AgentAction {
         /// run `start`. Without it the command stops after the join and you run it again.
         #[arg(long)]
         wait_approval: bool,
-        /// Test seam: seconds between two checks of `--wait-approval`.
+        /// Test seam: seconds between two checks of `--wait-approval`. A release build ignores it.
         #[arg(long, hide = true, requires = "wait_approval")]
         wait_interval: Option<u64>,
-        /// Test seam: the longest wait of `--wait-approval`, in seconds.
+        /// Test seam: the longest wait of `--wait-approval`, in seconds. A release build ignores it.
         #[arg(long, hide = true, requires = "wait_approval")]
         wait_max: Option<u64>,
         /// Read the token of the agent account from standard input (typed without echo, or piped

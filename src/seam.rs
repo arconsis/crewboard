@@ -21,6 +21,17 @@ pub fn env(name: &str) -> Option<String> {
     env_value(cfg!(debug_assertions), std::env::var(name).ok())
 }
 
+/// The value of a hidden test option (a shorter wait), only in a build with debug assertions.
+/// Else `None`: the caller uses its fixed value.
+pub fn value<T>(v: Option<T>) -> Option<T> {
+    value_in(cfg!(debug_assertions), v)
+}
+
+/// [`value`] for the value `v`; `debug` says whether the build has debug assertions.
+fn value_in<T>(debug: bool, v: Option<T>) -> Option<T> {
+    v.filter(|_| debug)
+}
+
 /// [`env`] for the value `raw`; `debug` says whether the build has debug assertions.
 fn env_value(debug: bool, raw: Option<String>) -> Option<String> {
     raw.filter(|v| debug && !v.is_empty())
@@ -39,6 +50,16 @@ mod tests {
         assert_eq!(env_value(true, Some(String::new())), None);
         assert_eq!(env_value(true, None), None);
         assert_eq!(env_value(false, None), None);
+    }
+
+    #[test]
+    fn only_a_build_with_debug_assertions_reads_the_value_of_a_test_option() {
+        assert_eq!(value_in(true, Some(1_u64)), Some(1));
+        // must be ignored: a release build, no value
+        assert_eq!(value_in(false, Some(1_u64)), None);
+        assert_eq!(value_in(true, None::<u64>), None);
+        assert_eq!(value_in(false, None::<u64>), None);
+        assert_eq!(value(Some(2_u64)), cfg!(debug_assertions).then_some(2));
     }
 
     #[test]

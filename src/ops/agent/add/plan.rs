@@ -358,9 +358,12 @@ pub(super) fn derive(
         crew_login: a.crew_login.clone(),
         model: a.model.clone(),
         seam: a.seam.clone(),
-        wait: a
-            .wait_approval
-            .then(|| Wait::new(a.wait_interval, a.wait_max)),
+        wait: a.wait_approval.then(|| {
+            Wait::new(
+                crate::seam::value(a.wait_interval),
+                crate::seam::value(a.wait_max),
+            )
+        }),
         wake,
     })
 }
