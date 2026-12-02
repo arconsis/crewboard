@@ -23,7 +23,7 @@
 //! diff of the trace files, and commit them with the change.
 
 use crate::support::Req;
-use crate::support::board::{Agent, FakeBoard, INITIATIVE};
+use crate::support::board::{Agent, FakeBoard, INITIATIVE, REPO};
 use crate::support::cli::{GATE, crew, no_unhandled, run_ok};
 use crate::support::headless::{Hub, SHA, Scenario, TICKET};
 use serde_json::Value;
@@ -231,6 +231,7 @@ const TRACES: &[&str] = &[
     "assign",
     "close-why",
     "done",
+    "done-paths-ignored",
     "headless-merge-ci",
     "headless-tick-ci-red",
     "headless-verify-ci",
@@ -238,6 +239,7 @@ const TRACES: &[&str] = &[
     "poll",
     "poll-after-say",
     "say",
+    "selftest",
     "status",
     "status-review",
     "take",
@@ -394,6 +396,50 @@ fn the_calls_of_a_failed_verify_and_of_a_drop() {
     traced(all, "close-why", &[], || {
         run_ok(&fake, &c, &["close", &ds, "--why", "no PR needed"])
     });
+    no_unhandled(&fake);
+}
+
+/// A workflow that runs for crew branches and ignores the docs.
+const CI_PATHS_IGNORE: &str = "name: ci\non:\n  push:\n    branches: [main, 'crew/**']\n    paths-ignore:\n      - 'docs/**'\n      - README.md\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo test\n";
+
+#[test]
+fn the_calls_of_a_done_without_a_run_and_of_selftest_read_the_workflows() {
+    let (fake, c, b) = crew();
+    fake.file("AUTHORITY.md", AUTHORITY);
+    fake.set_file(REPO, ".github/workflows/ci.yml", CI_PATHS_IGNORE);
+    let all = || fake.requests();
+
+    // no CI run exists for the head, and every workflow ignores the one file of the PR: `done`
+    // reads the workflows at the head, then the base branch and its rules
+    let t = ticket(&fake, "trace: paths-ignored", false);
+    let ts = t.to_string();
+    taken(&fake, &c, &b, t);
+    let pr = fake.pr_for(t, &b.name);
+    fake.set_pr_files(pr.number, &["docs/a.md"]);
+    let _ = fake.poll_json(&b);
+    let o = traced(
+        all,
+        "done-paths-ignored",
+        std::slice::from_ref(&pr.head),
+        || {
+            run_ok(
+                &fake,
+                &b,
+                &["done", &ts, "--pr", &pr.url, "--sha", &pr.head],
+            )
+        },
+    );
+    assert!(
+        o.stdout.contains("ci: none (all files paths-ignored:"),
+        "{}",
+        o.all()
+    );
+
+    // `agent selftest` reads the default branch and the workflows of every repo of the initiative
+    let o = traced(all, "selftest", &[], || {
+        fake.run(&b.dir, &["agent", "selftest"])
+    });
+    assert_eq!(o.code, 0, "{}", o.all());
     no_unhandled(&fake);
 }
 
