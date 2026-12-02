@@ -16,18 +16,15 @@ use crate::protocol::names::AgentName;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-impl Runtime {
-    /// The order in which `agent add` without `--runtime` looks for a runtime on the PATH. The
-    /// Copilot CLI came last, so a host keeps the runtime that an earlier version picked.
-    pub(super) fn all() -> [Runtime; 4] {
-        [
-            Runtime::Claude,
-            Runtime::Codex,
-            Runtime::Hermes,
-            Runtime::Copilot,
-        ]
-    }
-}
+/// The order in which `agent add` without `--runtime` looks for a runtime on the PATH. The
+/// Copilot CLI came last, so a host keeps the runtime that an earlier version picked. It differs
+/// from `Runtime::ALL` on purpose.
+pub(super) const PATH_ORDER: [Runtime; 4] = [
+    Runtime::Claude,
+    Runtime::Codex,
+    Runtime::Hermes,
+    Runtime::Copilot,
+];
 
 /// The options of `agent add` as the command line gave them.
 #[derive(Debug, Default, Clone)]
@@ -185,7 +182,7 @@ pub(super) fn default_name(rt: Runtime, host: &str) -> Result<String, String> {
 
 /// The first of `claude`, `codex` and `hermes` that `path` finds.
 pub(super) fn first_runtime(path: &std::ffi::OsStr) -> Option<Runtime> {
-    Runtime::all()
+    PATH_ORDER
         .into_iter()
         .find(|r| find_on_path(r.name(), path).is_some())
 }

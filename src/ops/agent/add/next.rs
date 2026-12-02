@@ -85,7 +85,7 @@ pub(super) fn first_prompt(p: &Plan, initiative: &str) -> Option<String> {
         format!("a dev agent of {initiative}")
     };
     // Monitor is a tool of Claude Code; Codex gets the same text, as before
-    let watch = if p.runtime.has_monitor_tool() {
+    let watch = if p.runtime.watch_under_monitor() {
         "Then start the watch command that it prints under Monitor (persistent)."
     } else {
         "Then run the watch command that it prints."
@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn agent_add_without_runtime_keeps_the_old_pick_and_tries_copilot_last() {
         assert_eq!(
-            Runtime::all(),
+            super::super::plan::PATH_ORDER,
             [
                 Runtime::Claude,
                 Runtime::Codex,
