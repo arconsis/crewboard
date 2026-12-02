@@ -1,0 +1,7 @@
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+GET /repos/fake-owner/fake-repo/contents/AUTHORITY.md
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*2
+POST /graphql mutation createProjectV2StatusUpdate doc=6e77981fbe3793c0 vars=[b,p,s] p=PVT_fake
+POST /graphql query node doc=9a80b56b7ef9c136 vars=[p] p=PVT_fake
