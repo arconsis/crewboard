@@ -91,6 +91,76 @@ impl std::io::Write for Keep<'_> {
     }
 }
 
+/// The sink of a poll whose events are added to a file that already exists or may exist: the
+/// events file of a running wake (the events hook) or `<events file>.unhandled` (the poll at the
+/// time budget). A flush writes the file as it is now plus the block of the events (`render`;
+/// an empty block writes nothing), as a temp file that is renamed. The poll stores its cursor
+/// only after the flush, so the events are on disk before the cursor moves; a flush that fails
+/// sets `error` and fails the poll, and the events stay unread on the board. A flush of the same
+/// events as the last one writes nothing, so a retry adds a block only for other events.
+pub(crate) struct AppendKeep<'a> {
+    path: &'a Path,
+    render: &'a dyn Fn(&str) -> String,
+    /// What the current try of the poll wrote.
+    pub(crate) events: Vec<u8>,
+    /// The events of the last flush that reached the file.
+    written: Option<Vec<u8>>,
+    /// Why a flush could not write the file.
+    pub(crate) error: Option<String>,
+}
+
+impl<'a> AppendKeep<'a> {
+    pub(crate) fn new(path: &'a Path, render: &'a dyn Fn(&str) -> String) -> Self {
+        AppendKeep {
+            path,
+            render,
+            events: Vec::new(),
+            written: None,
+            error: None,
+        }
+    }
+
+    fn append(&self) -> std::io::Result<bool> {
+        let block = (self.render)(&String::from_utf8_lossy(&self.events));
+        if block.is_empty() {
+            return Ok(false);
+        }
+        let mut text = match std::fs::read(self.path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        text.extend_from_slice(block.as_bytes());
+        crate::fsutil::write_atomic(self.path, &text, crate::fsutil::Mode::Default)?;
+        Ok(true)
+    }
+}
+
+impl std::io::Write for AppendKeep<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.events.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if self.events.is_empty() || self.written.as_ref() == Some(&self.events) {
+            return Ok(());
+        }
+        match self.append() {
+            Ok(wrote) => {
+                if wrote {
+                    self.written = Some(self.events.clone());
+                }
+                Ok(())
+            }
+            Err(e) => {
+                self.error = Some(e.to_string());
+                Err(e)
+            }
+        }
+    }
+}
+
 /// The start of the first line of kept events after a stop at the time budget.
 const BUDGET_HEADER: &str = "The last wake hit the time budget.";
 
@@ -331,6 +401,69 @@ pub(super) fn with_budget_header(text: &[u8], first: Option<&str>) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod append_keep_tests {
+    use super::AppendKeep;
+    use std::io::Write;
+
+    fn render(t: &str) -> String {
+        if t.trim().is_empty() {
+            String::new()
+        } else {
+            format!("== block:\n{t}")
+        }
+    }
+
+    #[test]
+    fn a_flush_adds_the_block_to_the_file_as_it_is_now_and_once_per_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ev.txt");
+        std::fs::write(&path, "== Events:\n").unwrap();
+        let mut k = AppendKeep::new(&path, &render);
+        k.write_all(b"EVENT 1\n").unwrap();
+        k.flush().unwrap();
+        // a second flush of the same text (a retry that gives the same events) adds nothing
+        k.flush().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "== Events:\n== block:\nEVENT 1\n"
+        );
+        // another try with other events adds its block
+        k.events.clear();
+        k.write_all(b"EVENT 2\n").unwrap();
+        k.flush().unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .ends_with("== block:\nEVENT 2\n")
+        );
+        // no file yet: the block is the file; an empty block writes nothing
+        let fresh = dir.path().join("ev.txt.unhandled");
+        let mut k = AppendKeep::new(&fresh, &render);
+        k.write_all(b"\n").unwrap();
+        k.flush().unwrap();
+        assert!(!fresh.exists());
+        k.write_all(b"EVENT 3\n").unwrap();
+        k.flush().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&fresh).unwrap(),
+            "== block:\n\nEVENT 3\n"
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_fails_the_flush_and_names_the_error() {
+        let dir = tempfile::tempdir().unwrap();
+        // a dir in place of the file: the read fails with another error than "not there"
+        let path = dir.path().join("ev.txt");
+        std::fs::create_dir(&path).unwrap();
+        let mut k = AppendKeep::new(&path, &render);
+        k.write_all(b"EVENT 1\n").unwrap();
+        assert!(k.flush().is_err());
+        assert!(k.error.is_some());
+    }
 }
 
 #[cfg(test)]
