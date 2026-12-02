@@ -249,6 +249,7 @@ const TRACES: &[&str] = &[
     "report-status",
     "resume-coordinator-open-pr",
     "resume-open-pr",
+    "retro",
     "say",
     "selftest",
     "split",
@@ -763,6 +764,35 @@ fn the_calls_of_init_without_and_with_ci() {
         );
         no_unhandled(&fake);
     }
+}
+
+/// The calls of `retro` after one merged ticket: the comments of the tickets, and the commits of
+/// the default branch in the window of the report.
+#[test]
+fn the_calls_of_retro_after_a_merge() {
+    let (fake, c, b) = crew();
+    fake.file("AUTHORITY.md", AUTHORITY);
+    let t = ticket(&fake, "trace: for retro", true);
+    let ts = t.to_string();
+    taken(&fake, &c, &b, t);
+    let pr = fake.pr_for(t, &b.name);
+    let heads = std::slice::from_ref(&pr.head);
+    let _ = fake.poll_json(&b);
+    run_ok(
+        &fake,
+        &b,
+        &["done", &ts, "--pr", &pr.url, "--sha", &pr.head],
+    );
+    let _ = fake.poll_json(&c);
+    run_ok(&fake, &c, &["verify", &ts]);
+    run_ok(&fake, &c, &["merge", &ts]);
+    traced(
+        || fake.requests(),
+        "retro",
+        heads,
+        || run_ok(&fake, &c, &["retro", "--initiative", INITIATIVE]),
+    );
+    no_unhandled(&fake);
 }
 
 #[test]
