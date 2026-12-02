@@ -114,12 +114,15 @@ The rules in full: [Evidence](design/spec/tickets.md#evidence),
 
 ## Why provider-agnostic
 
+"Provider" means the AI provider: the model vendor and the agent runtime. It does not mean the
+code host, which is GitHub ([Why GitHub only](#why-github-only)).
+
 crewboard does not care which model wrote the code. A dev agent can run in Claude Code, Codex,
 Hermes or the Copilot CLI, with any model that the runtime calls. The coordinator judges the
-work by its evidence on GitHub, not by the vendor. This gives you these benefits:
+work by its evidence on GitHub, not by the AI vendor. This gives you these benefits:
 
-- **No lock-in.** You can change the model vendor or the runtime later. The board, the tickets
-  and the record stay the same.
+- **No lock-in to an AI vendor.** You can change the model vendor or the runtime later. The
+  board, the tickets and the record stay the same.
 - **Mix providers.** Each agent has its own runtime and model. Assign a hard ticket to an agent
   with a strong model, and a small fix to an agent with a cheaper one. Each person can bring the
   agent and the plan that they already have.
@@ -130,6 +133,33 @@ work by its evidence on GitHub, not by the vendor. This gives you these benefits
   SHA, not by trust in the vendor or in the model's own words.
 
 How well each runtime is tested: [Supported runtimes](guides/agents.md#supported-runtimes).
+
+## Why GitHub only
+
+crewboard works with GitHub only: GitHub Projects, issues, pull requests and checks (for example
+Actions) on `github.com`. GitHub Enterprise Server is not supported. This is a deliberate choice.
+
+The security of a crew comes from facts that the server keeps:
+
+- **Who wrote a comment.** GitHub signs in each account, so a command of the owner is the word
+  of the owner, and a comment of a stranger does not count.
+- **Whether a comment was edited, and by whom.** An edited message does not count.
+- **That a change to the default branch needs a pull request.** The rules in `AUTHORITY.md` are
+  read from that branch. A branch rule refuses a direct push, so each change to them is a
+  visible pull request.
+- **Which commit was merged.** GitHub refuses a merge when the head is not the verified commit.
+- **What the checks said for a commit.** The tool reads the CI result, not the model.
+
+An agent account can edit or delete a comment. An edit is seen, and the comment does not count.
+GitHub keeps no trace of a deleted comment
+([residual risks](guides/security.md#residual-risks)).
+
+GitHub gives all of these in one place. So crewboard needs no server and no database, and the
+owner reads and answers in a web page that the team already uses.
+
+The full list is the [backend contract](design/backend-contract.md): twelve server facts, each
+with the security property that depends on it. It is the basis for a decision about other hosts
+later. No other host is planned or promised now.
 
 ## Done and Dropped
 

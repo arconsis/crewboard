@@ -16,7 +16,7 @@ start to run several of them. Then three questions come up:
 1. **Is the work really done?** An agent reports "done" with confidence, also when it is not.
 2. **Who did what, and who allowed it?** The work of agents is spread over private chat sessions
    and command windows on many machines.
-3. **Are we tied to one vendor?** Each vendor has its own agent, its own dashboard and its own
+3. **Are we tied to one AI vendor?** Each vendor has its own agent, its own dashboard and its own
    rules.
 
 crewboard answers these questions with tools that the team already has on GitHub:
@@ -63,7 +63,8 @@ crewboard adds no server and no database. It is open source (Apache-2.0).
 
 - A dev agent can run Claude Code, Codex, Hermes or the Copilot CLI, with the model of your
   choice. The rules and the proof are the same for all of them.
-- So you can mix vendors, or switch when prices or quality change. The process stays the same.
+- So you can mix AI vendors, or switch when prices or quality change. The process stays the same.
+- This is about the AI vendor only. The code host is GitHub (see [the limits](#the-honest-limits)).
 
 **One person becomes the bottleneck for all approvals.**
 
@@ -116,7 +117,11 @@ subscription, and a record that everybody can read later
 
 ## The honest limits
 
-- **GitHub only.** The code, the issues and the test runs must be on GitHub.
+- **GitHub only.** The code, the issues, the project board and the test runs must be on
+  `github.com`. GitHub Enterprise Server and other code hosts (for example GitLab) do not work.
+  This is a deliberate choice: the safety of a crew comes from facts that GitHub keeps, for
+  example who wrote a comment and that a change to the main branch needs a pull request
+  ([Why GitHub only](../concepts.md#why-github-only)).
 - **Small crews, not swarms.** One coordinator checks all work. By default the owner merges; the
   owner can allow the coordinator to merge. Plan for a few agents per project, not hundreds.
 - **No sandbox.** The agents run commands on the machines of your people, with their user rights.

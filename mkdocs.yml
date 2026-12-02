@@ -114,6 +114,7 @@ nav:
       - Overview: design/README.md
       - Architecture: design/architecture.md
       - Crates: design/crates-plan.md
+      - The backend contract: design/backend-contract.md
       - GitHub API notes: design/github-api-notes.md
       - The port of the shell suites: design/testing-shell-suite-port.md
       - Specification:
