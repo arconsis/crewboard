@@ -100,6 +100,7 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `body-too-long` | A message body is longer than the limit. |
 | `secret-in-body` | The text holds something that looks like a secret; nothing was posted. |
 | `text-reads-as-act` | The text starts like a protocol act; a reader would take it for one. |
+| `text-reads-as-join` | A request to the owner in the registry issue has the lines of a join; a reader would take it for a join request. |
 | `repo-not-in-initiative` | The repo is not a repo of the initiative. |
 | `unread-message-on-ticket` | The ticket has a message to this agent that it has not read. |
 | `unread-events` | There are events that this agent has not read. |

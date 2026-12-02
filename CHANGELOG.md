@@ -6,6 +6,11 @@ This file lists the changes of crewboard, one section for each release.
 
 Fixed:
 
+- `say` refuses a `--kind request --to owner` in the registry issue whose body has an `item=`
+  line and a `key=` line (new refusal `text-reads-as-join`): every reader takes such a message for
+  a join request and refuses it, because it is not signed with the key in it. Write the lines
+  another way, or ask to join with `crewboard join`. The message format and the readers do not
+  change.
 - `doctor --repo-move` counted as "accepted" every message that verified under a name with a
   key of a join of its author: also a message of an agent that was rejected, had left or was not
   yet approved, a message by another account, a message outside the replay window, and a copy.
