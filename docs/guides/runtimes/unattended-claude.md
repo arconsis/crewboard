@@ -149,8 +149,8 @@ file is `<state dir>/events.txt`. The wake gets `CREWBOARD_WAKE=1` and
 the script. The same command keeps the heartbeat and the time budget. `--heartbeat-every S` (default 300,
 or `$CREWBOARD_HEARTBEAT_EVERY`; 0 sends none) sends `crewboard heartbeat` from a thread of its
 own while the wake runs. `--max-wake DUR|off` (default 45m, or `$CREWBOARD_MAX_WAKE`) stops the
-wake at its budget: TERM to the process group and to every descendant, a grace of
-`$CREWBOARD_KILL_GRACE` (10 s) while the group lives, then KILL. The KILL goes only to a process
+wake at its budget: TERM to the process group and to every descendant, a grace of 10 s while
+the group lives, then KILL. The KILL goes only to a process
 that is still the one that got the TERM (same pid and start time): a pid that another process took
 in the meantime is left alone. A job that `crewboard lock run
 --detach` started has its own session and is not reached. Then `wake` does the end itself, not the
