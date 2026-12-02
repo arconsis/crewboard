@@ -1,7 +1,8 @@
 name: pages
 
 # The GitHub Pages site: the landing page (pages/landing/), the documentation (MkDocs Material,
-# from docs/) and the chapter files of the explainer video (assets of the release MEDIA_TAG).
+# from docs/), the chapter files of the explainer video and the two short videos (assets of the
+# release MEDIA_TAG).
 # A pull request only builds; a push to main builds and deploys.
 on:
   push:
@@ -20,7 +21,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # The release that holds the chapter files (S00Title.mp4 ... S12Outro.mp4). It is a media
+  # The release that holds the chapter files (S00Title.mp4 ... S12Outro.mp4) and the short videos
+  # (short-for-decision-makers.mp4, short-for-developers.mp4). It is a media
   # release, not a version of crewboard. A new cut of the video gets a new tag here.
   MEDIA_TAG: explainer-media-1
 
@@ -38,15 +40,16 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes -r pages/requirements.txt
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-      - name: Download the video chapters
+      - name: Download the video chapters and the short videos
         # A pull request builds without them: the page then says that the video is not there.
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/media"
-          gh release download "$MEDIA_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'S*.mp4' --dir "$RUNNER_TEMP/media"
-          test "$(ls "$RUNNER_TEMP/media" | wc -l)" -eq 13
+          gh release download "$MEDIA_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'S*.mp4' --pattern 'short-*.mp4' \
+            --dir "$RUNNER_TEMP/media"
+          test "$(ls "$RUNNER_TEMP/media" | wc -l)" -eq 15
           echo "PAGES_MEDIA_DIR=$RUNNER_TEMP/media" >> "$GITHUB_ENV"
       - name: Build the site
         run: pages/build.sh

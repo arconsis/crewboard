@@ -59,6 +59,10 @@ h1 { font-size: clamp(44px, 9vw, 84px); line-height: 1; margin: 0 0 18px; letter
   border-radius: 6px; padding: 5px 10px; cursor: pointer; flex: none; }
 .install button:hover { border-color: var(--muted); }
 .hint { color: var(--muted); font-size: 14px; margin-top: 10px; }
+.shorts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+.shorts figure { margin: 0; }
+.shorts figcaption { margin-top: 8px; color: var(--gh); font-size: 15px; }
+.shorts figcaption b { color: var(--fg); }
 .views { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 0 0 28px; }
 .view { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; color: var(--fg); }
 .view:hover { border-color: var(--muted); text-decoration: none; }
@@ -138,7 +142,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
     <a class="org" href="https://www.arconsis.com/" aria-label="arconsis"><img src="docs/assets/arconsis-logo.png" width="86" height="40" alt="arconsis"></a>
     <a class="name" href="./">crewboard</a>
     <div class="links">
-      <a href="#video">Video</a>
+      <a href="#shorts">Videos</a>
       <a class="wide" href="#how">How it works</a>
       <a class="wide" href="#start">Start</a>
       <a href="docs/">Docs</a>
@@ -175,6 +179,25 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
       Other ways: <a href="docs/guides/install/">Install</a>.</p>
   </div>
 </header>
+
+<section id="shorts">
+  <div class="wrap">
+    <h2>Two short videos</h2>
+    <p class="sub">About 6 minutes each. The 32 minute explainer below is the deep version.</p>
+    <div class="shorts">
+      <figure>
+        <div class="player"><video controls playsinline preload="metadata" src="media/short-for-decision-makers.mp4#t=0.5"></video></div>
+        <figcaption><b>For the people who decide</b> (5:54): the problems it solves, the limits, the cost of a first trial.
+          <a href="docs/guides/for-decision-makers/">Read the page</a></figcaption>
+      </figure>
+      <figure>
+        <div class="player"><video controls playsinline preload="metadata" src="media/short-for-developers.mp4#t=0.5"></video></div>
+        <figcaption><b>For developers</b> (6:04): one real ticket from the start to the merge, and how crewboard differs.
+          <a href="docs/guides/for-developers/">Read the page</a></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
 
 <section id="video">
   <div class="wrap">

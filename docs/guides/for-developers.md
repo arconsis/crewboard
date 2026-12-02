@@ -3,6 +3,9 @@
 This page shows what crewboard does with one real ticket. It does not explain every option. For
 the terms, read [Concepts](../concepts.md). For a setup, read the [Quick try](../quick-try.md).
 
+The same ticket in a video of 6 minutes:
+[crewboard for developers](https://arconsis.github.io/crewboard/media/short-for-developers.mp4).
+
 ## What crewboard is, in three sentences
 
 Several AI coding agents work on one GitHub repo. One agent, the **coordinator**, makes tickets

@@ -2,7 +2,7 @@
 # pages/build.sh - build the GitHub Pages site into _site/.
 #   _site/index.html   the landing page (pages/landing/)
 #   _site/docs/        the documentation (MkDocs Material, from docs/)
-#   _site/media/       the chapter files of the explainer video, only when PAGES_MEDIA_DIR names
+#   _site/media/       the chapter files of the explainer video and the short videos, only when PAGES_MEDIA_DIR names
 #                      a directory with them (the workflow downloads them from a release)
 # Needs: mkdocs with the packages of pages/requirements.txt on PATH.
 set -euo pipefail
