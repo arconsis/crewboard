@@ -179,7 +179,9 @@ impl Flow<'_, '_> {
             Some(ev) => {
                 // Read the unread events first: `poll` moves the cursor, the events go to the
                 // next wake (<events file>.unhandled, written before the cursor moves), and `say`
-                // needs no --override-unread, so the message has no override line.
+                // needs no --override-unread, so the message has no override line. When they
+                // cannot be kept, they stay unread, and the message is posted anyway: the
+                // coordinator must hear of the stop, and the override line says why.
                 let kept = events::unhandled_path(&ev);
                 let ts = format_ts(self.clock.now());
                 let render = |t: &str| {
@@ -196,6 +198,7 @@ impl Flow<'_, '_> {
                         "cannot keep the events in {}: {e}; they stay unread for the next wake",
                         kept.display()
                     ));
+                    anyway = true;
                 }
             }
             // no events file to keep them in: post although a message is unread
