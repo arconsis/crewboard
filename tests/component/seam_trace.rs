@@ -241,6 +241,7 @@ const TRACES: &[&str] = &[
     "mine-open-pr",
     "poll",
     "poll-after-say",
+    "reassign-branch-only",
     "reassign-open-pr",
     "report-status",
     "resume-coordinator-open-pr",
@@ -253,6 +254,7 @@ const TRACES: &[&str] = &[
     "ticket-new",
     "verify-fail",
     "verify-pass",
+    "verify-stacked",
 ];
 
 fn fixture(name: &str) -> PathBuf {
@@ -631,6 +633,52 @@ fn the_calls_of_an_assign_with_paths_and_of_an_approve_at_the_option_limit() {
             "{}",
             o.all()
         );
+    });
+    no_unhandled(&fake);
+}
+
+/// The reads of a repo that the other scenarios do not make: the branches of an agent for a
+/// ticket without a PR (`reassign`), and for a PR that goes onto another branch than the
+/// default one the default branch of the repo and the comparison with it (`verify`).
+#[test]
+fn the_calls_of_a_reassign_with_a_branch_only_and_of_a_verify_of_a_stacked_pr() {
+    let (fake, c, b) = crew();
+    fake.file("AUTHORITY.md", AUTHORITY);
+    let all = || fake.requests();
+    let first = ticket(&fake, "trace: branch only", true);
+    taken(&fake, &c, &b, first);
+    fake.push_branch(&format!("crew/{}/{first}-work", b.name));
+    traced(all, "reassign-branch-only", &[], || {
+        run_ok(
+            &fake,
+            &c,
+            &[
+                "reassign",
+                &first.to_string(),
+                "--reason",
+                "dead",
+                "--why",
+                "host crashed",
+            ],
+        )
+    });
+
+    let second = ticket(&fake, "trace: stacked", true);
+    let ts = second.to_string();
+    taken(&fake, &c, &b, second);
+    let pr = fake.pr_for(second, &b.name);
+    fake.set_pr_base(pr.number, "stack", &[]);
+    fake.omit_default_branch_in_pr(pr.number);
+    let heads = std::slice::from_ref(&pr.head);
+    let _ = fake.poll_json(&b);
+    run_ok(
+        &fake,
+        &b,
+        &["done", &ts, "--pr", &pr.url, "--sha", &pr.head],
+    );
+    let _ = fake.poll_json(&c);
+    traced(all, "verify-stacked", heads, || {
+        run_ok(&fake, &c, &["verify", &ts])
     });
     no_unhandled(&fake);
 }
