@@ -1,8 +1,9 @@
 //! Issues on GitHub: [`Record`] for the client. The lists go over the typed REST calls of
-//! [`super::api::issues`]; the read, the creation and the two writes of one issue are here.
+//! [`super::api::issues`]. The read, the creation and the two writes of one issue and the calls
+//! for a label are here.
 
 use super::api::issues;
-use super::{Client, GhError};
+use super::{Client, GhError, is_already_exists, optional};
 use crate::backend::record::{IssueInfo, IssueState, IssueSummary, Record};
 use serde_json::{Value, json};
 
@@ -41,6 +42,20 @@ pub(crate) fn parse_issue(v: &Value) -> Result<IssueInfo, GhError> {
             .unwrap_or_default(),
         is_pr: v.get("pull_request").is_some(),
     })
+}
+
+/// Percent-encode a label name for a URL path.
+fn encode_path(s: &str) -> String {
+    let mut o = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                o.push(b as char)
+            }
+            _ => o.push_str(&format!("%{b:02X}")),
+        }
+    }
+    o
 }
 
 impl Record for Client {
@@ -97,5 +112,59 @@ impl Record for Client {
         n: usize,
     ) -> Result<Vec<IssueSummary>, GhError> {
         issues::newest_closed(self, repo, label, n)
+    }
+
+    fn label_exists(&self, repo: &str, name: &str) -> bool {
+        self.get(&format!("repos/{repo}/labels/{}", encode_path(name)))
+            .is_ok()
+    }
+
+    fn create_label(
+        &self,
+        repo: &str,
+        name: &str,
+        color: &str,
+        description: &str,
+    ) -> Result<(), GhError> {
+        match self.post(
+            &format!("repos/{repo}/labels"),
+            &json!({"name": name, "color": color, "description": description}),
+        ) {
+            Ok(_) => Ok(()),
+            Err(e) if is_already_exists(&e) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn add_label(&self, repo: &str, number: u64, name: &str) -> Result<(), GhError> {
+        self.post(
+            &format!("repos/{repo}/issues/{number}/labels"),
+            &json!({"labels": [name]}),
+        )
+        .map(|_| ())
+    }
+
+    fn remove_label(&self, repo: &str, number: u64, name: &str) -> Result<(), GhError> {
+        // a 404 says the label is not on the issue: that is the wanted state
+        optional(self.send(
+            "DELETE",
+            &format!("repos/{repo}/issues/{number}/labels/{}", encode_path(name)),
+            None,
+        ))
+        .map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_label_name_is_encoded_for_a_url_path() {
+        assert_eq!(
+            encode_path("agent: hermes@host-b"),
+            "agent%3A%20hermes%40host-b"
+        );
+        assert_eq!(encode_path("needs-owner"), "needs-owner");
     }
 }

@@ -33,6 +33,11 @@ Changed:
   scheduler unit that sets `CREWBOARD_WAKE_CMD` and runs `crewboard wake` without `--wake-cmd`
   now stops with "no wake command (--runtime, --wake-cmd or --tick)" (exit 64); put the command
   into `--wake-cmd`.
+- Code: the label calls of `src/labels.rs` (does a label exist, create it, put it on an issue,
+  take it off) are behind the trait `Record`. `src/labels.rs` keeps which label goes on which
+  issue, the colors and the rule of the write cap, and names no REST path any more. `init` and
+  `selftest` still create their labels with a request of their own. The list of files outside
+  `src/github/` that name a GitHub call went from 25 to 24. No behaviour changes.
 - Code: the calls for an issue are behind a new trait, `Record` (`src/backend/record.rs`,
   implemented in `src/github/record.rs`): the read of one issue, its creation, the write of its
   body, the reopen, and the lists by label. `ticket new`, `ticket split`, the owner `move`, the
