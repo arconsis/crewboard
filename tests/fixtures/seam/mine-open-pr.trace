@@ -1,0 +1,15 @@
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+GET /repos/fake-owner/fake-repo/contents/AUTHORITY.md
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*2
+GET /repos/fake-owner/fake-repo/issues/comments?direction=desc&per_page=100&since=T&sort=updated
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*1
+GET /repos/fake-owner/fake-repo/issues/10/comments?per_page=100
+GET /repos/fake-owner/fake-repo/pulls?per_page=100&state=open
+GET /repos/fake-owner/fake-repo/compare/main...SHA?per_page=1
+GET /repos/fake-owner/fake-repo/actions/runs?head_sha=SHA&per_page=100
+GET /repos/fake-owner/fake-repo/commits/SHA/check-runs?per_page=100
+GET /repos/fake-owner/fake-repo/commits/SHA/status
+GET /repos/fake-owner/fake-repo/commits/SHA/statuses?per_page=100
+GET /repos/fake-owner/fake-repo/branches/main/protection/required_status_checks

@@ -236,8 +236,12 @@ const TRACES: &[&str] = &[
     "headless-tick-ci-red",
     "headless-verify-ci",
     "merge",
+    "mine-open-pr",
     "poll",
     "poll-after-say",
+    "reassign-open-pr",
+    "resume-coordinator-open-pr",
+    "resume-open-pr",
     "say",
     "selftest",
     "status",
@@ -440,6 +444,47 @@ fn the_calls_of_a_done_without_a_run_and_of_selftest_read_the_workflows() {
         fake.run(&b.dir, &["agent", "selftest"])
     });
     assert_eq!(o.code, 0, "{}", o.all());
+    no_unhandled(&fake);
+}
+
+#[test]
+fn the_calls_of_mine_and_of_resume_with_an_open_pr() {
+    let (fake, c, b) = crew();
+    fake.file("AUTHORITY.md", AUTHORITY);
+    let all = || fake.requests();
+    let t = ticket(&fake, "trace: open pr", false);
+    taken(&fake, &c, &b, t);
+    let pr = fake.pr_for(t, &b.name);
+    fake.workflow_run(511, &pr.head, "pull_request", "success");
+    fake.check_run(611, 511, &pr.head, "test", "success");
+    let _ = fake.poll_json(&b);
+    let heads = std::slice::from_ref(&pr.head);
+
+    // the ticket is In Progress and its PR is open: `mine` looks for the PR and its CI; the
+    // `resume` of a dev agent reads no PR
+    traced(all, "mine-open-pr", heads, || run_ok(&fake, &b, &["mine"]));
+    traced(all, "resume-open-pr", heads, || {
+        run_ok(&fake, &b, &["resume"])
+    });
+    // the coordinator lists the open PRs of crew branches, each with its CI
+    traced(all, "resume-coordinator-open-pr", heads, || {
+        run_ok(&fake, &c, &["resume"])
+    });
+    // `reassign` looks for the work that the agent left: its open PR, the newest change first
+    traced(all, "reassign-open-pr", heads, || {
+        run_ok(
+            &fake,
+            &c,
+            &[
+                "reassign",
+                &t.to_string(),
+                "--reason",
+                "dead",
+                "--why",
+                "host crashed",
+            ],
+        )
+    });
     no_unhandled(&fake);
 }
 

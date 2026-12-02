@@ -1,0 +1,38 @@
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+GET /repos/fake-owner/fake-repo/contents/AUTHORITY.md
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*2
+GET /repos/fake-owner/fake-repo/contents/.crewboard.toml
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*2
+GET /repos/fake-owner/fake-repo
+GET /repos/fake-owner/fake-repo/branches/main
+GET /repos/fake-owner/fake-repo/rules/branches/main
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*2
+GET /user
+GET /repos/fake-owner/fake-repo/issues?labels=crew:selftest&per_page=10&state=open
+POST /repos/fake-owner/fake-repo/labels body=[color,description,name] name=crew:selftest
+POST /repos/fake-owner/fake-repo/issues body=[body,labels,title] labels=crew:selftest
+POST /repos/fake-owner/fake-repo/issues/12/comments body=[body] from=hermes@fake-b to=hermes@fake-b kind=ping re
+POST /repos/fake-owner/fake-repo/issues/12/comments body=[body] from=hermes@fake-b to=hermes@fake-b kind=pong re
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*2
+GET /repos/fake-owner/fake-repo/issues/comments?direction=desc&per_page=100&since=T&sort=updated
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*1
+DELETE /repos/fake-owner/fake-repo/issues/comments/N
+DELETE /repos/fake-owner/fake-repo/issues/comments/N
+GET /repos/fake-owner/fake-repo
+GET /repos/fake-owner/fake-repo/contents/.github/workflows
+POST /graphql query organization doc=76d41873a6264d69 vars=[l,n]
+POST /graphql mutation updateProjectV2ItemFieldValue doc=c660deb3189d4500 vars=[f,i,p,t] p=PVT_fake i=PVTI_hermes_fake-b f=PVTF_Capabilities
+POST /graphql query node doc=95d0459db8fb1bbf vars=[i] i=PVTI_hermes_fake-b
+POST /graphql mutation updateProjectV2DraftIssue doc=f3d881e61da63e12 vars=[b,d]
+POST /graphql mutation updateProjectV2ItemFieldValue doc=c660deb3189d4500 vars=[f,i,p,t] p=PVT_fake i=PVTI_hermes_fake-b f=PVTF_Heartbeat
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*2
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*2
+GET /repos/fake-owner/fake-repo/issues/comments?direction=desc&per_page=100&since=T&sort=updated
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*1
