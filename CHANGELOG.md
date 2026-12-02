@@ -40,6 +40,10 @@ Changed:
   scheduler unit that sets `CREWBOARD_WAKE_CMD` and runs `crewboard wake` without `--wake-cmd`
   now stops with "no wake command (--runtime, --wake-cmd or --tick)" (exit 64); put the command
   into `--wake-cmd`.
+- Code: the read of the commits of the default branch that `retro` makes (the reverts in the
+  window of the report) is behind the trait `Hosting`. One more request trace covers `retro`.
+  The list of files outside `src/github/` that name a GitHub call went from 22 to 21. No
+  behaviour changes.
 - Code: six more calls are behind the trait `Hosting`: one file of a repo and the names in a
   directory (the patch check of the owner route, the test command of `init --with-ci`), and
   for the rule of the default branch that `init` makes the three reads (is the branch

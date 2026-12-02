@@ -1084,7 +1084,6 @@ const STILL_NAMES_GITHUB: &[&str] = &[
     "src/ops/late.rs",
     "src/ops/maintainer.rs",
     "src/ops/repo_migration.rs",
-    "src/ops/retro.rs",
     "src/ops/selftest.rs",
     "src/ops/status.rs",
     "src/ops/tickets/owner_merge.rs",

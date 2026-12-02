@@ -78,6 +78,15 @@ pub struct RepoFile {
     pub sha: String,
 }
 
+/// One commit of a branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitInfo {
+    pub sha: String,
+    /// The time of the commit as the server writes it (not parsed).
+    pub date: String,
+    pub message: String,
+}
+
 /// The answer to "which branches start with this text" ([`Hosting::first_branch_starting`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchMatch {
@@ -213,4 +222,17 @@ pub trait Hosting {
         repo: &str,
         name: &str,
     ) -> Result<(), BackendError>;
+
+    /// The commits of `repo` from the time `since` on, at most `max_pages` pages of 100, each
+    /// page read one time without a repeat. The request names no branch: the server gives the
+    /// commits of its default branch. `since` is a UTC timestamp as the server reads it
+    /// (`2026-01-02T03:04:05Z`) and goes into the request as it is. `truncated`: more commits
+    /// were left, and then `items` is empty: no part of a cut list counts. A commit without an
+    /// id, a time or a message is an error.
+    fn commits_since(
+        &self,
+        repo: &str,
+        since: &str,
+        max_pages: usize,
+    ) -> Result<Listed<CommitInfo>, BackendError>;
 }
