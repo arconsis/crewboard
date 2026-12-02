@@ -9,8 +9,9 @@
 //! field `Agent` and the signed messages stay the source of truth. A failed label write is
 //! therefore a warning, not a refusal.
 
-use crate::github::{Client, GhError, is_already_exists, optional};
-use serde_json::json;
+use crate::backend::record::Record;
+use crate::base::GhError;
+use crate::github::Client;
 
 /// Prefix of the per-agent label.
 pub const AGENT_PREFIX: &str = "agent: ";
@@ -51,20 +52,6 @@ pub fn stale_agent_labels(existing: &[String], keep: Option<&str>) -> Vec<String
         .collect()
 }
 
-/// Percent-encode a label name for a URL path.
-pub fn encode_path(s: &str) -> String {
-    let mut o = String::new();
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                o.push(b as char)
-            }
-            _ => o.push_str(&format!("%{b:02X}")),
-        }
-    }
-    o
-}
-
 fn ensure_label(
     client: &Client,
     repo: &str,
@@ -74,40 +61,18 @@ fn ensure_label(
 ) -> Result<(), GhError> {
     // Under the write cap of a wake, one read saves a counted write for a label that exists
     // (spec/agents#write-cap-per-wake). Without a cap the post alone is cheaper.
-    if client.write_cap_active()
-        && client
-            .get(&format!("repos/{repo}/labels/{}", encode_path(name)))
-            .is_ok()
-    {
+    if client.write_cap_active() && client.label_exists(repo, name) {
         return Ok(());
     }
-    match client.post(
-        &format!("repos/{repo}/labels"),
-        &json!({"name": name, "color": color, "description": desc}),
-    ) {
-        Ok(_) => Ok(()),
-        Err(e) if is_already_exists(&e) => Ok(()),
-        Err(e) => Err(e),
-    }
+    client.create_label(repo, name, color, desc)
 }
 
 fn add(client: &Client, repo: &str, issue: u64, name: &str) -> Result<(), GhError> {
-    client
-        .post(
-            &format!("repos/{repo}/issues/{issue}/labels"),
-            &json!({"labels": [name]}),
-        )
-        .map(|_| ())
+    client.add_label(repo, issue, name)
 }
 
 fn remove(client: &Client, repo: &str, issue: u64, name: &str) -> Result<(), GhError> {
-    // a 404 says the label is not on the issue: that is the wanted state
-    optional(client.send(
-        "DELETE",
-        &format!("repos/{repo}/issues/{issue}/labels/{}", encode_path(name)),
-        None,
-    ))
-    .map(|_| ())
+    client.remove_label(repo, issue, name)
 }
 
 /// Set `agent: <new>` (created on first use) and remove every other agent label of the
@@ -209,14 +174,5 @@ mod tests {
         assert_eq!(stale_agent_labels(&two, Some("c@x")).len(), 2);
         // an issue without agent labels: nothing to remove
         assert!(stale_agent_labels(&["crew:work".to_string()], Some("a@x")).is_empty());
-    }
-
-    #[test]
-    fn a_label_name_is_encoded_for_a_url_path() {
-        assert_eq!(
-            encode_path("agent: hermes@host-b"),
-            "agent%3A%20hermes%40host-b"
-        );
-        assert_eq!(encode_path("needs-owner"), "needs-owner");
     }
 }

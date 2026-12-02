@@ -172,9 +172,9 @@ caller is `src/builtin_workflows.rs`. A status update is posted from one file,
 `src/ops/report_status.rs`.
 The fourth is `Record` (`src/backend/record.rs`, implemented in `src/github/record.rs`). It has
 the calls for an issue that the ticket commands make: the read, the creation, the write of the
-body, the reopen and the lists by label. Not behind it yet: the comments of an issue, the
-labels, the close of an issue, and the issue calls of `init`, `selftest` and
-`doctor --repo-move`.
+body, the reopen, the lists by label, and the label calls of `src/labels.rs`. Not behind it yet:
+the comments of an issue, the close of an issue, and the issue and label calls of `init`,
+`selftest` and `doctor --repo-move`.
 Every other read and every write still calls GitHub directly.
 `tests/layering.rs` lists the files outside `src/github/` that name a GitHub call; the list may
 only get shorter.

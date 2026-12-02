@@ -143,6 +143,8 @@ const ALLOWED: &[(&str, &str)] = &[
     ("headless", "error"),
     ("headless", "rules"),
     ("items", "backend"),
+    ("labels", "backend"),
+    ("labels", "base"),
     ("labels", "github"),
     ("late", "base"),
     ("late", "clock"),
@@ -1070,7 +1072,6 @@ const STILL_NAMES_GITHUB: &[&str] = &[
     "src/ctx/mod.rs",
     "src/ctx/token.rs",
     "src/feed.rs",
-    "src/labels.rs",
     "src/ops/agent/add/mod.rs",
     "src/ops/agent/add/setup.rs",
     "src/ops/agent/shim.rs",
@@ -1226,10 +1227,12 @@ fn only_the_board_calls_the_board_writes_of_the_backend() {
 /// The writes of an issue have a fixed set of callers: `ticket new` and `ticket split` create
 /// one, `split` writes the body of the old one, and the owner `move` and the safety net of the
 /// owner route open a closed one again. A file that names one of these three calls of
-/// `Record` and is not on this list fails the test. The test does not see a request that a
-/// file builds itself; the ratchet list above is the guard for that.
+/// `Record` and is not on this list fails the test. The same holds for the three label writes
+/// of `Record`: `src/labels.rs` is the one file outside the seam that names them. The test
+/// does not see a request that a file builds itself (`init` and `selftest` create labels and
+/// issues that way); the ratchet list above is the guard for that.
 #[test]
-fn the_issue_writes_of_the_backend_have_a_fixed_set_of_callers() {
+fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
     let marks = ["create_issue(", "set_issue_body(", "reopen_issue("];
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
     let callers: Vec<String> = source_files()
@@ -1260,6 +1263,34 @@ fn the_issue_writes_of_the_backend_have_a_fixed_set_of_callers() {
             "src/ops/tickets/split.rs",
         ],
         "the files of src/ that name a write of an issue"
+    );
+    // the label writes of `Record`
+    let label_marks = ["create_label(", "add_label(", "remove_label("];
+    let labellers: Vec<String> = source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src")
+        .filter(|f| {
+            let text = fs::read_to_string(&f.path).unwrap();
+            label_marks.iter().any(|m| text.contains(m))
+        })
+        .map(|f| {
+            f.path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        labellers,
+        [
+            "src/backend/record.rs",
+            "src/github/record.rs",
+            "src/labels.rs",
+        ],
+        "the files of src/ that name a write of a label"
     );
 }
 

@@ -1,7 +1,7 @@
 //! The record: the threads that hold the signed messages (facts 1 to 7 of
 //! `docs/design/backend-contract.md`). This step has the issue itself: read one, create one,
-//! write its body, open it again, and the lists by label. The comments of an issue are not
-//! behind this trait yet.
+//! write its body, open it again, the lists by label, and the labels of an issue. The comments
+//! of an issue are not behind this trait yet.
 
 use crate::base::BackendError;
 
@@ -73,4 +73,23 @@ pub trait Record {
         label: &str,
         n: usize,
     ) -> Result<Vec<IssueSummary>, BackendError>;
+
+    /// Does `repo` have the label `name`? A read that fails is `false`.
+    fn label_exists(&self, repo: &str, name: &str) -> bool;
+
+    /// Create the label `name` in `repo`. A label that exists already is no error.
+    fn create_label(
+        &self,
+        repo: &str,
+        name: &str,
+        color: &str,
+        description: &str,
+    ) -> Result<(), BackendError>;
+
+    /// Put the label `name` on issue `number`. The label must exist in the repo.
+    fn add_label(&self, repo: &str, number: u64, name: &str) -> Result<(), BackendError>;
+
+    /// Take the label `name` off issue `number`. A label that is not on the issue is no
+    /// error: that is the wanted state.
+    fn remove_label(&self, repo: &str, number: u64, name: &str) -> Result<(), BackendError>;
 }
