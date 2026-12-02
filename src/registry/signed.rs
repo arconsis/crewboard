@@ -137,8 +137,9 @@ pub enum Copies<'a> {
     /// reader feeds counts, a later one is the copy. The readers feed in the order of the ids
     /// (`audit` by creation time, then id: see there). The set covers what the reader feeds.
     ///
-    /// Open decision: a reader that feeds a part of an issue (one comment, the comments of
-    /// one day) does not see a copy whose original is outside that part.
+    /// A reader that feeds a part of an issue does not see a copy whose original is outside
+    /// that part. The day counts of the unattended coordinator read from
+    /// [`crate::protocol::replay::COPY_LOOKBACK_SECS`] before the day for this reason.
     Seen(&'a mut Seen),
     /// The copies that the reader knows: comment id of the copy -> id of the earlier comment
     /// ([`crate::events::copy_map`]).
