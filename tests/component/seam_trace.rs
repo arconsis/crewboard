@@ -237,6 +237,8 @@ const TRACES: &[&str] = &[
     "headless-merge-ci",
     "headless-tick-ci-red",
     "headless-verify-ci",
+    "init",
+    "init-with-ci",
     "merge",
     "mine-open-pr",
     "owner-move-closed",
@@ -730,6 +732,37 @@ fn the_calls_of_a_split_and_of_an_owner_move_of_a_closed_ticket() {
         assert_eq!(o.code, 0, "{}", o.all());
     });
     no_unhandled(&fake);
+}
+
+/// The calls of `init` on a new board: the project, the labels, the registry issue, the rule of
+/// the default branch (three reads, then the creation), and with `--with-ci` the reads of the
+/// repo files that pick the test command.
+#[test]
+fn the_calls_of_init_without_and_with_ci() {
+    for (name, last) in [("init", "--no-pr"), ("init-with-ci", "--with-ci")] {
+        let fake = FakeBoard::new();
+        let owner = tempfile::tempdir().unwrap();
+        let args = [
+            "init",
+            "--initiative",
+            INITIATIVE,
+            "--repo",
+            REPO,
+            "--project",
+            "15",
+            last,
+        ];
+        traced(
+            || fake.requests(),
+            name,
+            &[],
+            || {
+                let o = fake.run(owner.path(), &args);
+                assert_eq!(o.code, 0, "{}", o.all());
+            },
+        );
+        no_unhandled(&fake);
+    }
 }
 
 #[test]
