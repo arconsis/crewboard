@@ -239,6 +239,8 @@ const TRACES: &[&str] = &[
     "headless-verify-ci",
     "init",
     "init-with-ci",
+    "late-scan-poll",
+    "late-scan-status",
     "merge",
     "mine-open-pr",
     "owner-move-closed",
@@ -792,6 +794,27 @@ fn the_calls_of_retro_after_a_merge() {
         heads,
         || run_ok(&fake, &c, &["retro", "--initiative", INITIATIVE]),
     );
+    no_unhandled(&fake);
+}
+
+/// The late scan: a ticket In Progress with an open PR and green CI. `status` of the
+/// coordinator and the poll of the agent look for the PR (the newest change first, a page at a
+/// time) and read the CI of its head.
+#[test]
+fn the_calls_of_the_late_scan_with_an_open_pr() {
+    let (fake, c, b) = crew();
+    fake.file("AUTHORITY.md", AUTHORITY);
+    let all = || fake.requests();
+    let t = ticket(&fake, "trace: late scan", false);
+    taken(&fake, &c, &b, t);
+    let pr = fake.pr_for(t, &b.name);
+    fake.workflow_run(521, &pr.head, "pull_request", "success");
+    fake.check_run(621, 521, &pr.head, "test", "success");
+    let heads = std::slice::from_ref(&pr.head);
+    traced(all, "late-scan-status", heads, || {
+        run_ok(&fake, &c, &["status"])
+    });
+    traced(all, "late-scan-poll", heads, || fake.poll_json(&b));
     no_unhandled(&fake);
 }
 
