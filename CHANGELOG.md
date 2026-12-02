@@ -14,6 +14,10 @@ Added:
 
 Changed:
 
+- Tests: the guard of the project-neutral rule (`tests/neutral_names.rs`) says when it cannot
+  scan. Without the private name list it writes a `SKIPPED` line that shows also without
+  `--nocapture`, and a CI run carries a notice. `CREWBOARD_REQUIRE_NEUTRAL_NAMES=1` turns a
+  missing list into a failure (for the local gate of a maintainer). CI needs no list.
 - Docs: README, the landing page, Concepts, Getting started and the docs index name the
   maintainer group and link to [Maintainers](docs/guides/owner.md#maintainers). The retro
   suggestions and the maintainer group are marked "from 0.18.0". The design page says that both

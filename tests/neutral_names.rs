@@ -5,16 +5,23 @@
 //! file can be guessed by brute force). The path is `CREWBOARD_NEUTRAL_NAMES_FILE`, default
 //! `~/.config/crewboard-dev/neutral-names.txt`. One entry per line: `<byte length>:<FNV-1a 64
 //! hash in hex>` of the lower-case name, or the plain word; `scoped:` before an entry marks a
-//! name that only `tests/` and `src/` may hold; `#` starts a comment. Without the file the
-//! list test prints one line and passes. The scanner lower-cases every line of every tracked
-//! text file, hashes each window of a listed length and compares. A hit is reported as
-//! `file:line: text`; the hit text is the leak being reported.
+//! name that only `tests/` and `src/` may hold; `#` starts a comment. The scanner lower-cases
+//! every line of every tracked text file, hashes each window of a listed length and compares. A
+//! hit is reported as `file:line: text`; the hit text is the leak being reported.
+//!
+//! A run without the file cannot scan for the private names, and it says so: each list test
+//! writes a `SKIPPED` line to the standard error of the test process (not through the print
+//! macros, so the line shows also without `--nocapture`), and in GitHub Actions the scan adds a
+//! notice to the run. CI has no list and needs none: a green CI run means "the public checks
+//! passed", and the notice says that the scan for private names did not run. With
+//! `CREWBOARD_REQUIRE_NEUTRAL_NAMES=1` a missing file is a failure; the maintainer sets it for
+//! the local gate, which is where the scan runs.
 //!
 //! The checks that need no list (the word check, the structure checks, the scanner tests) stay
 //! in this file and always run.
 //!
-//! Like `md_links.rs`, this is a Rust test that reads `git ls-files`, so it runs on every OS in
-//! CI and needs no extra tool.
+//! Like `md_links.rs`, this is a Rust test that reads `git ls-files`, so it runs with the other
+//! tests and needs no extra tool.
 
 #![allow(
     clippy::unwrap_used,
@@ -93,14 +100,64 @@ fn parse_lists(text: &str) -> Lists {
     lists
 }
 
-/// The private lists, or `None` (after one line on stdout) when the file is absent.
-fn load_lists() -> Option<Lists> {
+/// With the value `1`, a run without the private list fails. For the local gate of a maintainer.
+const REQUIRE_ENV: &str = "CREWBOARD_REQUIRE_NEUTRAL_NAMES";
+
+/// What a list test does when the private list is absent.
+#[derive(Debug, PartialEq, Eq)]
+enum Absent {
+    /// Pass, after these lines: the `SKIPPED` line for the standard error and, in GitHub
+    /// Actions, a notice command for the standard output.
+    Skip {
+        line: String,
+        notice: Option<String>,
+    },
+    /// Fail with this text.
+    Fail(String),
+}
+
+/// The decision for a missing list. `required`: [`REQUIRE_ENV`] is `1`. `in_actions`: the run is
+/// a GitHub Actions job. `notice`: this test adds the notice (one test does, so a run has one).
+fn absent(test: &str, path: &Path, required: bool, in_actions: bool, notice: bool) -> Absent {
+    if required {
+        return Absent::Fail(format!(
+            "{test}: no name list at {} but {REQUIRE_ENV}=1",
+            path.display()
+        ));
+    }
+    Absent::Skip {
+        line: format!(
+            "SKIPPED {test}: no name list at {} (the scan for private names did not run; set {REQUIRE_ENV}=1 to make this a failure)\n",
+            path.display()
+        ),
+        notice: (in_actions && notice).then(|| {
+            // A workflow command counts only at the start of a line, and the harness may have
+            // written `test <name> ... ` to the same stream: start a new line first.
+            "\n::notice title=neutral_names::The scan for private names did not run: this run has no private name list. The public checks ran. A maintainer runs the scan in the local gate.\n".to_string()
+        }),
+    }
+}
+
+/// The private lists, or `None` when the file is absent (see [`absent`]). The lines go to the
+/// real streams of the process: the test harness captures only the print macros.
+fn load_lists(test: &str, notice: bool) -> Option<Lists> {
+    use std::io::Write;
     let path = list_path();
     match std::fs::read_to_string(&path) {
         Ok(text) => Some(parse_lists(&text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            println!("neutral_names: no list at {}; skipped", path.display());
-            None
+            let required = std::env::var(REQUIRE_ENV).as_deref() == Ok("1");
+            let in_actions = std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true");
+            match absent(test, &path, required, in_actions, notice) {
+                Absent::Fail(text) => panic!("{text}"),
+                Absent::Skip { line, notice } => {
+                    let _ = std::io::stderr().write_all(line.as_bytes());
+                    if let Some(n) = notice {
+                        let _ = std::io::stdout().write_all(n.as_bytes());
+                    }
+                    None
+                }
+            }
         }
         Err(e) => panic!("cannot read the name list {}: {e}", path.display()),
     }
@@ -173,7 +230,7 @@ fn check(
 
 #[test]
 fn tracked_files_name_no_private_names() {
-    let Some(lists) = load_lists() else {
+    let Some(lists) = load_lists("tracked_files_name_no_private_names", true) else {
         return;
     };
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -217,7 +274,7 @@ fn tracked_files_name_no_private_names() {
 #[test]
 fn the_private_list_is_not_empty() {
     // An emptied list would pass every scan.
-    let Some(lists) = load_lists() else {
+    let Some(lists) = load_lists("the_private_list_is_not_empty", false) else {
         return;
     };
     assert!(
@@ -238,6 +295,49 @@ fn the_private_list_is_not_empty() {
             .all(|e| e.0 < 64),
         "a name of 64 bytes or more"
     );
+}
+
+#[test]
+fn a_run_without_the_list_says_so_and_fails_only_when_the_list_is_required() {
+    let path = Path::new("/nowhere/neutral-names.txt");
+    // required: a failure that names the file and the variable
+    let Absent::Fail(text) = absent("scan", path, true, true, true) else {
+        panic!("a required list that is absent must fail");
+    };
+    assert!(
+        text.contains("/nowhere/neutral-names.txt") && text.contains(REQUIRE_ENV),
+        "{text}"
+    );
+    // not required: a SKIPPED line that says what did not run; no notice outside GitHub Actions
+    let Absent::Skip { line, notice } = absent("scan", path, false, false, true) else {
+        panic!("a list that is not required must skip");
+    };
+    assert!(
+        line.starts_with("SKIPPED scan: no name list at /nowhere/neutral-names.txt")
+            && line.contains("did not run")
+            && line.ends_with('\n'),
+        "{line}"
+    );
+    assert_eq!(notice, None);
+    // in GitHub Actions the scan adds one notice; the other list test adds none
+    let Absent::Skip { notice, .. } = absent("scan", path, false, true, true) else {
+        panic!("a list that is not required must skip");
+    };
+    let n = notice.unwrap();
+    assert!(
+        n.starts_with("\n::notice title=neutral_names::") && n.ends_with('\n'),
+        "the command starts a line of its own: {n:?}"
+    );
+    assert_eq!(
+        n.trim().lines().count(),
+        1,
+        "a workflow command is one line"
+    );
+    assert!(!n.contains('%') && !n.contains('\r'), "{n:?}");
+    let Absent::Skip { notice, .. } = absent("list", path, false, true, false) else {
+        panic!("a list that is not required must skip");
+    };
+    assert_eq!(notice, None);
 }
 
 #[test]
