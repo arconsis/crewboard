@@ -4,10 +4,10 @@ use crate::config::BoardConfig;
 use crate::protocol::header::Message;
 use crate::protocol::names::{Kind, Re};
 use crate::protocol::replay::{Replay, Seen};
+use crate::registry::signed::{self, Copies, Joins, Signed, Signer, Why};
 use crate::registry::{CREW_PREFIX, Trust, TrustSpan};
 use crate::rules::status::{BlockReason, Status};
 use crate::rules::{Actor, Role};
-use crate::signed::{self, Copies, Joins, Signed, Signer, Why};
 use std::collections::HashSet;
 
 /// Who wrote a verified comment.

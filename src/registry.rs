@@ -26,8 +26,11 @@ use crate::protocol::names::{AgentName, Kind, To};
 use crate::protocol::replay::{Replay, Seen};
 use crate::rules::Role;
 use crate::rules::fields::Field;
+use signed::{Copies, Joins, Signed, Signer, Why};
 use ssh_key::{HashAlg, PublicKey};
 use std::collections::{BTreeMap, HashMap};
+
+pub(crate) mod signed;
 
 pub const CREW_PREFIX: &str = crate::protocol::header::PREFIX;
 
@@ -268,11 +271,6 @@ fn signed_join(c: &Comment, former: &[FormerRepo]) -> Option<(Message, JoinInfo)
     Some((msg, join))
 }
 
-/// The signature of the header of a comment, if it parses.
-fn join_sig(c: &Comment) -> Option<String> {
-    Message::parse(&c.body).ok().map(|m| m.header.sig)
-}
-
 /// Verify a join comment against the key it carries and the replay window. Returns the join if
 /// it is valid. `former` is the list of former names for the repo of `c`
 /// (`BoardConfig::former_for`).
@@ -433,19 +431,51 @@ pub fn resolve(cfg: &BoardConfig, comments: &[Comment]) -> Registry {
             if c.edited() {
                 continue;
             }
-            let former = cfg.former_for(&c.repo);
-            let Some(join) = verify_join(c, former) else {
-                apply_left_marker(&mut reg, c, former, &mut seen);
+            let Ok(msg) = Message::parse(&c.body) else {
                 continue;
             };
-            // A copy of a join inside the window changes nothing (spec/messages#replay-window).
-            if let Some(sig) = join_sig(c)
-                && let Err(r) = seen.first_use(join.name.as_str(), &sig, c.id)
-            {
-                reg.notes
-                    .push(format!("join comment {} ignored: {r}", c.id));
+            // Two kinds of signed comments change the log: a join request, and a left marker
+            // or a stopping notice of an agent. Only these go to the check, so only these
+            // count for the copy rule of the log.
+            let joinish = msg.header.kind == Kind::Request && msg.header.to == To::Owner;
+            let marker = Marker::of(&msg);
+            if !joinish && marker.is_none() {
                 continue;
             }
+            let checked = signed::check(
+                c,
+                msg,
+                cfg,
+                &signed::OpenSpans(&reg),
+                Joins::InRegistry,
+                Copies::Seen(&mut seen),
+            );
+            let join = match checked {
+                Ok(Signed {
+                    by: Signer::Join(join),
+                    ..
+                }) => *join,
+                Ok(Signed {
+                    msg,
+                    by: Signer::Agent(()),
+                }) => {
+                    if let (Some(marker), Some(entry)) =
+                        (marker, reg.agents.get_mut(msg.header.from.as_str()))
+                    {
+                        marker.apply(entry, c.id);
+                    }
+                    continue;
+                }
+                // A copy of a join inside the window changes nothing
+                // (spec/messages#replay-window).
+                Err(r) => {
+                    if let (true, Why::Copy(replay)) = (joinish, &r.why) {
+                        reg.notes
+                            .push(format!("join comment {} ignored: {replay}", c.id));
+                    }
+                    continue;
+                }
+            };
             let key = join.name.to_string();
             let entry = reg.agents.entry(key.clone()).or_insert_with(|| AgentEntry {
                 name: key.clone(),
@@ -492,47 +522,36 @@ pub fn resolve(cfg: &BoardConfig, comments: &[Comment]) -> Registry {
     reg
 }
 
-/// A signed `info` of an agent with an open span and the line `lifecycle: left` ends that span.
-/// A signed `info` that the agent is stopping (draining) records a stop and keeps the span open.
-/// The signature is checked with the join key, and the author must be the account of the agent.
-/// A marker of another name or account, with a bad signature, or from an agent without an open
-/// span, is ignored.
-fn apply_left_marker(reg: &mut Registry, c: &Comment, former: &[FormerRepo], seen: &mut Seen) {
-    use crate::protocol::acts::{Act, parse};
-    let Ok(msg) = Message::parse(&c.body) else {
-        return;
-    };
-    let left = match parse(Some(msg.header.kind), &msg.body) {
-        Act::Left => true,
-        Act::Stopping { name } if name == msg.header.from.as_str() => false,
-        _ => return,
-    };
-    let Some(entry) = reg.agents.get_mut(msg.header.from.as_str()) else {
-        return;
-    };
-    let Some(key) = entry.join.as_ref().and_then(|j| j.key()) else {
-        return;
-    };
-    if entry.login().is_none_or(|l| !c.by(l)) {
-        return;
+/// What a signed `info` of an agent does to its entry of the log. With the line
+/// `lifecycle: left` it ends the open span. As a notice that the agent is stopping (draining) it
+/// records a stop and keeps the span open. The registry log applies it only when the message
+/// passes [`signed::check`] for an agent with an open span ([`signed::OpenSpans`]): signed with
+/// the join key, by the account of the agent. A marker of another name or account, with a bad
+/// signature, or from an agent without an open span, is ignored.
+#[derive(Clone, Copy)]
+enum Marker {
+    Left,
+    Stopping,
+}
+
+impl Marker {
+    fn of(msg: &Message) -> Option<Marker> {
+        use crate::protocol::acts::{Act, parse};
+        match parse(Some(msg.header.kind), &msg.body) {
+            Act::Left => Some(Marker::Left),
+            Act::Stopping { name } if name == msg.header.from.as_str() => Some(Marker::Stopping),
+            _ => None,
+        }
     }
-    if entry.open_span().is_none()
-        || c.verify(&msg, &key, former).is_err()
-        || c.check_ts(&msg).is_err()
-    {
-        return;
-    }
-    if seen
-        .first_use(msg.header.from.as_str(), &msg.header.sig, c.id)
-        .is_err()
-    {
-        return;
-    }
-    if left {
-        entry.close_span(c.id);
-        entry.depart(Departure::Left(c.id));
-    } else {
-        entry.depart(Departure::Stopping(c.id));
+
+    fn apply(self, entry: &mut AgentEntry, comment_id: u64) {
+        match self {
+            Marker::Left => {
+                entry.close_span(comment_id);
+                entry.depart(Departure::Left(comment_id));
+            }
+            Marker::Stopping => entry.depart(Departure::Stopping(comment_id)),
+        }
     }
 }
 

@@ -19,9 +19,9 @@ use crate::owner_cmd::{self, OwnerCommand};
 use crate::protocol::header::Message;
 use crate::protocol::names::{AgentName, Kind, To};
 use crate::protocol::replay::{Replay, Seen};
+use crate::registry::signed::{self, Copies, Joins, Signer, Why};
 use crate::registry::{CREW_PREFIX, Trust, is_join_request, wrong_account};
 use crate::rules::Role;
-use crate::signed::{self, Copies, Joins, Signer, Why};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -530,11 +530,11 @@ fn classify_message(c: &Comment, env: &FilterEnv<'_>) -> Classified {
     let mine = *from == *env.me;
     let (class, to) = match signed.by {
         // A join request is signed by the key it carries; the registry decides later.
-        Signer::Join if mine => return Classified::Skip(SkipReason::OwnMessage),
-        Signer::Join if env.my_role == Some(Role::Coordinator) => {
+        Signer::Join(_) if mine => return Classified::Skip(SkipReason::OwnMessage),
+        Signer::Join(_) if env.my_role == Some(Role::Coordinator) => {
             (EventClass::Registry, "owner".to_string())
         }
-        Signer::Join => return Classified::Skip(SkipReason::NotForMe),
+        Signer::Join(_) => return Classified::Skip(SkipReason::NotForMe),
         Signer::Agent(_) => {
             let for_me = match &msg.header.to {
                 To::Agent(a) => a == env.me,
