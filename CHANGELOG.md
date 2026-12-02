@@ -9,6 +9,11 @@ Fixed:
 - `watch`: a byte-equal copy of a genuine selftest ping counted as one more genuine ping, so the
   10-minute window in which a selftest forgery stays quiet started again from the copy. A copy
   of a ping is now no ping, as a copy of any other message is no message.
+- Unattended coordinator: a byte-equal copy of a stamped message of the day before, posted in
+  the first minutes of a UTC day, counted as a message of the new day in the daily caps and in
+  the daily digest, because the read started at midnight and did not see the original. The read
+  starts 20 minutes before the day now; the counts still take only the messages of the day. A
+  count that a host stored on the day of the update stays as the floor of that day.
 - `watch`, `status` and `audit` reported `bad-signature` for a correctly signed `request` to
   the owner in the registry issue (`crewboard say <registry issue> --to owner --kind request`
   of an approved agent), because they read every such message as a join request. A join

@@ -19,6 +19,7 @@ use crate::items::ItemSnapshot;
 use crate::ops::{AgentCtx, World};
 use crate::protocol::acts::{Act, has_unattended_line, unattended_line};
 use crate::protocol::names::{Kind, To};
+use crate::protocol::replay::COPY_LOOKBACK_SECS;
 use crate::rules::Refusal;
 use crate::services::ticket_loader::{Ticket, read_messages};
 use crate::state::{NOTE_KEEP_SECS, StateCache, TickState, TicketFloor, UnattendedFeed};
@@ -106,18 +107,11 @@ fn load_day(ac: &AgentCtx, world: &World, now: i64, cache: &mut StateCache) -> C
             asks: s.asks,
         });
         let etag = seen.as_ref().and_then(|s| s.etag.as_deref());
-        let count = match crate::feed::feed_since_unresolved(&ac.ctx.client, repo, start, etag)? {
+        let since = day_read_since(start);
+        let count = match crate::feed::feed_since_unresolved(&ac.ctx.client, repo, since, etag)? {
             None => seen_count,
             Some(feed) => {
-                let mut by_issue: BTreeMap<u64, Vec<Comment>> = BTreeMap::new();
-                for c in feed.comments {
-                    by_issue.entry(c.issue).or_default().push(c);
-                }
-                let mut read = DayCount::default();
-                for comments in by_issue.values() {
-                    let msgs = verified_messages(comments, cfg, &world.trust);
-                    read = read.with(verdicts_on_day(&msgs, start));
-                }
+                let read = count_of_day(feed.comments, cfg, &world.trust, start);
                 let count = read.at_least(seen_count);
                 cache.tick.unattended_feed.insert(
                     crate::base::repo_key(repo),
@@ -145,6 +139,36 @@ fn load_day(ac: &AgentCtx, world: &World, now: i64, cache: &mut StateCache) -> C
     })
 }
 
+/// Where the read of the comments of a day starts: [`COPY_LOOKBACK_SECS`] (and a second) before
+/// the day. A
+/// copy of a message is created at most that long after its original, so every copy of the day
+/// finds its original in the read and is no message ([`verified_messages`]). The counts take
+/// only the messages created in the day.
+fn day_read_since(start: i64) -> i64 {
+    // one second more: the read does not depend on whether `since` of GitHub includes its time
+    start - COPY_LOOKBACK_SECS - 1
+}
+
+/// The stamped messages of the day from `start` in `comments`, the comments of one repo
+/// ([`day_read_since`]).
+fn count_of_day(
+    comments: Vec<Comment>,
+    cfg: &crate::config::BoardConfig,
+    trust: &crate::registry::Trust,
+    start: i64,
+) -> DayCount {
+    let mut by_issue: BTreeMap<u64, Vec<Comment>> = BTreeMap::new();
+    for c in comments {
+        by_issue.entry(c.issue).or_default().push(c);
+    }
+    let mut read = DayCount::default();
+    for comments in by_issue.values() {
+        let msgs = verified_messages(comments, cfg, trust);
+        read = read.with(verdicts_on_day(&msgs, start));
+    }
+    read
+}
+
 /// What the stamped messages of the UTC day `[start, end)` say, for the daily digest: one read
 /// of the comment feed per repo of the initiative, from `start`. The read has no memo: the
 /// digest asks once per day, for a day that is over. Only verified messages of a coordinator
@@ -158,7 +182,8 @@ pub(crate) fn load_day_report(
     let cfg = &ac.ctx.cfg;
     let mut report = crate::unattended::DayReport::default();
     for repo in &cfg.repos {
-        let Some(feed) = crate::feed::feed_since_unresolved(&ac.ctx.client, repo, start, None)?
+        let since = day_read_since(start);
+        let Some(feed) = crate::feed::feed_since_unresolved(&ac.ctx.client, repo, since, None)?
         else {
             continue;
         };
@@ -714,6 +739,95 @@ pub(crate) fn board_need(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// claude@a is the approved coordinator of the test board.
+    fn coordinator_board() -> (
+        crate::config::BoardConfig,
+        crate::registry::Trust,
+        ssh_key::PrivateKey,
+    ) {
+        use crate::registry::tests::{cfg, join_comment, owner, pub_line};
+        let key = crate::protocol::signature::generate_key().unwrap();
+        let cfg = cfg();
+        let reg = crate::registry::resolve(
+            &cfg,
+            &[
+                join_comment(1, "claude@a", &key, "PVTI_a"),
+                owner(2, "/crew approve claude@a role=coordinator"),
+            ],
+        );
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("Key".into(), pub_line(&key, "claude@a"));
+        fields.insert("State".into(), "active".into());
+        let item = ItemSnapshot {
+            id: "PVTI_a".into(),
+            updated_at: "2026-10-15T14:00:00Z".into(),
+            item_type: "DRAFT_ISSUE".into(),
+            project_number: Some(15),
+            issue_state: None,
+            fields,
+        };
+        let items = std::collections::HashMap::from([("PVTI_a".to_string(), item)]);
+        let trust = crate::registry::build_trust(&reg, &items, 15);
+        assert!(trust.get("claude@a").is_some(), "{:?}", trust.problems);
+        (cfg, trust, key)
+    }
+
+    /// A stamped answer of claude@a, created `created` and signed `ahead` seconds after it.
+    fn stamped(key: &ssh_key::PrivateKey, id: u64, created: i64, ahead: i64) -> Comment {
+        use crate::protocol::names::{AgentName, Re, Timestamp};
+        use crate::protocol::signature::{Outgoing, sign_message};
+        let mut c = crate::comments::tests::comment(id, "owner-login", "");
+        c.created_epoch = created;
+        c.updated_epoch = created;
+        let msg = sign_message(
+            key,
+            &c.issue_ref(),
+            Outgoing {
+                from: AgentName::parse("claude@a").unwrap(),
+                to: To::All,
+                kind: Kind::Answer,
+                re: Re::None,
+                ts: Timestamp::parse(&crate::clock::format_ts(created + ahead)).unwrap(),
+            },
+            &format!("noted\n{}\n", unattended_line(0, 10)),
+        )
+        .unwrap();
+        c.body = msg.to_comment();
+        c
+    }
+
+    #[test]
+    fn a_copy_of_a_message_of_the_day_before_is_no_message_of_the_day() {
+        let (cfg, trust, key) = coordinator_board();
+        let start = 1_792_108_800; // a UTC midnight
+        // the widest gap: the original is signed 5 min ahead of its creation, and the copy is
+        // created 15 min after that signed time, right at the start of the day
+        let original = stamped(&key, 10, start - COPY_LOOKBACK_SECS, 300);
+        let mut copy = original.clone();
+        copy.id = 11;
+        copy.created_epoch = start;
+        copy.updated_epoch = start;
+        let read_from = |since: i64| -> Vec<Comment> {
+            [original.clone(), copy.clone()]
+                .into_iter()
+                .filter(|c| c.updated_epoch >= since)
+                .collect()
+        };
+        // the read of the day sees the original, so the copy is no message
+        let read = read_from(day_read_since(start));
+        assert_eq!(read.len(), 2);
+        assert_eq!(count_of_day(read, &cfg, &trust, start).messages, 0);
+        // control: a read from the start of the day alone counts the copy
+        let from_start = read_from(start);
+        assert_eq!(from_start.len(), 1);
+        assert_eq!(count_of_day(from_start, &cfg, &trust, start).messages, 1);
+        // a genuine message of the day still counts
+        let today = stamped(&key, 12, start + 60, 0);
+        let mut both = read_from(day_read_since(start));
+        both.push(today);
+        assert_eq!(count_of_day(both, &cfg, &trust, start).messages, 1);
+    }
 
     #[test]
     fn the_floor_of_a_ticket_has_one_key_for_every_letter_case_of_the_repo() {

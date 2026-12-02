@@ -17,6 +17,7 @@ use crate::support::headless::{Hub, PR, SHA, Scenario, TICKET};
 use crewboard::clock::now_epoch;
 use crewboard::protocol::acts::{is_verified_by_unattended, unattended_line};
 use crewboard::protocol::names::Kind;
+use crewboard::protocol::replay::COPY_LOOKBACK_SECS;
 use crewboard::state::StateCache;
 
 const MERGE: &str = "unattended_coordinator: verify-and-merge\n";
@@ -1206,9 +1207,10 @@ fn digest_body(h: &Hub) -> String {
     ups[0].2.clone()
 }
 
-/// The reads of the comment feed from the start of the UTC day before today.
+/// The reads of the comment feed for the UTC day before today: from 20 minutes before it, so
+/// that a copy finds its original.
 fn yesterday_feed_reads(h: &Hub) -> usize {
-    let start = now_epoch() - now_epoch().rem_euclid(86_400) - 86_400;
+    let start = now_epoch() - now_epoch().rem_euclid(86_400) - 86_400 - COPY_LOOKBACK_SECS - 1;
     let since = format!("since={}", crewboard::clock::format_ts(start));
     h.requests()
         .iter()
