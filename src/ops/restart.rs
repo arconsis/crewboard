@@ -11,10 +11,10 @@ use super::lifecycle::{owner_commands, owner_paused};
 use super::mine::select_mine;
 use super::tickets::{load_world_cached, me_of};
 use super::{AgentCtx, load_world};
+use crate::backend::hosting::{Hosting, Order};
 use crate::config::LoopConfig;
 use crate::cursor::Cursor;
 use crate::error::CbResult;
-use crate::github::api::pulls::{self, Order};
 use crate::rules::Role;
 use crate::rules::evidence::CiFacts;
 use crate::rules::fields::Field;
@@ -236,7 +236,7 @@ pub fn dev_block(rows: &[TicketRow], me: &str, events: usize, rearm: &str) -> St
 fn open_crew_prs(ac: &AgentCtx, prefix: &str) -> CbResult<Vec<PrLine>> {
     let mut out = Vec::new();
     for repo in &ac.ctx.cfg.repos {
-        for pr in pulls::list_open(&ac.ctx.client, repo, Order::Created)? {
+        for pr in ac.ctx.client.open_pulls(repo, Order::Created)? {
             if !pr.head_ref.starts_with(prefix) || out.len() >= 30 {
                 continue;
             }

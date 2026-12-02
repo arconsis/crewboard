@@ -14,12 +14,7 @@ pub mod users;
 
 use crate::github::GhError;
 
-/// A list read with a bound: the items, and whether more were left after the last page read.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Listed<T> {
-    pub items: Vec<T>,
-    pub truncated: bool,
-}
+pub use crate::backend::hosting::Listed;
 
 /// `repos/<owner>/<name>` for `owner/name`.
 fn repo_path(repo: &str) -> Result<String, GhError> {

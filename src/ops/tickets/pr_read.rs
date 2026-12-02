@@ -1,10 +1,10 @@
 //! What GitHub says about a candidate PR, for the commands that judge a merged PR
 //! (`owner_merge`, `merged_pr`, `merged_unverified`).
 
+use crate::backend::hosting::{Hosting, Pull};
+use crate::backend::optional;
 use crate::ctx::Ctx;
 use crate::error::CbResult;
-use crate::github::api::pulls;
-use crate::github::optional;
 
 /// What GitHub says about a candidate PR, as far as the judgement needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +31,7 @@ impl MergedPr {
         format!("https://github.com/{}/pull/{}", self.repo, self.number)
     }
 
-    fn from_pull(repo: &str, number: u64, p: pulls::Pull) -> MergedPr {
+    fn from_pull(repo: &str, number: u64, p: Pull) -> MergedPr {
         MergedPr {
             repo: repo.to_string(),
             number,
@@ -48,6 +48,6 @@ impl MergedPr {
 }
 
 pub(super) fn read_pr(ctx: &Ctx, repo: &str, number: u64) -> CbResult<Option<MergedPr>> {
-    let got = optional(pulls::get(&ctx.client, repo, number))?;
+    let got = optional(ctx.client.pull(repo, number))?;
     Ok(got.map(|p| MergedPr::from_pull(repo, number, p)))
 }

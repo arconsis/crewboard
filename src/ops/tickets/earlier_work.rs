@@ -12,9 +12,9 @@
 //! The read is a help: a read that fails never blocks the reassign.
 
 use super::pr_evidence::fetch_pr;
+use crate::backend::hosting::{Hosting, Order, PullSummary};
 use crate::base::ids::{self, RuleId};
 use crate::error::{CbError, CbResult};
-use crate::github::api::pulls::{self, Order, PullSummary};
 use crate::ops::AgentCtx;
 use crate::protocol::acts::EarlierWork;
 use crate::rules::evidence::{branch_ticket, parse_pr_url};
@@ -66,12 +66,15 @@ pub(crate) fn find(ac: &AgentCtx, repo: &str, issue: u64, agent: &str) -> Option
     let prefix = crate::ctx::load_authority_quiet(&ac.ctx)
         .unwrap_or_default()
         .branch_prefix();
-    let warn = |e: crate::github::GhError| {
+    let warn = |e: crate::base::BackendError| {
         eprintln!(
             "crewboard: warning: the work of {agent} on {repo}#{issue} was not read ({e}); the notice names no PR"
         );
     };
-    let prs = pulls::list_open(&ac.ctx.client, repo, Order::Updated)
+    let prs = ac
+        .ctx
+        .client
+        .open_pulls(repo, Order::Updated)
         .map_err(warn)
         .ok()?;
     if let Some(found) = pr_in_list(&prs, repo, &prefix, agent, issue) {

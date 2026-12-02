@@ -37,6 +37,12 @@ Fixed:
 
 Changed:
 
+- Code: the reads of a pull request (one PR, the open ones, the files of one) are behind a
+  trait (`Hosting` in `src/backend/hosting.rs`, implemented in `src/github/hosting.rs`). `mine`,
+  `resume`, `status`, `done`, `verify`, the search for earlier work and every command that reads
+  a PR through them (the wake, the evidence of `merge`, the judgement of an owner merge) use it.
+  Four more request traces cover `mine`, the `resume` of the coordinator and `reassign`. The list of files outside `src/github/` that name a
+  GitHub call went from 42 to 38. No behaviour changes.
 - Code: the reads that say whether checks run for crew branches (the workflow files, the base
   branch and its rules, the default branch) are behind the trait `Checks`. They moved from
   `src/services/ci_triggers.rs` to `src/github/checks.rs`. Two more request traces cover them.

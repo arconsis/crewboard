@@ -1,9 +1,10 @@
 //! The PR and CI evidence that `done`, `verify` and `merge` read: PR head and files, named CI runs, the judgement of a missing CI run.
 
+use crate::backend::hosting::Hosting;
+use crate::backend::optional;
+use crate::base::GhError;
 use crate::base::ids;
 use crate::error::{CbError, CbResult};
-use crate::github::api::pulls;
-use crate::github::{GhError, optional};
 use crate::ops::AgentCtx;
 use crate::protocol::acts::EvidenceMsg;
 use crate::rules::Refusal;
@@ -95,7 +96,7 @@ pub(super) fn fetch_pr_based(
     repo: &str,
     number: u64,
 ) -> CbResult<(PrFacts, PrBase)> {
-    let Some(pr) = optional(pulls::get(&ac.ctx.client, repo, number))? else {
+    let Some(pr) = optional(ac.ctx.client.pull(repo, number))? else {
         return Err(CbError::refused(
             ids::EVIDENCE_PR_MISSING,
             format!("PR {repo}#{number} does not exist"),
@@ -145,7 +146,10 @@ pub(super) fn fetch_pr_files_upto(
     number: u64,
     max: usize,
 ) -> CbResult<PrFileList> {
-    let listed = pulls::files(&ac.ctx.client, repo, number, max.div_ceil(100).max(1))?;
+    let listed = ac
+        .ctx
+        .client
+        .pull_files(repo, number, max.div_ceil(100).max(1))?;
     Ok(PrFileList {
         previous: listed
             .items
