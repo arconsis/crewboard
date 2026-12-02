@@ -253,6 +253,10 @@ fn cases(k: &Keys) -> Vec<(&'static str, Vec<Comment>)> {
     all.extend(copies_and_spans(k));
     all.extend(pings(k));
     all.extend(registry_issue(k));
+    all.extend(markers(k));
+    all.extend(joins_and_spans(k));
+    all.extend(more_markers(k));
+    all.extend(more_joins(k));
     all
 }
 
@@ -708,6 +712,280 @@ fn registry_issue(k: &Keys) -> Vec<(&'static str, Vec<Comment>)> {
     ]
 }
 
+/// A message of hermes@b in the registry issue with the kind `info` and the body `body`.
+fn info_b(k: &Keys, id: u64, body: String) -> Post<'_> {
+    Post {
+        kind: Kind::Info,
+        body,
+        issue: REGISTRY,
+        ..b(k, id)
+    }
+}
+
+fn markers(k: &Keys) -> Vec<(&'static str, Vec<Comment>)> {
+    use crate::protocol::acts::{left_body, stopping_body};
+    let left = |id: u64| info_b(k, id, left_body("hermes@b"));
+    let stopping = info_b(k, 240, stopping_body("hermes@b", "none")).make();
+    let left_1 = left(243).make();
+    vec![
+        ("registry: a stopping notice", vec![stopping.clone()]),
+        (
+            "registry: a stopping notice and a copy of it",
+            vec![stopping.clone(), copy_of(&stopping, 241, 60)],
+        ),
+        (
+            "registry: a stopping notice that names another agent",
+            vec![info_b(k, 242, stopping_body("claude@a", "none")).make()],
+        ),
+        (
+            "registry: a left marker and a copy of it",
+            vec![left_1.clone(), copy_of(&left_1, 244, 60)],
+        ),
+        (
+            "registry: a left marker of an agent that left",
+            vec![
+                Post {
+                    kind: Kind::Info,
+                    body: left_body("codex@c"),
+                    issue: REGISTRY,
+                    ..msg(245, "acc-c", &k.c, "codex@c")
+                }
+                .make(),
+            ],
+        ),
+        (
+            "registry: a left marker of an agent without a decision",
+            vec![
+                Post {
+                    kind: Kind::Info,
+                    body: left_body("echo@e"),
+                    issue: REGISTRY,
+                    ..msg(246, "acc-e", &k.e, "echo@e")
+                }
+                .make(),
+            ],
+        ),
+        (
+            "registry: a left marker with a wrong key",
+            vec![
+                Post {
+                    key: &k.a,
+                    ..left(247)
+                }
+                .make(),
+            ],
+        ),
+        (
+            "registry: a left marker that is edited",
+            vec![edited(left(248).make())],
+        ),
+        (
+            "registry: the left line in a report",
+            vec![
+                Post {
+                    kind: Kind::Report,
+                    ..left(249)
+                }
+                .make(),
+            ],
+        ),
+        (
+            "registry: a left marker on a ticket",
+            vec![
+                Post {
+                    issue: TICKET,
+                    ..left(250)
+                }
+                .make(),
+            ],
+        ),
+        (
+            "registry: a stopping notice, then the left marker",
+            vec![
+                info_b(k, 251, stopping_body("hermes@b", "none")).make(),
+                left(252).make(),
+            ],
+        ),
+        (
+            "registry: a left marker, then a message of the agent",
+            vec![left(253).make(), b(k, 254).make()],
+        ),
+    ]
+}
+
+/// A comment of the owner in the registry issue.
+fn owner_says(id: u64, text: &str) -> Comment {
+    let mut c = comment(id, "owner-login", text);
+    c.created_epoch += id as i64;
+    c.updated_epoch = c.created_epoch;
+    c
+}
+
+fn more_markers(k: &Keys) -> Vec<(&'static str, Vec<Comment>)> {
+    use crate::protocol::acts::{left_body, stopping_body};
+    let stopping = |id: u64| info_b(k, id, stopping_body("hermes@b", "none"));
+    let of = |id: u64, acc: &'static str, key, name: &'static str, body: String| {
+        Post {
+            kind: Kind::Info,
+            body,
+            issue: REGISTRY,
+            ..msg(id, acc, key, name)
+        }
+        .make()
+    };
+    let other = of(271, "acc-a", &k.b, "hermes@b", left_body("hermes@b"));
+    vec![
+        (
+            "registry: a stopping notice by another account",
+            vec![of(
+                260,
+                "acc-a",
+                &k.b,
+                "hermes@b",
+                stopping_body("hermes@b", "none"),
+            )],
+        ),
+        (
+            "registry: a stopping notice with a wrong key",
+            vec![
+                Post {
+                    key: &k.a,
+                    ..stopping(261)
+                }
+                .make(),
+            ],
+        ),
+        (
+            "registry: a stopping notice that is too old",
+            vec![
+                Post {
+                    ts: -3600,
+                    ..stopping(262)
+                }
+                .make(),
+            ],
+        ),
+        (
+            "registry: a stopping notice that is edited",
+            vec![edited(stopping(263).make())],
+        ),
+        (
+            "registry: a stopping notice of an agent that left",
+            vec![of(
+                264,
+                "acc-c",
+                &k.c,
+                "codex@c",
+                stopping_body("codex@c", "none"),
+            )],
+        ),
+        (
+            "registry: a left marker of a rejected agent",
+            vec![of(265, "acc-d", &k.d, "delta@d", left_body("delta@d"))],
+        ),
+        (
+            "registry: a stopping notice of an agent without a decision",
+            vec![of(
+                266,
+                "acc-e",
+                &k.e,
+                "echo@e",
+                stopping_body("echo@e", "none"),
+            )],
+        ),
+        (
+            "registry: the stop of the owner, a stopping notice, the left marker",
+            vec![
+                owner_says(267, "/crew stop hermes@b"),
+                stopping(268).make(),
+                info_b(k, 269, left_body("hermes@b")).make(),
+            ],
+        ),
+        (
+            "registry: a left marker by another account, then the same bytes by the agent",
+            vec![other.clone(), posted_by(copy_of(&other, 272, 60), "acc-b")],
+        ),
+        (
+            "registry: a broken header",
+            vec![{
+                let mut c = raw(275, "acc-b", &broken());
+                c.issue = REGISTRY;
+                c
+            }],
+        ),
+    ]
+}
+
+fn more_joins(k: &Keys) -> Vec<(&'static str, Vec<Comment>)> {
+    let join = |id: u64, acc: &'static str, key, name: &'static str, carried: &PrivateKey| {
+        Post {
+            to: "owner",
+            kind: Kind::Request,
+            body: join_body(&format!("PVTI_{id}"), &pub_line(carried, name), "rt", "h"),
+            issue: REGISTRY,
+            ..msg(id, acc, key, name)
+        }
+        .make()
+    };
+    vec![
+        (
+            "registry: a join of a rejected agent",
+            vec![join(273, "acc-d", &k.d, "delta@d", &k.d)],
+        ),
+        (
+            "registry: a join with another key for a name without a decision",
+            vec![join(274, "acc-e", &k.f, "echo@e", &k.f)],
+        ),
+        (
+            "registry: a message, a role change, a message",
+            vec![
+                b(k, 258).make(),
+                owner_says(276, "/crew role hermes@b coordinator"),
+                b(k, 277).make(),
+            ],
+        ),
+        (
+            "registry: a message, the role change of the coordinator, a message",
+            vec![
+                a(k, 278).make(),
+                owner_says(279, "/crew role claude@a dev"),
+                a(k, 280).make(),
+            ],
+        ),
+    ]
+}
+
+fn joins_and_spans(k: &Keys) -> Vec<(&'static str, Vec<Comment>)> {
+    let f = |id: u64| msg(id, "acc-f", &k.f, "foxtrot@f");
+    let mut approval = comment(230, "owner-login", "/crew approve foxtrot@f role=dev");
+    approval.created_epoch += 230;
+    approval.updated_epoch = approval.created_epoch;
+    vec![
+        (
+            "registry: a join, a message, the approval, a message",
+            vec![
+                join_of_f(k, 210, &k.f).make(),
+                f(225).make(),
+                approval,
+                f(231).make(),
+            ],
+        ),
+        (
+            "registry: a join with a key line that is no key",
+            vec![
+                Post {
+                    to: "owner",
+                    kind: Kind::Request,
+                    body: join_body("PVTI_f", "not-a-key", "rt", "h"),
+                    issue: REGISTRY,
+                    ..f(232)
+                }
+                .make(),
+            ],
+        ),
+    ]
+}
+
 /// What `watch` says to the comment for the reader `me` with the role `role`.
 fn watch_word(
     c: &Comment,
@@ -768,12 +1046,22 @@ fn registry_word(reg: &Registry) -> String {
         .agents
         .values()
         .map(|e| {
+            let spans: Vec<String> = e
+                .spans
+                .iter()
+                .map(|s| {
+                    let to = s.to.map_or("open".to_string(), |t| t.to_string());
+                    format!("{:?} {}..{to}", s.role, s.from)
+                })
+                .collect();
             format!(
-                "{}(join {}, spans {}, open {}, departure {:?})",
+                "{}(join {}, earlier joins {}, approved {}, rejected {}, spans [{}], departure {:?})",
                 e.name,
                 e.join.as_ref().map_or(0, |j| j.comment_id),
-                e.spans.len(),
-                e.spans.last().is_some_and(|s| s.to.is_none()),
+                e.earlier_joins.len(),
+                e.approval.is_some(),
+                e.rejected,
+                spans.join(", "),
                 e.departure
             )
         })
@@ -893,7 +1181,7 @@ fn table() -> String {
             )
             .unwrap();
         }
-        if posts.iter().any(|c| c.issue == REGISTRY) {
+        if title.starts_with("registry:") || posts.iter().any(|c| c.issue == REGISTRY) {
             writeln!(out, "  registry: {}", registry_word(&reg)).unwrap();
         }
     }
