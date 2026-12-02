@@ -1,0 +1,222 @@
+//! The one check of a signed comment: is this comment a message of the agent that it names?
+//!
+//! These readers of signed comments ask [`check`]: `watch` and the copy map
+//! ([`crate::events`]), the ticket log and the late messages ([`crate::ticket`]) and the
+//! selftest pings. A reader decides what a refusal means for it (a security event, a silent
+//! drop); it does not decide what is valid. The rules, in the order of the check (the first
+//! one that fails is the reason):
+//!
+//! 1. The comment was never edited (spec/messages#signature).
+//! 2. A join request (registry issue, `kind=request`, `to=owner`) is signed by the key that it
+//!    carries, and then is inside the replay window; the registry decides later ([`Joins`]).
+//! 3. Any other message names an agent with a span of the registry log that covers the comment
+//!    ([`Senders`]).
+//! 4. The author is the account that the approval bound to that agent
+//!    (spec/identity#author-and-signature).
+//! 5. The signature verifies with the key of the join, under the current or a former name of
+//!    the repo (spec/messages#repository-moves).
+//! 6. The signed `ts` is inside the replay window (spec/messages#replay-window).
+//! 7. No earlier valid comment carries the same sender and signature ([`Copies`]).
+//!
+//! The readers differ in two of the rules, and each difference is a value of [`Joins`] or
+//! [`Copies`] that the reader names. The table `signed_verdicts.txt` pins what every reader
+//! says to each kind of comment.
+//!
+//! Not here: `audit` ([`crate::audit`]) and the replay of the registry log
+//! ([`crate::registry::resolve`]), which apply the same rules with code of their own; the
+//! foreign-author gate of `watch` ([`crate::events::is_foreign`], which runs
+//! before the header is read), and `doctor --repo-move`, which asks another question (under
+//! which repo name does a signature verify).
+
+use crate::comments::Comment;
+use crate::config::BoardConfig;
+use crate::protocol::ProtocolError;
+use crate::protocol::header::Message;
+use crate::protocol::names::{Kind, To};
+use crate::protocol::replay::{Replay, Seen};
+use crate::registry::{Trust, TrustSpan, join_replay, verify_join};
+use ssh_key::PublicKey;
+use std::collections::HashMap;
+
+/// An agent as it was when a comment was written: the account that the approval bound, the key
+/// of its join, and `who`, what the reader keeps of it.
+pub struct Bound<'a, W> {
+    pub login: &'a str,
+    pub key: &'a PublicKey,
+    pub who: W,
+}
+
+/// Who was an agent at which comment.
+pub trait Senders {
+    type Who<'a>: Copy
+    where
+        Self: 'a;
+
+    /// The agent `name` in the span of the registry log that covers `comment_id`. `None`: no
+    /// span covers it (before the approval, after a leave or a reject, a name that never
+    /// joined).
+    fn at<'a>(&'a self, name: &str, comment_id: u64) -> Option<Bound<'a, Self::Who<'a>>>;
+}
+
+impl Senders for Trust {
+    type Who<'a> = &'a TrustSpan;
+
+    fn at<'a>(&'a self, name: &str, comment_id: u64) -> Option<Bound<'a, &'a TrustSpan>> {
+        Trust::at(self, name, comment_id).map(|s| Bound {
+            login: &s.login,
+            key: &s.key,
+            who: s,
+        })
+    }
+}
+
+/// How a reader reads a `kind=request` to the owner in the registry issue (rule 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Joins {
+    /// As a join request: valid with the key that it carries, from any account.
+    InRegistry,
+    /// As any other message: valid only from an approved agent (rules 3 to 6).
+    ///
+    /// Open decision: the ticket log and the late messages read it this way, `watch` and
+    /// `audit` read it as a join. So a `request` to the owner in the registry issue without
+    /// the lines of a join, from an approved agent, is a valid message here and a
+    /// `bad-signature` there.
+    AsMessage,
+}
+
+/// The copy rule of a reader (rule 7).
+pub enum Copies<'a> {
+    /// The valid comments so far, which the check records in: feed the comments in the order
+    /// of their ids. The set covers what the reader feeds.
+    ///
+    /// Open decision: a reader that feeds a part of an issue (one comment, the comments of
+    /// one day) does not see a copy whose original is outside that part.
+    Seen(&'a mut Seen),
+    /// The copies that the reader knows: comment id of the copy -> id of the earlier comment
+    /// ([`crate::events::copy_map`]).
+    Known(&'a HashMap<u64, u64>),
+    /// The reader has its own rule after the check (the late messages count every signature,
+    /// also of a refused comment).
+    ByReader,
+    /// No copy rule.
+    ///
+    /// Open decision: the selftest pings have none, so a copy of a genuine ping is one more
+    /// genuine ping.
+    NotChecked,
+}
+
+/// Who signed a valid comment.
+pub enum Signer<W> {
+    /// A join request, signed by the key that it carries.
+    Join,
+    /// An agent in the span that covers the comment.
+    Agent(W),
+}
+
+/// A comment that passed the check.
+pub struct Signed<W> {
+    pub msg: Message,
+    pub by: Signer<W>,
+}
+
+/// Why a comment is refused. The variants are in the order of the rules.
+pub enum Why<W> {
+    Edited,
+    /// A `request` to the owner in the registry issue that is no join signed by its own key.
+    JoinSignature,
+    /// A join request that verifies against its own key, outside the replay window.
+    JoinWindow(Replay),
+    UnknownSender,
+    /// The author is not `login`, the account that the approval bound to the sender.
+    WrongAccount {
+        login: String,
+    },
+    BadSignature(ProtocolError),
+    /// Valid in every way but the replay window: the message is its sender's, with a wrong
+    /// time.
+    Window(Replay, W),
+    Copy(Replay),
+}
+
+/// A refused comment: its message as it parsed, and the reason.
+pub struct Refusal<W> {
+    pub msg: Message,
+    pub why: Why<W>,
+}
+
+/// Check the comment `c`, which carries the message `msg` (`Message::parse` of its body), by
+/// the rules of the module. `Ok`: the message and its signer. `Err`: the first rule that it
+/// fails.
+pub fn check<'s, S: Senders>(
+    c: &Comment,
+    msg: Message,
+    cfg: &BoardConfig,
+    senders: &'s S,
+    joins: Joins,
+    copies: Copies<'_>,
+) -> Result<Signed<S::Who<'s>>, Box<Refusal<S::Who<'s>>>> {
+    let by = match signer(c, &msg, cfg, senders, joins) {
+        Ok(by) => by,
+        Err(why) => return Err(Box::new(Refusal { msg, why })),
+    };
+    let h = &msg.header;
+    let copy = match copies {
+        Copies::Seen(seen) => seen.first_use(h.from.as_str(), &h.sig, c.id).err(),
+        Copies::Known(map) => map.get(&c.id).map(|of| Replay::Copy { of: *of }),
+        Copies::ByReader | Copies::NotChecked => None,
+    };
+    match copy {
+        Some(r) => Err(Box::new(Refusal {
+            msg,
+            why: Why::Copy(r),
+        })),
+        None => Ok(Signed { msg, by }),
+    }
+}
+
+/// Rules 1 to 6.
+fn signer<'s, S: Senders>(
+    c: &Comment,
+    msg: &Message,
+    cfg: &BoardConfig,
+    senders: &'s S,
+    joins: Joins,
+) -> Result<Signer<S::Who<'s>>, Why<S::Who<'s>>> {
+    if c.edited() {
+        return Err(Why::Edited);
+    }
+    let former = cfg.former_for(&c.repo);
+    let h = &msg.header;
+    if joins == Joins::InRegistry
+        && cfg.is_registry(&c.repo, c.issue)
+        && h.kind == Kind::Request
+        && h.to == To::Owner
+    {
+        return match verify_join(c, former) {
+            Some(_) => Ok(Signer::Join),
+            None => Err(match join_replay(c, former) {
+                Some(r) => Why::JoinWindow(r),
+                None => Why::JoinSignature,
+            }),
+        };
+    }
+    let Some(sender) = senders.at(h.from.as_str(), c.id) else {
+        return Err(Why::UnknownSender);
+    };
+    if !c.by(sender.login) {
+        return Err(Why::WrongAccount {
+            login: sender.login.to_string(),
+        });
+    }
+    if let Err(e) = c.verify(msg, sender.key, former) {
+        return Err(Why::BadSignature(e));
+    }
+    if let Err(r) = c.check_ts(msg) {
+        return Err(Why::Window(r, sender.who));
+    }
+    Ok(Signer::Agent(sender.who))
+}
+
+#[cfg(test)]
+#[path = "signed_tests.rs"]
+mod tests;

@@ -830,11 +830,6 @@ impl TrustSpan {
     fn covers(&self, comment_id: u64) -> bool {
         self.from < comment_id && comment_id <= self.to.unwrap_or(u64::MAX)
     }
-
-    /// The comment is by the account of the agent.
-    pub fn by_agent(&self, c: &Comment) -> bool {
-        c.by(&self.login)
-    }
 }
 
 #[derive(Debug, Clone, Default)]

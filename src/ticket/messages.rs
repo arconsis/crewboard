@@ -7,6 +7,7 @@ use crate::protocol::replay::{Replay, Seen};
 use crate::registry::{CREW_PREFIX, Trust, TrustSpan};
 use crate::rules::status::{BlockReason, Status};
 use crate::rules::{Actor, Role};
+use crate::signed::{self, Copies, Joins, Signed, Signer, Why};
 use std::collections::HashSet;
 
 /// Who wrote a verified comment.
@@ -50,7 +51,8 @@ pub struct VMsg {
 /// counts unless somebody but the owner edited it), bad signatures and untrusted senders are
 /// dropped here (`watch` reports them as security events). A signed message counts only from
 /// the account that the approval bound to its sender. So is a copy: a later comment with the
-/// same sender and signature as an earlier valid one ([`Seen`]).
+/// same sender and signature as an earlier valid one ([`Seen`]). The rules are the ones of
+/// [`signed::check`]; the copy set covers `comments`, what the caller passes.
 pub fn verified_messages(comments: &[Comment], cfg: &BoardConfig, trust: &Trust) -> Vec<VMsg> {
     let mut sorted: Vec<&Comment> = comments.iter().collect();
     sorted.sort_by_key(|c| c.id);
@@ -65,25 +67,21 @@ pub fn verified_messages(comments: &[Comment], cfg: &BoardConfig, trust: &Trust)
             let Ok(msg) = Message::parse(&c.body) else {
                 continue;
             };
-            let Some(sender) = trust.at(msg.header.from.as_str(), c.id) else {
-                continue;
-            };
-            if !sender.by_agent(c) {
-                continue;
-            }
-            if c.verify(&msg, &sender.key, cfg.former_for(&c.repo))
-                .is_err()
-                || c.check_ts(&msg).is_err()
+            let checked = signed::check(
+                c,
+                msg,
+                cfg,
+                trust,
+                Joins::AsMessage,
+                Copies::Seen(&mut seen),
+            );
+            if let Ok(Signed {
+                msg,
+                by: Signer::Agent(sender),
+            }) = checked
             {
-                continue;
+                out.push(agent_msg(c, msg, sender));
             }
-            if seen
-                .first_use(msg.header.from.as_str(), &msg.header.sig, c.id)
-                .is_err()
-            {
-                continue;
-            }
-            out.push(agent_msg(c, msg, sender));
         } else if crate::registry::standing_of(&group, c).grants() {
             // A maintainer comment (spec/security-details#maintainers) is the owner's word for the group. One
             // that anyone but its author edited is not (spec/security-details#edited-owner-comments);
@@ -141,31 +139,22 @@ pub fn out_of_window_messages(comments: &[Comment], cfg: &BoardConfig, trust: &T
     sorted.sort_by_key(|c| c.id);
     let mut out = Vec::new();
     // every signature seen so far, also of an edited or a refused comment
-    let mut signed: HashSet<(String, String)> = HashSet::new();
+    let mut signatures: HashSet<(String, String)> = HashSet::new();
     for c in sorted {
         let Ok(msg) = Message::parse(&c.body) else {
             continue;
         };
-        let first = signed.insert((msg.header.from.to_string(), msg.header.sig.clone()));
+        let first = signatures.insert((msg.header.from.to_string(), msg.header.sig.clone()));
         if !first || c.edited() {
             continue;
         }
-        if !matches!(
-            c.check_ts(&msg),
-            Err(Replay::TooOld { .. } | Replay::FromFuture { .. })
-        ) {
-            continue;
-        }
-        let Some(sender) = trust.at(msg.header.from.as_str(), c.id) else {
-            continue;
-        };
-        if !sender.by_agent(c)
-            || c.verify(&msg, &sender.key, cfg.former_for(&c.repo))
-                .is_err()
+        // Valid in every way but the window: the check refuses it for the window alone.
+        let checked = signed::check(c, msg, cfg, trust, Joins::AsMessage, Copies::ByReader);
+        if let Err(r) = checked
+            && let Why::Window(Replay::TooOld { .. } | Replay::FromFuture { .. }, sender) = r.why
         {
-            continue;
+            out.push(agent_msg(c, r.msg, sender));
         }
-        out.push(agent_msg(c, msg, sender));
     }
     out
 }
