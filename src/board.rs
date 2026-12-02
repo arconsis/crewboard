@@ -16,11 +16,12 @@
 //! - Known items are read by id (`nodes(ids:)`). The item listing is used only to
 //!   discover items and to report items that are missing from it.
 
-use crate::base::ids;
+use crate::backend::board::{BoardSchema, BoardStore, Missing};
+use crate::base::{GhError, ids};
 use crate::config::split_repo;
 use crate::error::{CbError, CbResult};
-use crate::github::{Client, GhError};
-use crate::items::{ITEM_FRAGMENT, ItemSnapshot, parse_item_node};
+use crate::github::Client;
+use crate::items::ItemSnapshot;
 use crate::rules::fields::{Field, FieldType, Item, WriteCtx, check_field_write};
 use crate::rules::lifecycle::State;
 use crate::rules::limits::check_text_field;
@@ -32,13 +33,10 @@ use crate::rules::status::Status;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OptionInfo {
-    pub id: String,
-    pub name: String,
-    pub color: String,
-    pub description: String,
-}
+pub use crate::backend::board::{
+    Draft, FieldInfo, IssueBody, ListedValue, OptionInfo, OwnerInfo, OwnerKind,
+};
+pub use crate::github::board::graphql_root;
 
 /// A field by its name on the board. Crew code names a field with a [`Field`]; a test can name a
 /// scratch field of its own. There is no impl for `str`, so a misspelt field name does not
@@ -87,14 +85,6 @@ pub enum FieldValue<'a> {
     Clear,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FieldInfo {
-    pub id: String,
-    pub name: String,
-    pub data_type: String,
-    pub options: Vec<OptionInfo>,
-}
-
 impl FieldInfo {
     pub fn entries(&self) -> Vec<OptionEntry> {
         self.options
@@ -105,51 +95,6 @@ impl FieldInfo {
             })
             .collect()
     }
-
-    pub fn option_id(&self, name: &str) -> Option<&str> {
-        self.options
-            .iter()
-            .find(|o| o.name == name)
-            .map(|o| o.id.as_str())
-    }
-}
-
-/// The value of one single-select field on one listed item.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListedValue {
-    pub item_id: String,
-    pub option_id: Option<String>,
-    pub name: Option<String>,
-}
-
-/// The draft issue of a draft item.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Draft {
-    pub id: String,
-    pub body: String,
-}
-
-/// The issue behind a ticket item, as [`Board::read_issue_bodies`] reads it. The body is not
-/// signed: it is data.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IssueBody {
-    pub open: bool,
-    pub body: String,
-}
-
-/// One node of [`Board::read_issue_bodies`]: `None` for a null node or one without an issue.
-fn issue_body_of(n: &Value) -> Option<IssueBody> {
-    let c = n.get("content")?;
-    Some(IssueBody {
-        open: c.get("state")?.as_str()? == "OPEN",
-        body: c.get("body")?.as_str()?.to_string(),
-    })
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OwnerKind {
-    Org,
-    User,
 }
 
 #[derive(Debug, Clone)]
@@ -164,17 +109,6 @@ pub struct Board {
     pub fields: BTreeMap<String, FieldInfo>,
 }
 
-const PROJECT_FIELDS: &str = "id number title url public fields(first:50){nodes{__typename \
-... on ProjectV2FieldCommon{id name dataType} \
-... on ProjectV2SingleSelectField{options{id name color description}}}}";
-
-/// Who owns a project: an organisation or a user, with the GraphQL node id.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OwnerInfo {
-    pub kind: OwnerKind,
-    pub node_id: String,
-}
-
 /// The REST base path of the projects of an owner: `orgs/<login>` or `users/<login>`. Both
 /// the field list and the view creation take the LOGIN. GitHub's docs name the user form
 /// `POST /users/{user_id}/projectsV2/{n}/views`, but the numeric id answers 404 and the login
@@ -186,78 +120,9 @@ pub fn rest_base(kind: &OwnerKind, login: &str) -> String {
     }
 }
 
-/// The GraphQL root field of the owner: `organization` or `user`.
-pub fn graphql_root(kind: &OwnerKind) -> &'static str {
-    match kind {
-        OwnerKind::Org => "organization",
-        OwnerKind::User => "user",
-    }
-}
-
 /// Look up the owner of a project: organisation or user.
 pub fn owner_info(client: &Client, login: &str) -> CbResult<OwnerInfo> {
-    let u = crate::github::api::users::get(client, login)?;
-    let kind = match u.kind.as_deref() {
-        Some("Organization") => OwnerKind::Org,
-        Some("User") => OwnerKind::User,
-        other => {
-            return Err(GhError::Shape(format!("owner type {other:?} of {login}")).into());
-        }
-    };
-    let node_id = u
-        .node_id
-        .ok_or_else(|| GhError::Shape("owner has no node_id".into()))?;
-    Ok(OwnerInfo { kind, node_id })
-}
-
-fn parse_fields(v: &Value) -> CbResult<BTreeMap<String, FieldInfo>> {
-    let nodes = v
-        .pointer("/fields/nodes")
-        .and_then(Value::as_array)
-        .ok_or_else(|| GhError::Shape("project has no fields.nodes".into()))?;
-    let mut out = BTreeMap::new();
-    for n in nodes {
-        let (Some(id), Some(name)) = (
-            n.get("id").and_then(Value::as_str),
-            n.get("name").and_then(Value::as_str),
-        ) else {
-            continue; // a field type we do not read
-        };
-        let options = n
-            .get("options")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|o| {
-                        Some(OptionInfo {
-                            id: o.get("id")?.as_str()?.to_string(),
-                            name: o.get("name")?.as_str()?.to_string(),
-                            color: o.get("color")?.as_str()?.to_string(),
-                            description: o
-                                .get("description")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string(),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        out.insert(
-            name.to_string(),
-            FieldInfo {
-                id: id.to_string(),
-                name: name.to_string(),
-                data_type: n
-                    .get("dataType")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                options,
-            },
-        );
-    }
-    Ok(out)
+    Ok(client.board_owner(login)?)
 }
 
 impl Board {
@@ -270,43 +135,25 @@ impl Board {
 
     /// Load the project by owner login and number.
     pub fn load(client: &Client, owner: &str, number: u64) -> CbResult<Board> {
-        let kind = owner_info(client, owner)?.kind;
-        let root = graphql_root(&kind);
-        let q = format!(
-            "query($l:String!,$n:Int!){{{root}(login:$l){{projectV2(number:$n){{{PROJECT_FIELDS}}}}}}}"
-        );
-        let d = client.graphql(&q, json!({"l": owner, "n": number}))?;
-        let p = d
-            .pointer(&format!("/{root}/projectV2"))
-            .filter(|p| p.is_object())
-            .ok_or_else(|| {
-                CbError::config(format!(
-                    "project {number} of {owner} not found or not visible"
-                ))
-            })?;
-        Board::from_json(p, owner, kind)
+        let schema = client.board_schema(owner, number)?.ok_or_else(|| {
+            CbError::config(format!(
+                "project {number} of {owner} not found or not visible"
+            ))
+        })?;
+        Ok(Board::from_schema(schema, owner))
     }
 
-    pub fn from_json(p: &Value, owner: &str, kind: OwnerKind) -> CbResult<Board> {
-        let s = |k: &str| {
-            p.get(k)
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .ok_or_else(|| GhError::Shape(format!("project `{k}` missing")))
-        };
-        Ok(Board {
-            project_id: s("id")?,
-            number: p
-                .get("number")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| GhError::Shape("project `number` missing".into()))?,
-            title: s("title")?,
-            url: s("url")?,
-            public: p.get("public").and_then(Value::as_bool).unwrap_or(false),
+    fn from_schema(s: BoardSchema, owner: &str) -> Board {
+        Board {
+            project_id: s.project_id,
+            number: s.number,
+            title: s.title,
+            url: s.url,
+            public: s.public,
             owner: owner.to_string(),
-            owner_kind: kind,
-            fields: parse_fields(p)?,
-        })
+            owner_kind: s.owner_kind,
+            fields: s.fields,
+        }
     }
 
     /// Re-read the fields (after a schema write).
@@ -350,34 +197,7 @@ impl Board {
         client: &Client,
         ids: &[String],
     ) -> CbResult<Vec<Option<ItemSnapshot>>> {
-        let q = format!(
-            "query($ids:[ID!]!){{nodes(ids:$ids){{... on ProjectV2Item{{{ITEM_FRAGMENT}}}}}}}"
-        );
-        let mut out = Vec::with_capacity(ids.len());
-        for chunk in ids.chunks(100) {
-            let d = client.graphql(&q, json!({"ids": chunk}))?;
-            let nodes = d
-                .get("nodes")
-                .and_then(Value::as_array)
-                .ok_or_else(|| GhError::Shape("nodes(ids:) did not return a list".into()))?;
-            if nodes.len() != chunk.len() {
-                return Err(GhError::Shape(format!(
-                    "nodes(ids:) returned {} entries for {} ids",
-                    nodes.len(),
-                    chunk.len()
-                ))
-                .into());
-            }
-            for n in nodes {
-                // An id of another object type returns `{}`: treat it as unknown.
-                out.push(if n.as_object().is_some_and(|o| o.is_empty()) {
-                    None
-                } else {
-                    parse_item_node(n)?
-                });
-            }
-        }
-        Ok(out)
+        Ok(client.board_items(ids, Missing::AsAnswered)?)
     }
 
     /// The issue bodies of items, read by item id in one request for each 100 ids. The answer
@@ -388,59 +208,16 @@ impl Board {
         client: &Client,
         ids: &[String],
     ) -> CbResult<Vec<Option<IssueBody>>> {
-        const Q: &str = "query($ids:[ID!]!){nodes(ids:$ids){... on ProjectV2Item{id content{... on Issue{state body}}}}}";
-        let mut out = Vec::with_capacity(ids.len());
-        for chunk in ids.chunks(100) {
-            let d = client.graphql(Q, json!({"ids": chunk}))?;
-            let nodes = d
-                .get("nodes")
-                .and_then(Value::as_array)
-                .filter(|n| n.len() == chunk.len())
-                .ok_or_else(|| {
-                    GhError::Shape("nodes(ids:) did not return one entry per id".into())
-                })?;
-            out.extend(nodes.iter().map(issue_body_of));
-        }
-        Ok(out)
+        Ok(client.board_issue_bodies(ids)?)
     }
 
     /// Read items by id, with `None` for deleted items as well as null nodes.
-    /// Only an exact node-resolution error for the requested id counts as a missing item.
     pub fn read_items_tolerant(
         &self,
         client: &Client,
         ids: &[String],
     ) -> CbResult<Vec<Option<ItemSnapshot>>> {
-        let read = self.read_items(client, ids);
-        let Err(CbError::Network(GhError::GraphQl(message))) = &read else {
-            return read;
-        };
-        const PREFIX: &str = "Could not resolve to a node with the global id of '";
-        if !message.starts_with(PREFIX)
-            || message.split("; ").any(|part| {
-                !part.starts_with(PREFIX)
-                    && part
-                        .strip_prefix("and ")
-                        .and_then(|s| s.strip_suffix(" more"))
-                        .and_then(|s| s.parse::<usize>().ok())
-                        .is_none()
-            })
-        {
-            return read;
-        }
-        if ids.len() == 1 {
-            let expected = format!("{PREFIX}{}'", ids[0]);
-            return if message.trim_end_matches('.') == expected {
-                Ok(vec![None])
-            } else {
-                read
-            };
-        }
-        // Split failed batches only. Single-id reads also avoid the client's error-message cap.
-        let middle = ids.len() / 2;
-        let mut left = self.read_items_tolerant(client, &ids[..middle])?;
-        left.extend(self.read_items_tolerant(client, &ids[middle..])?);
-        Ok(left)
+        Ok(client.board_items(ids, Missing::IsNone)?)
     }
 
     /// Read one item by id; it must exist and belong to this project.
@@ -459,63 +236,13 @@ impl Board {
         Ok(it)
     }
 
-    /// Page through the project items with `query` (cursor in `$after`, 100 per page) and hand
-    /// the `nodes` of each page to `each`. `extra` holds the other variables of the query.
-    fn each_item_page(
-        &self,
-        client: &Client,
-        query: &str,
-        extra: Value,
-        mut each: impl FnMut(&[Value]),
-    ) -> CbResult<()> {
-        let mut after = Value::Null;
-        for _ in 0..100 {
-            let mut vars = json!({"p": self.project_id, "after": after});
-            if let (Some(v), Some(x)) = (vars.as_object_mut(), extra.as_object()) {
-                v.extend(x.iter().map(|(k, val)| (k.clone(), val.clone())));
-            }
-            let d = client.graphql(query, vars)?;
-            let items = d
-                .pointer("/node/items")
-                .ok_or_else(|| GhError::Shape("project has no items".into()))?;
-            each(
-                items
-                    .get("nodes")
-                    .and_then(Value::as_array)
-                    .ok_or_else(|| GhError::Shape("items has no nodes".into()))?,
-            );
-            if items
-                .pointer("/pageInfo/hasNextPage")
-                .and_then(Value::as_bool)
-                != Some(true)
-            {
-                return Ok(());
-            }
-            after = items
-                .pointer("/pageInfo/endCursor")
-                .cloned()
-                .unwrap_or(Value::Null);
-        }
-        Err(GhError::Shape("item listing has more than 10,000 items".into()).into())
-    }
-
     /// All item ids that the (eventually consistent) listing returns. Pages through all.
     pub fn list_item_ids(&self, client: &Client) -> CbResult<Vec<String>> {
-        let q = "query($p:ID!,$after:String){node(id:$p){... on ProjectV2{items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id}}}}}";
-        let mut ids = Vec::new();
-        self.each_item_page(client, q, json!({}), |nodes| {
-            ids.extend(
-                nodes
-                    .iter()
-                    .filter_map(|n| n.get("id").and_then(Value::as_str))
-                    .map(str::to_string),
-            );
-        })?;
-        Ok(ids)
+        Ok(client.board_item_ids(&self.project_id)?)
     }
 
     /// The value of one single-select field on every listed item. The option is `None` for an
-    /// item without a value. One GraphQL read per 100
+    /// item without a value. One read per 100
     /// items. The listing lags for items added in the last minutes, so a caller
     /// that must know every user of an option adds the items it knows by id.
     pub fn list_select_values(
@@ -523,53 +250,13 @@ impl Board {
         client: &Client,
         field: impl FieldName,
     ) -> CbResult<Vec<ListedValue>> {
-        let q = "query($p:ID!,$f:String!,$after:String){node(id:$p){... on ProjectV2{items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id v:fieldValueByName(name:$f){... on ProjectV2ItemFieldSingleSelectValue{name optionId}}}}}}}";
-        let mut out = Vec::new();
-        self.each_item_page(client, q, json!({"f": field.board_name()}), |nodes| {
-            for n in nodes {
-                let Some(id) = n.get("id").and_then(Value::as_str) else {
-                    continue;
-                };
-                let s = |k: &str| {
-                    n.pointer(&format!("/v/{k}"))
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                };
-                out.push(ListedValue {
-                    item_id: id.to_string(),
-                    option_id: s("optionId"),
-                    name: s("name"),
-                });
-            }
-        })?;
-        Ok(out)
+        Ok(client.board_select_values(&self.project_id, field.board_name())?)
     }
 
     /// The draft issue behind an agent item: its id (`DI_...`, not the item id) and body.
     /// `None` if the item is not a draft issue.
     pub fn read_draft(&self, client: &Client, item_id: &str) -> CbResult<Option<Draft>> {
-        let d = client.graphql(
-            "query($i:ID!){node(id:$i){... on ProjectV2Item{content{__typename ... on DraftIssue{id body}}}}}",
-            json!({"i": item_id}),
-        )?;
-        let c = d
-            .pointer("/node/content")
-            .ok_or_else(|| GhError::Shape(format!("item {item_id} has no content")))?;
-        if c.get("__typename").and_then(Value::as_str) != Some("DraftIssue") {
-            return Ok(None);
-        }
-        let id = c
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| GhError::Shape("draft issue has no id".into()))?;
-        Ok(Some(Draft {
-            id: id.to_string(),
-            body: c
-                .get("body")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-        }))
+        Ok(client.board_draft(item_id)?)
     }
 
     /// Write the body of a draft issue (the agent item, spec/profiles#storage). Same size rule as a
@@ -967,6 +654,14 @@ mod tests {
         assert_eq!(graphql_root(&OwnerKind::User), "user");
     }
 
+    /// The board of one `projectV2` answer.
+    fn board_of(p: &Value, owner: &str, kind: OwnerKind) -> CbResult<Board> {
+        Ok(Board::from_schema(
+            crate::github::board::parse_schema(p, kind)?,
+            owner,
+        ))
+    }
+
     fn project_json() -> Value {
         json!({
             "id": "PVT_x", "number": 15, "title": "t", "url": "https://x", "public": false,
@@ -1001,7 +696,7 @@ mod tests {
 
     #[test]
     fn parses_fields_and_options() {
-        let b = Board::from_json(&project_json(), "example-org", OwnerKind::Org).unwrap();
+        let b = board_of(&project_json(), "example-org", OwnerKind::Org).unwrap();
         assert_eq!(b.number, 15);
         assert_eq!(b.fields.len(), 2);
         assert_eq!(b.field(Field::Kind).unwrap().option_id("Agent"), Some("o2"));
@@ -1011,11 +706,11 @@ mod tests {
 
     #[test]
     fn a_missing_field_is_a_config_error_that_names_init() {
-        let b = Board::from_json(&project_json(), "example-org", OwnerKind::Org).unwrap();
+        let b = board_of(&project_json(), "example-org", OwnerKind::Org).unwrap();
         let e = b.field(Field::Cursor).unwrap_err();
         assert_eq!(e.exit(), crate::exit::Exit::Config);
         assert!(e.to_string().contains("init"));
-        assert!(Board::from_json(&json!({"id": "x"}), "o", OwnerKind::Org).is_err());
+        assert!(board_of(&json!({"id": "x"}), "o", OwnerKind::Org).is_err());
     }
 
     #[test]
@@ -1026,7 +721,7 @@ mod tests {
 
     #[test]
     fn the_options_payload_keeps_every_existing_id_color_and_description() {
-        let b = Board::from_json(&project_json(), "example-org", OwnerKind::Org).unwrap();
+        let b = board_of(&project_json(), "example-org", OwnerKind::Org).unwrap();
         let f = b.field(Field::Kind).unwrap();
         // an add: the complete list, the two old options with their ids, the new one without
         let desired = crate::rules::options::merge_options(

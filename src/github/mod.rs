@@ -13,6 +13,7 @@
 //!   file, never printed, and `Debug` redacts it.
 
 pub(crate) mod api;
+pub(crate) mod board;
 pub(crate) mod checks;
 pub(crate) mod hosting;
 pub(crate) mod paging;

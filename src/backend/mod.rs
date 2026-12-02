@@ -4,6 +4,7 @@
 //!
 //! The seam is built in steps. A command that is not behind it yet still calls `github/`.
 
+pub mod board;
 pub mod checks;
 pub mod hosting;
 
