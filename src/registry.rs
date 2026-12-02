@@ -234,11 +234,35 @@ pub fn join_body(item_id: &str, key_line: &str, runtime: &str, host: &str) -> St
 
 /// `login` is the GitHub author of the comment.
 pub fn parse_join(msg: &Message, comment_id: u64, login: &str) -> Option<JoinInfo> {
-    if msg.header.kind != Kind::Request || msg.header.to != To::Owner {
+    let lines = join_lines(msg.header.kind, &msg.header.to, &msg.body)?;
+    Some(JoinInfo {
+        name: msg.header.from.clone(),
+        item_id: lines.item,
+        key_line: lines.key,
+        runtime: lines.runtime,
+        host: lines.host,
+        comment_id,
+        login: login.to_string(),
+        login_id: None,
+    })
+}
+
+/// The lines of a join in the body of a message.
+struct JoinLines {
+    item: String,
+    key: String,
+    runtime: String,
+    host: String,
+}
+
+/// The lines of a join in a `request` to the owner with the body `body`: `item=` and `key=`
+/// not empty. `None` for another kind or addressee, or without these lines.
+fn join_lines(kind: Kind, to: &To, body: &str) -> Option<JoinLines> {
+    if kind != Kind::Request || *to != To::Owner {
         return None;
     }
     let (mut item, mut key, mut runtime, mut host) = (None, None, None, None);
-    for l in msg.body.lines() {
+    for l in body.lines() {
         if let Some((k, v)) = l.split_once('=') {
             match k {
                 "item" => item = Some(v.trim().to_string()),
@@ -249,15 +273,11 @@ pub fn parse_join(msg: &Message, comment_id: u64, login: &str) -> Option<JoinInf
             }
         }
     }
-    Some(JoinInfo {
-        name: msg.header.from.clone(),
-        item_id: item.filter(|s| !s.is_empty())?,
-        key_line: key.filter(|s| !s.is_empty())?,
+    Some(JoinLines {
+        item: item.filter(|s| !s.is_empty())?,
+        key: key.filter(|s| !s.is_empty())?,
         runtime: runtime.unwrap_or_default(),
         host: host.unwrap_or_default(),
-        comment_id,
-        login: login.to_string(),
-        login_id: None,
     })
 }
 
@@ -783,7 +803,29 @@ pub fn is_join_request(c: &Comment, cfg: &BoardConfig) -> bool {
 
 /// [`is_join_request`] for the comment `c` with its message `msg`.
 pub fn join_shaped(c: &Comment, msg: &Message, cfg: &BoardConfig) -> bool {
-    cfg.is_registry(&c.repo, c.issue) && parse_join(msg, c.id, &c.author).is_some()
+    reads_as_join(
+        cfg,
+        &c.repo,
+        c.issue,
+        msg.header.kind,
+        &msg.header.to,
+        &msg.body,
+    )
+}
+
+/// Does a message of the kind `kind` to `to` with the body `body`, in the issue `issue` of
+/// `repo`, read as a join request ([`join_shaped`])? `say` asks it before it posts.
+pub fn reads_as_join(
+    cfg: &BoardConfig,
+    repo: &str,
+    issue: u64,
+    kind: Kind,
+    to: &To,
+    body: &str,
+) -> bool {
+    // the body as a reader gets it from the posted comment (`Message::parse` trims it)
+    let body = body.replace("\r\n", "\n");
+    cfg.is_registry(repo, issue) && join_lines(kind, to, body.trim()).is_some()
 }
 
 /// The detail of a signed message that another account than the sender's posted.
