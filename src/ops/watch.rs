@@ -305,6 +305,26 @@ pub fn collect(
     Ok(out)
 }
 
+/// Does a fresh comment carry a message that counts? `issue_comments`: every comment of one
+/// issue in the feed window, fresh (`is_fresh`) or not. The earlier comments feed only the copy
+/// rule (the window of `copy_map`, with the readers' rules of [`verified_messages`]): a fresh
+/// byte-equal copy of an older message is a copy, and it explains nothing.
+fn explained_by_fresh_message(
+    issue_comments: &[crate::comments::Comment],
+    cfg: &crate::config::BoardConfig,
+    trust: &crate::registry::Trust,
+    is_fresh: impl Fn(&crate::comments::Comment) -> bool,
+) -> bool {
+    let fresh: HashSet<u64> = issue_comments
+        .iter()
+        .filter(|c| is_fresh(c))
+        .map(|c| c.id)
+        .collect();
+    verified_messages(issue_comments, cfg, trust)
+        .iter()
+        .any(|m| fresh.contains(&m.comment_id))
+}
+
 /// Mark a `status-changed` event that GitHub automation made
 /// (spec/events#status-changes-by-github-automation). A fresh signed crewboard message on the
 /// same ticket explains the change: no call. Else one timeline read of that one issue. A read
@@ -318,17 +338,15 @@ fn mark_automation(
 ) {
     use crate::builtin_workflows::{AUTOMATION_MARK, automation_changed_status};
     for e in events.iter_mut().filter(|e| e.kind == "status-changed") {
-        let fresh: Vec<_> = feeds
+        let window: Vec<_> = feeds
             .iter()
             .flat_map(|f| f.comments.iter())
-            .filter(|c| {
-                c.issue == e.issue
-                    && crate::base::same_repo(&c.repo, &e.repo)
-                    && cursor.is_fresh(c.id, c.updated_epoch)
-            })
+            .filter(|c| c.issue == e.issue && crate::base::same_repo(&c.repo, &e.repo))
             .cloned()
             .collect();
-        if !verified_messages(&fresh, &ac.ctx.cfg, &world.trust).is_empty() {
+        if explained_by_fresh_message(&window, &ac.ctx.cfg, &world.trust, |c| {
+            cursor.is_fresh(c.id, c.updated_epoch)
+        }) {
             continue;
         }
         match automation_changed_status(&ac.ctx.client, &e.repo, e.issue) {
@@ -927,6 +945,81 @@ pub fn watch(
 #[cfg(test)]
 mod tests {
     use crate::config::LoopConfig;
+
+    #[test]
+    fn a_fresh_copy_of_an_older_message_does_not_explain_a_status_change() {
+        use crate::items::ItemSnapshot;
+        use crate::protocol::names::Kind;
+        use crate::protocol::signature::generate_key;
+        use crate::registry::tests::{cfg, join_comment, owner, pub_line, signed};
+        use crate::registry::{build_trust, resolve};
+        use std::collections::HashMap;
+        let k = generate_key().unwrap();
+        let cfg = cfg();
+        let reg = resolve(
+            &cfg,
+            &[
+                join_comment(1, "claude@a", &k, "PVTI_a"),
+                owner(2, "/crew approve claude@a role=coordinator"),
+            ],
+        );
+        let item = ItemSnapshot {
+            id: "PVTI_a".into(),
+            updated_at: "2026-10-15T14:00:00Z".into(),
+            item_type: "DRAFT_ISSUE".into(),
+            project_number: Some(15),
+            issue_state: None,
+            fields: [
+                ("Key".to_string(), pub_line(&k, "claude@a")),
+                ("State".to_string(), "active".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let trust = build_trust(&reg, &HashMap::from([("PVTI_a".to_string(), item)]), 15);
+        let original = signed(
+            10,
+            "owner-login",
+            &k,
+            "claude@a",
+            "hermes@b",
+            Kind::Info,
+            "moved",
+        );
+        let mut copy = original.clone();
+        copy.id = 11;
+        copy.created_epoch += 60;
+        copy.updated_epoch += 60;
+        let fresh_from = |id: u64| move |c: &crate::comments::Comment| c.id >= id;
+        let window = [original.clone(), copy];
+        // only the copy is fresh: it explains nothing, so the timeline is read
+        assert!(!explained_by_fresh_message(
+            &window,
+            &cfg,
+            &trust,
+            fresh_from(11)
+        ));
+        // the reader of the fresh comments alone (before the fix) took the copy for a message
+        assert!(explained_by_fresh_message(
+            &window[1..],
+            &cfg,
+            &trust,
+            fresh_from(11)
+        ));
+        // control: a fresh genuine message explains the change
+        assert!(explained_by_fresh_message(
+            &window,
+            &cfg,
+            &trust,
+            fresh_from(10)
+        ));
+        assert!(explained_by_fresh_message(
+            &[original],
+            &cfg,
+            &trust,
+            fresh_from(10)
+        ));
+    }
 
     #[test]
     fn watch_durations_come_from_the_flag_then_the_loop_table_then_the_default() {

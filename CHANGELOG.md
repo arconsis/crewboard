@@ -4,6 +4,15 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Fixed:
+
+- `watch`: a status change of a ticket counted as explained by a crewboard message when a fresh
+  comment on the ticket was a byte-equal copy of an older signed message, because the check read
+  the fresh comments only and so never saw the original. The automation mark of that
+  `status-changed` event was then missing, and the change looked as if an agent made it. The
+  check now reads every comment of the ticket in the feed window (as the events already do) and
+  keeps only the fresh messages; a copy explains nothing.
+
 ## v0.19.0 (2026-12-02)
 
 Upgrade: run `crewboard update` on every host first. Then run `crewboard init` once as the root
