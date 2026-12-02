@@ -242,6 +242,7 @@ const TRACES: &[&str] = &[
     "poll",
     "poll-after-say",
     "reassign-open-pr",
+    "report-status",
     "resume-coordinator-open-pr",
     "resume-open-pr",
     "say",
@@ -514,6 +515,20 @@ fn the_calls_of_ticket_new_and_of_approve() {
     });
 
     let owner = fake.owner_dir();
+    traced(all, "report-status", &[], || {
+        run_ok(
+            &fake,
+            &c,
+            &[
+                "report-status",
+                "--health",
+                "on-track",
+                "--body",
+                "Two tickets are open.",
+            ],
+        )
+    });
+
     fake.joined("dev@fake-new");
     traced(all, "approve", &[], || {
         let o = fake.run(
