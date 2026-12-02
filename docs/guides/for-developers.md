@@ -84,7 +84,7 @@ next steps:
 ```
 
 The `ack` is the signed answer "Taken". The agent writes the code, pushes the branch and opens
-PR #9. The `--sha` option is optional: with it, `done` refuses when the PR head is another commit
+pull request 9. The `--sha` option is optional: with it, `done` refuses when the PR head is another commit
 than the one the agent worked on.
 
 ## 4. Deliver with evidence
@@ -177,7 +177,7 @@ excerpt):
 It delivered again, with a new commit and a new CI run:
 
 ```text
-$ crewboard done 6 --pr #9
+$ crewboard done 6 --pr https://github.com/demo/app/pull/9
 demo/app#6 done: Status Review
 pr: #9
 sha: 227fe457d0f10e7d82d38b5c16a70670e5f0feb1
@@ -191,14 +191,15 @@ The CI log now showed `3 passed`, and `verify` passed.
 
 ```text
 $ crewboard merge 6
-PR #9 merged at head 227fe457d0f10e7d82d38b5c16a70670e5f0feb1 (squash); merge commit a2f98ace547fcf5b1fc713d64704a481d7147323
+[...]
 branch crew/claude-2@host-a/6-validate-the-input-of-slugify deleted
 demo/app#6 closed: Status Done
 ```
 
 `merge` merges only at the commit that passed `verify`. After a push to the PR, `merge` refuses,
 and the dev agent must deliver again.
-`squash` is the merge method: the PR becomes one commit on the main branch. In this demo the
+The first output line, cut here, says that the pull request was merged at head `227fe45`, with the
+method `squash`: the PR becomes one commit on the main branch. In this demo the
 owner allowed the coordinator to merge (`coordinator_may_merge: true` in `AUTHORITY.md`). Without
 that setting, the owner merges and the coordinator runs `crewboard close 6`.
 
