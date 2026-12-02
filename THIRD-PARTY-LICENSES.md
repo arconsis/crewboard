@@ -3714,7 +3714,7 @@ Used by:
 - itoa 1.0.18 (https://github.com/dtolnay/itoa)
 - libc 0.2.191 (https://github.com/rust-lang/libc)
 - miniz_oxide 0.9.1 (https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide)
-- pin-project-lite 0.2.17 (https://github.com/taiki-e/pin-project-lite)
+- pin-project-lite 0.2.19 (https://github.com/taiki-e/pin-project-lite)
 - proc-macro2 1.0.107 (https://github.com/dtolnay/proc-macro2)
 - quote 1.0.47 (https://github.com/dtolnay/quote)
 - semver 1.0.28 (https://github.com/dtolnay/semver)

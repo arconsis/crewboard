@@ -6,6 +6,8 @@ This file lists the changes of crewboard, one section for each release.
 
 Fixed:
 
+- Build: `pin-project-lite` 0.2.17 was withdrawn from crates.io (yanked), and the check of the
+  dependencies failed for every pull request. The lock file has 0.2.19 now.
 - `doctor --repo-move` counted as "accepted" every message that verified under a name with a
   key of a join of its author: also a message of an agent that was rejected, had left or was not
   yet approved, a message by another account, a message outside the replay window, and a copy.
