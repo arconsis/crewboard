@@ -890,7 +890,7 @@ fn check_crew_login(
     repos: &[String],
     rep: &mut Report,
 ) -> CbResult<(u64, String)> {
-    if crew.eq_ignore_ascii_case(owner_login) {
+    if crate::base::Login::of(crew).is(owner_login) {
         return Err(CbError::refused(
             ids::CREW_LOGIN_IS_OWNER,
             format!("--crew-login {crew} is the owner: agents may not act as the owner"),

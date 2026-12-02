@@ -215,10 +215,7 @@ pub fn could_not_check(place: &str, why: &str) -> String {
 /// Is this login GitHub's project automation (`github-project-automation` or
 /// `github-project-automation[bot]`)?
 pub fn is_automation(login: &str) -> bool {
-    login
-        .strip_suffix("[bot]")
-        .unwrap_or(login)
-        .eq_ignore_ascii_case(AUTOMATION_LOGIN)
+    crate::base::Login::of(login.strip_suffix("[bot]").unwrap_or(login)).is(AUTOMATION_LOGIN)
 }
 
 /// The actor of the last `project_v2_item_status_changed` event of a timeline. `None`: the

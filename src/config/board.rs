@@ -320,7 +320,7 @@ impl BoardConfig {
             if c.is_empty() {
                 return Err(CbError::config("crew_login is empty"));
             }
-            if c.eq_ignore_ascii_case(&self.owner_login) {
+            if crate::base::Login::of(c).is(&self.owner_login) {
                 return Err(CbError::config(
                     "crew_login must not be the owner_login: agents may not act as the owner",
                 ));

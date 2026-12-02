@@ -164,7 +164,7 @@ impl Group {
 
     /// Is `login` the root owner?
     pub fn is_root(&self, login: &str) -> bool {
-        login.eq_ignore_ascii_case(&self.root)
+        crate::base::Login::of(login).is(&self.root)
     }
 
     /// The standing of an act of `login` with the GitHub user id `id` at `created` (the
@@ -209,14 +209,14 @@ impl Group {
                 .list
                 .members
                 .iter()
-                .any(|m| m.login.eq_ignore_ascii_case(login))
+                .any(|m| crate::base::Login::of(&m.login).is(login))
     }
 
     /// The root owner and every login ever added, each once.
     pub fn named_logins(&self) -> Vec<String> {
         let mut v = vec![self.root.clone()];
         for m in &self.list.members {
-            if !v.iter().any(|l| l.eq_ignore_ascii_case(&m.login)) {
+            if !crate::base::Login::of(&m.login).is_one_of(&v) {
                 v.push(m.login.clone());
             }
         }
