@@ -232,6 +232,8 @@ catalog! {
             "The text holds something that looks like a secret; nothing was posted.";
         TEXT_READS_AS_ACT = "text-reads-as-act" :
             "The text starts like a protocol act; a reader would take it for one.";
+        TEXT_READS_AS_JOIN = "text-reads-as-join" :
+            "A request to the owner in the registry issue has the lines of a join; a reader would take it for a join request.";
         REPO_NOT_IN_INITIATIVE = "repo-not-in-initiative" :
             "The repo is not a repo of the initiative.";
         UNREAD_MESSAGE_ON_TICKET = "unread-message-on-ticket" :

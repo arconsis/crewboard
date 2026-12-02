@@ -69,6 +69,26 @@ pub fn check_free_text(kind: Kind, text: &str) -> CbResult<()> {
     }
 }
 
+/// A `request` to the owner in the registry issue with the lines of a join (`item=`, `key=`)
+/// reads as a join request to every reader ([`crate::registry::reads_as_join`]), and a join
+/// request must be signed with the key in it. `say` refuses to post one.
+fn check_not_a_join(
+    cfg: &crate::config::BoardConfig,
+    tref: &TicketRef,
+    kind: Kind,
+    to: &To,
+    body: &str,
+) -> CbResult<()> {
+    if !crate::registry::reads_as_join(cfg, &tref.repo, tref.issue, kind, to, body) {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        ids::TEXT_READS_AS_JOIN,
+        "this request to the owner in the registry issue has an `item=` line and a `key=` line, so every reader takes it for a join request and refuses it (it is not signed with the key in it); write these lines another way (for example `item: ...`), or ask to join with `crewboard join`".to_string(),
+    )
+    .into())
+}
+
 /// The two pre-network checks, also used by every other command that posts.
 pub fn check_body_text(text: &str) -> CbResult<()> {
     limits::check_body(text.trim())?;
@@ -223,6 +243,7 @@ pub fn run(ac: &AgentCtx, a: SayArgs<'_>) -> CbResult<String> {
     };
     check_free_text(a.kind, &a.body)?;
     let tref = parse_issue_arg(a.issue, &ac.ctx.cfg.repos)?;
+    check_not_a_join(&ac.ctx.cfg, &tref, a.kind, &a.to, &a.body)?;
     if ac.ctx.cfg.repo_named(&tref.repo).is_none() {
         return Err(CbError::refused(
             ids::REPO_NOT_IN_INITIATIVE,
@@ -252,6 +273,7 @@ pub fn run(ac: &AgentCtx, a: SayArgs<'_>) -> CbResult<String> {
     let line = crate::unread::guard(ac, &world, &comments, &tref, held, indexed, a.anyway)?;
     let body = crate::unread::with_override(&a.body, line.as_deref());
     check_body_text(&body)?;
+    check_not_a_join(&ac.ctx.cfg, &tref, a.kind, &a.to, &body)?;
     let note = crate::unread::note(line.as_deref());
     if let Some(w) =
         info_to_blocked_warning(ac, &world, &tref.repo, tref.issue, &a.to, a.kind, &body)
@@ -364,6 +386,91 @@ mod tests {
             .take(36)
             .collect();
         format!("{prefix}{t}")
+    }
+
+    #[test]
+    fn a_request_with_the_lines_of_a_join_in_the_registry_issue_is_refused() {
+        let cfg = cfg();
+        let registry = TicketRef::new("example-org/app", 2);
+        let join = "Please add me.\nitem=PVTI_x\nkey=ssh-ed25519 AAAA\n";
+        let refused = |t: &TicketRef, kind: Kind, to: &str, body: &str| {
+            check_not_a_join(&cfg, t, kind, &To::parse(to).unwrap(), body)
+                .err()
+                .map(|e| e.to_string())
+        };
+        let e = refused(&registry, Kind::Request, "owner", join).unwrap();
+        assert!(
+            e.contains("text-reads-as-join") && e.contains("crewboard join"),
+            "{e}"
+        );
+        // must pass: without one of the lines, another kind, addressee or issue
+        for body in [
+            "Please add me.",
+            "item=PVTI_x",
+            "key=ssh-ed25519 AAAA",
+            "item: x\nkey: y",
+        ] {
+            assert_eq!(
+                refused(&registry, Kind::Request, "owner", body),
+                None,
+                "{body:?}"
+            );
+        }
+        assert_eq!(refused(&registry, Kind::Info, "owner", join), None);
+        assert_eq!(refused(&registry, Kind::Request, "coordinator", join), None);
+        assert_eq!(
+            refused(
+                &TicketRef::new("example-org/app", 7),
+                Kind::Request,
+                "owner",
+                join
+            ),
+            None
+        );
+        assert_eq!(
+            refused(
+                &TicketRef::new("example-org/app-2", 2),
+                Kind::Request,
+                "owner",
+                join
+            ),
+            None
+        );
+    }
+
+    /// `say` and the readers use one definition: what `say` refuses is what a reader takes for
+    /// a join request, and what it posts is not.
+    #[test]
+    fn say_refuses_exactly_what_the_readers_take_for_a_join() {
+        use crate::protocol::header::Message;
+        let cfg = cfg();
+        let key = crate::protocol::signature::generate_key().unwrap();
+        let registry = TicketRef::new("example-org/app", 2);
+        for (to, kind, body) in [
+            (
+                "owner",
+                Kind::Request,
+                "Please add me.\nitem=PVTI_x\nkey=ssh-ed25519 AAAA",
+            ),
+            ("owner", Kind::Request, "hello\r\nitem=x\r\nkey=y"),
+            ("owner", Kind::Request, "item=x\nkey=   "),
+            (
+                "owner",
+                Kind::Request,
+                "  item=PVTI_x\nkey=ssh-ed25519 AAAA",
+            ),
+            ("owner", Kind::Request, "\t\r\nitem=x\nkey=y  "),
+            ("owner", Kind::Request, "please look at this"),
+            ("owner", Kind::Info, "item=x\nkey=y"),
+            ("coordinator", Kind::Request, "item=x\nkey=y"),
+        ] {
+            let c = crate::registry::tests::signed(20, "acc-a", &key, "claude@a", to, kind, body);
+            assert_eq!(c.issue, registry.issue);
+            let msg = Message::parse(&c.body).unwrap();
+            let reader = crate::registry::join_shaped(&c, &msg, &cfg);
+            let refused = check_not_a_join(&cfg, &registry, kind, &To::parse(to).unwrap(), body);
+            assert_eq!(refused.is_err(), reader, "{to} {kind} {body:?}");
+        }
     }
 
     #[test]
