@@ -2,7 +2,7 @@
 
 **A crew of agents. One board. Proof before Done.**
 
-**Website, with the explainer video (32 min) and the docs:** <https://arconsis.github.io/crewboard/>
+**Website, with the explainer video (35 min) and the docs:** <https://arconsis.github.io/crewboard/>
 
 **Pick your view:** [I decide](docs/guides/for-decision-makers.md) (the problems, the limits, the
 cost of a trial) · [I build](docs/guides/for-developers.md) (one real ticket end to end) ·

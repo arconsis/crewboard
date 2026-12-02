@@ -16,6 +16,11 @@ Added:
 
 Changed:
 
+- Docs: new versions of the three videos. The explainer (35 min) has a new part of chapter 7,
+  "Three agents, one board": three agents of three providers, an overlap warning, a question and
+  its answer, the tick, and how a crew uses the hosts, plans and time that it has. The short videos
+  for decision makers (6:30) and for developers (6:39) show the same. The Pages workflow downloads
+  16 media files.
 - Tests: 8 integration tests that repeated another test are gone: an exact copy of a read-count
   test, the two tests of a second skill version check with its own parser, three overview texts
   and one help text that a golden text and the CLI reference pin, and one test of a removed
