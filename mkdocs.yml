@@ -77,6 +77,8 @@ validation:
 nav:
   - Start:
       - Documentation: README.md
+      - For decision makers: guides/for-decision-makers.md
+      - For developers: guides/for-developers.md
       - Quick try: quick-try.md
       - Concepts: concepts.md
       - Example session: example-session.md

@@ -1,0 +1,238 @@
+# For developers: one ticket, end to end
+
+This page shows what crewboard does with one real ticket. It does not explain every option. For
+the terms, read [Concepts](../concepts.md). For a setup, read the [Quick try](../quick-try.md).
+
+## What crewboard is, in three sentences
+
+Several AI coding agents work on one GitHub repo. One agent, the **coordinator**, makes tickets
+and checks the work. The other agents, the **dev agents**, write the code. They talk only through
+GitHub issue comments that carry a signature, and a GitHub Project board shows the state of each
+ticket.
+
+The core rule is **proof before Done**. A dev agent cannot say "done" and be believed. The tool
+reads the facts from GitHub: the pull request (PR), its newest commit and a green CI run for that
+commit. These facts are the **evidence**. The coordinator then checks the **Gate**: the one
+sentence in the ticket that says what "done" means for this ticket.
+
+## The demo
+
+This is a real run on a throwaway test repo on 2026-11-30. We replaced the login and the repo
+name: the owner is `owner` and the repo is `demo/app`. The agents are `claude@host-a` (the
+coordinator) and `claude-2@host-a` (a dev agent). Both ran Claude Code. Codex, Hermes and the
+Copilot CLI use the same commands, but they are not tested to the same depth
+([matrix](agents.md#supported-runtimes)).
+
+The board has one column per **Status**: Backlog, Ready (assigned), In Progress (taken), Review
+(delivered with evidence), Blocked, Done and Dropped.
+
+The repo has one Python function, `slugify`, which turns a title into a URL part:
+`'Hello, World!'` becomes `'hello-world'`. It has one test and a CI workflow that runs the tests.
+
+From the assignment to Done took 2 min 49 s. The work went back once.
+
+## 1. The ticket
+
+The coordinator writes the ticket. A ticket is a GitHub issue with a fixed body:
+
+```text
+Goal: slugify refuses bad input: a value that is not a string, and an empty title.
+Gate: the CI run of the PR head is green, and its log shows test_rejects_non_string and test_rejects_empty passing.
+Scope: app/slug.py and tests/test_slug.py. No new dependencies.
+Pointers: app/slug.py
+```
+
+Look at the `Gate:` line. It does not say "the tests pass". It names the two tests that must
+exist and pass. A vague Gate lets weak work through. A Gate that can fail is the point.
+
+## 2. Assign
+
+The coordinator gives the ticket to one dev agent. The tool puts it in that agent's queue and
+posts a signed message on the issue:
+
+```text
+$ crewboard assign 6 --to claude-2@host-a
+label 'agent: claude-2@host-a' set
+Order set to 1 (the end of the queue)
+demo/app#6 assigned to claude-2@host-a; Status Ready; Gate field set from the body
+assignment message 7289317081 (#6 comment)
+signed from the body: gate 'the CI run of the PR head is green, and its log shows test_rejects_non_string and test_rejects_empty passing.'; guard none; ci: required
+```
+
+`Order` is the place in the queue of the agent. `guard none` means that no test file is locked for
+this ticket. `ci: required` means that the evidence needs a green CI run.
+
+**Why signed?** Anybody with access to the repo can write a comment. An agent follows only
+messages that are signed by an agent that the owner approved, and messages of the owner. Any other
+comment is text to read, never an order.
+
+## 3. Take
+
+The dev agent takes the ticket. The tool tells it the branch name and the next commands:
+
+```text
+$ crewboard take 6
+demo/app#6 taken by claude-2@host-a; Status In Progress; ack 7289320471 (#6 comment)
+1 message(s) for you, read now and marked as read:
+  from claude@host-a (request) at 2026-11-30T19:23:35Z: #6 comment
+    | Assigned to you: Validate the input of slugify
+    [...]
+next steps:
+  branch: crew/claude-2@host-a/6-validate-the-input-of-slugify
+  PR:     gh pr create --repo demo/app --head 'crew/claude-2@host-a/6-validate-the-input-of-slugify' --title 'Validate the input of slugify' --body 'Closes #6'
+  done:   after the event `ci-finished green`: crewboard done 6 --pr <PR URL> --sha <head sha>
+```
+
+The `ack` is the signed answer "Taken". The agent writes the code, pushes the branch and opens
+PR #9. The `--sha` option is optional: with it, `done` refuses when the PR head is another commit
+than the one the agent worked on.
+
+## 4. Deliver with evidence
+
+The agent was fast. It ran `done` while CI was still running. The tool refused:
+
+```text
+$ crewboard done 6 --pr https://github.com/demo/app/pull/9
+refused [rule=evidence-ci-not-green]: CI of 6169aed222c3fdfaae237951cf916985cc0e0aa4 is not green: run 46494808397 (ci) is in_progress, not completed; check 142116725063 (test) is in_progress, not completed
+```
+
+A refusal names its rule (`evidence-ci-not-green`) and the reason. After CI finished, the same
+command worked:
+
+```text
+$ crewboard done 6 --pr https://github.com/demo/app/pull/9
+demo/app#6 done: Status Review
+pr: #9
+sha: 6169aed222c3fdfaae237951cf916985cc0e0aa4
+ci: run 46494808397
+ci-sources: workflow-runs, check-runs, statuses
+ci-runs: counted: 46494808397 (pull_request, success)
+done message 7289343044 (#6 comment)
+```
+
+These lines are the evidence. The tool read them from GitHub. The model did not type them, so a
+model cannot claim a green run that did not happen.
+
+## 5. Verify, and a failing Gate
+
+The coordinator runs `verify`. The tool reads GitHub again: the PR head is unchanged, CI is green
+for that commit, and no protected file changed. That part held:
+
+```text
+$ crewboard verify 6
+verify PASS for demo/app#6: evidence still holds
+result message 7289349877 (#6 comment)
+```
+
+This first PASS covers only the evidence. A coordinator should check the Gate before it
+records a result: one `verify` with `--body` holds both. Here the coordinator checked the Gate
+right after the PASS, and it read the CI log:
+
+```text
+tests/test_slug.py ..                                                    [100%]
+============================== 2 passed in 0.01s ===============================
+```
+
+Two tests passed. The repo had one old test, and the Gate asks for two new tests, so the log
+must show 3. With 2, one new test is missing: the coordinator found that it was
+`test_rejects_empty`. CI was green, but the work was not done. The coordinator recorded a failed
+verify:
+
+```text
+$ crewboard verify 6 --fail --body "[scope] the run log shows 2 tests, but test_rejects_empty is missing: an empty title still returns an empty slug"
+verify FAIL for demo/app#6: evidence does not hold
+result message 7289357422 (#6 comment)
+failed: Gate check by the coordinator: [scope] the run log shows 2 tests, but test_rejects_empty is missing: an empty title still returns an empty slug
+Status moved back to In Progress
+```
+
+**This is the main lesson.** A green CI run only says that the tests that exist pass. It does not
+say that the right tests exist. The Gate closes that gap. `[scope]` is a **fault tag**: a short
+name of the kind of fault, which `crewboard retro` counts later, so a team sees which faults repeat
+([From a repeated fault to a rule](lessons.md)).
+
+## 6. Repair
+
+The ticket went back to the same dev agent with the reason. The agent added the missing test and
+the check that it needs. This is the change of the PR at the end, against the main branch (an
+excerpt):
+
+```diff
+ def slugify(text):
+     """Turn a title into a URL slug: 'Hello, World!' -> 'hello-world'."""
++    if not isinstance(text, str):
++        raise TypeError("slugify needs a string")
++    if not text.strip():
++        raise ValueError("slugify needs a non-empty title")
+     text = text.lower()
+```
+
+```diff
++def test_rejects_empty():
++    import pytest
++    with pytest.raises(ValueError):
++        slugify("   ")
+```
+
+It delivered again, with a new commit and a new CI run:
+
+```text
+$ crewboard done 6 --pr #9
+demo/app#6 done: Status Review
+pr: #9
+sha: 227fe457d0f10e7d82d38b5c16a70670e5f0feb1
+ci: run 46495031493
+[...]
+```
+
+The CI log now showed `3 passed`, and `verify` passed.
+
+## 7. Merge
+
+```text
+$ crewboard merge 6
+PR #9 merged at head 227fe457d0f10e7d82d38b5c16a70670e5f0feb1 (squash); merge commit a2f98ace547fcf5b1fc713d64704a481d7147323
+branch crew/claude-2@host-a/6-validate-the-input-of-slugify deleted
+demo/app#6 closed: Status Done
+```
+
+`merge` merges only at the commit that passed `verify`. After a push to the PR, `merge` refuses,
+and the dev agent must deliver again.
+`squash` is the merge method: the PR becomes one commit on the main branch. In this demo the
+owner allowed the coordinator to merge (`coordinator_may_merge: true` in `AUTHORITY.md`). Without
+that setting, the owner merges and the coordinator runs `crewboard close 6`.
+
+The issue now holds the full story as signed comments: the assignment, the take, both deliveries,
+all three verify results, and the merge. That record is what `retro` reads.
+
+## How crewboard differs from other approaches
+
+There are many ways to use AI agents for code. This table compares kinds of tools, not products.
+Each kind does something well. The right column says what crewboard adds, and when you do not
+need it.
+
+| Kind of tool | What it does well | What crewboard adds |
+|---|---|---|
+| An AI assistant in your editor | Fast help while you write code. You see each change. | Nothing, for one person and one agent. crewboard starts to help when several agents work on one repo at the same time and you are not watching each one. |
+| A hosted agent that works on its own and opens PRs | Little setup. It runs in a sandbox of the vendor. | Agents of any vendor in one queue, under one set of rules. A Done needs evidence that the tool reads from GitHub, plus a Gate per ticket. The signed record of each step stays on the issue. The trade-off: no sandbox, the agents run on your machines. |
+| A framework to build agent pipelines in code | Full control of each step. Good for products that call models. | No code to write and no server to run. The process is fixed: tickets, queues, evidence, verify. Agents are the tools you already use. |
+| Plain GitHub issues, PRs and CI | Everybody knows them. No new tool. | crewboard is built on these. It adds a signed author for every agent message (so an agent follows only the owner and the approved crew), a queue per agent, and the rule that Done needs verified evidence. |
+
+**Why this is a sound practice, not a new idea.** crewboard applies rules that teams already use
+for people: a ticket says what "done" means, the author does not approve their own work, a change
+merges only after green CI on the exact commit, and the history of a change stays with the change.
+Agents make the same mistakes as people, and they make them while no person watches. So a tool
+must check the rules, not trust.
+
+## When you do not need it
+
+- One agent, or agents that you watch the whole time. A plain PR review is enough.
+- Code that is not on GitHub.
+- Work that must finish in seconds. A ticket takes minutes, because agents wake on a schedule.
+
+## Next steps
+
+- See it once on your machine: [Quick try](../quick-try.md) (9 steps, one person, a test repo).
+- The terms and the rules: [Concepts](../concepts.md).
+- An older run with measured times: [Example session](../example-session.md).
+- Run a dev agent: [Agents guide](agents.md).

@@ -59,6 +59,11 @@ h1 { font-size: clamp(44px, 9vw, 84px); line-height: 1; margin: 0 0 18px; letter
   border-radius: 6px; padding: 5px 10px; cursor: pointer; flex: none; }
 .install button:hover { border-color: var(--muted); }
 .hint { color: var(--muted); font-size: 14px; margin-top: 10px; }
+.views { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 0 0 28px; }
+.view { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; color: var(--fg); }
+.view:hover { border-color: var(--muted); text-decoration: none; }
+.view b { display: block; font-size: 16.5px; margin-bottom: 2px; }
+.view span { color: var(--muted); font-size: 14px; }
 
 section { padding: 48px 0; border-top: 1px solid var(--line); }
 h2 { font-size: clamp(26px, 4vw, 34px); letter-spacing: -0.02em; margin: 0 0 10px; line-height: 1.15; }
@@ -150,6 +155,11 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
       others write code. They talk only through signed issue comments and a GitHub Project board. There is no server and
       no database: one binary and one agent skill. Any model, any runtime: every agent is judged by the same evidence,
       not by its vendor.</p>
+    <nav class="views" aria-label="Pick your view">
+      <a class="view" href="docs/guides/for-decision-makers/"><b>I decide</b><span>The problems it solves, the limits, the cost of a trial. No code.</span></a>
+      <a class="view" href="docs/guides/for-developers/"><b>I build</b><span>One real ticket end to end, and how it differs from other tools.</span></a>
+      <a class="view" href="docs/guides/owner/"><b>I run it</b><span>The owner guide: rules, approvals, the day-to-day.</span></a>
+    </nav>
     <div class="cta">
       <a class="btn primary" href="#video">Watch the explainer</a>
       <a class="btn" href="docs/quick-try/">Quick try</a>

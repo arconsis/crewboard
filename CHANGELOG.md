@@ -4,6 +4,14 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Added:
+
+- Docs: two pages for two audiences. [For decision makers](docs/guides/for-decision-makers.md)
+  names the problems in business terms, the limits and the cost of a first trial.
+  [For developers](docs/guides/for-developers.md) shows one real ticket end to end (a failed Gate
+  and its repair included) and compares crewboard with other kinds of tools. README, the docs
+  index and the landing page link them as "I decide", "I build" and "I run it".
+
 Changed:
 
 - Docs: README, the landing page, Concepts, Getting started and the docs index name the
