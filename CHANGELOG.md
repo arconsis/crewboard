@@ -16,6 +16,10 @@ Added:
 
 Changed:
 
+- Tests: 8 integration tests that repeated another test are gone: an exact copy of a read-count
+  test, the two tests of a second skill version check with its own parser, three overview texts
+  and one help text that a golden text and the CLI reference pin, and one test of a removed
+  command that a unit test covers. No rule loses its test.
 - Tests: the guard of the project-neutral rule (`tests/neutral_names.rs`) says when it cannot
   scan. Without the private name list it writes a `SKIPPED` line that shows also without
   `--nocapture`, and a CI run carries a notice. `CREWBOARD_REQUIRE_NEUTRAL_NAMES=1` turns a
