@@ -79,6 +79,8 @@ pub mod rules;
 pub(crate) mod seam;
 pub(crate) mod secrets;
 pub(crate) mod services;
+#[cfg(test)]
+mod signed_tests;
 #[doc(hidden)]
 pub mod skill_embed;
 pub(crate) use host_lock::spawn;

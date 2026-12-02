@@ -1,0 +1,690 @@
+registry log: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+
+== a valid message to the coordinator
+100 on #7 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind report re none ts 2026-10-15T14:01:40Z verified true body "text of 100"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+
+== a valid message of the reader itself, to all
+101 on #7 by acc-a
+  watch:    skip: own message
+  as a dev: deliver Message from claude@a to all kind report re none ts 2026-10-15T14:01:41Z verified true body "text of 101"
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+
+== a valid message to another agent
+102 on #7 by acc-b
+  watch:    skip: not for me
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+
+== a valid message to the owner, on the ticket
+125 on #7 by acc-b
+  watch:    skip: not for me
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+
+== a valid message of another agent, to all
+126 on #7 by acc-b
+  watch:    deliver Message from hermes@b to all kind report re none ts 2026-10-15T14:02:06Z verified true body "text of 126"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+
+== a valid message to the coordinator by name
+127 on #7 by acc-b
+  watch:    deliver Message from hermes@b to claude@a kind report re none ts 2026-10-15T14:02:07Z verified true body "text of 127"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+
+== signed with the key of another agent
+103 on #7 by acc-b
+  watch:    bad-signature [claims hermes@b] bad signature: public key is incorrect
+  as a dev: bad-signature [claims hermes@b] bad signature: public key is incorrect
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["signature fails under every name"]
+  audit:    bad-signature [claims from=hermes@b: bad signature: public key is incorrect]
+
+== a name that never joined
+104 on #7 by acc-b
+  watch:    unknown-sender [claims zed@z] zed@z is not an approved agent with a registered key
+  as a dev: unknown-sender [claims zed@z] zed@z is not an approved agent with a registered key
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["no join key for zed@z from the account acc-b"]
+  audit:    unknown-sender [zed@z is not an approved agent with a registered key]
+
+== posted by the account of another agent
+105 on #7 by acc-b
+  watch:    foreign-author [claims claude@a] comment with a crew header from=claude@a by acc-b; the owner approved claude@a as the account acc-a
+  as a dev: foreign-author [claims claude@a] comment with a crew header from=claude@a by acc-b; the owner approved claude@a as the account acc-a
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["no join key for claude@a from the account acc-b"]
+  audit:    foreign-author [comment with a crew header from=claude@a by acc-b; the owner approved claude@a as the account acc-a]
+
+== posted by a maintainer account
+106 on #7 by owner-login
+  watch:    foreign-author [claims hermes@b] comment with a crew header from=hermes@b by owner-login; the owner approved hermes@b as the account acc-b
+  as a dev: foreign-author [claims hermes@b] comment with a crew header from=hermes@b by owner-login; the owner approved hermes@b as the account acc-b
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    foreign-author [comment with a crew header from=hermes@b by owner-login; the owner approved hermes@b as the account acc-b]
+
+== a stranger with a valid message of an agent
+107 on #7 by mallory
+  watch:    foreign-author [claims hermes@b] comment with a crew header by mallory, who is neither the owner nor the account of an approved agent
+  as a dev: foreign-author [claims hermes@b] comment with a crew header by mallory, who is neither the owner nor the account of an approved agent
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 0 accepted 0 orphans []
+  audit:    foreign-author [crew header by mallory, who is neither the owner nor the account of an approved agent]
+
+== a stranger without a header
+108 on #7 by mallory
+  watch:    foreign
+  as a dev: foreign
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 0 accepted 0 orphans []
+  audit:    no finding
+
+== a broken header by an agent account
+109 on #7 by acc-b
+  watch:    malformed-message [claims -] malformed message: missing header field 'v'
+  as a dev: malformed-message [claims -] malformed message: missing header field 'v'
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["malformed header"]
+  audit:    malformed-message [malformed message: missing header field 'v']
+
+== a broken header by a stranger
+110 on #7 by mallory
+  watch:    foreign-author [claims -] comment with a crew header by mallory, who is neither the owner nor the account of an approved agent
+  as a dev: foreign-author [claims -] comment with a crew header by mallory, who is neither the owner nor the account of an approved agent
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 0 accepted 0 orphans []
+  audit:    foreign-author [crew header by mallory, who is neither the owner nor the account of an approved agent]
+
+== a broken header by the owner
+111 on #7 by owner-login
+  watch:    malformed-message [claims -] malformed message: missing header field 'v'
+  as a dev: malformed-message [claims -] malformed message: missing header field 'v'
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["malformed header"]
+  audit:    malformed-message [malformed message: missing header field 'v']
+
+== edited
+112 on #7 by acc-b
+  watch:    edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  as a dev: edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["edited after posting"]
+  audit:    edited-message [claims from=hermes@b; created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z]
+
+== edited and a wrong key
+113 on #7 by acc-b
+  watch:    edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  as a dev: edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["edited after posting"]
+  audit:    edited-message [claims from=hermes@b; created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z]
+
+== edited and an unknown name
+114 on #7 by acc-b
+  watch:    edited-message [claims zed@z] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  as a dev: edited-message [claims zed@z] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["no join key for zed@z from the account acc-b"]
+  audit:    edited-message [claims from=zed@z; created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z]
+
+== edited and a broken header
+115 on #7 by acc-b
+  watch:    malformed-message [claims -] malformed message: missing header field 'v'
+  as a dev: malformed-message [claims -] malformed message: missing header field 'v'
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["malformed header"]
+  audit:    malformed-message [malformed message: missing header field 'v']
+
+== edited by a stranger
+116 on #7 by mallory
+  watch:    foreign-author [claims hermes@b] comment with a crew header by mallory, who is neither the owner nor the account of an approved agent
+  as a dev: foreign-author [claims hermes@b] comment with a crew header by mallory, who is neither the owner nor the account of an approved agent
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 0 accepted 0 orphans []
+  audit:    foreign-author [crew header by mallory, who is neither the owner nor the account of an approved agent]
+
+== signed 15 min before the creation: the limit
+117 on #7 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind report re none ts 2026-10-15T13:46:57Z verified true body "text of 117"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+
+== signed 15 min and 1 s before the creation
+118 on #7 by acc-b
+  watch:    replayed-message [claims hermes@b] signed 901 s before the comment was created (limit 15 min); a copy of an older message?
+  as a dev: replayed-message [claims hermes@b] signed 901 s before the comment was created (limit 15 min); a copy of an older message?
+  copy of:  -
+  log: false  alone: false  late: true  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: signed 901 s before the comment was created (limit 15 min); a copy of an older message?]
+
+== signed 5 min after the creation: the limit
+119 on #7 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind report re none ts 2026-10-15T14:06:59Z verified true body "text of 119"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+
+== signed 5 min and 1 s after the creation
+120 on #7 by acc-b
+  watch:    replayed-message [claims hermes@b] signed 301 s after the comment was created (limit 5 min); check the clock of the sender
+  as a dev: replayed-message [claims hermes@b] signed 301 s after the comment was created (limit 5 min); check the clock of the sender
+  copy of:  -
+  log: false  alone: false  late: true  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: signed 301 s after the comment was created (limit 5 min); check the clock of the sender]
+
+== a wrong key and too old
+121 on #7 by acc-b
+  watch:    bad-signature [claims hermes@b] bad signature: public key is incorrect
+  as a dev: bad-signature [claims hermes@b] bad signature: public key is incorrect
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["signature fails under every name"]
+  audit:    bad-signature [claims from=hermes@b: bad signature: public key is incorrect]
+
+== another account and a wrong key
+122 on #7 by acc-b
+  watch:    foreign-author [claims claude@a] comment with a crew header from=claude@a by acc-b; the owner approved claude@a as the account acc-a
+  as a dev: foreign-author [claims claude@a] comment with a crew header from=claude@a by acc-b; the owner approved claude@a as the account acc-a
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["no join key for claude@a from the account acc-b"]
+  audit:    foreign-author [comment with a crew header from=claude@a by acc-b; the owner approved claude@a as the account acc-a]
+
+== another account and too old
+123 on #7 by acc-b
+  watch:    foreign-author [claims claude@a] comment with a crew header from=claude@a by acc-b; the owner approved claude@a as the account acc-a
+  as a dev: foreign-author [claims claude@a] comment with a crew header from=claude@a by acc-b; the owner approved claude@a as the account acc-a
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["no join key for claude@a from the account acc-b"]
+  audit:    foreign-author [comment with a crew header from=claude@a by acc-b; the owner approved claude@a as the account acc-a]
+
+== an unknown name and too old
+124 on #7 by acc-b
+  watch:    unknown-sender [claims zed@z] zed@z is not an approved agent with a registered key
+  as a dev: unknown-sender [claims zed@z] zed@z is not an approved agent with a registered key
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["no join key for zed@z from the account acc-b"]
+  audit:    unknown-sender [zed@z is not an approved agent with a registered key]
+
+== a copy one minute later
+130 on #7 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind report re none ts 2026-10-15T14:02:10Z verified true body "text of 130"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+131 on #7 by acc-b
+  watch:    replayed-message [claims hermes@b] same signature as the earlier comment 130; a message counts once per issue
+  as a dev: replayed-message [claims hermes@b] same signature as the earlier comment 130; a message counts once per issue
+  copy of:  130
+  log: false  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: same signature as the earlier comment 130; a message counts once per issue]
+
+== a copy one hour later
+130 on #7 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind report re none ts 2026-10-15T14:02:10Z verified true body "text of 130"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+132 on #7 by acc-b
+  watch:    replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  as a dev: replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
+
+== two copies
+130 on #7 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind report re none ts 2026-10-15T14:02:10Z verified true body "text of 130"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+133 on #7 by acc-b
+  watch:    replayed-message [claims hermes@b] same signature as the earlier comment 130; a message counts once per issue
+  as a dev: replayed-message [claims hermes@b] same signature as the earlier comment 130; a message counts once per issue
+  copy of:  130
+  log: false  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: same signature as the earlier comment 130; a message counts once per issue]
+134 on #7 by acc-b
+  watch:    replayed-message [claims hermes@b] same signature as the earlier comment 130; a message counts once per issue
+  as a dev: replayed-message [claims hermes@b] same signature as the earlier comment 130; a message counts once per issue
+  copy of:  130
+  log: false  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: same signature as the earlier comment 130; a message counts once per issue]
+
+== a copy on another issue
+130 on #7 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind report re none ts 2026-10-15T14:02:10Z verified true body "text of 130"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+135 on #8 by acc-b
+  watch:    bad-signature [claims hermes@b] bad signature: cryptographic error
+  as a dev: bad-signature [claims hermes@b] bad signature: cryptographic error
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["signature fails under every name"]
+  audit:    bad-signature [claims from=hermes@b: bad signature: cryptographic error]
+
+== a copy whose original is edited
+130 on #7 by acc-b
+  watch:    edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  as a dev: edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["edited after posting"]
+  audit:    edited-message [claims from=hermes@b; created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z]
+136 on #7 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind report re none ts 2026-10-15T14:02:10Z verified true body "text of 130"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+
+== the same bytes, the higher id created first
+140 on #7 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind report re none ts 2026-10-15T14:00:01Z verified true body "text of 140"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: same signature as the earlier comment 141; a message counts once per issue]
+141 on #7 by acc-b
+  watch:    replayed-message [claims hermes@b] same signature as the earlier comment 140; a message counts once per issue
+  as a dev: replayed-message [claims hermes@b] same signature as the earlier comment 140; a message counts once per issue
+  copy of:  140
+  log: false  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+
+== too old, and a copy of it
+150 on #7 by acc-b
+  watch:    replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  as a dev: replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  copy of:  -
+  log: false  alone: false  late: true  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
+151 on #7 by acc-b
+  watch:    replayed-message [claims hermes@b] signed 61 min before the comment was created (limit 15 min); a copy of an older message?
+  as a dev: replayed-message [claims hermes@b] signed 61 min before the comment was created (limit 15 min); a copy of an older message?
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: signed 61 min before the comment was created (limit 15 min); a copy of an older message?]
+
+== too old and edited, and a copy of it
+150 on #7 by acc-b
+  watch:    edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  as a dev: edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["edited after posting"]
+  audit:    edited-message [claims from=hermes@b; created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z]
+152 on #7 by acc-b
+  watch:    replayed-message [claims hermes@b] signed 61 min before the comment was created (limit 15 min); a copy of an older message?
+  as a dev: replayed-message [claims hermes@b] signed 61 min before the comment was created (limit 15 min); a copy of an older message?
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: signed 61 min before the comment was created (limit 15 min); a copy of an older message?]
+
+== by another account, then the same bytes by the account of the agent
+137 on #7 by acc-a
+  watch:    foreign-author [claims hermes@b] comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b
+  as a dev: foreign-author [claims hermes@b] comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["no join key for hermes@b from the account acc-a"]
+  audit:    foreign-author [comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b]
+138 on #7 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind report re none ts 2026-10-15T14:02:17Z verified true body "text of 137"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+
+== too old by another account, then the same bytes by the account of the agent
+153 on #7 by acc-a
+  watch:    foreign-author [claims hermes@b] comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b
+  as a dev: foreign-author [claims hermes@b] comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["no join key for hermes@b from the account acc-a"]
+  audit:    foreign-author [comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b]
+154 on #7 by acc-b
+  watch:    replayed-message [claims hermes@b] signed 61 min before the comment was created (limit 15 min); a copy of an older message?
+  as a dev: replayed-message [claims hermes@b] signed 61 min before the comment was created (limit 15 min); a copy of an older message?
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: signed 61 min before the comment was created (limit 15 min); a copy of an older message?]
+
+== after the agent left
+160 on #7 by acc-c
+  watch:    unknown-sender [claims codex@c] codex@c is not an approved agent with a registered key
+  as a dev: unknown-sender [claims codex@c] codex@c is not an approved agent with a registered key
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    unknown-sender [codex@c is not an approved agent with a registered key]
+
+== between the join and the approval
+5 on #7 by acc-b
+  watch:    unknown-sender [claims hermes@b] hermes@b is not an approved agent with a registered key
+  as a dev: unknown-sender [claims hermes@b] hermes@b is not an approved agent with a registered key
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    unknown-sender [hermes@b is not an approved agent with a registered key]
+
+== of a rejected agent
+161 on #7 by acc-d
+  watch:    foreign-author [claims delta@d] comment with a crew header by acc-d, who is neither the owner nor the account of an approved agent
+  as a dev: foreign-author [claims delta@d] comment with a crew header by acc-d, who is neither the owner nor the account of an approved agent
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    foreign-author [crew header by acc-d, who is neither the owner nor the account of an approved agent]
+
+== of an agent without a decision
+162 on #7 by acc-e
+  watch:    foreign-author [claims echo@e] comment with a crew header by acc-e, who is neither the owner nor the account of an approved agent
+  as a dev: foreign-author [claims echo@e] comment with a crew header by acc-e, who is neither the owner nor the account of an approved agent
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    foreign-author [crew header by acc-e, who is neither the owner nor the account of an approved agent]
+
+== a selftest ping
+170 on #7 by acc-b
+  watch:    skip: not for me
+  as a dev: deliver Message from hermes@b to hermes@b kind ping re none ts 2026-10-15T14:02:50Z verified true body "selftest ping selftest=0123456789abcdef"
+  copy of:  -
+  log: true  alone: true  late: false  ping: true
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+
+== a selftest ping and a copy of it
+170 on #7 by acc-b
+  watch:    skip: not for me
+  as a dev: deliver Message from hermes@b to hermes@b kind ping re none ts 2026-10-15T14:02:50Z verified true body "selftest ping selftest=0123456789abcdef"
+  copy of:  -
+  log: true  alone: true  late: false  ping: true
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+171 on #7 by acc-b
+  watch:    replayed-message [claims hermes@b] same signature as the earlier comment 170; a message counts once per issue
+  as a dev: replayed-message [claims hermes@b] same signature as the earlier comment 170; a message counts once per issue
+  copy of:  170
+  log: false  alone: true  late: false  ping: true
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: same signature as the earlier comment 170; a message counts once per issue]
+
+== a selftest ping with a wrong key
+172 on #7 by acc-b
+  watch:    bad-signature [claims hermes@b] bad signature: public key is incorrect
+  as a dev: bad-signature [claims hermes@b] bad signature: public key is incorrect
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["signature fails under every name"]
+  audit:    bad-signature [claims from=hermes@b: bad signature: public key is incorrect]
+
+== a selftest ping that is too old
+173 on #7 by acc-b
+  watch:    replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  as a dev: replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  copy of:  -
+  log: false  alone: false  late: true  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
+
+== a selftest ping that is edited
+174 on #7 by acc-b
+  watch:    edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  as a dev: edited-message [claims hermes@b] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["edited after posting"]
+  audit:    edited-message [claims from=hermes@b; created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z]
+
+== a selftest ping to another agent
+175 on #7 by acc-b
+  watch:    deliver Message from hermes@b to claude@a kind ping re none ts 2026-10-15T14:02:55Z verified true body "selftest ping selftest=0123456789abcdef"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+
+== registry: an info to the owner
+200 on #2 by acc-b
+  watch:    skip: not for me
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+
+== registry: a request to the owner that is no join
+201 on #2 by acc-b
+  watch:    bad-signature [claims hermes@b] join request does not verify against its own key
+  as a dev: bad-signature [claims hermes@b] join request does not verify against its own key
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    bad-signature [claims from=hermes@b; the join request does not verify against its own key]
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+
+== registry: a request to the coordinator
+202 on #2 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind request re none ts 2026-10-15T14:03:22Z verified true body "text of 202"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+
+== registry: a request to the owner without join lines, by an account that never joined
+203 on #2 by acc-f
+  watch:    bad-signature [claims foxtrot@f] join request does not verify against its own key
+  as a dev: bad-signature [claims foxtrot@f] join request does not verify against its own key
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 0 accepted 0 orphans []
+  audit:    bad-signature [claims from=foxtrot@f; the join request does not verify against its own key]
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+
+== registry: a join
+210 on #2 by acc-f
+  watch:    deliver Registry from foxtrot@f to owner kind request re none ts 2026-10-15T14:03:30Z verified true body "Join request.\nitem=PVTI_f\nkey=<key>\nruntime=rt\nhost=h"
+  as a dev: skip: not for me
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) foxtrot@f(join 210, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+
+== registry: a join and a copy of it
+210 on #2 by acc-f
+  watch:    deliver Registry from foxtrot@f to owner kind request re none ts 2026-10-15T14:03:30Z verified true body "Join request.\nitem=PVTI_f\nkey=<key>\nruntime=rt\nhost=h"
+  as a dev: skip: not for me
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+211 on #2 by acc-f
+  watch:    replayed-message [claims foxtrot@f] same signature as the earlier comment 210; a message counts once per issue
+  as a dev: replayed-message [claims foxtrot@f] same signature as the earlier comment 210; a message counts once per issue
+  copy of:  210
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=foxtrot@f: same signature as the earlier comment 210; a message counts once per issue]
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) foxtrot@f(join 210, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: ["join comment 211 ignored: same signature as the earlier comment 210; a message counts once per issue"]
+
+== registry: a join that is too old
+212 on #2 by acc-f
+  watch:    replayed-message [claims foxtrot@f] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  as a dev: replayed-message [claims foxtrot@f] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=foxtrot@f: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+
+== registry: a join with a wrong key
+213 on #2 by acc-f
+  watch:    bad-signature [claims foxtrot@f] join request does not verify against its own key
+  as a dev: bad-signature [claims foxtrot@f] join request does not verify against its own key
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["signature fails under every name"]
+  audit:    bad-signature [claims from=foxtrot@f; the join request does not verify against its own key]
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+
+== registry: a join that is edited
+214 on #2 by acc-f
+  watch:    edited-message [claims foxtrot@f] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  as a dev: edited-message [claims foxtrot@f] comment was edited after posting (created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z)
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["edited after posting"]
+  audit:    edited-message [claims from=foxtrot@f; created 2026-10-15T14:00:00Z, updated 2026-10-15T14:05:00Z]
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+
+== registry: a join on a ticket
+215 on #7 by acc-f
+  watch:    foreign-author [claims foxtrot@f] comment with a crew header by acc-f, who is neither the owner nor the account of an approved agent
+  as a dev: foreign-author [claims foxtrot@f] comment with a crew header by acc-f, who is neither the owner nor the account of an approved agent
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    foreign-author [crew header by acc-f, who is neither the owner nor the account of an approved agent]
+
+== registry: a second join of an approved agent
+216 on #2 by acc-b
+  watch:    deliver Registry from hermes@b to owner kind request re none ts 2026-10-15T14:03:36Z verified true body "Join request.\nitem=PVTI_new\nkey=<key>\nruntime=rt\nhost=h"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: ["join of hermes@b (comment 216) ignored: the agent was already decided"]
+
+== registry: a second join of the coordinator, and a copy of it
+217 on #2 by acc-a
+  watch:    skip: own message
+  as a dev: skip: not for me
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+218 on #2 by acc-a
+  watch:    replayed-message [claims claude@a] same signature as the earlier comment 217; a message counts once per issue
+  as a dev: replayed-message [claims claude@a] same signature as the earlier comment 217; a message counts once per issue
+  copy of:  217
+  log: false  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=claude@a: same signature as the earlier comment 217; a message counts once per issue]
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: ["join of claude@a (comment 217) ignored: the agent was already decided", "join comment 218 ignored: same signature as the earlier comment 217; a message counts once per issue"]
+
+== registry: a second join of the coordinator that is too old
+219 on #2 by acc-a
+  watch:    replayed-message [claims claude@a] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  as a dev: replayed-message [claims claude@a] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  copy of:  -
+  log: false  alone: false  late: true  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=claude@a: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+
+== registry: a left marker
+220 on #2 by acc-b
+  watch:    deliver Message from hermes@b to coordinator kind info re none ts 2026-10-15T14:03:40Z verified true body "hermes@b left\nlifecycle: left"
+  as a dev: skip: own message
+  copy of:  -
+  log: true  alone: true  late: false  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    no finding
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open false, departure Some(Left(220))) | notes: []
+
+== registry: a left marker by another account
+221 on #2 by acc-a
+  watch:    foreign-author [claims hermes@b] comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b
+  as a dev: foreign-author [claims hermes@b] comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b
+  copy of:  -
+  log: false  alone: false  late: false  ping: false
+  repo move: messages 1 accepted 0 orphans ["no join key for hermes@b from the account acc-a"]
+  audit:    foreign-author [comment with a crew header from=hermes@b by acc-a; the owner approved hermes@b as the account acc-b]
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
+
+== registry: a left marker that is too old
+222 on #2 by acc-b
+  watch:    replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  as a dev: replayed-message [claims hermes@b] signed 60 min before the comment was created (limit 15 min); a copy of an older message?
+  copy of:  -
+  log: false  alone: false  late: true  ping: false
+  repo move: messages 1 accepted 1 orphans []
+  audit:    replayed-message [claims from=hermes@b: signed 60 min before the comment was created (limit 15 min); a copy of an older message?]
+  registry: claude@a(join 1, spans 1, open true, departure None) codex@c(join 3, spans 1, open false, departure Some(Left(9))) delta@d(join 4, spans 0, open false, departure Some(Rejected(10))) echo@e(join 11, spans 0, open false, departure None) hermes@b(join 2, spans 1, open true, departure None) | notes: []
