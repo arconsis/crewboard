@@ -24,6 +24,14 @@ Fixed:
 
 Changed:
 
+- Code: four more reads of a repo are behind the trait `Hosting`: how far a commit is behind a
+  branch (`mine`, `done`), whether a branch starts with a text and the name of the first one
+  (the earlier work of `reassign`, the late scan), the default branch of a repo, and the files
+  of the comparison with the default branch (`done`, `verify`, `close --verified` and `merge`
+  for a PR that goes onto another branch). Two more request traces cover the branch read of
+  `reassign`, the default branch and the comparison; older traces cover the first read. The
+  list of files outside `src/github/` that name a GitHub call went from 35 to 32. No behaviour
+  changes.
 - Code: the status update of `report-status` (the post and the read-back of the newest one) is
   behind the trait `BoardStore`. One more request trace covers the command. The list of files
   outside `src/github/` that name a GitHub call went from 36 to 35. No behaviour changes.

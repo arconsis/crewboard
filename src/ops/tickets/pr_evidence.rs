@@ -194,11 +194,7 @@ pub(super) fn files_hidden_by_base(
         None => ac
             .ctx
             .client
-            .get(&format!("repos/{}", pr.repo))?
-            .body
-            .get("default_branch")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string)
+            .default_branch_of(&pr.repo)?
             .ok_or_else(|| GhError::Shape(format!("{} names no default branch", pr.repo)))?,
     };
     if base.branch == default {
@@ -235,37 +231,10 @@ fn compare_files(
     base: &str,
     head: &str,
 ) -> Result<PrFileList, GhError> {
-    let enc = |s: &str| crate::rules::text::url_encode(s, true);
-    let path = format!(
-        "repos/{repo}/compare/heads/{}...{}?per_page=1&page=1",
-        enc(base),
-        enc(head)
-    );
-    let r = client.get(&path)?;
-    let files = r
-        .body
-        .get("files")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| {
-            GhError::Shape(format!(
-                "the comparison {base}...{head} of {repo} has no file list"
-            ))
-        })?;
     let mut list = PrFileList::default();
-    for f in files {
-        let s = |k: &str| {
-            f.get(k)
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-        };
-        // a file without a name is a shape that proves nothing: no silent skip
-        let filename = s("filename").ok_or_else(|| {
-            GhError::Shape(format!(
-                "a file of the comparison {base}...{head} of {repo} has no name"
-            ))
-        })?;
-        list.names.push(filename);
-        list.previous.extend(s("previous_filename"));
+    for f in client.compare_files(repo, base, head)? {
+        list.names.push(f.filename);
+        list.previous.extend(f.previous_filename);
     }
     list.truncated = list.names.len() >= COMPARE_MAX_FILES;
     Ok(list)

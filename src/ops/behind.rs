@@ -1,23 +1,15 @@
 //! How far the head of a PR is behind its base branch (the "merge first" practice,
-//! docs/concepts.md). One read of the GitHub compare API; read-only. Used by `mine` (a hint) and
+//! docs/concepts.md). One read of the comparison of the two; read-only. Used by `mine` (a hint) and
 //! `done` (a warning). An error or a shape that does not parse gives `None`: the hint is advice,
 //! never a reason to fail.
 
+use crate::backend::hosting::Hosting;
 use crate::github::Client;
-use serde_json::Value;
 
 /// The number of commits that `head` is behind `base`; `None` when it cannot be read.
 /// `head` is a SHA, so a branch of a fork or a branch name with odd characters is no problem.
-/// `per_page=1` keeps the answer small: only `behind_by` is read.
 pub fn behind_by(client: &Client, repo: &str, base: &str, head: &str) -> Option<u64> {
-    let r = client
-        .get(&format!(
-            "repos/{repo}/compare/{}...{}?per_page=1",
-            crate::rules::text::url_encode(base, true),
-            crate::rules::text::url_encode(head, true)
-        ))
-        .ok()?;
-    r.body.get("behind_by").and_then(Value::as_u64)
+    client.commits_behind(repo, base, head).ok()?
 }
 
 /// `1 commit`, `3 commits`.

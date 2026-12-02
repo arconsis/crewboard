@@ -33,6 +33,7 @@
 
 use super::say::{Posted, send_signed};
 use super::{AgentCtx, CbResult, Ctx, World};
+use crate::backend::hosting::{BranchMatch, Hosting};
 use crate::base::TicketRef;
 use crate::comments::Comment;
 use crate::ctx::is_coordinator;
@@ -203,9 +204,17 @@ impl Probe for GhProbe<'_> {
     }
 
     fn has_branch(&self, repo: &str, prefix: &str, agent: &str, issue: u64) -> Option<bool> {
-        let path = format!("repos/{repo}/git/matching-refs/heads/{prefix}{agent}/{issue}-");
-        let r = self.get(&path).ok()?;
-        Some(!r.body.as_array()?.is_empty())
+        self.calls.set(self.calls.get() + 1);
+        let found = self
+            .ctx
+            .client
+            .first_branch_starting(repo, &format!("{prefix}{agent}/{issue}-"))
+            .ok()?;
+        match found {
+            BranchMatch::NoList => None,
+            BranchMatch::Empty => Some(false),
+            BranchMatch::First(_) => Some(true),
+        }
     }
 
     fn open_pr(&self, repo: &str, head_prefix: &str) -> Option<Option<OpenPr>> {
