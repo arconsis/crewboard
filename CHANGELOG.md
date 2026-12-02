@@ -2,6 +2,14 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Changed:
+
+- Website: the two short videos show a poster image before they start. Each poster names the
+  audience, what the video shows and its length. The two audience pages show the same poster
+  as a link to the video.
+
 ## v0.18.1 (2026-12-02)
 
 Upgrade: run `crewboard update` on each host. Nothing changes on the board. Behaviour that
