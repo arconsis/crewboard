@@ -669,6 +669,33 @@ fn a_forgery_outside_the_window_or_before_the_ping_alerts() {
 }
 
 #[test]
+fn a_copy_of_the_ping_does_not_restart_the_selftest_window() {
+    let w = world();
+    let ping = st_ping(&w, 10, NONCE);
+    let mut copy = ping.clone();
+    copy.id = 12;
+    copy.created_epoch += 540;
+    copy.updated_epoch = copy.created_epoch;
+    // the copy is no ping, also when the feed lists it first
+    let pings = selftest_pings(&[copy.clone(), ping.clone()], &w.cfg, &w.trust);
+    let ids: Vec<u64> = pings.iter().map(|p| p.comment_id).collect();
+    assert_eq!(ids, [10]);
+    // a forgery 700 s after the ping and 160 s after the copy alerts
+    let mut late = st_forged(13, "claude@a", &marked(NONCE));
+    late.created_epoch = ping.created_epoch + 700;
+    let mut used = UsedNonces::new();
+    let feed = [ping.clone(), copy, late.clone()];
+    assert_eq!(
+        st_verdict(&w, &feed, &late, &mut used),
+        (Reason::BadSignature, false)
+    );
+    // control: without the copy, a forgery inside the window of the ping is quiet
+    let mut inside = st_forged(14, "claude@a", &marked(NONCE));
+    inside.created_epoch = ping.created_epoch + 500;
+    assert!(st_verdict(&w, &[ping, inside.clone()], &inside, &mut used).1);
+}
+
+#[test]
 fn a_forgery_on_another_issue_or_for_another_agent_alerts() {
     let w = world();
     let ping = st_ping(&w, 10, NONCE);

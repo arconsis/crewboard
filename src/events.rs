@@ -314,10 +314,14 @@ pub type UsedNonces = std::collections::BTreeMap<String, (u64, i64)>;
 
 /// Find the genuine selftest pings among `comments`: a ping from an approved agent to itself,
 /// by an allowed author, not edited, signature valid, with a `selftest=` nonce in its signed
-/// body.
+/// body, and no copy of an earlier ping among `comments` (the copy rule, in the order of the
+/// ids).
 pub fn selftest_pings(comments: &[Comment], cfg: &BoardConfig, trust: &Trust) -> Vec<SelftestPing> {
-    comments
-        .iter()
+    let mut sorted: Vec<&Comment> = comments.iter().collect();
+    sorted.sort_by_key(|c| c.id);
+    let mut seen = Seen::default();
+    sorted
+        .into_iter()
         .filter(|c| c.body.starts_with(CREW_PREFIX) && !c.edited() && !is_foreign(c, cfg, trust))
         .filter_map(|c| {
             let msg = Message::parse(&c.body).ok()?;
@@ -328,8 +332,15 @@ pub fn selftest_pings(comments: &[Comment], cfg: &BoardConfig, trust: &Trust) ->
             }
             let nonce = selftest_nonce(&msg.body)?;
             // A ping is never the join request of the registry issue.
-            let ping =
-                signed::check(c, msg, cfg, trust, Joins::AsMessage, Copies::NotChecked).ok()?;
+            let ping = signed::check(
+                c,
+                msg,
+                cfg,
+                trust,
+                Joins::AsMessage,
+                Copies::Seen(&mut seen),
+            )
+            .ok()?;
             Some(SelftestPing {
                 nonce,
                 from: ping.msg.header.from.to_string(),
