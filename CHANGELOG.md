@@ -11,6 +11,8 @@ Added:
   [For developers](docs/guides/for-developers.md) shows one real ticket end to end (a failed Gate
   and its repair included) and compares crewboard with other kinds of tools. README, the docs
   index and the landing page link them as "I decide", "I build" and "I run it".
+- Docs: two short videos of about 6 minutes, for decision makers and for developers, on the
+  landing page and on the two pages. The Pages workflow downloads them with the explainer chapters.
 
 Changed:
 
