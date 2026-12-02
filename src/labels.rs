@@ -172,8 +172,9 @@ mod tests {
         let c = agent_label_color("hermes@host-b");
         assert_eq!(c, agent_label_color("hermes@host-b"));
         assert!(PALETTE.contains(&c));
-        // fixed value: a changed hash would recolor every label on the owner's board
-        assert_eq!(agent_label_color("a"), agent_label_color("a"));
+        // fixed values: a changed hash or palette order would recolor every label on the board
+        assert_eq!(agent_label_color("a"), "5319e7");
+        assert_eq!(agent_label_color("dev@host-a"), "e99695");
         let names = [
             "a@x",
             "b@x",

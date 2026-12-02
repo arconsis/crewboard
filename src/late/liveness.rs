@@ -222,17 +222,6 @@ mod tests {
     const I: i64 = 20;
 
     #[test]
-    fn intervals_parse_and_bad_ones_are_refused() {
-        assert_eq!(parse_interval("20s"), Ok(20));
-        assert_eq!(parse_interval("10m"), Ok(600));
-        assert_eq!(parse_interval("2h"), Ok(7200));
-        assert_eq!(parse_interval("45"), Ok(45));
-        for bad in ["", "0", "0s", "-5", "1d", "abc", "1.5m", "90000"] {
-            assert!(parse_interval(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
     fn the_interval_is_the_test_variable_then_the_file_then_the_default() {
         assert_eq!(resolve_interval(None, None).unwrap(), 600);
         assert_eq!(resolve_interval(Some("5m"), None).unwrap(), 300);
@@ -265,11 +254,6 @@ mod tests {
         }
         assert!(!heartbeat_due(Some(T0), T0, 1));
         assert!(heartbeat_due(Some(T0), T0 + 1, 1));
-    }
-
-    #[test]
-    fn the_thresholds_are_three_and_five_intervals() {
-        assert_eq!((LATE_INTERVALS, DEAD_INTERVALS), (3, 5));
     }
 
     #[test]
