@@ -75,12 +75,16 @@ pub trait Record {
     /// Open the closed issue `number` again.
     fn reopen_issue(&self, repo: &str, number: u64) -> Result<(), BackendError>;
 
-    /// Close issue `number` with the reason `reason`.
+    /// Close issue `number` with the reason `reason`. The call has no check of its own: the
+    /// caller owns the decision. On an issue that is closed already it writes the reason again,
+    /// so a caller must not call it for a closed issue.
     fn close_issue(&self, repo: &str, number: u64, reason: CloseReason)
     -> Result<(), BackendError>;
 
-    /// The pull requests whose text refers to issue `number`, as the history of the issue
-    /// names them. A reference from an issue that is no pull request is left out.
+    /// The pull requests that refer to issue `number` (in their text or in a comment), as the
+    /// history of the issue names them. A reference from an issue that is no pull request is
+    /// left out. The list is a hint from text that anyone can write: it can name a pull request
+    /// of any repo, and the caller must judge each one.
     fn pulls_referring(&self, repo: &str, number: u64) -> Result<ReferringPulls, BackendError>;
 
     /// Every issue of `repo` with `label` in `state`, without pull requests. A list that is

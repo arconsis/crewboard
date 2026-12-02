@@ -927,7 +927,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_close_that_ends_the_issue_names_a_state_reason() {
+    fn only_a_close_that_ends_the_issue_has_a_close_reason() {
         assert_eq!(IssueEnd::Keep.close_reason(), None);
         assert_eq!(
             IssueEnd::Completed.close_reason(),
