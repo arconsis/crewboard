@@ -24,6 +24,15 @@ Fixed:
 
 Changed:
 
+- `wake --wake-cmd CMD` is a documented option now, for a runtime that crewboard does not know:
+  it is in the help, and a new guide
+  ([docs/guides/runtimes/other-runtimes.md](docs/guides/runtimes/other-runtimes.md)) says what
+  the wake runs, with which environment, and what a known runtime gets that this command does
+  not (the prompt, the permission flags, `CREWBOARD_WAKE`, the `gh` shim). The variable
+  `CREWBOARD_WAKE_CMD` stays a test seam: only a build with debug assertions reads it. Upgrade: a
+  scheduler unit that sets `CREWBOARD_WAKE_CMD` and runs `crewboard wake` without `--wake-cmd`
+  now stops with "no wake command (--runtime, --wake-cmd or --tick)" (exit 64); put the command
+  into `--wake-cmd`.
 - Code: the status update of `report-status` (the post and the read-back of the newest one) is
   behind the trait `BoardStore`. One more request trace covers the command. The list of files
   outside `src/github/` that name a GitHub call went from 36 to 35. No behaviour changes.

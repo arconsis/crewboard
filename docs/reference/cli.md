@@ -1823,6 +1823,9 @@ Options:
       --model <MODEL>
           The model of the wake, given to the runtime as `--model ID`
 
+      --wake-cmd <CMD>
+          The command that the wake runs with `sh -c`, for a runtime that crewboard does not know (docs/guides/runtimes/other-runtimes.md). It excludes --runtime; `wake install` does not take it, so a scheduler unit for it is written by hand
+
   -h, --help
           Print help (see a summary with '-h')
 ```

@@ -63,6 +63,8 @@ pub enum WakeAction {
     /// install of an earlier version (also of `agent-wake.sh`) is replaced, not doubled. Prints
     /// the one command that you still have to run, if there is one. With `--dry-run` it prints
     /// the files and the commands and changes nothing.
+    // `--wake-cmd` is an option of the wake that the install refuses: not in its help
+    #[command(mut_arg("wake_cmd", |a| a.hide(true)))]
     Install(Box<InstallArgs>),
     /// Disable and remove the scheduler unit of one agent.
     ///
