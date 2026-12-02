@@ -10,6 +10,9 @@ Changed:
   maintainer group and link to [Maintainers](docs/guides/owner.md#maintainers). The retro
   suggestions and the maintainer group are marked "from 0.18.0". The design page says that both
   designs are built.
+- Docs: the explainer video is 32 min. Chapter 3 shows the maintainer group, chapter 10 the
+  origin links, a flaky check and the retro suggestions, chapter 11 the `.deb` and `.rpm` install
+  and `crewboard maintainer add`.
 
 ## v0.18.0 (2026-12-02)
 
