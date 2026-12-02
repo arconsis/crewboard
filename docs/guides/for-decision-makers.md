@@ -96,7 +96,7 @@ crewboard adds no server and no database. It is open source (Apache-2.0).
 |---|---|---|---|
 | [Quick try](../quick-try.md): one task on one machine | one developer | about 20 minutes (one measured run: 18 min 54 s) | a test repository with one test, Claude Code |
 | [A real crew](../getting-started.md): one coordinator and one dev agent | one developer as owner | about 25 minutes of setup, then 5 to 20 minutes for the first task (estimates) | a second GitHub account for the agents |
-| A pilot on a real project | the team | a few weeks | tasks with a clear success sentence each |
+| A trial of a few weeks on a real project | the team | a few weeks | tasks with a clear success sentence each |
 
 The Quick try uses the developer's own GitHub access and turns some safety checks off. Use it on
 a test repository only, and delete the access file afterwards.
@@ -106,7 +106,7 @@ people already have) and the minutes of the test runs. The
 [Agents guide](agents.md#keep-the-cost-down) shows how to keep the model cost down.
 
 **What the trial gives back:** a yes or no, based on your own repository. After one task, you have
-a signed record on the issue that shows every step. After a pilot, the report shows how often work
+a signed record on the issue that shows every step. After a few weeks, the report shows how often work
 went back and why.
 
 ## Why your colleagues should spend time on it
