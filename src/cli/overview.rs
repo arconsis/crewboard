@@ -370,12 +370,6 @@ Options for all commands:
     }
 
     #[test]
-    fn the_overview_shows_26_commands_in_4_groups() {
-        assert_eq!(GROUPS.len(), 4);
-        assert_eq!(GROUPS.iter().map(|(_, n)| n.len()).sum::<usize>(), 26);
-    }
-
-    #[test]
     fn every_visible_command_is_in_exactly_one_group_and_no_unknown_name() {
         let mut listed: Vec<&str> = GROUPS
             .iter()
@@ -492,24 +486,6 @@ Options for all commands:
             text.contains("  update         Update or downgrade"),
             "{text}"
         );
-    }
-
-    #[test]
-    fn every_command_line_has_at_least_two_spaces_before_its_text() {
-        let text = render(&cmd(), false);
-        let names: Vec<&str> = GROUPS.iter().flat_map(|(_, n)| n.iter().copied()).collect();
-        let mut seen = 0;
-        for line in text.lines() {
-            let Some(rest) = line.strip_prefix("  ") else {
-                continue;
-            };
-            let name = rest.split(' ').next().unwrap();
-            if names.contains(&name) {
-                assert!(rest[name.len()..].starts_with("  "), "{line}");
-                seen += 1;
-            }
-        }
-        assert_eq!(seen, names.len());
     }
 
     #[test]

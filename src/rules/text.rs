@@ -183,14 +183,6 @@ mod quoting_tests {
     use super::*;
 
     #[test]
-    fn a_quoted_word_is_one_shell_word() {
-        assert_eq!(shell_quote("crew/a@h/1-x"), "'crew/a@h/1-x'");
-        assert_eq!(shell_quote("x;touch${IFS}p"), "'x;touch${IFS}p'");
-        assert_eq!(shell_quote("it's"), r"'it'\''s'");
-        assert_eq!(shell_quote(""), "''");
-    }
-
-    #[test]
     fn url_encoding_keeps_only_unreserved_bytes_and_optionally_the_slash() {
         assert_eq!(url_encode("crew/a@h/1-x.y_z~", true), "crew/a%40h/1-x.y_z~");
         assert_eq!(url_encode("a/b", false), "a%2Fb");

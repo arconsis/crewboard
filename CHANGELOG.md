@@ -37,6 +37,11 @@ Changed:
 - Code: every compare of two GitHub logins goes through one type (`base::Login`, without ASCII
   letter case, as GitHub compares). It replaces 32 hand-written compares in 13 files. No
   behaviour changes.
+- Tests: 12 unit tests that could not fail or that repeated another test are gone (a test of a
+  function of its own test module, copies of constants, a removed flag, duplicates of golden
+  tests and of tests in another crate). Two weak tests are real now: `stop --force` without
+  `--agent` is refused at the command line, and the colour of an agent label is pinned. No rule
+  loses its test.
 - Docs: the explainer video is 32 min. Chapter 3 shows the maintainer group, chapter 10 the
   origin links, a flaky check and the retro suggestions, chapter 11 the `.deb` and `.rpm` install
   and `crewboard maintainer add`.

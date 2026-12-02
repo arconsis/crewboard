@@ -280,10 +280,4 @@ mod tests {
         assert!(compact_kept(&failed).contains("crewboard poll failed with exit 3"));
         assert_eq!(compact_kept(""), "");
     }
-
-    #[test]
-    fn the_unhandled_file_sits_next_to_the_events_file() {
-        let e = Path::new("/s/events.txt");
-        assert_eq!(unhandled_path(e), PathBuf::from("/s/events.txt.unhandled"));
-    }
 }

@@ -75,24 +75,6 @@ mod tests {
             Exit::Config,
             Exit::Usage,
         ];
-
-        /// Human-readable meaning for the given command family.
-        fn meaning(self, family: Family) -> &'static str {
-            match (self, family) {
-                (Exit::Ok, Family::Watch) => "events printed",
-                (Exit::Ok, Family::Other | Family::Lock | Family::Wake | Family::Repeat) => {
-                    "success"
-                }
-                (Exit::NoEvents, Family::Watch) => "no events (timeout or nothing new)",
-                (Exit::NoEvents, Family::Lock) => "free, or no CI",
-                (Exit::NoEvents, Family::Repeat) => "a red run",
-                (Exit::NoEvents, Family::Other | Family::Wake) => "not used",
-                (Exit::Refused, _) => "refused by a rule",
-                (Exit::Network, _) => "GitHub or network error",
-                (Exit::Config, _) => "configuration or key error",
-                (Exit::Usage, _) => "usage error: fix the command and run it again",
-            }
-        }
     }
 
     #[test]
@@ -110,15 +92,5 @@ mod tests {
         for e in [Exit::Refused, Exit::Network, Exit::Config, Exit::Usage] {
             assert_ne!(e.code(), Exit::NoEvents.code());
         }
-    }
-
-    #[test]
-    fn meanings_differ_by_family_only_where_spec_says() {
-        assert_eq!(Exit::Ok.meaning(Family::Watch), "events printed");
-        assert_eq!(Exit::Ok.meaning(Family::Other), "success");
-        assert_eq!(
-            Exit::Refused.meaning(Family::Watch),
-            Exit::Refused.meaning(Family::Other)
-        );
     }
 }

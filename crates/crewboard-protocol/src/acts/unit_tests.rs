@@ -168,22 +168,6 @@ fn golden_assignment_needs_the_first_line_and_the_kind() {
 }
 
 #[test]
-fn golden_board_announce_as_the_creation_info_writes_it() {
-    let body = info_body("PVTI_x", 15);
-    assert_eq!(parse(Some(Kind::Info), &body), Act::BoardAnnounce);
-    let adopting = info_body_adopting("PVTI_x", 15, "https://github.com/o/r/pull/9", "b");
-    assert_eq!(parse(Some(Kind::Info), &adopting), Act::BoardAnnounce);
-}
-
-#[test]
-fn golden_reassigned() {
-    assert_eq!(
-        parse(Some(Kind::Info), &reassigned_body(" stuck \n")),
-        Act::Reassigned
-    );
-}
-
-#[test]
 fn a_reassign_notice_carries_the_earlier_work_and_stays_a_reassign() {
     let pr = EarlierWork {
         pr: Some("https://github.com/o/r/pull/9".into()),

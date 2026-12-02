@@ -105,6 +105,9 @@ mod tests {
         assert_eq!(quote("a"), "'a'");
         assert_eq!(quote(""), "''");
         assert_eq!(quote("it's"), r"'it'\''s'");
+        // a branch name, and a text that would run a command without the quotes
+        assert_eq!(quote("crew/a@h/1-x"), "'crew/a@h/1-x'");
+        assert_eq!(quote("x;touch${IFS}p"), "'x;touch${IFS}p'");
     }
 
     #[test]

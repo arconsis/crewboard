@@ -91,14 +91,6 @@ mod tests {
     use crate::clock::FakeClock;
 
     #[test]
-    fn the_defaults_are_15_seconds_and_30_minutes() {
-        let w = Wait::new(None, None);
-        assert_eq!(w.interval, Duration::from_secs(15));
-        assert_eq!(w.max, Duration::from_secs(1800));
-        assert_eq!(Wait::new(Some(1), Some(2)).max, Duration::from_secs(2));
-    }
-
-    #[test]
     fn the_loop_polls_every_interval_and_ends_when_the_answer_changes() {
         let clock = FakeClock::at(1000);
         let w = Wait::new(Some(15), Some(1800));
@@ -141,10 +133,12 @@ mod tests {
 
     #[test]
     fn an_answer_at_the_first_poll_ends_the_wait_at_once() {
+        // an interval and a limit of the caller, not the defaults
         let clock = FakeClock::at(0);
-        let w = Wait::new(Some(15), Some(1800));
+        let w = Wait::new(Some(1), Some(2));
+        assert_eq!(w.max, Duration::from_secs(2));
         let end = poll_until(&w, &clock, |_| Some("failed"), |_| {});
         assert_eq!(end, Some("failed"));
-        assert_eq!(clock.now(), 15);
+        assert_eq!(clock.now(), 1);
     }
 }

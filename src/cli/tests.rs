@@ -559,13 +559,6 @@ fn approve_ends_with_the_next_step_for_the_approved_agents() {
 }
 
 #[test]
-fn help_and_doctor_name_the_setup_check_for_a_new_agent() {
-    let help = crate::cli::overview::render(&Cli::command(), false);
-    assert!(help.contains("crewboard doctor --setup"), "{help}");
-    assert!(ops::doctor::SETUP_HINT.contains("doctor --setup"));
-}
-
-#[test]
 fn approve_all_judges_each_name_and_a_failure_does_not_hide_the_others() {
     let mut seen = Vec::new();
     let names: Vec<String> = ["a@x", "bad@x", "c@x"].map(String::from).to_vec();
@@ -759,18 +752,18 @@ fn reassign_needs_a_reason_or_derived_and_not_both() {
 }
 
 #[test]
-fn the_lifecycle_commands_take_agent_only_for_the_owner_path() {
+fn the_lifecycle_commands_take_an_agent_and_a_forced_stop_needs_one() {
     for v in ["pause", "resume", "stop"] {
         assert!(parse(&[v]).is_ok());
-        assert!(parse(&[v, "--agent", "claude@host-a"]).is_ok());
         assert!(parse(&[v, "--agent", "x"]).is_ok()); // name syntax is checked by the command
     }
-}
-
-#[test]
-fn the_heartbeat_interval_flag_is_gone() {
-    assert!(parse(&["--heartbeat-interval", "20s", "poll", "--quiet"]).is_err());
-    assert!(parse(&["poll", "--heartbeat-interval", "20s"]).is_err());
+    // `--force` ends another agent: it names that agent
+    assert!(parse(&["stop", "--agent", "dev@host-a", "--force"]).is_ok());
+    let e = parse(&["stop", "--force"]).unwrap_err();
+    assert_eq!(e.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    // only `stop` has a forced form
+    let e = parse(&["pause", "--agent", "dev@host-a", "--force"]).unwrap_err();
+    assert_eq!(e.kind(), clap::error::ErrorKind::UnknownArgument);
 }
 
 #[test]
