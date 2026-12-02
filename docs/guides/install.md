@@ -19,8 +19,8 @@ binary).
 
 ## Install with a package manager
 
-These channels start with the first release that ships them. An earlier release has no
-formula and no package file.
+These channels start with the first release that ships them: the Homebrew formula with 0.18.1,
+the `.deb` and `.rpm` files with 0.17.0. An earlier release has no formula and no package file.
 
 Homebrew (macOS and Linux):
 
