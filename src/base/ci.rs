@@ -20,6 +20,8 @@ pub struct Run {
     pub check_suite_id: Option<u64>,
     /// The page that shows the run.
     pub html_url: Option<String>,
+    /// The time of the last change of the run, as the server writes it.
+    pub updated_at: Option<String>,
 }
 
 /// One check of a commit (a job of a run, or the check of another app).
@@ -34,6 +36,8 @@ pub struct CheckRun {
     /// The id that this check shares with its run ([`Run::check_suite_id`]).
     pub check_suite_id: Option<u64>,
     pub html_url: Option<String>,
+    /// The time at which the check completed, as the server writes it.
+    pub completed_at: Option<String>,
 }
 
 /// The combined status of a commit.
@@ -53,6 +57,8 @@ pub struct StatusItem {
     pub context: Option<String>,
     pub state: Option<String>,
     pub target_url: Option<String>,
+    /// The time of the last change of the status, as the server writes it.
+    pub updated_at: Option<String>,
 }
 
 /// A list from an answer of the server, or the text that says why the answer is no such list.

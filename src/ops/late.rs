@@ -33,14 +33,13 @@
 
 use super::say::{Posted, send_signed};
 use super::{AgentCtx, CbResult, Ctx, World};
-use crate::backend::hosting::{BranchMatch, Hosting};
+use crate::backend::checks::Checks;
+use crate::backend::hosting::{BranchMatch, Hosting, OpenPullPages, Order};
 use crate::base::TicketRef;
 use crate::comments::Comment;
 use crate::ctx::is_coordinator;
 use crate::domain::ci::evaluate::not_green_is_pending;
 use crate::events::{Event, EventClass};
-use crate::github::api::pulls::{self, Order};
-use crate::github::checks::OverGet;
 use crate::late::liveness::derive;
 use crate::late::{
     AgentLate, CHECK_EVERY_S, CI_CHECK_EVERY_S, CI_FINISHED, CI_NONE_SEEN, CiFinished, CiState,
@@ -54,13 +53,12 @@ use crate::rules::Role;
 use crate::rules::evidence::CiFacts;
 use crate::rules::fields::Field;
 use crate::rules::status::Status;
-use crate::services::ci_evidence::{CiQuery, fetch_ci};
+use crate::services::ci_evidence::{CiQuery, fetch_ci_seen};
 use crate::state::StateCache;
 use crate::ticket::{
     Act, Sender, TicketRow, VMsg, answer_after_block, is_owner_route_done, kv, latest_done,
     out_of_window_messages, question_open, verified_messages, verify_report,
 };
-use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -81,7 +79,7 @@ pub struct GhProbe<'a> {
     authority: RefCell<Option<Option<crate::authority::Authority>>>,
     prefix: RefCell<Option<String>>,
     /// The open PR pages read in this run, per repo (`None`: the first page could not be read).
-    prs: RefCell<BTreeMap<String, Option<pulls::OpenPrPages>>>,
+    prs: RefCell<BTreeMap<String, Option<Box<dyn OpenPullPages + 'a>>>>,
     green: RefCell<BTreeMap<String, i64>>,
     /// The CI state of the heads read in this run.
     states: RefCell<BTreeMap<String, Option<CiState>>>,
@@ -145,27 +143,20 @@ impl<'a> GhProbe<'a> {
     }
 
     fn read_ci(&self, repo: &str, pr: &OpenPr) -> Option<CiState> {
-        let bodies: RefCell<Vec<Value>> = RefCell::new(Vec::new());
         let q = CiQuery {
             repo,
             sha: &pr.head_sha,
             base: &pr.base_ref,
             ..CiQuery::default()
         };
-        // over the counting GET of this probe: each page is one call, and each body is kept
-        let (facts, _) = fetch_ci(
-            &OverGet(&|p| {
-                let r = self.get(p)?;
-                bodies.borrow_mut().push(r.body.clone());
-                Ok(r)
-            }),
-            &q,
-        )
-        .ok()?;
+        // the reads count for this probe: each request (each page of a list) is one call
+        let count = || self.calls.set(self.calls.get() + 1);
+        let checks = self.ctx.client.counted(&count);
+        let (facts, _, seen) = fetch_ci_seen(&*checks, &q).ok()?;
         match facts {
             CiFacts::Green { .. } => {
                 // The time of the last green part may be unreadable: nothing is guessed.
-                let t = green_since_of(&bodies.borrow(), &pr.head_sha);
+                let t = green_since_of(&seen.runs, &seen.checks, &seen.statuses, &pr.head_sha);
                 if let Some(t) = t {
                     self.green.borrow_mut().insert(pr.head_sha.clone(), t);
                 }
@@ -180,14 +171,9 @@ impl<'a> GhProbe<'a> {
             }),
         }
     }
-
-    fn get(&self, path: &str) -> Result<crate::github::Rest, crate::github::GhError> {
-        self.calls.set(self.calls.get() + 1);
-        self.ctx.client.get(path)
-    }
 }
 
-impl Probe for GhProbe<'_> {
+impl<'a> Probe for GhProbe<'a> {
     fn branch_prefix(&self) -> String {
         if let Some(p) = self.prefix.borrow().as_ref() {
             return p.clone();
@@ -218,15 +204,16 @@ impl Probe for GhProbe<'_> {
     }
 
     fn open_pr(&self, repo: &str, head_prefix: &str) -> Option<Option<OpenPr>> {
-        let client = &self.ctx.client;
+        let ctx: &'a Ctx = self.ctx;
+        let client = &ctx.client;
         let mut prs = self.prs.borrow_mut();
         let pages = prs.entry(repo.to_string()).or_insert_with(|| {
             self.calls.set(self.calls.get() + 1);
-            pulls::OpenPrPages::first(client, repo, Order::Updated).ok()
+            client.open_pull_pages(repo, Order::Updated).ok()
         });
         let pages = pages.as_mut()?;
         let before = pages.pages();
-        let found = pages.find(client, repo, |p| p.head_ref.starts_with(head_prefix));
+        let found = pages.find(&|p| p.head_ref.starts_with(head_prefix));
         let more = (pages.pages() - before) as u32;
         self.calls.set(self.calls.get() + more);
         Some(found.ok()?.map(|p| OpenPr {

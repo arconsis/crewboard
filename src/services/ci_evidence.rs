@@ -2,7 +2,7 @@
 //! spec/tickets#verification-by-the-coordinator). [`fetch_ci`] asks the backend for each
 //! source ([`Checks`]); the judgement is `domain::ci::evaluate::evaluate_sources`.
 
-use crate::backend::checks::{Checks, Run, SourceRead};
+use crate::backend::checks::{CheckRun, Checks, Run, SourceRead, StatusItem};
 use crate::base::Refusal;
 use crate::base::ids;
 use crate::domain::ci::evaluate::{
@@ -46,6 +46,24 @@ pub struct CiQuery<'a> {
 ///   run of `q.evidence` with that problem does not count and comes back as a finding (the
 ///   second value): the evidence does not hold. The CI is judged without it.
 pub fn fetch_ci(checks: &dyn Checks, q: &CiQuery) -> CbResult<(CiFacts, Vec<Refusal>)> {
+    fetch_ci_seen(checks, q).map(|(facts, findings, _)| (facts, findings))
+}
+
+/// The lists that one judgement of the CI read: the runs, the check runs and the statuses of
+/// the commit. A source that could not be read whole, or whose answer had another shape, is
+/// empty.
+#[derive(Debug, Clone, Default)]
+pub struct CiSeen {
+    pub runs: Vec<Run>,
+    pub checks: Vec<CheckRun>,
+    pub statuses: Vec<StatusItem>,
+}
+
+/// [`fetch_ci`], and the lists that it read ([`CiSeen`]).
+pub fn fetch_ci_seen(
+    checks: &dyn Checks,
+    q: &CiQuery,
+) -> CbResult<(CiFacts, Vec<Refusal>, CiSeen)> {
     let mut named: Vec<(&NamedRun, Run)> = Vec::new();
     let mut findings: Vec<Refusal> = Vec::new();
     for n in q.evidence {
@@ -62,8 +80,9 @@ pub fn fetch_ci(checks: &dyn Checks, q: &CiQuery) -> CbResult<(CiFacts, Vec<Refu
         let b = read_named_run(checks, n, q.sha)?;
         named.push((n, b));
     }
-    let facts = fetch_ci_with_bodies(checks, q.repo, q.sha, q.base, q.declared, &named, q.ignore)?;
-    Ok((facts, findings))
+    let (facts, seen) =
+        fetch_ci_with_bodies(checks, q.repo, q.sha, q.base, q.declared, &named, q.ignore)?;
+    Ok((facts, findings, seen))
 }
 
 /// Read one named run and check it ([`check_named_run`]): it must exist and belong to `sha`.
@@ -88,10 +107,10 @@ fn fetch_ci_with_bodies(
     declared: bool,
     named: &[(&NamedRun, Run)],
     ignore: &[String],
-) -> CbResult<CiFacts> {
+) -> CbResult<(CiFacts, CiSeen)> {
     let named_bodies: Vec<Run> = named.iter().map(|(_, b)| b.clone()).collect();
-    let facts = fetch_ci_sources(checks, repo, sha, base, declared, &named_bodies, ignore)?;
-    Ok(with_run_urls(facts, repo, named))
+    let (facts, seen) = fetch_ci_sources(checks, repo, sha, base, declared, &named_bodies, ignore)?;
+    Ok((with_run_urls(facts, repo, named), seen))
 }
 
 /// A counted named run of another repo than `repo` is named by its URL in the `ci-runs:` text,
@@ -133,7 +152,7 @@ fn fetch_ci_sources(
     declared: bool,
     named_bodies: &[Run],
     ignore: &[String],
-) -> CbResult<CiFacts> {
+) -> CbResult<(CiFacts, CiSeen)> {
     let runs = checks.runs(repo, sha, declared)?;
     let check_runs = checks.check_runs(repo, sha, declared)?;
     let combined = checks.combined_status(repo, sha, declared)?;
@@ -152,6 +171,11 @@ fn fetch_ci_sources(
             unreadable.push((SRC_CHECKS, w));
             None
         }
+    };
+    // the list of the statuses that was read, also when the combined status was not
+    let statuses_seen = match &listing {
+        SourceRead::Read(Ok(l)) => l.clone(),
+        _ => Vec::new(),
     };
     let statuses_b = match (combined, listing) {
         (SourceRead::Read(c), SourceRead::Read(l)) => Some((c, l)),
@@ -172,18 +196,19 @@ fn fetch_ci_sources(
         && bodies.statuses.is_none()
         && named_bodies.is_empty()
     {
-        return Ok(evaluate_sources(repo, sha, &bodies, &unreadable, None)?);
+        let facts = evaluate_sources(repo, sha, &bodies, &unreadable, None)?;
+        return Ok((facts, CiSeen::default()));
     }
     // The required checks of the base branch. Without such a list, every check run and status
     // of the commit is judged.
     let required = checks.required(repo, base)?;
-    Ok(evaluate_sources(
-        repo,
-        sha,
-        &bodies,
-        &unreadable,
-        required.as_deref(),
-    )?)
+    let facts = evaluate_sources(repo, sha, &bodies, &unreadable, required.as_deref())?;
+    let seen = CiSeen {
+        runs: runs_b.and_then(Result::ok).unwrap_or_default(),
+        checks: checks_b.and_then(Result::ok).unwrap_or_default(),
+        statuses: statuses_seen,
+    };
+    Ok((facts, seen))
 }
 #[cfg(test)]
 mod tests {

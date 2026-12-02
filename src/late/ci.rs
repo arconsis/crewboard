@@ -1,6 +1,7 @@
 //! CI results as events: `ci-finished` and `ci-none-seen` ([`ci_scan`]), and the seen map.
 
 use super::*;
+use crate::base::ci::{CheckRun, Run, StatusItem};
 
 /// The result word of a `ci-finished` event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,52 +192,41 @@ pub fn prune_seen(seen: &mut BTreeMap<String, String>, rows: &[TicketRow]) {
 }
 
 /// When did the CI of `sha` turn green? The latest completion among the counted workflow
-/// runs, the successful check runs and the successful commit statuses in the answers that
-/// were read for the CI judgement. `None` if no answer names a completion time (nothing is
+/// runs, the successful check runs and the successful commit statuses in the lists that
+/// were read for the CI judgement. `None` if no entry names a completion time (nothing is
 /// guessed).
-pub fn green_since_of(bodies: &[Value], sha: &str) -> Option<i64> {
-    let ts = |v: &Value, key: &str| {
-        v.get(key)
-            .and_then(Value::as_str)
-            .and_then(crate::clock::parse_ts)
-    };
-    let own = |v: &Value| {
-        v.get("head_sha")
-            .and_then(Value::as_str)
-            .is_some_and(|h| h.eq_ignore_ascii_case(sha))
-    };
+pub fn green_since_of(
+    runs: &[Run],
+    checks: &[CheckRun],
+    statuses: &[StatusItem],
+    sha: &str,
+) -> Option<i64> {
+    let ts = |t: &Option<String>| t.as_deref().and_then(crate::clock::parse_ts);
+    let own = |head: &Option<String>| head.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(sha));
+    let green = |c: &Option<String>| c.as_deref() == Some("success");
     let mut best: Option<i64> = None;
     let mut take = |t: Option<i64>| {
         if let Some(t) = t {
             best = Some(best.map_or(t, |b| b.max(t)));
         }
     };
-    for b in bodies {
-        if let Some(runs) = b.get("workflow_runs").and_then(Value::as_array) {
-            for r in runs.iter().filter(|r| own(r)) {
-                let counted = r
-                    .get("event")
-                    .and_then(Value::as_str)
-                    .is_some_and(|e| crate::domain::ci::evaluate::COUNTED_EVENTS.contains(&e));
-                if counted && r.get("conclusion").and_then(Value::as_str) == Some("success") {
-                    take(ts(r, "updated_at"));
-                }
-            }
+    for r in runs.iter().filter(|r| own(&r.head_sha)) {
+        let counted = r
+            .event
+            .as_deref()
+            .is_some_and(|e| crate::domain::ci::evaluate::COUNTED_EVENTS.contains(&e));
+        if counted && green(&r.conclusion) {
+            take(ts(&r.updated_at));
         }
-        if let Some(checks) = b.get("check_runs").and_then(Value::as_array) {
-            for c in checks.iter().filter(|c| own(c)) {
-                if c.get("conclusion").and_then(Value::as_str) == Some("success") {
-                    take(ts(c, "completed_at"));
-                }
-            }
+    }
+    for c in checks.iter().filter(|c| own(&c.head_sha)) {
+        if green(&c.conclusion) {
+            take(ts(&c.completed_at));
         }
-        // The list of commit statuses is a plain array.
-        if let Some(list) = b.as_array() {
-            for s in list {
-                if s.get("state").and_then(Value::as_str) == Some("success") {
-                    take(ts(s, "updated_at"));
-                }
-            }
+    }
+    for s in statuses {
+        if green(&s.state) {
+            take(ts(&s.updated_at));
         }
     }
     best
