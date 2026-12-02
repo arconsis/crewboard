@@ -239,6 +239,7 @@ const TRACES: &[&str] = &[
     "headless-verify-ci",
     "merge",
     "mine-open-pr",
+    "owner-move-closed",
     "poll",
     "poll-after-say",
     "reassign-branch-only",
@@ -248,6 +249,7 @@ const TRACES: &[&str] = &[
     "resume-open-pr",
     "say",
     "selftest",
+    "split",
     "status",
     "status-review",
     "take",
@@ -679,6 +681,53 @@ fn the_calls_of_a_reassign_with_a_branch_only_and_of_a_verify_of_a_stacked_pr() 
     let _ = fake.poll_json(&c);
     traced(all, "verify-stacked", heads, || {
         run_ok(&fake, &c, &["verify", &ts])
+    });
+    no_unhandled(&fake);
+}
+
+/// The calls for an issue that the other scenarios do not make: `split` creates an issue, lists
+/// the open ones and writes the body of the old one; the owner `move` of a closed ticket opens
+/// its issue again.
+#[test]
+fn the_calls_of_a_split_and_of_an_owner_move_of_a_closed_ticket() {
+    let (fake, c, b) = crew();
+    fake.file("AUTHORITY.md", AUTHORITY);
+    let all = || fake.requests();
+    let old = ticket(&fake, "trace: to split", true);
+    taken(&fake, &c, &b, old);
+    let dir = tempfile::tempdir().unwrap();
+    let body = dir.path().join("open-part.md");
+    std::fs::write(&body, format!("Goal: the open part.\n\n{GATE}CI: none\n")).unwrap();
+    traced(all, "split", &[], || {
+        run_ok(
+            &fake,
+            &c,
+            &[
+                "ticket",
+                "split",
+                &old.to_string(),
+                "--title",
+                "trace: the open part",
+                "--body-file",
+                body.to_str().unwrap(),
+            ],
+        )
+    });
+
+    fake.close_issue(old);
+    let owner = fake.owner_dir();
+    traced(all, "owner-move-closed", &[], || {
+        let o = fake.run(
+            owner.path(),
+            &[
+                "move",
+                &old.to_string(),
+                "Backlog",
+                "--initiative",
+                INITIATIVE,
+            ],
+        );
+        assert_eq!(o.code, 0, "{}", o.all());
     });
     no_unhandled(&fake);
 }

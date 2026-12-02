@@ -1,0 +1,38 @@
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+GET /repos/fake-owner/fake-repo/contents/AUTHORITY.md
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*2
+GET /repos/fake-owner/fake-repo/issues/10
+GET /repos/fake-owner/fake-repo/issues/10/comments?per_page=100
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*1
+GET /repos/fake-owner/fake-repo/issues?labels=crew:work&per_page=100&state=open
+POST /repos/fake-owner/fake-repo/issues body=[body,labels,title] labels=crew:work
+PATCH /repos/fake-owner/fake-repo/issues/10 body=[body]
+GET /repos/fake-owner/fake-repo/issues/11/comments?per_page=100
+POST /graphql mutation addProjectV2ItemById doc=e6fce771c7397249 vars=[c,p] p=PVT_fake
+GET /user
+POST /repos/fake-owner/fake-repo/issues/11/comments body=[body] from=codex@fake-c to=owner kind=info re
+POST /graphql mutation updateProjectV2ItemFieldValue doc=e2b4896d1af2abf1 vars=[f,i,o,p] p=PVT_fake i=PVTI_issue_N f=PVTF_Kind o=PVTSSO_Kind_Work
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*1
+POST /graphql mutation updateProjectV2ItemFieldValue doc=e2b4896d1af2abf1 vars=[f,i,o,p] p=PVT_fake i=PVTI_issue_N f=PVTF_Status o=PVTSSO_Status_Backlog
+POST /graphql mutation updateProjectV2ItemFieldValue doc=c660deb3189d4500 vars=[f,i,p,t] p=PVT_fake i=PVTI_issue_N f=PVTF_Gate
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*1
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*2
+GET /repos/fake-owner/fake-repo/issues/11
+GET /repos/fake-owner/fake-repo/issues/11/comments?per_page=100
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*1
+GET /repos/fake-owner/fake-repo/issues/comments?direction=desc&per_page=100&since=T&sort=updated
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*2
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*1
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+POST /graphql mutation updateProjectV2ItemFieldValue doc=cbcd06c7b90673fd vars=[f,i,n,p] p=PVT_fake i=PVTI_issue_N f=PVTF_Order
+POST /graphql mutation updateProjectV2ItemFieldValue doc=e2b4896d1af2abf1 vars=[f,i,o,p] p=PVT_fake i=PVTI_issue_N f=PVTF_Agent o=PVTSSO_Agent_hermes@fake-b
+POST /graphql mutation updateProjectV2ItemFieldValue doc=c660deb3189d4500 vars=[f,i,p,t] p=PVT_fake i=PVTI_issue_N f=PVTF_Gate
+POST /graphql mutation updateProjectV2ItemFieldValue doc=e2b4896d1af2abf1 vars=[f,i,o,p] p=PVT_fake i=PVTI_issue_N f=PVTF_Status o=PVTSSO_Status_Ready
+POST /repos/fake-owner/fake-repo/issues/11/comments body=[body] from=codex@fake-c to=hermes@fake-b kind=request re
+POST /repos/fake-owner/fake-repo/labels body=[color,description,name] name=agent: hermes@fake-b
+POST /repos/fake-owner/fake-repo/issues/11/labels body=[labels] labels=agent: hermes@fake-b
+POST /repos/fake-owner/fake-repo/issues/10/comments body=[body] from=codex@fake-c to=hermes@fake-b kind=info re
