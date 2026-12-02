@@ -3,7 +3,7 @@
 
 use super::paging::MAX_PAGES;
 use super::{Client, GhError, Rest, optional};
-use crate::backend::checks::{Checks, CiSource, SourceRead};
+use crate::backend::checks::{Checks, CiSource, RulesRead, SourceRead};
 use serde_json::Value;
 
 /// [`Checks`] over any GET function: the client of a command, a GET that counts its calls, or
@@ -94,6 +94,72 @@ fn refused(e: GhError, declared: bool) -> Result<SourceRead, GhError> {
     }
 }
 
+/// At most this many workflow files are read.
+const MAX_WORKFLOWS: usize = 40;
+
+/// Read the workflow files of a repo through the contents API over any GET function, at
+/// `git_ref` (a SHA; `None`: the default branch). A repo without `.github/workflows` gives an
+/// empty list. With `strict`, more than [`MAX_WORKFLOWS`] workflow files, a listing entry
+/// without a path, or a file whose content is not base64 text is an error instead of being
+/// skipped or read as empty.
+fn read_workflows_with(
+    get: &dyn Fn(&str) -> Result<Rest, GhError>,
+    repo: &str,
+    git_ref: Option<&str>,
+    strict: bool,
+) -> Result<Vec<(String, String)>, GhError> {
+    use base64::Engine;
+    let at = git_ref
+        .map(|r| format!("?ref={}", crate::rules::text::url_encode(r, false)))
+        .unwrap_or_default();
+    let Some(r) = optional(get(&format!("repos/{repo}/contents/.github/workflows{at}")))? else {
+        return Ok(vec![]);
+    };
+    let list = r.body;
+    let Some(arr) = list.as_array() else {
+        return Err(GhError::Shape("workflow directory is not an array".into()));
+    };
+    let yml: Vec<&Value> = arr
+        .iter()
+        .filter(|f| {
+            let name = f.get("name").and_then(Value::as_str).unwrap_or("");
+            name.ends_with(".yml") || name.ends_with(".yaml")
+        })
+        .collect();
+    if strict && yml.len() > MAX_WORKFLOWS {
+        return Err(GhError::Shape(format!(
+            "{} workflow files; crewboard reads at most {MAX_WORKFLOWS}",
+            yml.len()
+        )));
+    }
+    let mut out = Vec::new();
+    for f in yml.into_iter().take(MAX_WORKFLOWS) {
+        let name = f.get("name").and_then(Value::as_str).unwrap_or("");
+        let path = f.get("path").and_then(Value::as_str).unwrap_or("");
+        if strict && path.is_empty() {
+            return Err(GhError::Shape(format!("workflow {name} has no path")));
+        }
+        let r = get(&format!("repos/{repo}/contents/{path}{at}"))?;
+        let b64 = r.body.get("content").and_then(Value::as_str).unwrap_or("");
+        let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+        let text = base64::engine::general_purpose::STANDARD
+            .decode(clean)
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok());
+        let text = match text {
+            Some(t) => t,
+            None if strict => {
+                return Err(GhError::Shape(format!(
+                    "the content of workflow {name} is not base64 text"
+                )));
+            }
+            None => String::new(),
+        };
+        out.push((name.to_string(), text));
+    }
+    Ok(out)
+}
+
 impl Checks for OverGet<'_> {
     fn source(
         &self,
@@ -129,6 +195,42 @@ impl Checks for OverGet<'_> {
             Err(e) => Err(e),
         }
     }
+
+    fn definitions(
+        &self,
+        repo: &str,
+        at: Option<&str>,
+        strict: bool,
+    ) -> Result<Vec<(String, String)>, GhError> {
+        read_workflows_with(self.0, repo, at, strict)
+    }
+
+    fn branch(&self, repo: &str, branch: &str) -> Result<Value, GhError> {
+        let branch = crate::rules::text::url_encode(branch, true);
+        Ok((self.0)(&format!("repos/{repo}/branches/{branch}"))?.body)
+    }
+
+    fn branch_rules(&self, repo: &str, branch: &str) -> Result<RulesRead, GhError> {
+        let branch = crate::rules::text::url_encode(branch, true);
+        match (self.0)(&format!(
+            "repos/{repo}/rules/branches/{branch}?per_page=100"
+        )) {
+            Ok(r) => Ok(RulesRead::Body(r.body)),
+            Err(GhError::Http {
+                status, message, ..
+            }) => Ok(RulesRead::Refused { status, message }),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn default_branch(&self, repo: &str) -> Option<String> {
+        (self.0)(&format!("repos/{repo}")).ok().and_then(|r| {
+            r.body
+                .get("default_branch")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        })
+    }
 }
 
 impl Checks for Client {
@@ -148,5 +250,26 @@ impl Checks for Client {
 
     fn required(&self, repo: &str, base: &str) -> Result<Option<Value>, GhError> {
         OverGet(&|p| self.get(p)).required(repo, base)
+    }
+
+    fn definitions(
+        &self,
+        repo: &str,
+        at: Option<&str>,
+        strict: bool,
+    ) -> Result<Vec<(String, String)>, GhError> {
+        OverGet(&|p| self.get(p)).definitions(repo, at, strict)
+    }
+
+    fn branch(&self, repo: &str, branch: &str) -> Result<Value, GhError> {
+        OverGet(&|p| self.get(p)).branch(repo, branch)
+    }
+
+    fn branch_rules(&self, repo: &str, branch: &str) -> Result<RulesRead, GhError> {
+        OverGet(&|p| self.get(p)).branch_rules(repo, branch)
+    }
+
+    fn default_branch(&self, repo: &str) -> Option<String> {
+        OverGet(&|p| self.get(p)).default_branch(repo)
     }
 }

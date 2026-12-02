@@ -135,6 +135,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("github", "backend"),
     ("github", "base"),
     ("github", "clock"),
+    ("github", "rules"),
     ("headless", "base"),
     ("headless", "config"),
     ("headless", "error"),
@@ -1102,7 +1103,6 @@ const STILL_NAMES_GITHUB: &[&str] = &[
     "src/ops/tickets/split.rs",
     "src/ops/update_cmd.rs",
     "src/services/branch_guard.rs",
-    "src/services/ci_triggers.rs",
     "src/services/ticket_index.rs",
     "src/services/ticket_loader.rs",
 ];

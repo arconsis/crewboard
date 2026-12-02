@@ -37,6 +37,11 @@ Fixed:
 
 Changed:
 
+- Code: the reads that say whether checks run for crew branches (the workflow files, the base
+  branch and its rules, the default branch) are behind the trait `Checks`. They moved from
+  `src/services/ci_triggers.rs` to `src/github/checks.rs`. Two more request traces cover them.
+  The list of files outside `src/github/` that name a GitHub call went from 43 to 42. No
+  behaviour changes.
 - Code: the reads of the checks of a commit are behind a trait (`Checks` in the new module
   `src/backend/`). The paths, the pages and the rule that says when a source is unreadable moved
   from `src/services/ci_evidence.rs` to `src/github/checks.rs`. The answers are still JSON; the

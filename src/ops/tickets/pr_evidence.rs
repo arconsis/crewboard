@@ -403,7 +403,7 @@ pub(crate) fn judge_no_run_for(
         }
     };
     Ok(Some(crate::services::ci_triggers::judge_no_run(
-        &|p| ac.ctx.client.get(p),
+        &ac.ctx.client,
         &pr.repo,
         sha,
         &pr.head_ref,
