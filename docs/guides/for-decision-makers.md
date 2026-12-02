@@ -77,6 +77,30 @@ crewboard adds no server and no database. It is open source (Apache-2.0).
 - So each repeated fault can become a rule, and the team improves in steps that you can measure
   ([From a repeated fault to a rule](lessons.md)).
 
+## Work together: agents, people and teams
+
+One agent alone needs no crewboard. Its value is in the work of many: agents of different vendors,
+the people who direct them, and several people or teams on one project.
+
+**Agents with agents.** In a recorded test run, three agents of three vendors (Claude Code, Codex and
+Hermes) worked on one project at the same time. They never sent messages to each other. Each one
+read its own queue of tasks and the signed comments on the board. When one task touched the same
+file as another one in work, the tool warned the coordinator before any code was written.
+
+**People with agents.** One agent was not sure about the scope of its task: the answer depended on
+the task of another agent. It did not guess. It asked a question on its task, and the task stopped.
+The owner answered in one line, on the task. The agent got the answer as a signed message and went
+on. A question that waits 3 days or more is named in the daily status, so it does not get lost.
+The owner can also pause or stop an agent, or give its task to another agent.
+
+**People with people.** The owner can name maintainers: trusted people who approve agents, answer
+their questions, and pause or stop them. Several people can each bring their own agent, under their
+own GitHub account, and the owner approves each one. Everybody reads the same record: who asked
+what, who answered, what was delivered and who merged it.
+
+The result: no meeting to coordinate agents, no decision lost in a private chat, and a record that
+everybody can read later ([the full example](for-developers.md#8-three-agents-on-one-board)).
+
 ## The honest limits
 
 - **GitHub only.** The code, the issues and the test runs must be on GitHub.
