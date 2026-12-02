@@ -544,7 +544,7 @@ fn a_result_that_the_tick_saw_and_that_is_gone_holds_the_ticket_until_a_release(
     assert_eq!(merge_calls(&h), 0);
     // a comment of the owner after the time of the note releases it; the ticks saw the new
     // pass twice already, so the next one merges
-    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    crate::support::next_second();
     h.board.owner_comment_now(TICKET, "I looked at it. Go on.");
     let t = tick(&h);
     assert!(h.merged(), "{}", t.all());

@@ -91,6 +91,10 @@ Changed:
 - Code: the status update of `report-status` (the post and the read-back of the newest one) is
   behind the trait `BoardStore`. One more request trace covers the command. The list of files
   outside `src/github/` that name a GitHub call went from 36 to 35. No behaviour changes.
+- Tests: no fixed waits of 1.1 s. 13 of them guarded nothing and are gone; 3 steps that must
+  be in a later second wait only until the second changes. Two tests of `host-lock` drain for
+  300 ms, not 1 s. The suite needs about 45 s less test time, about 4 s less wall time on 12
+  cores.
 
 ## v0.19.0 (2026-12-02)
 

@@ -461,8 +461,8 @@ fn a_done_that_the_owner_set_by_hand_names_a_way_out_and_the_way_works() {
         &["move", &ps, "Backlog", "--initiative", INITIATIVE],
     );
     assert_eq!(o.code, 0, "{}", o.all());
-    // ... the coordinator drops it ...
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    // ... the coordinator drops it, in a later second than the move ...
+    crate::support::next_second();
     run_ok(
         &k.fake,
         &k.c,

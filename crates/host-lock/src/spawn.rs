@@ -288,6 +288,12 @@ mod tests {
         assert_eq!(calls, 1);
     }
 
+    /// A short drain, and a short limit where the test needs no output: the text is in the pipe
+    /// before the exit or the kill, so the reader only has to be scheduled. Where `sh` must
+    /// start and print first, the limit stays long (a loaded host can delay a start).
+    #[cfg(unix)]
+    const SHORT: Duration = Duration::from_millis(300);
+
     /// A killed child can leave a grandchild that holds the output pipes open. The helper does
     /// not wait for it: the run ends soon after the deadline, not when the grandchild ends.
     #[cfg(unix)]
@@ -296,7 +302,7 @@ mod tests {
         let t = std::time::Instant::now();
         let mut c = Command::new("sh");
         c.args(["-c", "echo x; sleep 30 & sleep 30"]);
-        let b = run_within(&mut c, Duration::from_secs(1), Drain::ToEnd).unwrap();
+        let b = run_within(&mut c, SHORT, Drain::ToEnd).unwrap();
         assert!(matches!(b.ended, Ended::TimedOut), "{:?}", b.ended);
         assert!(
             t.elapsed() < Duration::from_secs(10),
@@ -306,12 +312,7 @@ mod tests {
         let t = std::time::Instant::now();
         let mut c = Command::new("sh");
         c.args(["-c", "echo x; sleep 30 & sleep 30"]);
-        let b = run_within(
-            &mut c,
-            Duration::from_secs(1),
-            Drain::AtMost(Duration::from_secs(1)),
-        )
-        .unwrap();
+        let b = run_within(&mut c, Duration::from_secs(1), Drain::AtMost(SHORT)).unwrap();
         assert!(matches!(b.ended, Ended::TimedOut), "{:?}", b.ended);
         assert_eq!(String::from_utf8_lossy(&b.stdout), "x\n");
         assert!(
@@ -329,12 +330,8 @@ mod tests {
         let t = std::time::Instant::now();
         let mut c = Command::new("sh");
         c.args(["-c", "sleep 30 & echo x"]);
-        let b = run_within(
-            &mut c,
-            Duration::from_secs(1),
-            Drain::AtMost(Duration::from_secs(1)),
-        )
-        .unwrap();
+        // `sh` exits at once: the long limit costs nothing
+        let b = run_within(&mut c, Duration::from_secs(10), Drain::AtMost(SHORT)).unwrap();
         assert!(
             matches!(b.ended, Ended::Exited(s) if s.success()),
             "{:?}",
