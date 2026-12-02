@@ -107,6 +107,11 @@ pub fn unhandled_path(events: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// The header line of the events of one poll, with its line end.
+pub fn poll_header(ts: &str) -> String {
+    format!("== Events (crewboard poll, {ts}):\n")
+}
+
 /// The text of the events file. `unhandled` is the content of `.unhandled` (empty: none), `ts` the
 /// time of the poll, `results` one line per finished job.
 pub fn compose(
@@ -123,7 +128,7 @@ pub fn compose(
         t.push_str(unhandled);
         t.push('\n');
     }
-    t.push_str(&format!("== Events (crewboard poll, {ts}):\n"));
+    t.push_str(&poll_header(ts));
     match poll {
         PollPart::Events(o) => t.push_str(o),
         PollPart::NoEvents => {

@@ -790,8 +790,9 @@ pub fn cycle(
     } else {
         next_text.clone()
     });
-    // The cursor and the nonce record must reach the disk before any event is shown: a lost
-    // save would deliver the same events at every poll and forget used nonces.
+    // The cursor and the nonce record must reach the disk: a lost save would deliver the same
+    // events at every poll and forget used nonces. The events are out already (`print_events`
+    // above), so a caller that keeps them loses none when this save fails.
     ac.save_cache_required(cache)?;
     if collected.is_empty() {
         let line = no_events_line(&collected, cursor, polls, &last_ok, opts.json);
@@ -804,6 +805,22 @@ pub fn cycle(
             exit: Exit::Ok,
             no_events_line: None,
         })
+    }
+}
+
+/// One real cycle for a caller that must keep the events before the cursor moves (the events
+/// file of a wake). `events` gets the text of a poll with events (the events and the status
+/// line), written and then flushed, and a failed write or flush fails the cycle before the
+/// cursor is stored (see [`cycle`]). A cycle without events writes nothing.
+pub fn poll_events(
+    ac: &AgentCtx,
+    opts: PollOpts,
+    events: &mut dyn Write,
+) -> Result<Exit, (CbError, String)> {
+    let mut cache = ac.load_cache();
+    match cycle(ac, &mut cache, opts, events) {
+        Ok(c) => Ok(c.exit),
+        Err(e) => Err((e, error_line(&cache))),
     }
 }
 

@@ -138,9 +138,15 @@ impl Rig {
         self.run_signals(steps, s, &|| None)
     }
 
+    /// A run with steps of the test's own kind.
+    pub(super) fn run_with(&self, steps: &mut dyn Steps, extra: &[&str]) -> u8 {
+        let s = self.settings(extra, &[]).unwrap();
+        self.run_signals(steps, &s, &|| None)
+    }
+
     pub(super) fn run_signals(
         &self,
-        steps: &mut Scripted,
+        steps: &mut dyn Steps,
         s: &Settings,
         signals: &dyn Fn() -> Option<i32>,
     ) -> u8 {
