@@ -7,8 +7,10 @@
 //! is valid. The rules, in the order of the check (the first one that fails is the reason):
 //!
 //! 1. The comment was never edited (spec/messages#signature).
-//! 2. A join request (registry issue, `kind=request`, `to=owner`) is signed by the key that it
-//!    carries, and then is inside the replay window; the registry decides later ([`Joins`]).
+//! 2. A join request (registry issue, `kind=request`, `to=owner`, with the lines `item=` and
+//!    `key=`) is signed by the key that it carries, and then is inside the replay window; the
+//!    registry decides later ([`Joins`]). A `request` to the owner without these lines is a
+//!    message like any other.
 //! 3. Any other message names an agent with a span of the registry log that covers the comment
 //!    ([`Senders`]). While the log is replayed, that is the agent with an open span at that
 //!    point of the log ([`OpenSpans`]).
@@ -32,9 +34,10 @@ use crate::comments::Comment;
 use crate::config::BoardConfig;
 use crate::protocol::ProtocolError;
 use crate::protocol::header::Message;
-use crate::protocol::names::{Kind, To};
 use crate::protocol::replay::{Replay, Seen};
-use crate::registry::{JoinInfo, Registry, Trust, TrustSpan, join_replay, verify_join};
+use crate::registry::{
+    JoinInfo, Registry, Trust, TrustSpan, join_replay, join_shaped, verify_join,
+};
 use ssh_key::PublicKey;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -114,17 +117,17 @@ impl Senders for OpenSpans<'_> {
     }
 }
 
-/// How a reader reads a `kind=request` to the owner in the registry issue (rule 2).
+/// How a reader reads a join request (rule 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Joins {
     /// As a join request: valid with the key that it carries, from any account.
     InRegistry,
     /// As any other message: valid only from an approved agent (rules 3 to 6).
     ///
-    /// Open decision: the ticket log and the late messages read it this way, `watch` and
-    /// `audit` read it as a join. So a `request` to the owner in the registry issue without
-    /// the lines of a join, from an approved agent, is a valid message here and a
-    /// `bad-signature` there.
+    /// Open decision: the ticket log and the late messages read a join request this way,
+    /// `watch`, `audit` and the registry log read it as a join. So a join request of an
+    /// approved agent, signed with the key of its first join, is a message here and a join
+    /// there; a join request of any other account is no message here.
     AsMessage,
 }
 
@@ -167,7 +170,7 @@ pub struct Signed<W> {
 /// Why a comment is refused. The variants are in the order of the rules.
 pub enum Why<W> {
     Edited,
-    /// A `request` to the owner in the registry issue that is no join signed by its own key.
+    /// A join request that is not signed by the key that it carries.
     JoinSignature,
     /// A join request that verifies against its own key, outside the replay window.
     JoinWindow(Replay),
@@ -232,11 +235,7 @@ fn signer<'s, S: Senders>(
     }
     let former = cfg.former_for(&c.repo);
     let h = &msg.header;
-    if joins == Joins::InRegistry
-        && cfg.is_registry(&c.repo, c.issue)
-        && h.kind == Kind::Request
-        && h.to == To::Owner
-    {
+    if joins == Joins::InRegistry && join_shaped(c, msg, cfg) {
         return match verify_join(c, former) {
             Some(join) => Ok(Signer::Join(Box::new(join))),
             None => Err(match join_replay(c, former) {

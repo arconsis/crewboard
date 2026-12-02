@@ -4,6 +4,16 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Fixed:
+
+- `watch`, `status` and `audit` reported `bad-signature` for a correctly signed `request` to
+  the owner in the registry issue (`crewboard say <registry issue> --to owner --kind request`
+  of an approved agent), because they read every such message as a join request. A join
+  request is now a `request` to the owner in the registry issue with the lines `item=` and
+  `key=`; any other is a message like any other. The same message from an account that is no
+  agent is now `foreign-author`, and from an agent that left or was rejected `unknown-sender`,
+  not `bad-signature`.
+
 Changed:
 
 - Docs: the Homebrew tap is live. README, the landing page and the install guide name

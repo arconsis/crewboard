@@ -528,29 +528,29 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
 
 == registry: a request to the owner that is no join
 201 on #2 by acc-b
-  watch:    bad-signature [claims hermes@b] join request does not verify against its own key
-  as a dev: bad-signature [claims hermes@b] join request does not verify against its own key
+  watch:    skip: not for me
+  as a dev: skip: own message
   copy of:  -
   log: true  alone: true  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
-  audit:    bad-signature [claims from=hermes@b; the join request does not verify against its own key]
+  audit:    no finding
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a request to the owner that is no join, and a copy of it
 204 on #2 by acc-b
-  watch:    bad-signature [claims hermes@b] join request does not verify against its own key
-  as a dev: bad-signature [claims hermes@b] join request does not verify against its own key
+  watch:    skip: not for me
+  as a dev: skip: own message
   copy of:  -
   log: true  alone: true  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
-  audit:    bad-signature [claims from=hermes@b; the join request does not verify against its own key]
+  audit:    no finding
 205 on #2 by acc-b
-  watch:    bad-signature [claims hermes@b] join request does not verify against its own key
-  as a dev: bad-signature [claims hermes@b] join request does not verify against its own key
-  copy of:  -
+  watch:    replayed-message [claims hermes@b] same signature as the earlier comment 204; a message counts once per issue
+  as a dev: replayed-message [claims hermes@b] same signature as the earlier comment 204; a message counts once per issue
+  copy of:  204
   log: false  alone: true  late: false  ping: false
   repo move: messages 1 accepted 1 orphans []
-  audit:    bad-signature [claims from=hermes@b; the join request does not verify against its own key]
+  audit:    replayed-message [claims from=hermes@b: same signature as the earlier comment 204; a message counts once per issue]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a request to the coordinator
@@ -565,12 +565,12 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
 
 == registry: a request to the owner without join lines, by an account that never joined
 203 on #2 by acc-f
-  watch:    bad-signature [claims foxtrot@f] join request does not verify against its own key
-  as a dev: bad-signature [claims foxtrot@f] join request does not verify against its own key
+  watch:    foreign-author [claims foxtrot@f] comment with a crew header by acc-f, who is neither the owner nor the account of an approved agent
+  as a dev: foreign-author [claims foxtrot@f] comment with a crew header by acc-f, who is neither the owner nor the account of an approved agent
   copy of:  -
   log: false  alone: false  late: false  ping: false
   repo move: messages 0 accepted 0 orphans []
-  audit:    bad-signature [claims from=foxtrot@f; the join request does not verify against its own key]
+  audit:    foreign-author [crew header by acc-f, who is neither the owner nor the account of an approved agent]
   registry: claude@a(join 1, earlier joins 0, approved true, rejected false, spans [Coordinator 6..open], departure None) codex@c(join 3, earlier joins 0, approved true, rejected false, spans [Dev 8..9], departure Some(Left(9))) delta@d(join 4, earlier joins 0, approved false, rejected true, spans [], departure Some(Rejected(10))) echo@e(join 11, earlier joins 0, approved false, rejected false, spans [], departure None) hermes@b(join 2, earlier joins 0, approved true, rejected false, spans [Dev 7..open], departure None) | notes: []
 
 == registry: a join
