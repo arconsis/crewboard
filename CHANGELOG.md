@@ -40,6 +40,12 @@ Changed:
   scheduler unit that sets `CREWBOARD_WAKE_CMD` and runs `crewboard wake` without `--wake-cmd`
   now stops with "no wake command (--runtime, --wake-cmd or --tick)" (exit 64); put the command
   into `--wake-cmd`.
+- Code: the trait `Checks` gives the results of the checks of a commit as typed values
+  (`src/base/ci.rs`: a run, a check run, the combined status, one status) and no JSON any
+  more. The parsers are in `src/github/checks.rs`; the judgement of the CI
+  (`src/domain/ci/evaluate.rs`) reads no JSON key. An answer with a wrong shape gives the same
+  error, with the same text, at the same point of the judgement. The requests and their order
+  are the same. No behaviour changes.
 - Code: the read of the commits of the default branch that `retro` makes (the reverts in the
   window of the report) is behind the trait `Hosting`. One more request trace covers `retro`.
   The list of files outside `src/github/` that name a GitHub call went from 22 to 21. No

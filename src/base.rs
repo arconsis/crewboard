@@ -5,6 +5,7 @@
 //! catalog of the rule ids that a refusal names. [`TicketRef`] names one ticket; [`fields::Field`]
 //! names one field of the board. [`Login`] is a GitHub login with the one rule to compare two.
 
+pub mod ci;
 pub mod fields;
 pub mod ids;
 pub mod install_path;

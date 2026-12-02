@@ -1,5 +1,56 @@
 use super::*;
-use serde_json::json;
+use crate::github::checks::{
+    parse_check_runs, parse_combined, parse_required, parse_run, parse_runs, parse_statuses,
+};
+use serde_json::{Value, json};
+
+/// The JSON answers of the four sources, as the tests of this file write them. The helpers
+/// below parse them with the parsers of the GitHub backend and call the judgement, so each
+/// test covers the parser and the judgement together, as before the values were typed.
+#[derive(Debug, Clone, Copy, Default)]
+struct CiBodies<'a> {
+    runs: Option<&'a Value>,
+    checks: Option<&'a Value>,
+    statuses: Option<(&'a Value, &'a Value)>,
+    named: &'a [Value],
+    ignore: &'a [String],
+}
+
+fn evaluate_sources(
+    repo: &str,
+    sha: &str,
+    b: &CiBodies<'_>,
+    unreadable: &[(&str, String)],
+    required: Option<&[String]>,
+) -> Result<CiFacts, GhError> {
+    let runs = b.runs.map(parse_runs);
+    let checks = b.checks.map(parse_check_runs);
+    let statuses = b
+        .statuses
+        .map(|(c, l)| (parse_combined(c), parse_statuses(l)));
+    let named: Vec<Run> = b.named.iter().map(parse_run).collect();
+    super::evaluate_sources(
+        repo,
+        sha,
+        &super::CiBodies {
+            runs: runs.as_ref(),
+            checks: checks.as_ref(),
+            statuses: statuses.as_ref().map(|(c, l)| (c, l)),
+            named: &named,
+            ignore: b.ignore,
+        },
+        unreadable,
+        required,
+    )
+}
+
+fn required_contexts(body: &Value) -> Result<Vec<String>, GhError> {
+    parse_required(body)
+}
+
+fn check_named_run(body: &Value, want_id: u64, sha: &str) -> Result<(), Refusal> {
+    super::check_named_run(&parse_run(body), want_id, sha)
+}
 
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 

@@ -2,31 +2,21 @@
 //! the reads that say whether checks run and are required: the files that define the checks, a
 //! branch and its rules.
 //!
-//! The answers are still JSON in the shape of GitHub, because the judge
-//! (`domain::ci::evaluate`) reads that shape. The paths, the pages and the rule that says when
-//! a source is unreadable are behind the trait.
+//! The results of the checks of a commit are values (`base::ci`): the judge
+//! (`domain::ci::evaluate`) reads no answer of a server. The answers about a branch and its
+//! rules are still JSON in the shape of GitHub, because the judge of the triggers
+//! (`domain::ci::triggers`) reads that shape.
 
 use crate::base::BackendError;
 use serde_json::Value;
 
-/// One source of check results for a commit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CiSource {
-    /// The workflow runs of the commit.
-    Runs,
-    /// The check runs of the commit.
-    CheckRuns,
-    /// The combined status of the commit.
-    CombinedStatus,
-    /// The list of the commit statuses.
-    Statuses,
-}
+pub use crate::base::ci::{CheckRun, CombinedStatus, Run, Shaped, StatusItem};
 
-/// One read of a source: its answer with the items of every page, or the reason that the source
-/// cannot be read. An unreadable source is never judged as green.
+/// One read of a source of check results: what it holds, or the reason that the source cannot
+/// be read. An unreadable source is never judged as green.
 #[derive(Debug, Clone, PartialEq)]
-pub enum SourceRead {
-    Body(Value),
+pub enum SourceRead<T> {
+    Read(T),
     Unreadable(String),
 }
 
@@ -40,26 +30,52 @@ pub enum RulesRead {
 
 /// The reads of the checks of a commit, and of what decides whether checks run and are required.
 pub trait Checks {
-    /// Read the source `which` of the commit `sha` in `repo`, every page. `declared` is true
-    /// when the ticket declares that it has no CI.
+    /// The workflow runs of the commit `sha` in `repo`, every page. `declared` is true when the
+    /// ticket declares that it has no CI.
     ///
     /// Unreadable: the token may not read the source, the source has more pages than the bound,
     /// or (only with `declared`) the source does not exist. Every other error is returned: a
     /// source that does not exist without `declared`, a server error, a rate limit, the network.
-    fn source(
+    /// An answer of another shape is not an error of the read: it is the `Err` of [`Shaped`].
+    fn runs(
         &self,
         repo: &str,
         sha: &str,
-        which: CiSource,
         declared: bool,
-    ) -> Result<SourceRead, BackendError>;
+    ) -> Result<SourceRead<Shaped<Vec<Run>>>, BackendError>;
+
+    /// The checks of the commit `sha`, every page. Unreadable and errors as for [`Checks::runs`].
+    fn check_runs(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<Shaped<Vec<CheckRun>>>, BackendError>;
+
+    /// The combined status of the commit `sha`. Unreadable and errors as for [`Checks::runs`].
+    fn combined_status(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<CombinedStatus>, BackendError>;
+
+    /// The statuses of the commit `sha`, every page. Unreadable and errors as for
+    /// [`Checks::runs`].
+    fn statuses(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<Shaped<Vec<StatusItem>>>, BackendError>;
 
     /// The run `id` of `repo`, or `None` when it does not exist.
-    fn run(&self, repo: &str, id: u64) -> Result<Option<Value>, BackendError>;
+    fn run(&self, repo: &str, id: u64) -> Result<Option<Run>, BackendError>;
 
-    /// The answer that lists the checks that the branch `base` of `repo` requires, or `None`
-    /// when the branch has no such list or the token cannot read it.
-    fn required(&self, repo: &str, base: &str) -> Result<Option<Value>, BackendError>;
+    /// The names of the checks that the branch `base` of `repo` requires, sorted and without
+    /// doubles, or `None` when the branch has no such list or the token cannot read it. An
+    /// answer that names no such list at all is an error.
+    fn required(&self, repo: &str, base: &str) -> Result<Option<Vec<String>>, BackendError>;
 
     /// The files of `repo` that define its checks, each with its name and its text, at the
     /// commit `at` (`None`: the default branch). A repo without such files gives an empty list.

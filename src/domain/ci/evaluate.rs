@@ -1,20 +1,21 @@
 //! Pure judgement of the CI facts of one commit (spec/tickets#evidence,
 //! spec/tickets#verification-by-the-coordinator).
 //!
-//! [`evaluate_sources`] takes the GitHub answers that could be read (workflow runs for
+//! [`evaluate_sources`] takes the results that could be read (workflow runs for
 //! the SHA, check runs of the SHA, commit statuses, required status checks of the base branch) and judges them by
 //! **conclusion**. A job that is called "fail" but concluded `success` is green; a job
 //! called "ok" that concluded `failure` is not. Names are used for one thing only: to say
 //! which check run belongs to a required context of the branch protection.
 //!
-//! The module reads no answer itself, and has no client, clock or environment. The reads are in
-//! `services::ci_evidence`. The tests of this file run `evaluate_ci` on
-//! response fixtures in `tests/fixtures/ci/` (see the README there for how each was made).
+//! The module reads no answer of a server: it takes the values of `base::ci`, and has no
+//! client, clock or environment. The reads are in `services::ci_evidence`. The tests of this
+//! file parse the response fixtures in `tests/fixtures/ci/` with the parsers of the GitHub
+//! backend and run `evaluate_ci` on the result (see the README there for how each was made).
 
+use crate::base::ci::{CheckRun, CombinedStatus, Run, Shaped, StatusItem};
 use crate::base::ids;
 use crate::base::{GhError, Refusal};
 use crate::rules::evidence::{CiFacts, CiSources};
-use serde_json::Value;
 
 /// Events whose workflow runs count as CI (spec/ci#which-ci-runs-count). A run of any other event
 /// (`schedule`, `workflow_dispatch`, `repository_dispatch`, `workflow_run`, ...) is information
@@ -22,26 +23,62 @@ use serde_json::Value;
 /// every run before, and a PR run is a PR run.
 pub const COUNTED_EVENTS: [&str; 3] = ["push", "pull_request", "pull_request_target"];
 
-fn run_id(r: &Value) -> u64 {
-    r.get("id").and_then(Value::as_u64).unwrap_or(0)
+/// What the judgement of one run or one check reads.
+trait Outcome {
+    fn id(&self) -> u64;
+    fn name(&self) -> Option<&str>;
+    fn status(&self) -> Option<&str>;
+    fn conclusion(&self) -> Option<&str>;
 }
 
-fn counts(r: &Value) -> bool {
-    text(r, "event").is_some_and(|e| COUNTED_EVENTS.contains(&e))
+impl Outcome for Run {
+    fn id(&self) -> u64 {
+        self.id
+    }
+    fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+    fn status(&self) -> Option<&str> {
+        self.status.as_deref()
+    }
+    fn conclusion(&self) -> Option<&str> {
+        self.conclusion.as_deref()
+    }
+}
+
+impl Outcome for CheckRun {
+    fn id(&self) -> u64 {
+        self.id
+    }
+    fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+    fn status(&self) -> Option<&str> {
+        self.status.as_deref()
+    }
+    fn conclusion(&self) -> Option<&str> {
+        self.conclusion.as_deref()
+    }
+}
+
+fn counts(r: &Run) -> bool {
+    r.event
+        .as_deref()
+        .is_some_and(|e| COUNTED_EVENTS.contains(&e))
 }
 
 /// `9002 (push, success)`; a run that did not complete shows its status.
-fn describe_run(r: &Value, named: bool) -> String {
-    let status = text(r, "status").unwrap_or("?");
+fn describe_run(r: &Run, named: bool) -> String {
+    let status = r.status.as_deref().unwrap_or("?");
     let outcome = if status == "completed" {
-        text(r, "conclusion").unwrap_or("none")
+        r.conclusion.as_deref().unwrap_or("none")
     } else {
         status
     };
     format!(
         "{} ({}{}, {outcome})",
-        run_id(r),
-        text(r, "event").unwrap_or("?"),
+        r.id,
+        r.event.as_deref().unwrap_or("?"),
         if named { ", named" } else { "" }
     )
 }
@@ -98,17 +135,14 @@ pub fn parse_run_ref(arg: &str, pr_repo: &str, initiative: &[String]) -> Result<
 }
 
 /// A named run must be the run it says and belong to the head `sha`.
-pub fn check_named_run(body: &Value, want_id: u64, sha: &str) -> Result<(), Refusal> {
-    if run_id(body) != want_id {
+pub fn check_named_run(run: &Run, want_id: u64, sha: &str) -> Result<(), Refusal> {
+    if run.id != want_id {
         return Err(Refusal::new(
             ids::EVIDENCE_RUN_REF,
-            format!(
-                "GitHub answered with run {} for run {want_id}",
-                run_id(body)
-            ),
+            format!("GitHub answered with run {} for run {want_id}", run.id),
         ));
     }
-    let head = text(body, "head_sha").unwrap_or("?");
+    let head = run.head_sha.as_deref().unwrap_or("?");
     if !head.eq_ignore_ascii_case(sha) {
         return Err(Refusal::new(
             ids::EVIDENCE_RUN_WRONG_SHA,
@@ -124,67 +158,25 @@ fn shape(m: impl Into<String>) -> GhError {
     GhError::Shape(m.into())
 }
 
-fn list<'a>(body: &'a Value, key: &str, what: &str) -> Result<&'a Vec<Value>, GhError> {
-    body.get(key).and_then(Value::as_array).ok_or_else(|| {
-        shape(format!(
-            "{what} answer has no `{key}` list (got {})",
-            match body {
-                Value::Object(o) => format!(
-                    "object with keys {:?}",
-                    o.keys().take(5).collect::<Vec<_>>()
-                ),
-                other => other.to_string().chars().take(60).collect(),
-            }
-        ))
-    })
-}
-
-fn text<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
-    v.get(k).and_then(Value::as_str)
-}
-
-/// The contexts that the branch protection requires, from the answer of
-/// `GET /repos/{r}/branches/{b}/protection/required_status_checks`.
-pub fn required_contexts(body: &Value) -> Result<Vec<String>, GhError> {
-    if body.get("contexts").is_none() && body.get("checks").is_none() {
-        return Err(shape(
-            "required_status_checks answer has neither `contexts` nor `checks`",
-        ));
-    }
-    let mut out: Vec<String> = Vec::new();
-    if let Some(a) = body.get("contexts").and_then(Value::as_array) {
-        out.extend(a.iter().filter_map(|c| c.as_str().map(str::to_string)));
-    }
-    if let Some(a) = body.get("checks").and_then(Value::as_array) {
-        out.extend(
-            a.iter()
-                .filter_map(|c| text(c, "context").map(str::to_string)),
-        );
-    }
-    out.sort();
-    out.dedup();
-    Ok(out)
-}
-
 /// The run is `completed` with exactly this conclusion.
-fn is_done_with(v: &Value, conclusion: &str) -> bool {
-    text(v, "status") == Some("completed") && text(v, "conclusion") == Some(conclusion)
+fn is_done_with(v: &impl Outcome, conclusion: &str) -> bool {
+    v.status() == Some("completed") && v.conclusion() == Some(conclusion)
 }
 
 /// `failure`, or the status of a run that did not complete.
-fn outcome_word(v: &Value) -> String {
-    match text(v, "status") {
-        Some("completed") => text(v, "conclusion").unwrap_or("none").to_string(),
+fn outcome_word(v: &impl Outcome) -> String {
+    match v.status() {
+        Some("completed") => v.conclusion().unwrap_or("none").to_string(),
         Some(s) => s.to_string(),
         None => "?".to_string(),
     }
 }
 
-fn judge(kind: &str, v: &Value, reasons: &mut Vec<String>) {
-    let id = v.get("id").and_then(Value::as_u64).unwrap_or(0);
-    let name = text(v, "name").unwrap_or("?");
-    let status = text(v, "status").unwrap_or("?");
-    let conclusion = text(v, "conclusion").unwrap_or("none");
+fn judge(kind: &str, v: &impl Outcome, reasons: &mut Vec<String>) {
+    let id = v.id();
+    let name = v.name().unwrap_or("?");
+    let status = v.status().unwrap_or("?");
+    let conclusion = v.conclusion().unwrap_or("none");
     if status != "completed" {
         reasons.push(format!("{kind} {id} ({name}) is {status}, not completed"));
     } else if conclusion != "success" {
@@ -210,19 +202,21 @@ pub const SRC_CHECKS: &str = "check-runs";
 pub const SRC_STATUSES: &str = "statuses";
 pub const SRC_NAMED: &str = "named-runs";
 
-/// The answers that could be read. `None` = not read (unreadable, or not asked).
+/// The results that could be read. `None` = not read (unreadable, or not asked). A list that is
+/// the `Err` of [`Shaped`] was read, but its answer had another shape: it counts as seen, and
+/// it is an error at the point where the judgement reads it.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CiBodies<'a> {
-    /// `GET actions/runs?head_sha=` (needs `actions=read`).
-    pub runs: Option<&'a Value>,
-    /// `GET commits/{sha}/check-runs` (needs `checks=read`; fine-grained tokens cannot get it).
-    pub checks: Option<&'a Value>,
-    /// `GET commits/{sha}/status` (combined) and `GET commits/{sha}/statuses` (list), both
-    /// needed for the source `statuses` (needs `statuses=read`).
-    pub statuses: Option<(&'a Value, &'a Value)>,
-    /// `GET actions/runs/{id}` of each run named with `--run` (spec/ci#which-ci-runs-count),
-    /// already checked with [`check_named_run`].
-    pub named: &'a [Value],
+    /// The workflow runs that the server lists for the commit (needs `actions=read`).
+    pub runs: Option<&'a Shaped<Vec<Run>>>,
+    /// The check runs of the commit (needs `checks=read`; fine-grained tokens cannot get it).
+    pub checks: Option<&'a Shaped<Vec<CheckRun>>>,
+    /// The combined status and the list of the statuses, both needed for the source
+    /// `statuses` (needs `statuses=read`).
+    pub statuses: Option<(&'a CombinedStatus, &'a Shaped<Vec<StatusItem>>)>,
+    /// Each run named with `--run` (spec/ci#which-ci-runs-count), already checked with
+    /// [`check_named_run`].
+    pub named: &'a [Run],
     /// `ci_ignore` of AUTHORITY.md on the default branch: job names (check runs, status
     /// contexts) that are not counted, and named in the evidence (spec/ci#jobs-that-ci_ignore-skips).
     pub ignore: &'a [String],
@@ -230,14 +224,14 @@ pub struct CiBodies<'a> {
 
 /// The latest state of each commit status context (the list is newest first, but the highest
 /// id wins whatever the order). `(context, state, target_url)`.
-fn latest_statuses(list: &[Value]) -> Vec<(String, String, Option<String>)> {
+fn latest_statuses(list: &[StatusItem]) -> Vec<(String, String, Option<String>)> {
     let mut best: std::collections::BTreeMap<String, (u64, String, Option<String>)> =
         std::collections::BTreeMap::new();
     for s in list {
-        let ctx = text(s, "context").unwrap_or("default").to_string();
-        let id = s.get("id").and_then(Value::as_u64).unwrap_or(0);
-        let state = text(s, "state").unwrap_or("?").to_string();
-        let url = text(s, "target_url").map(str::to_string);
+        let ctx = s.context.as_deref().unwrap_or("default").to_string();
+        let id = s.id;
+        let state = s.state.as_deref().unwrap_or("?").to_string();
+        let url = s.target_url.clone();
         if best.get(&ctx).is_none_or(|(i, _, _)| id >= *i) {
             best.insert(ctx, (id, state, url));
         }
@@ -325,7 +319,7 @@ pub fn evaluate_sources(
         } else {
             "run"
         };
-        judge(kind, r, &mut reasons);
+        judge(kind, *r, &mut reasons);
     }
     if left.required.is_empty() {
         judge_unrequired(&left, &st, &mut sources, &mut reasons);
@@ -381,68 +375,61 @@ fn not_queried_reason(unreadable: &[(&str, String)]) -> String {
 struct Candidates<'a> {
     /// The runs that count (spec/ci#which-ci-runs-count): push and pull_request runs and the
     /// named runs, also a named run that the listing lacks.
-    judged: Vec<&'a Value>,
+    judged: Vec<&'a Run>,
     /// The runs of other events: information only.
-    info: Vec<&'a Value>,
+    info: Vec<&'a Run>,
     /// The runs named with `--run` or by the evidence.
-    named: Vec<&'a Value>,
+    named: Vec<&'a Run>,
     /// The check runs of the commit, without those of an information run.
-    checks: Vec<&'a Value>,
+    checks: Vec<&'a CheckRun>,
+}
+
+/// The commit of `head` is `sha` (in any case of the letters).
+fn own(head: &Option<String>, sha: &str) -> bool {
+    head.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(sha))
 }
 
 impl<'a> Candidates<'a> {
     /// A run of the commit counts only if its `head_sha` is `sha`; a named run is judged once,
     /// also when the listing has it.
     fn select(b: &'a CiBodies<'_>, sha: &str) -> Result<Candidates<'a>, GhError> {
-        let own = |v: &&Value| text(v, "head_sha").is_some_and(|h| h.eq_ignore_ascii_case(sha));
-        let all_runs: Vec<&Value> = match b.runs {
-            Some(r) => list(r, "workflow_runs", "workflow runs")?
-                .iter()
-                .filter(own)
-                .collect(),
+        let all_runs: Vec<&Run> = match b.runs {
+            Some(Ok(list)) => list.iter().filter(|r| own(&r.head_sha, sha)).collect(),
+            Some(Err(why)) => return Err(shape(why.as_str())),
             None => Vec::new(),
         };
-        let named: Vec<&Value> = b.named.iter().collect();
+        let named: Vec<&Run> = b.named.iter().collect();
         for n in &named {
-            if !own(n) {
-                return Err(shape(format!(
-                    "named run {} is not a run of {sha}",
-                    run_id(n)
-                )));
+            if !own(&n.head_sha, sha) {
+                return Err(shape(format!("named run {} is not a run of {sha}", n.id)));
             }
         }
-        let is_named = |r: &Value| named.iter().any(|n| run_id(n) == run_id(r));
-        let runs: Vec<&Value> = all_runs
+        let is_named = |r: &Run| named.iter().any(|n| n.id == r.id);
+        let runs: Vec<&Run> = all_runs
             .iter()
             .copied()
             .filter(|r| counts(r) || is_named(r))
             .collect();
-        let info: Vec<&Value> = all_runs
+        let info: Vec<&Run> = all_runs
             .iter()
             .copied()
             .filter(|r| !counts(r) && !is_named(r))
             .collect();
-        let extra_named: Vec<&Value> = named
+        let extra_named: Vec<&Run> = named
             .iter()
             .copied()
-            .filter(|n| !all_runs.iter().any(|r| run_id(r) == run_id(n)))
+            .filter(|n| !all_runs.iter().any(|r| r.id == n.id))
             .collect();
-        let judged: Vec<&Value> = runs.iter().copied().chain(extra_named).collect();
+        let judged: Vec<&Run> = runs.iter().copied().chain(extra_named).collect();
         // The jobs of an information run show up as check runs too: they are information as well.
-        let info_suites: Vec<u64> = info
-            .iter()
-            .filter_map(|r| r.get("check_suite_id").and_then(Value::as_u64))
-            .collect();
-        let checks: Vec<&Value> = match b.checks {
-            Some(c) => list(c, "check_runs", "check runs")?
+        let info_suites: Vec<u64> = info.iter().filter_map(|r| r.check_suite_id).collect();
+        let checks: Vec<&CheckRun> = match b.checks {
+            Some(Ok(list)) => list
                 .iter()
-                .filter(own)
-                .filter(|c| {
-                    c.pointer("/check_suite/id")
-                        .and_then(Value::as_u64)
-                        .is_none_or(|s| !info_suites.contains(&s))
-                })
+                .filter(|c| own(&c.head_sha, sha))
+                .filter(|c| c.check_suite_id.is_none_or(|s| !info_suites.contains(&s)))
                 .collect(),
+            Some(Err(why)) => return Err(shape(why.as_str())),
             None => Vec::new(),
         };
         Ok(Candidates {
@@ -454,8 +441,8 @@ impl<'a> Candidates<'a> {
     }
 
     /// A run that counts only because it was named.
-    fn named_only(&self, r: &Value) -> bool {
-        self.named.iter().any(|n| run_id(n) == run_id(r)) && !counts(r)
+    fn named_only(&self, r: &Run) -> bool {
+        self.named.iter().any(|n| n.id == r.id) && !counts(r)
     }
 }
 
@@ -476,7 +463,7 @@ impl Statuses {
                 combined: None,
             });
         };
-        if let Some(s) = text(combined, "sha")
+        if let Some(s) = combined.sha.as_deref()
             && !s.eq_ignore_ascii_case(sha)
         {
             return Err(shape(format!(
@@ -484,18 +471,13 @@ impl Statuses {
             )));
         }
         let total = combined
-            .get("total_count")
-            .and_then(Value::as_u64)
+            .total_count
             .ok_or_else(|| shape("combined status answer has no `total_count`"))?;
-        let state = text(combined, "state")
-            .ok_or_else(|| shape("combined status answer has no `state`"))?
-            .to_string();
-        let arr = listing.as_array().ok_or_else(|| {
-            shape(format!(
-                "statuses answer is not a list ({})",
-                listing.to_string().chars().take(60).collect::<String>()
-            ))
-        })?;
+        let state = combined
+            .state
+            .clone()
+            .ok_or_else(|| shape("combined status answer has no `state`"))?;
+        let arr = listing.as_ref().map_err(|why| shape(why.as_str()))?;
         Ok(Statuses {
             latest: latest_statuses(arr),
             total,
@@ -506,8 +488,8 @@ impl Statuses {
 
 /// What is left to judge after `ci_ignore` (spec/ci#jobs-that-ci_ignore-skips).
 struct Remaining<'a> {
-    judged: Vec<&'a Value>,
-    checks: Vec<&'a Value>,
+    judged: Vec<&'a Run>,
+    checks: Vec<&'a CheckRun>,
     statuses: Vec<(String, String, Option<String>)>,
     required: Vec<String>,
     /// The jobs of the team's list, named in the evidence (`name = outcome`).
@@ -527,29 +509,28 @@ fn drop_ignored<'a>(
 ) -> Remaining<'a> {
     let mut ignored: Vec<String> = Vec::new();
     let mut covered_suites: Vec<u64> = Vec::new();
-    let checks: Vec<&Value> = cand
+    let checks: Vec<&CheckRun> = cand
         .checks
         .iter()
         .copied()
         .filter(|c| {
-            let name = text(c, "name").unwrap_or("?");
+            let name = c.name.as_deref().unwrap_or("?");
             if !crate::authority::ci_ignored(ignore, name) {
                 return true;
             }
-            ignored.push(format!("{name} = {}", outcome_word(c)));
-            if let Some(id) = c.pointer("/check_suite/id").and_then(Value::as_u64) {
+            ignored.push(format!("{name} = {}", outcome_word(*c)));
+            if let Some(id) = c.check_suite_id {
                 covered_suites.push(id);
             }
             false
         })
         .collect();
-    let judged: Vec<&Value> = cand
+    let judged: Vec<&Run> = cand
         .judged
         .iter()
         .copied()
         .filter(|r| {
-            r.get("check_suite_id")
-                .and_then(Value::as_u64)
+            r.check_suite_id
                 .is_none_or(|s| !covered_suites.contains(&s))
         })
         .collect();
@@ -601,15 +582,15 @@ fn judge_unrequired(
     sources: &mut CiSources,
     reasons: &mut Vec<String>,
 ) {
-    let any_success = left.checks.iter().any(|c| is_done_with(c, "success"));
+    let any_success = left.checks.iter().any(|c| is_done_with(*c, "success"));
     for c in &left.checks {
-        if any_success && (is_done_with(c, "skipped") || is_done_with(c, "neutral")) {
-            let name = text(c, "name").unwrap_or("?");
-            let conclusion = text(c, "conclusion").unwrap_or("?");
+        if any_success && (is_done_with(*c, "skipped") || is_done_with(*c, "neutral")) {
+            let name = c.name.as_deref().unwrap_or("?");
+            let conclusion = c.conclusion.as_deref().unwrap_or("?");
             sources.ignored.push(format!("{name} ({conclusion})"));
             continue;
         }
-        judge("check", c, reasons);
+        judge("check", *c, reasons);
     }
     for (ctx, state, _) in &left.statuses {
         judge_status(ctx, state, reasons);
@@ -631,11 +612,11 @@ fn judge_required(left: &Remaining<'_>, unreadable: &[String], reasons: &mut Vec
         let latest_check = left
             .checks
             .iter()
-            .filter(|c| text(c, "name") == Some(ctx.as_str()))
-            .max_by_key(|c| c.get("id").and_then(Value::as_u64).unwrap_or(0));
+            .filter(|c| c.name.as_deref() == Some(ctx.as_str()))
+            .max_by_key(|c| c.id);
         let latest_status = left.statuses.iter().find(|(c, _, _)| c == ctx);
         match (latest_check, latest_status) {
-            (Some(c), _) => judge("required check", c, reasons),
+            (Some(c), _) => judge("required check", *c, reasons),
             (None, Some((c, s, _))) => judge_status(c, s, reasons),
             (None, None) => reasons.push(format!(
                 "required check '{ctx}' has no run for this commit{}",
@@ -654,16 +635,12 @@ fn green_url(repo: &str, sha: &str, left: &Remaining<'_>) -> Result<String, GhEr
     let latest_run = left
         .judged
         .iter()
-        .max_by_key(|r| run_id(r))
-        .and_then(|r| text(r, "html_url"));
+        .max_by_key(|r| r.id)
+        .and_then(|r| r.html_url.as_deref());
     let status_url = left.statuses.iter().find_map(|(_, _, u)| u.clone());
     latest_run
         .map(str::to_string)
-        .or_else(|| {
-            left.checks
-                .iter()
-                .find_map(|c| text(c, "html_url").map(str::to_string))
-        })
+        .or_else(|| left.checks.iter().find_map(|c| c.html_url.clone()))
         .or(status_url)
         // statuses without a target_url: the commit page shows them
         .or_else(|| {
