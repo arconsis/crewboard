@@ -23,7 +23,7 @@
 //! diff of the trace files, and commit them with the change.
 
 use crate::support::Req;
-use crate::support::board::{Agent, FakeBoard, INITIATIVE, REPO};
+use crate::support::board::{Agent, FakeBoard, INITIATIVE, OPTION_LIMIT, REPO};
 use crate::support::cli::{GATE, crew, no_unhandled, run_ok};
 use crate::support::headless::{Hub, SHA, Scenario, TICKET};
 use serde_json::Value;
@@ -228,7 +228,9 @@ fn line(r: &Req, heads: &[String]) -> String {
 /// The trace files. A test below fails when the directory holds another set of files.
 const TRACES: &[&str] = &[
     "approve",
+    "approve-at-limit",
     "assign",
+    "assign-with-paths",
     "close-why",
     "done",
     "done-paths-ignored",
@@ -573,6 +575,49 @@ fn the_calls_of_a_headless_verify_merge_and_tick_with_ci() {
         "{:?}",
         red.board.unhandled()
     );
+}
+
+/// The reads of the board that the other scenarios do not make: the issue bodies of the tickets
+/// in work (the path check of `assign`), and the listing of the `Agent` values with the option
+/// write that removes one option (`approve` with a full `Agent` field).
+#[test]
+fn the_calls_of_an_assign_with_paths_and_of_an_approve_at_the_option_limit() {
+    let (fake, c, b) = crew();
+    fake.file("AUTHORITY.md", AUTHORITY);
+    let all = || fake.requests();
+    let body = format!("Goal: trace.\nScope: src/a.rs\n\n{GATE}CI: none\n");
+    let first = fake.ticket_issue("trace: in work", &body, &["crew:work"]);
+    taken(&fake, &c, &b, first);
+    let second = fake
+        .ticket_issue("trace: same path", &body, &["crew:work"])
+        .to_string();
+    traced(all, "assign-with-paths", &[], || {
+        run_ok(&fake, &c, &["assign", &second, "--to", &b.name])
+    });
+
+    let owner = fake.owner_dir();
+    let old = fake.agent("dev@fake-old", crewboard::rules::Role::Dev);
+    fake.set_item(&old.item_id, "State", "left");
+    fake.set_item(&old.item_id, "Heartbeat", "2026-01-01T00:00:00Z");
+    let have = fake.agent_options().len();
+    let names: Vec<String> = (have..OPTION_LIMIT)
+        .map(|i| format!("hand-made-{i}"))
+        .collect();
+    fake.seed_agent_options(&names);
+    fake.joined("dev@fake-new");
+    traced(all, "approve-at-limit", &[], || {
+        let o = fake.run(
+            owner.path(),
+            &["approve", "dev@fake-new", "--initiative", INITIATIVE],
+        );
+        assert_eq!(o.code, 0, "{}", o.all());
+        assert!(
+            o.stdout.contains("pruned Agent option dev@fake-old"),
+            "{}",
+            o.all()
+        );
+    });
+    no_unhandled(&fake);
 }
 
 #[test]
