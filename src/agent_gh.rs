@@ -11,7 +11,9 @@
 //! The token variables are removed for this call, because some harnesses (Hermes) strip them
 //! from every command the model runs, while crewboard itself still holds the token through
 //! `crewboard agent with-env`. `CREWBOARD_GH_KEEP_TOKEN=1` keeps them, for a runtime whose shell really
-//! holds the agent token. `CREWBOARD_AGENT_GH` names another `gh` executable (tests).
+//! holds the agent token. `CREWBOARD_AGENT_GH` names another `gh` executable for the tests; only
+//! a build with debug assertions reads it (`crate::seam`), so a release build always asks
+//! the `gh` of the PATH.
 
 use crate::base::ids;
 use crate::config::BoardConfig;
@@ -53,10 +55,7 @@ pub struct ShellGh {
 impl ShellGh {
     pub fn from_env() -> Self {
         ShellGh {
-            exe: std::env::var(GH_ENV)
-                .ok()
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "gh".to_string()),
+            exe: crate::seam::env(GH_ENV).unwrap_or_else(|| "gh".to_string()),
             keep_token: std::env::var(KEEP_TOKEN_ENV).as_deref() == Ok("1"),
         }
     }

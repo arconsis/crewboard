@@ -5,6 +5,7 @@
 //!
 //! The config dir is the global `--config-dir` (the wake sets `$CREWBOARD_CONFIG_DIR` in the
 //! environment of Claude). `--crewboard BIN` is a test seam: make the poll through another binary.
+//! Only a build with debug assertions reads it (`crate::seam`).
 
 use crate::clock::SystemClock;
 use crate::wake::hook::{self, Input};
@@ -24,7 +25,8 @@ pub struct PostToolUseArgs {
     /// The initiative (default: the only one of the config dir).
     #[arg(long)]
     pub initiative: Option<String>,
-    /// Test seam: make the poll through this binary instead of in this process.
+    /// Test seam: make the poll through this binary instead of in this process. A release build
+    /// ignores it.
     #[arg(long, hide = true)]
     pub crewboard: Option<String>,
 }
@@ -41,8 +43,8 @@ pub fn run(a: &PostToolUseArgs, config_dir: Option<PathBuf>) -> Option<String> {
     // outside a wake: no call to the board, not even the setup of one
     input.events_file.filter(|p| !p.as_os_str().is_empty())?;
     let initiative = a.initiative.clone().filter(|s| !s.is_empty());
-    let mut steps: Box<dyn Steps> = match a.crewboard.as_deref() {
-        Some(bin) if !crate::fsutil::is_this_binary(bin) => Box::new(Subprocess {
+    let mut steps: Box<dyn Steps> = match crate::seam::binary(a.crewboard.as_deref()) {
+        Some(bin) => Box::new(Subprocess {
             bin: bin.to_string(),
             config_dir,
             initiative,

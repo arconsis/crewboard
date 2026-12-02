@@ -170,7 +170,8 @@ that the registry bound to it (the author of its join). The one-person trial
 - `gh` fails (not logged in): a warning only; a bare `gh` that fails is the safe state.
 
 `CREWBOARD_GH_KEEP_TOKEN=1` keeps the token variables, for a runtime whose shell really holds
-the token of the agent's account. `CREWBOARD_AGENT_GH=<path>` names another `gh` executable (tests).
+the token of the agent's account. `CREWBOARD_AGENT_GH=<path>` names another `gh` executable for the
+tests; a release build ignores it and asks the `gh` of the PATH.
 `crewboard agent shim` (and `crewboard agent add`) makes the fix: a `gh` stub of three lines that
 runs the real `gh` through `crewboard agent with-env`, an empty `GH_CONFIG_DIR`, and the git
 settings of the agent's checkout.

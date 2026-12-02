@@ -23,9 +23,10 @@
 //! failed; 71 the lock cannot be taken. Standard output stays empty. Messages go to standard
 //! error and to the log.
 //!
-//! The calls to the board are a [`Steps`]; the hidden `--crewboard BIN` runs another binary
-//! instead of the calls in this process. `CREWBOARD_KILL_GRACE` (seconds, default 10, at most
-//! 3600) is a test seam for the grace between TERM and KILL.
+//! The calls to the board are a [`Steps`]. Two test seams, which only a build with debug
+//! assertions reads (`crate::seam`): the hidden `--crewboard BIN` runs another binary
+//! instead of the calls in this process, and `CREWBOARD_KILL_GRACE` (seconds, at most 3600) sets
+//! the grace between TERM and KILL. A release build makes the calls in process and waits 10 s.
 //!
 //! The parts: `settings` (the options and the settings of a run), `flow` (the run as a sequence of
 //! phases: `preflight`, `precheck`, the lock, `tick` or `wake_events` and `finish`, with `runtime` and
@@ -83,12 +84,12 @@ fn report_bad(b: &BadFlag, clock: &dyn Clock) {
     }
 }
 
-/// The calls to the board: in this process, or through `--crewboard BIN` when that is another
-/// program.
+/// The calls to the board: in this process, or, in a test build, through `--crewboard BIN` when
+/// that is another program.
 #[cfg(unix)]
 fn make_steps(s: &Settings, global: &crate::ctx::Global) -> Box<dyn Steps> {
-    match s.crewboard.as_deref() {
-        Some(bin) if !crate::fsutil::is_this_binary(bin) => Box::new(Subprocess {
+    match crate::seam::binary(s.crewboard.as_deref()) {
+        Some(bin) => Box::new(Subprocess {
             bin: bin.to_string(),
             config_dir: s.config_dir.clone(),
             initiative: s.initiative.clone(),

@@ -103,7 +103,7 @@ impl Os for RealOs {
 }
 
 /// Stop the wake: TERM to its process group and to every descendant outside that group, a grace
-/// (`$CREWBOARD_KILL_GRACE`, 10 s) while any process of the group lives, so that a
+/// (10 s; a test build reads `$CREWBOARD_KILL_GRACE`) while any process of the group lives, so that a
 /// `crewboard lock run` in it can release its lock; then KILL what is left; the child is reaped.
 /// KILL goes only to a process that is still the one that got the TERM (same pid, same start
 /// time), and to the group only while it still has members: a pid that was freed and reused by an
@@ -111,8 +111,7 @@ impl Os for RealOs {
 /// and no parent: the stop does not reach it.
 #[cfg(unix)]
 pub(super) fn stop_group(child: &mut std::process::Child, note: &dyn Fn(&str)) {
-    let grace: u64 = std::env::var("CREWBOARD_KILL_GRACE")
-        .ok()
+    let grace: u64 = crate::seam::env("CREWBOARD_KILL_GRACE")
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(10)
         .min(3600);

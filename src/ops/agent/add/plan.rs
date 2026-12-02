@@ -454,7 +454,7 @@ pub(super) fn plan(a: &AddArgs, coordinator: bool) -> Result<Plan, Early> {
 
 /// The other binary of the test seam, when there is one.
 pub(super) fn seam_bin(p: &Plan) -> Option<&str> {
-    crate::ops::lock_cmd::test_seam(p.seam.as_deref())
+    crate::seam::binary(p.seam.as_deref())
 }
 
 #[cfg(test)]

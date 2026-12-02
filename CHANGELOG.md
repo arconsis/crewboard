@@ -43,6 +43,13 @@ Changed:
 
 Fixed:
 
+- Four test seams of the wake are off in release builds, like the test seams of `lock`,
+  `monitor` and `agent add`: the hidden `--crewboard BIN` of `wake` and of
+  `hook post-tool-use`, and the variables `CREWBOARD_AGENT_GH` and `CREWBOARD_KILL_GRACE`. A
+  release build makes its calls to the board in process, asks the `gh` of the PATH for the
+  identity check, and waits 10 s between TERM and KILL. Neither variable can point the wake at
+  another `gh` or change the grace. Upgrade: a setup that set `CREWBOARD_KILL_GRACE` gets the
+  fixed grace of 10 s.
 - `wake --events-file`: a wake no longer loses the events of its poll when the run ends before
   the events file is written (a signal, a failed `mine`, a write error). The poll moved the
   cursor first, so the next wake did not see these events. Now the wake writes them to

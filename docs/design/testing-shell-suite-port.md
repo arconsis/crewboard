@@ -48,7 +48,9 @@ GitHub server of `tests/support` or with fakes of the `Steps`, `Cycle`, clock an
 | `CREWBOARD_API_BASE` | the component tests with the fake GitHub of `tests/support`, `tests/update_cmd` | read only by a build with debug assertions: a release build sends the token only to `https://api.github.com` |
 | `HOST_LOCK_BOARD_TTL` | none | removed: the board answer is cached for 60 s |
 | the `gh` calls of `wake --crewboard BIN` | none | removed: through the seam the wake knows no PR |
-| `wake --crewboard BIN` (and the `hook --crewboard BIN` that it passes on) | `component/wake_lock`, `component/fake_wake` | unchanged: named in `docs/design/spec/cli.md`; `wake install --crewboard` is the binary of the wrapper |
+| `wake --crewboard BIN` (and the `hook --crewboard BIN` that it passes on) | `component/wake_lock`, `component/fake_wake` | read only by a build with debug assertions; `wake install --crewboard` is the binary of the wrapper and stays |
+| `CREWBOARD_KILL_GRACE` | `component/wake_budget`, `component/wake_lock` | read only by a build with debug assertions; a release build waits 10 s |
+| `CREWBOARD_AGENT_GH` | `component/fake_accounts` | read only by a build with debug assertions; a release build asks the `gh` of the PATH |
 | `--wake-cmd`, `CREWBOARD_WAKE_CMD` | `src/wake/cmd_tests`, `component/wake_*`, `component/fake_wake` | unchanged: named in the guide of the unattended Claude wake |
 | `CREWBOARD_RETRY_DELAYS` | `src/wake/cmd_tests/values` | unchanged: the default of `--retry-delays`; it runs nothing |
 

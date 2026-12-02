@@ -7,7 +7,6 @@
 
 #[cfg(unix)]
 use crate::base::ignore::best_effort_output;
-use crate::fsutil::is_this_binary;
 #[cfg(unix)]
 use crate::lock::LockExit;
 #[cfg(unix)]
@@ -134,14 +133,6 @@ impl BoardProbe for SubprocessProbe {
 /// The seconds that one read of the board counts, also a failed one.
 #[cfg(unix)]
 const BOARD_TTL: i64 = 60;
-
-/// The binary of the hidden test option `--crewboard BIN` of `lock`, `monitor` and `agent add`:
-/// `bin` when it is another binary than this one, and only in a build with debug assertions (the
-/// builds of `cargo test`). A release build ignores the option and does the work (the board
-/// check of `lock`, the `watch` of `monitor`) in process.
-pub(crate) fn test_seam(bin: Option<&str>) -> Option<&str> {
-    bin.filter(|b| cfg!(debug_assertions) && !is_this_binary(b))
-}
 
 #[cfg(unix)]
 fn env_nonempty(name: &str) -> Option<String> {
@@ -298,7 +289,7 @@ fn run_unix(config_dir: Option<&Path>, args: &[String], job: &RunCtx) -> i32 {
     let probe: Option<Box<dyn BoardProbe>> = if p.no_board {
         None
     } else {
-        match test_seam(p.crewboard.as_deref()) {
+        match crate::seam::binary(p.crewboard.as_deref()) {
             Some(bin) => Some(Box::new(SubprocessProbe {
                 bin: bin.to_string(),
                 config_dir: p.config_dir.clone(),
@@ -586,18 +577,5 @@ mod tests {
         let link = d.path().join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         assert!(run_grant_decision(&link.to_string_lossy(), &real.to_string_lossy()).is_ok());
-    }
-
-    #[test]
-    fn the_seam_is_another_binary_only_never_this_one() {
-        let me = std::env::current_exe().unwrap();
-        assert_eq!(test_seam(Some(&me.to_string_lossy())), None);
-        assert_eq!(test_seam(None), None);
-        let d = tempfile::tempdir().unwrap();
-        let (bin, _) = stub(d.path(), OK);
-        assert_eq!(
-            test_seam(Some(&bin)),
-            cfg!(debug_assertions).then_some(bin.as_str())
-        );
     }
 }

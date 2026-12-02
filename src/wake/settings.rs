@@ -77,6 +77,8 @@ pub struct WakeArgs {
     #[arg(long, hide = true, allow_hyphen_values = true)]
     pub wake_cmd: Option<String>,
     /// Test seam: make the calls to the board through this binary instead of in this process.
+    /// A release build ignores it for the run; `wake install` takes it as the crewboard of the
+    /// wrapper.
     #[arg(long, hide = true)]
     pub crewboard: Option<String>,
 }

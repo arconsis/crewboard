@@ -209,7 +209,7 @@ fn monitor_cmd(cli: &Cli, m: &MonitorArgs) -> Outcome {
         json,
     };
     let mut out = std::io::stdout();
-    let code = match ops::lock_cmd::test_seam(m.crewboard.as_deref()) {
+    let code = match crate::seam::binary(m.crewboard.as_deref()) {
         Some(bin) => {
             let (before, after) = watch_command_args(cli, &w);
             let mut cycle = Subprocess {
