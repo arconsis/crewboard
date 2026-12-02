@@ -6,6 +6,9 @@ This file lists the changes of crewboard, one section for each release.
 
 Changed:
 
+- Docs: a design proposal, [Sandboxed checks](docs/design/proposals/sandboxed-checks.md). It
+  states how a machine check runs today (the code of the PR, as the host user), compares six
+  ways to isolate it and recommends a path in stages. It is a proposal: nothing of it is built.
 - `agent add`: a release build ignores the two hidden test options `--wait-interval` and
   `--wait-max`. `--wait-approval` checks every 15 seconds for up to 30 minutes, as the help
   says. The options were not in the help or in the docs.
