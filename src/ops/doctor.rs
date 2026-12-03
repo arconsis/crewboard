@@ -14,6 +14,7 @@
 //! `gh`, git identity, runtime, board, AUTHORITY.md and approval. It reads, it never writes.
 
 use super::{Global, new_client, resolve_board_config};
+use crate::backend::identity::Identity;
 use crate::base::ids;
 use crate::board::Board;
 use crate::builtin_workflows;
@@ -476,20 +477,17 @@ pub fn judge_scopes_in(header: Option<&str>, trial: bool) -> CheckVerdict {
     CheckVerdict::Ok(format!("classic token, scopes {h}"))
 }
 
-/// Write access of the agent account to one repo: the `permissions.push` of `GET repos/{r}`.
+/// Write access of the agent account to one repo ([`Identity::push_access`]).
 pub fn judge_push(
     repo: &str,
     crew: &str,
-    got: &Result<serde_json::Value, crate::github::GhError>,
+    got: &Result<Option<bool>, crate::github::GhError>,
 ) -> CheckVerdict {
     let collab = format!(
         "the owner adds {crew} to {repo} with the Write role (Settings, Collaborators) and {crew} accepts the invitation"
     );
     match got {
-        Ok(v) => match v
-            .pointer("/permissions/push")
-            .and_then(serde_json::Value::as_bool)
-        {
+        Ok(v) => match v {
             Some(true) => CheckVerdict::Ok(format!("{repo}: write access")),
             Some(false) => fail(format!("{repo}: the token has no write access"), collab),
             None => fail(
@@ -1054,7 +1052,7 @@ fn check_token(
                 let trial = cfg.insecure_one_account;
                 rep.push(
                     "token scopes",
-                    judge_scopes_in(c.oauth_scopes().as_deref(), trial),
+                    judge_scopes_in(c.token_scopes().as_deref(), trial),
                 );
                 Some((c, login))
             }
@@ -1089,7 +1087,7 @@ fn check_push_access(
     match client {
         Some(c) => {
             for r in &cfg.repos {
-                let got = c.get(&format!("repos/{r}")).map(|x| x.body);
+                let got = c.push_access(r);
                 rep.push("push access", judge_push(r, crew, &got));
             }
         }
@@ -1148,7 +1146,7 @@ fn check_git_identity(
             "git identity",
             CheckVerdict::Skip("needs a working token".into()),
         ),
-        (Some(crew), Some(c)) => match users::get(c, crew).ok().and_then(|u| u.id) {
+        (Some(crew), Some(c)) => match c.account(crew).ok().and_then(|u| u.id) {
             Some(id) => {
                 let email = users::noreply_email(crew, &id.to_string());
                 let found = read_git_identity(work_dir);
@@ -1276,12 +1274,9 @@ fn check_board_side(
         None => rep.warnings.push(NO_OWNER_ID.to_string()),
         Some(pinned) => {
             // a 404 is "no account has the login"; any other error is no verdict on the login
-            let read = crate::github::optional(crate::github::api::users::get(
-                &ctx.client,
-                &ctx.cfg.owner_login,
-            ))
-            .map(|user| user.and_then(|u| u.id))
-            .map_err(CbError::from);
+            let read = crate::github::optional(ctx.client.account(&ctx.cfg.owner_login))
+                .map(|user| user.and_then(|u| u.id))
+                .map_err(CbError::from);
             rep.push(
                 "root owner",
                 judge_owner_read(&ctx.cfg.owner_login, pinned, read),
@@ -1687,9 +1682,9 @@ mod tests {
 
     #[test]
     fn push_access_is_read_from_the_permissions_of_the_repo() {
-        let yes = Ok(serde_json::json!({"permissions": {"push": true}}));
-        let no = Ok(serde_json::json!({"permissions": {"push": false}}));
-        let none = Ok(serde_json::json!({}));
+        let yes = Ok(Some(true));
+        let no = Ok(Some(false));
+        let none = Ok(None);
         let hidden = Err(crate::github::GhError::Http {
             status: 404,
             message: "Not Found".into(),

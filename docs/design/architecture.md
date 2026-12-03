@@ -181,6 +181,10 @@ the calls for an issue that the ticket commands make: the read, the creation, th
 body, the reopen, the close, the lists by label, the pull requests that refer to an issue, and
 the label calls of `src/labels.rs`. Not behind it yet: the comments of an issue, and the issue
 and label calls of `init`, `selftest` and `doctor --repo-move`.
+The fifth is `Identity` (`src/backend/identity.rs`, implemented in `src/github/identity.rs`):
+who the token belongs to (login and user id), the scopes of the token, an account by its login,
+the write access of the token to a repo, and the request budget. The compare of logins and
+user ids stays with the callers and in `base`.
 Every other read and every write still calls GitHub directly.
 `tests/layering.rs` lists the files outside `src/github/` that name a GitHub call; the list may
 only get shorter.

@@ -9,6 +9,7 @@
 
 mod tty;
 
+use crate::backend::identity::Identity;
 use crate::base::ids;
 use crate::config::valid_initiative_name;
 use crate::error::{CbError, CbResult};
@@ -103,7 +104,7 @@ fn read_all(r: &mut dyn BufRead) -> std::io::Result<String> {
 /// the agents) the owner's `workflow` scope passes with a note; every other wide scope fails.
 pub fn check(token: &str, want_login: Option<&str>, trial: bool) -> CbResult<Checked> {
     let client = Client::new(Token::new(token))?;
-    let login = client.viewer_login()?;
+    let login = client.me()?;
     if let Some(want) = want_login
         && !crate::base::Login::of(want).is(&login)
     {
@@ -114,7 +115,7 @@ pub fn check(token: &str, want_login: Option<&str>, trial: bool) -> CbResult<Che
             ),
         ));
     }
-    let scopes = match judge_scopes_in(client.oauth_scopes().as_deref(), trial) {
+    let scopes = match judge_scopes_in(client.token_scopes().as_deref(), trial) {
         CheckVerdict::Ok(text) => text,
         CheckVerdict::Fail { what, .. } => {
             return Err(CbError::refused(

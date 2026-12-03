@@ -3,15 +3,8 @@
 use crate::github::{Client, GhError};
 use serde_json::Value;
 
-/// One account as `GET users/<login>` gives it. A field that the answer does not have is `None`.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct User {
-    /// The numeric id.
-    pub id: Option<u64>,
-    pub node_id: Option<String>,
-    /// `type`: `User` or `Organization`.
-    pub kind: Option<String>,
-}
+/// One account as `GET users/<login>` gives it (`kind` is the field `type`).
+pub use crate::backend::identity::Account as User;
 
 /// The account `login`. An account that is not there is the HTTP 404 of the client: wrap the
 /// call in [`crate::github::optional`] for `None`.

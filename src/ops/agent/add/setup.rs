@@ -4,10 +4,10 @@ use super::capture::{STEP_LIMIT, exit_of, run_captured};
 use super::output::{Fail, Ok_, Run, env_fix};
 use super::plan::{Plan, basename, seam_bin, strip_prefix};
 use crate::agent_env;
+use crate::backend::identity::Identity;
 use crate::base::ignore::best_effort_cleanup;
 use crate::error::CbError;
 use crate::fsutil::set_mode;
-use crate::github::api::users;
 use crate::ops::agent::absolute;
 use crate::ops::agent::shim::{
     find_real_gh, is_current_stub_for, make_empty_gh_config, read_crew_id, scrub_tokens, sq,
@@ -352,7 +352,7 @@ pub(super) fn step_crew_id(
         Some(l) => l.clone(),
         None => {
             let got = match &client {
-                Some(c) => c.viewer_login().map_err(|e| {
+                Some(c) => c.me().map_err(|e| {
                     let e = CbError::from(e);
                     run.record("GET /user", &e.to_string());
                     (format!("GET /user: {e}"), e.exit().code())
@@ -380,7 +380,8 @@ pub(super) fn step_crew_id(
     }
     let id_path = format!("users/{login}");
     let got = match &client {
-        Some(c) => users::get(c, &login)
+        Some(c) => c
+            .account(&login)
             .map_err(|e| {
                 let e = CbError::from(e);
                 run.record(&format!("GET /{id_path}"), &e.to_string());

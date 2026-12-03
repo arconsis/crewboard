@@ -1070,21 +1070,12 @@ fn github_call_marks(src: &str) -> Vec<&'static str> {
 /// name a GitHub call, and a file that stopped must leave the list.
 const STILL_NAMES_GITHUB: &[&str] = &[
     "src/board.rs",
-    "src/ctx/token.rs",
     "src/feed.rs",
     "src/ops/agent/add/mod.rs",
-    "src/ops/agent/add/setup.rs",
     "src/ops/agent/shim.rs",
-    "src/ops/approve.rs",
-    "src/ops/crew_token/mod.rs",
     "src/ops/doctor.rs",
-    "src/ops/init.rs",
-    "src/ops/init_ci.rs",
-    "src/ops/join.rs",
-    "src/ops/maintainer.rs",
     "src/ops/repo_migration.rs",
     "src/ops/selftest.rs",
-    "src/ops/status.rs",
     "src/ops/update_cmd.rs",
 ];
 
