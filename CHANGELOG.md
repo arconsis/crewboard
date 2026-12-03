@@ -4,6 +4,21 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Upgrade: a board file (`.crewboard.toml`, or the board table of an agent config) whose
+`authority` path has a `?`, a `#`, a `..` segment, a leading `/`, a backslash or a control
+character is now refused as a config error. Set a plain path such as `AUTHORITY.md` or
+`docs/AUTHORITY.md`. A plain path behaves as before.
+
+Fixed:
+
+- Security: the read of the authority file of the default branch could be made to read another
+  branch. The path from the `authority` key of the board file went into the request as it was,
+  so `authority = "AUTHORITY.md?ref=other"` read the file of the branch `other`, and a `%2e%2e`
+  in the path could become a `..` segment. The key is now checked where a board config is read
+  (`BoardConfig::validate`), and the read checks the path again, sends no request for a path of
+  another form, and encodes each segment. Changing the board file needs a merge of the owner, so
+  the gap needed the owner's merge or an edit of a local config.
+
 Changed:
 
 - Code: the reads of the trust root are behind the trait `Hosting`: a file of the default

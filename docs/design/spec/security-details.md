@@ -436,6 +436,11 @@ login that the root owner ever added. See
 The file `.crewboard.toml` has no secrets. It is part of the `init` PR, so the owner reviews it
 before the board starts. `crew_login` must differ from `owner_login`; crewboard refuses a
 config that sets both to the same account. See [config/board.rs](../../../src/config/board.rs).
+The key `authority` (the path of the authority file, `AUTHORITY.md` by default) must be a plain
+file path: a path with a `?`, a `#`, a `..` segment, a leading `/`, a backslash or a control
+character is a config error, because it could make the read of the trust file name another ref
+or another file. The read of a trust file of the default branch checks the path again, sends no
+request for such a path, and encodes each segment of the path.
 The board has one of three identity modes ([Identity modes](identity.md#identity-modes)). On
 both crew modes (a shared `crew_login`, or no key: one own account per agent) an agent may not
 act as the owner: every agent command refuses the owner's token (`agent-uses-owner-token`), the

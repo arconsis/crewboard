@@ -14,6 +14,7 @@ mod named;
 pub mod quoted;
 pub mod runtime;
 pub mod shell;
+pub mod trust_path;
 pub use host_lock::ignore;
 mod branch;
 mod ticket_ref;
