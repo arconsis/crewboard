@@ -233,6 +233,7 @@ const TRACES: &[&str] = &[
     "assign-with-paths",
     "close-owner-merge",
     "close-why",
+    "doctor-readiness",
     "done",
     "done-paths-ignored",
     "headless-merge-ci",
@@ -875,6 +876,27 @@ fn the_calls_of_init_with_a_crew_login_and_of_a_rerun() {
             },
         );
     }
+    no_unhandled(&fake);
+}
+
+/// `doctor --readiness` of the owner: it reads AUTHORITY.md, the default branch of the main repo,
+/// that branch and its rules (the reads behind the branch guard), and the board.
+#[test]
+fn the_calls_of_doctor_readiness() {
+    let (fake, c, b) = crew();
+    fake.file("AUTHORITY.md", AUTHORITY);
+    let t = ticket(&fake, "trace: readiness", true);
+    run_ok(&fake, &c, &["assign", &t.to_string(), "--to", &b.name]);
+    let dir = fake.owner_dir();
+    traced(
+        || fake.requests(),
+        "doctor-readiness",
+        &[],
+        || {
+            let o = fake.run(dir.path(), &["doctor", "--readiness"]);
+            assert_eq!(o.code, 0, "{}", o.all());
+        },
+    );
     no_unhandled(&fake);
 }
 
