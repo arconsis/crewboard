@@ -164,8 +164,8 @@ run and are required. The results of the checks are typed values (`src/base/ci.r
 check run, the combined status, one status), so the judgement in `src/domain/ci/evaluate.rs`
 reads no JSON key of GitHub; the parsers are in `src/github/checks.rs`.
 The second is `Hosting` (`src/backend/hosting.rs`, implemented in `src/github/hosting.rs`): the
-trust root (a file of the default branch, with no ref to pass, and the reads of the branch
-guard), the reads of a pull request, the merge at the verified SHA and the delete of a branch, and four
+trust root (a file of the default branch, which takes no ref argument, and the reads of the
+branch guard), the reads of a pull request, the merge at the verified SHA and the delete of a branch, and four
 reads of a repo (how far a commit is behind a branch, the first branch that starts with a text,
 the default branch, the files of a comparison), one file of a repo and the names in a
 directory, the commits of the default branch from a time on, and the reads and the creation of
