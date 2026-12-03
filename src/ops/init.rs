@@ -12,22 +12,19 @@
 
 use super::init_identity::Mode;
 use super::{Global, new_owner_client};
+use crate::backend::hosting::Hosting;
+use crate::backend::record::{IssueState, Record};
 use crate::base::ids;
-use crate::board::{
-    Board, OwnerInfo, OwnerKind, default_color, graphql_root, owner_info, repo_path, rest_base,
-};
+use crate::board::{Board, OwnerInfo, OwnerKind, default_color, graphql_root, owner_info};
 use crate::config::{
     BoardConfig, INITIATIVE_FILE, merge_init_keys, split_repo, valid_initiative_name,
 };
 use crate::error::{CbError, CbResult};
-use crate::github::api::issues::{self, IssueSummary, State};
-use crate::github::api::{contents, users};
 use crate::github::projects;
-use crate::github::{Client, GhError, is_already_exists, optional};
+use crate::github::setup::{self, FileWrite, IssueSummary, Made};
+use crate::github::{Client, GhError, optional};
 use crate::rules::fields::Field;
 use crate::rules::options::{is_noop, plan_options};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 pub struct InitArgs<'a> {
@@ -233,7 +230,7 @@ fn file_on(
     path: &str,
     git_ref: &str,
 ) -> CbResult<Option<(String, String)>> {
-    let got = optional(contents::file(client, repo, path, Some(git_ref)))?;
+    let got = optional(client.repo_file(repo, path, Some(git_ref)))?;
     Ok(got.map(|f| (f.text.unwrap_or_default(), f.sha)))
 }
 
@@ -359,25 +356,20 @@ fn read_repos(
     let mut repo_ids = Vec::new();
     let mut default_branch = String::from("main");
     for (i, r) in repos.iter().enumerate() {
-        let info = client.get(&repo_path(r)?)?;
+        split_repo(r)?;
+        let info = setup::repo(client, r)?;
         let id = info
-            .body
-            .get("node_id")
-            .and_then(Value::as_str)
+            .node_id
+            .as_deref()
             .ok_or_else(|| GhError::Shape(format!("repo {r} has no node_id")))?;
         repo_ids.push(id.to_string());
-        if let Some(w) = spelling_warning(r, info.body.get("full_name").and_then(Value::as_str)) {
+        if let Some(w) = spelling_warning(r, info.full_name.as_deref()) {
             rep.line(w);
         }
         if i == 0 {
-            default_branch = info
-                .body
-                .get("default_branch")
-                .and_then(Value::as_str)
-                .unwrap_or("main")
-                .to_string();
+            default_branch = info.default_branch.as_deref().unwrap_or("main").to_string();
         }
-        if info.body.get("private").and_then(Value::as_bool) == Some(false) {
+        if info.private == Some(false) {
             rep.line(format!(
                 "WARNING: {r} is PUBLIC. Messages, tickets and agent items would be world-readable (docs/design/spec/messages.md#untrusted-input)."
             ));
@@ -449,15 +441,10 @@ fn link_repos(
 fn ensure_labels(client: &Client, repos: &[String], rep: &mut Report) -> CbResult<()> {
     for r in repos {
         for (name, color, desc) in LABELS {
-            match client.post(
-                &format!("{}/labels", repo_path(r)?),
-                &json!({"name": name, "color": color, "description": desc}),
-            ) {
-                Ok(_) => rep.line(format!("label {name} in {r}: created")),
-                Err(e) if is_already_exists(&e) => {
-                    rep.line(format!("label {name} in {r}: exists (reused)"));
-                }
-                Err(e) => return Err(e.into()),
+            split_repo(r)?;
+            match setup::create_label(client, r, name, color, desc)? {
+                Made::Created => rep.line(format!("label {name} in {r}: created")),
+                Made::Existed => rep.line(format!("label {name} in {r}: exists (reused)")),
             }
         }
     }
@@ -482,17 +469,16 @@ fn find_registry_issue(
         .filter(|c| c.initiative == a.initiative && c.is_main_repo(main))
         .map(|c| c.registry_issue);
     if let Some(n) = remembered
-        && let Ok(i) = issues::get(client, main, n)
+        && let Ok(i) = setup::issue(client, main, n)
         && i.title == title
         && i.open
     {
         return Ok(Some(i));
     }
-    Ok(
-        issues::list_labelled(client, main, "crew:registry", State::Open)?
-            .into_iter()
-            .find(|i| i.title == title),
-    )
+    Ok(client
+        .issues_labelled(main, "crew:registry", IssueState::Open)?
+        .into_iter()
+        .find(|i| i.title == title))
 }
 
 /// Finds or creates the registry issue. Returns its number, its node id and whether it is locked.
@@ -510,23 +496,16 @@ fn ensure_registry_issue(
             (i.number, i.node_id, i.locked)
         }
         None => {
-            let r = client.post(
-                &format!("{}/issues", repo_path(main)?),
-                &json!({"title": title,
-                        "body": "Join requests, approvals, role changes and departures of this initiative are comments here (crewboard docs/design/spec/board.md#registry-issue). Agents post signed join requests; only the owner approves, with `/crew approve <name> [role=dev|coordinator]`.",
-                        "labels": ["crew:registry"]}),
+            split_repo(main)?;
+            let (n, node) = setup::create_issue(
+                client,
+                main,
+                &title,
+                "Join requests, approvals, role changes and departures of this initiative are comments here (crewboard docs/design/spec/board.md#registry-issue). Agents post signed join requests; only the owner approves, with `/crew approve <name> [role=dev|coordinator]`.",
+                &["crew:registry"],
             )?;
-            let n = r.body.get("number").and_then(Value::as_u64).unwrap_or(0);
             rep.line(format!("registry issue #{n}: created"));
-            (
-                n,
-                r.body
-                    .get("node_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                false,
-            )
+            (n, node, false)
         }
     };
     if number == 0 || node.is_empty() {
@@ -544,14 +523,11 @@ fn ensure_lock(client: &Client, main: &str, reg_number: u64, locked: bool, rep: 
         rep.line("registry lock: ok");
         return;
     }
-    let path = match repo_path(main) {
-        Ok(p) => format!("{p}/issues/{reg_number}/lock"),
-        Err(e) => {
-            rep.line(format!("registry lock: NOT locked ({e})"));
-            return;
-        }
-    };
-    match client.send("PUT", &path, Some(&json!({}))) {
+    if let Err(e) = split_repo(main) {
+        rep.line(format!("registry lock: NOT locked ({e})"));
+        return;
+    }
+    match setup::lock_issue(client, main, reg_number) {
         Ok(_) => rep.line("registry lock: locked (only collaborators can comment)"),
         Err(e) => rep.line(format!(
             "registry lock: NOT locked ({e}). Lock the conversation of #{reg_number} yourself (Lock conversation, on the issue page), so that only collaborators can post joins."
@@ -568,17 +544,7 @@ fn ensure_pin(
     rep: &mut Report,
 ) -> CbResult<()> {
     let (o, n) = split_repo(main)?;
-    let pinned = client.graphql(
-        "query($o:String!,$n:String!){repository(owner:$o,name:$n){pinnedIssues(first:5){nodes{issue{number}}}}}",
-        json!({"o": o, "n": n}),
-    )?;
-    let pins: Vec<u64> = pinned
-        .pointer("/repository/pinnedIssues/nodes")
-        .and_then(Value::as_array)
-        .ok_or_else(|| GhError::Shape("no pinnedIssues".into()))?
-        .iter()
-        .filter_map(|p| p.pointer("/issue/number").and_then(Value::as_u64))
-        .collect();
+    let pins = setup::pinned_issues(client, o, n)?;
     if pins.contains(&reg_number) {
         rep.line("registry pin: ok");
     } else if pins.len() >= 3 {
@@ -587,10 +553,7 @@ fn ensure_pin(
             pins.iter().map(|p| format!("#{p}")).collect::<Vec<_>>().join(", ")
         ));
     } else {
-        client.graphql(
-            "mutation($i:ID!){pinIssue(input:{issueId:$i}){issue{number}}}",
-            json!({"i": reg_node}),
-        )?;
+        setup::pin_issue(client, reg_node)?;
         rep.line("registry pin: pinned");
     }
     Ok(())
@@ -970,7 +933,7 @@ fn check_crew_login(
             format!("--crew-login {crew} is the owner: agents may not act as the owner"),
         ));
     }
-    let u = optional(users::get(client, crew))?
+    let u = setup::account(client, crew)?
         .ok_or_else(|| CbError::config(format!("--crew-login {crew}: no such GitHub user")))?;
     if u.kind.as_deref() != Some("User") {
         return Err(CbError::config(format!(
@@ -984,14 +947,10 @@ fn check_crew_login(
         .ok_or_else(|| GhError::Shape("crew user has no node_id".into()))?;
     rep.line(format!("agent account: {crew}"));
     for repo in repos {
-        match client.get(&format!("{}/collaborators/{crew}/permission", repo_path(repo)?)) {
-            Ok(p) => {
-                let perm = p
-                    .body
-                    .get("permission")
-                    .and_then(Value::as_str)
-                    .unwrap_or("none");
-                if matches!(perm, "write" | "admin" | "maintain") {
+        split_repo(repo)?;
+        match setup::permission(client, repo, crew) {
+            Ok(perm) => {
+                if matches!(perm.as_str(), "write" | "admin" | "maintain") {
                     rep.line(format!("agent account on {repo}: {perm}"));
                 } else {
                     rep.line(format!(
@@ -1124,8 +1083,7 @@ pub fn ensure_views(
     only: Option<&str>,
 ) -> CbResult<()> {
     let names = view_names(client, board)?;
-    let base = rest_base(&board.owner_kind, &board.owner);
-    let fields = projects::rest_fields(client, &base, board.number)?;
+    let fields = setup::project_fields(client, &board.owner_kind, &board.owner, board.number)?;
     let id_of = |n: &str| -> Option<u64> {
         fields
             .iter()
@@ -1193,7 +1151,10 @@ pub fn ensure_views(
         }
         let mut body = spec.clone();
         body["name"] = json!(name);
-        match projects::create_view(client, &base, board.number, &body) {
+        let create = |body: &Value| {
+            setup::create_project_view(client, &board.owner_kind, &board.owner, board.number, body)
+        };
+        match create(&body) {
             Ok(_) => rep.line(format!("view {name}: created")),
             Err(GhError::Http { status: 422, .. }) if body.get("visible_fields").is_some() => {
                 // Some projects refuse a column list or a sort; the view is still useful without.
@@ -1201,7 +1162,7 @@ pub fn ensure_views(
                     o.remove("visible_fields");
                     o.remove("sort_by")
                 });
-                projects::create_view(client, &base, board.number, &body)?;
+                create(&body)?;
                 rep.line(format!(
                     "view {name}: created (without a column list and sort; the label of a ticket shows its agent, so the Agent and Order columns are optional)"
                 ));
@@ -1222,7 +1183,7 @@ fn open_pr(
     rep: &mut Report,
 ) -> CbResult<Option<String>> {
     let repo = cfg.main_repo();
-    let rp = repo_path(repo)?;
+    split_repo(repo)?;
     let owner = &cfg.owner_login;
     let mut want = vec![
         (INITIATIVE_FILE, initiative_file(cfg), true),
@@ -1264,8 +1225,8 @@ fn open_pr(
         return Ok(None);
     }
     let branch = format!("crewboard/init-{}", cfg.initiative);
-    let head = match client.get(&format!("{rp}/git/ref/heads/{default_branch}")) {
-        Ok(h) => h,
+    let base_sha = match setup::branch_head(client, repo, default_branch) {
+        Ok(sha) => sha,
         // GitHub answers 409 "Git Repository is empty" (or 404) when there is no commit.
         Err(GhError::Http {
             status: 409 | 404, ..
@@ -1279,33 +1240,24 @@ fn open_pr(
         }
         Err(e) => return Err(e.into()),
     };
-    let base_sha = head
-        .body
-        .pointer("/object/sha")
-        .and_then(Value::as_str)
-        .ok_or_else(|| GhError::Shape("default branch ref has no sha".into()))?
-        .to_string();
-    if optional(client.get(&format!("{rp}/git/ref/heads/{branch}")))?.is_none() {
-        client.post(
-            &format!("{rp}/git/refs"),
-            &json!({"ref": format!("refs/heads/{branch}"), "sha": base_sha}),
-        )?;
+    if !setup::branch_exists(client, repo, &branch)? {
+        setup::create_branch(client, repo, &branch, &base_sha)?;
     }
     for (path, text) in &todo {
         let on_branch = file_on(client, repo, path, &branch)?;
         if on_branch.as_ref().is_some_and(|(t, _)| t == text) {
             continue;
         }
-        let mut body = json!({
-            "message": format!("crewboard init: {path} for initiative {}", cfg.initiative),
-            "content": STANDARD.encode(text.as_bytes()),
-            "branch": branch,
-        });
-        if let Some((_, sha)) = on_branch {
-            body["sha"] = json!(sha);
-        }
-        match client.send("PUT", &format!("{rp}/contents/{path}"), Some(&body)) {
-            Ok(_) => {}
+        let message = format!("crewboard init: {path} for initiative {}", cfg.initiative);
+        let write = FileWrite {
+            path,
+            text,
+            branch: &branch,
+            message: &message,
+            replaces: on_branch.as_ref().map(|(_, sha)| sha.as_str()),
+        };
+        match setup::put_file(client, repo, &write) {
+            Ok(()) => {}
             Err(GhError::Http {
                 status: 403 | 404, ..
             }) if *path == super::init_ci::CI_PATH => {
@@ -1314,40 +1266,27 @@ fn open_pr(
             Err(e) => return Err(e.into()),
         }
     }
-    let open = client.get(&format!(
-        "{rp}/pulls?state=open&head={}:{branch}",
-        split_repo(repo)?.0
-    ))?;
-    let url = match open
-        .body
-        .as_array()
-        .and_then(|a| a.first())
-        .and_then(|p| p.get("html_url").and_then(Value::as_str))
-    {
+    let url = match setup::open_pull_url(client, repo, split_repo(repo)?.0, &branch)? {
         Some(url) => {
             rep.line(format!("PR: open already, branch updated: {url}"));
-            url.to_string()
+            url
         }
         None => {
-            let pr = client.post(
-                &format!("{rp}/pulls"),
-                &json!({
-                    "title": format!("crewboard init: AUTHORITY.md and {INITIATIVE_FILE} for {}", cfg.initiative),
-                    "head": branch,
-                    "base": default_branch,
-                    "body": if ci.is_some() {
-                        "Adds the initiative file (no secrets), the authority file that crewboard agents read at start, and a minimal CI workflow (.github/workflows/ci.yml). Review AUTHORITY.md and check the test step of the workflow, then merge. crewboard does not merge it."
-                    } else {
-                        "Adds the initiative file (no secrets) and the authority file that crewboard agents read at start. Review AUTHORITY.md, then merge. crewboard does not merge it."
-                    },
-                }),
+            let url = setup::create_pull(
+                client,
+                repo,
+                &format!(
+                    "crewboard init: AUTHORITY.md and {INITIATIVE_FILE} for {}",
+                    cfg.initiative
+                ),
+                &branch,
+                default_branch,
+                if ci.is_some() {
+                    "Adds the initiative file (no secrets), the authority file that crewboard agents read at start, and a minimal CI workflow (.github/workflows/ci.yml). Review AUTHORITY.md and check the test step of the workflow, then merge. crewboard does not merge it."
+                } else {
+                    "Adds the initiative file (no secrets) and the authority file that crewboard agents read at start. Review AUTHORITY.md, then merge. crewboard does not merge it."
+                },
             )?;
-            let url = pr
-                .body
-                .get("html_url")
-                .and_then(Value::as_str)
-                .unwrap_or("?")
-                .to_string();
             rep.line(format!("PR: opened {url} (not merged)"));
             url
         }
