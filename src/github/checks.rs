@@ -271,6 +271,9 @@ fn read_workflows_with(
         if strict && path.is_empty() {
             return Err(GhError::Shape(format!("workflow {name} has no path")));
         }
+        // the path is a name from the server: encoded, so a `?` or a `#` in a file name cannot
+        // name another ref or cut the request
+        let path = crate::rules::text::url_encode(path, true);
         let r = get(&format!("repos/{repo}/contents/{path}{at}"))?;
         let b64 = r.body.get("content").and_then(Value::as_str).unwrap_or("");
         let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();

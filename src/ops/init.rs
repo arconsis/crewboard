@@ -223,14 +223,20 @@ fn local_board_file(cd: &crate::config::ConfigDir, initiative: &str) -> CbResult
     }
 }
 
-/// Content of a file on a ref, or `None` on 404. Returns `(text, sha)`.
+/// Content of a file on a ref, or `None` on 404. Returns `(text, sha)`. The path and the ref
+/// are encoded (a `/` stays): the default branch is a name from the server, and a `#`, a `?` or
+/// a `&` in it must not change which file or which ref the request names.
 fn file_on(
     client: &Client,
     repo: &str,
     path: &str,
     git_ref: &str,
 ) -> CbResult<Option<(String, String)>> {
-    let got = optional(client.repo_file(repo, path, Some(git_ref)))?;
+    let got = optional(client.repo_file(
+        repo,
+        &crate::rules::text::url_encode(path, true),
+        Some(&crate::rules::text::url_encode(git_ref, true)),
+    ))?;
     Ok(got.map(|f| (f.text.unwrap_or_default(), f.sha)))
 }
 

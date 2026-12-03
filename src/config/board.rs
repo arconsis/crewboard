@@ -319,7 +319,7 @@ impl BoardConfig {
         }
         if let Some(why) = crate::base::trust_path::trust_path_problem(&self.authority) {
             return Err(CbError::config(format!(
-                "authority {:?} {why}: it must be a plain file path of the default branch (no `?`, `#`, `..` segment, leading `/`, backslash or control character)",
+                "authority {:?} {why}: it must be a plain file path of the default branch (no `?`, `#`, `.` or `..` or empty segment, leading `/`, backslash, white space at either end, control or invisible character)",
                 self.authority
             )));
         }
