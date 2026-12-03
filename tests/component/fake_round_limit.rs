@@ -86,10 +86,11 @@ fn fail_reports(fake: &FakeBoard, t: u64) -> usize {
 }
 
 /// `take` and `done` of the assignee are refused with the text of the round limit, and nothing
-/// was written.
+/// was written but a due heartbeat (a slow host can make one due between the poll and the
+/// refused command; it is no write of the ticket).
 fn assert_no_way_back(fake: &FakeBoard, b: &Agent, d: &Delivered) {
     let _ = fake.poll_json(b);
-    let before = crate::support::cli::writes(fake);
+    let before = crate::support::cli::writes_but_heartbeat(fake);
     for args in [
         vec!["take", d.ts.as_str()],
         vec![
@@ -108,7 +109,7 @@ fn assert_no_way_back(fake: &FakeBoard, b: &Agent, d: &Delivered) {
             o.all()
         );
     }
-    assert_eq!(crate::support::cli::writes(fake), before);
+    assert_eq!(crate::support::cli::writes_but_heartbeat(fake), before);
     assert_eq!(status(fake, &d.item).as_deref(), Some("Blocked"));
 }
 

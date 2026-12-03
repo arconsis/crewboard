@@ -363,6 +363,12 @@ fn judged_tickets_are_not_read_again_and_a_plain_done_ticket_costs_one_read() {
     let base = reads() - r0;
     fake.merge_pr(pr.number);
     fake.set_item(&item, "Status", "Done");
+    // The check of the Done against the log reads the ticket again, by design, once the item
+    // has been quiet for `QUIET_SECS` (60 s): a slow host must not get there between the polls
+    // below. The item is changed "in an hour", so it is not quiet during the test. Touching it
+    // just before the last poll would not do: the owner-route net then sees a changed item and
+    // judges it again.
+    fake.touch_item_ago(&item, -3_600);
     let r1 = reads();
     let _ = fake.poll_json(&c);
     let first = reads() - r1;

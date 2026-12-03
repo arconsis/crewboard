@@ -29,6 +29,12 @@ Changed:
   younger than 2 h at the first sight of the tick, so it was no reason to hold the merge, and
   the word `held` was missing. The pass is now 3 h before that end. A second digest test now
   waits out the end of a UTC day before each of its hubs. No product change.
+- Tests: two tests failed on a slow host. In the owner-route test, the check of a Done against
+  the log read the ticket again once the item had been quiet for 60 s. The `updatedAt` of the
+  item is now one hour ahead, so it is not quiet during the test. In the round-limit test, a
+  refused `take` wrote a due heartbeat, which spec/agents allows. The check that nothing was
+  written now counts the writes without the heartbeat. Mutants show that both tests still
+  catch what they are named for. No product change.
 
 ## v0.20.0 (2026-12-03)
 
