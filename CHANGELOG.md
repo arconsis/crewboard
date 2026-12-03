@@ -4,6 +4,19 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Changed:
+
+- Code: the GitHub calls that `init` built itself are in `src/github/setup.rs`: the facts of
+  a repo, the labels, the registry issue with its lock and its pin, the permission of the
+  agent account, the views, and the branch, the files and the pull request of the first files.
+  `src/ops/init.rs` keeps every decision, check and message, and formats no REST path and no
+  GraphQL document. Its reads of a file and of the registry issue list go through the traits
+  `Hosting` and `Record`. What stays in `init.rs`: the three reads of the identity of the
+  token (a later step), so the file stays on the list of files that name a GitHub call (19).
+  Each setup call checks the repo name again before it builds a path. A new rule of
+  `tests/layering.rs` holds that only `src/ops/init.rs` calls `src/github/setup.rs`. Two more
+  request traces cover `init` with an agent account and a second run. No behaviour changes.
+
 ## v0.20.0 (2026-12-03)
 
 Upgrade: run `crewboard update` on every host. Nothing changes on the board. Behaviour that
@@ -59,16 +72,6 @@ Changed:
   (`src/domain/ci/evaluate.rs`) reads no JSON key. An answer with a wrong shape gives the same
   error, with the same text, at the same point of the judgement. The requests and their order
   are the same. No behaviour changes.
-- Code: the GitHub calls that `init` built itself are in `src/github/setup.rs`: the facts of
-  a repo, the labels, the registry issue with its lock and its pin, the permission of the
-  agent account, the views, and the branch, the files and the pull request of the first files.
-  `src/ops/init.rs` keeps every decision, check and message, and formats no REST path and no
-  GraphQL document. Its reads of a file and of the registry issue list go through the traits
-  `Hosting` and `Record`. What stays in `init.rs`: the three reads of the identity of the
-  token (a later step), so the file stays on the list of files that name a GitHub call (19).
-  Each setup call checks the repo name again before it builds a path. A new rule of
-  `tests/layering.rs` holds that only `src/ops/init.rs` calls `src/github/setup.rs`. Two more
-  request traces cover `init` with an agent account and a second run. No behaviour changes.
 - Code: two more calls of `close` are behind the trait `Record`: the write that closes an
   issue (with its reason), and the read of the pull requests that refer to an issue (the
   cross-references of its timeline). The parser of the timeline moved to
