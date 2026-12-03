@@ -7,6 +7,8 @@ struct FakeOs {
     tables: RefCell<std::collections::VecDeque<Vec<Proc>>>,
     group_members: Cell<bool>,
     sent: RefCell<Vec<String>>,
+    /// The wait for the leader fails, as when the kernel has reaped it (SIGCHLD ignored).
+    wait_fails: Cell<bool>,
 }
 
 impl FakeOs {
@@ -15,6 +17,7 @@ impl FakeOs {
             tables: RefCell::new(tables.into()),
             group_members: Cell::new(group_members),
             sent: RefCell::new(Vec::new()),
+            wait_fails: Cell::new(false),
         }
     }
     fn sent(&self) -> Vec<String> {
@@ -39,6 +42,15 @@ impl Os for FakeOs {
     }
     fn group_alive(&self, _: u32) -> bool {
         self.group_members.get()
+    }
+    fn try_wait(
+        &self,
+        child: &mut std::process::Child,
+    ) -> std::io::Result<Option<std::process::ExitStatus>> {
+        if self.wait_fails.get() {
+            return Err(std::io::Error::from_raw_os_error(libc::ECHILD));
+        }
+        child.try_wait()
     }
 }
 
@@ -177,6 +189,75 @@ fn a_child_of_a_leader_that_is_not_reaped_gets_the_kill_with_the_group() {
         sent.contains(&format!("pid 4242 {}", libc::SIGKILL)),
         "{sent:?}"
     );
+}
+
+/// [`stop_group_with`] with a wait that fails (the kernel reaped the leader, SIGCHLD ignored).
+/// `tables` gives the first and the second scan for the pid of the leader. Returns what was
+/// sent; the log must say why.
+fn stop_after_a_failed_wait(tables: impl Fn(u32) -> (Vec<Proc>, Vec<Proc>)) -> Vec<String> {
+    let mut child = ended_child();
+    let (first, now) = tables(child.id());
+    let os = FakeOs::new(vec![first, now], true);
+    os.wait_fails.set(true);
+    let log = RefCell::new(Vec::new());
+    stop_group_with(
+        &mut child,
+        &|l| log.borrow_mut().push(l.to_string()),
+        &os,
+        Duration::from_millis(100),
+    );
+    let log = log.borrow();
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("cannot wait for the wake command (")),
+        "{log:?}"
+    );
+    os.sent()
+}
+
+/// A failed wait with a proven member still in the group: the group keeps its number while a
+/// member lives, so the group gets the KILL (it reaches a member that joined later, 6000, too).
+/// A proven process outside the group gets its own.
+#[test]
+fn after_a_failed_wait_a_group_with_a_proven_member_gets_the_kill() {
+    let sent = stop_after_a_failed_wait(|leader| {
+        let mut first = tree(leader, "Sat Oct 24 10:00:00 2026");
+        first.push(proc_row(5000, leader, leader, "Sat Oct 24 10:00:01 2026"));
+        let mut now = first.clone();
+        now.push(proc_row(6000, leader, leader, "Sat Oct 24 10:05:00 2026"));
+        (first, now)
+    });
+    assert!(
+        sent.contains(&format!("group {}", libc::SIGKILL)),
+        "{sent:?}"
+    );
+    assert!(
+        sent.contains(&format!("pid 4242 {}", libc::SIGKILL)),
+        "{sent:?}"
+    );
+    assert!(!sent.iter().any(|s| s.starts_with("pid 6000")), "{sent:?}");
+}
+
+/// A failed wait with no proven member in the group: the group number may belong to another
+/// process now, so the group gets no KILL. Only the proven process gets one; a process that is
+/// not proven (6000, another start time) gets none.
+#[test]
+fn after_a_failed_wait_a_group_without_a_proven_member_gets_no_kill() {
+    let sent = stop_after_a_failed_wait(|leader| {
+        let first = tree(leader, "Sat Oct 24 10:00:00 2026");
+        let mut now = first.clone();
+        now.push(proc_row(6000, leader, leader, "Sat Oct 24 10:05:00 2026"));
+        (first, now)
+    });
+    assert!(
+        !sent.contains(&format!("group {}", libc::SIGKILL)),
+        "{sent:?}"
+    );
+    assert!(
+        sent.contains(&format!("pid 4242 {}", libc::SIGKILL)),
+        "{sent:?}"
+    );
+    assert!(!sent.iter().any(|s| s.starts_with("pid 6000")), "{sent:?}");
 }
 
 #[test]

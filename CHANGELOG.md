@@ -48,6 +48,15 @@ Fixed:
   check of the CI triggers (a file named `ci.yml#.yml` on a branch made the check read
   `ci.yml` of the default branch). A name of letters, digits, `-`, `.`, `_`, `~` and `/` gives
   the same request as before.
+- Unix: crewboard sets SIGCHLD back to its default when it starts. A scheduler or a shell that
+  ignores SIGCHLD passes that on to crewboard, and Linux then reaps its children by itself. A
+  wait then gave no exit code, and a later KILL by pid or group number could reach a process
+  that had taken the number. macOS reaps by itself only with `SA_NOCLDWAIT`; it gets the reset
+  too.
+- `wake`: when the wait for the wake command fails at the stop, the leader counts as reaped.
+  Only a process with the same pid and start time as at the TERM gets the KILL, and the group
+  gets it only while such a process is still in it. Before, a failed wait counted as a live
+  leader, and the group got the KILL by its number. The log says why.
 
 Changed:
 

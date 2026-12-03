@@ -23,6 +23,12 @@ use std::process::ExitCode;
 const STACK_BYTES: usize = 16 * 1024 * 1024;
 
 fn main() -> ExitCode {
+    // First, before any thread, command or seam: SIGCHLD back to its default. An ignored SIGCHLD
+    // is inherited across exec (from a scheduler or a shell), and then the kernel reaps our
+    // children itself. Every wait for a child and every kill by pid or group number depends on
+    // our own reaping (`crewboard::default_sigchld`).
+    #[cfg(unix)]
+    crewboard::default_sigchld();
     match std::thread::Builder::new()
         .stack_size(STACK_BYTES)
         .spawn(real_main)

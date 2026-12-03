@@ -61,6 +61,14 @@ pub mod labels;
 pub(crate) mod late;
 /// The host lock, a crate of its own (`crates/host-lock`).
 pub(crate) use host_lock as lock;
+
+/// SIGCHLD back to its default disposition ([`lock::sys::default_sigchld`]). The binary calls it
+/// first, before any thread or command.
+#[cfg(unix)]
+#[doc(hidden)]
+pub fn default_sigchld() {
+    lock::sys::default_sigchld();
+}
 #[doc(hidden)]
 pub mod ops;
 #[doc(hidden)]

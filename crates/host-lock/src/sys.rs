@@ -59,6 +59,22 @@ pub fn stop_requested() -> Option<i32> {
     }
 }
 
+/// Set SIGCHLD back to its default disposition, with no flags. A parent that ignores SIGCHLD (a
+/// scheduler, a shell) passes that on across `exec`. Linux then reaps the children of this
+/// process by itself: a wait gives no exit code (ECHILD), and a kill by pid or group number
+/// could reach a process that took the number after that reap. Every wait and every kill of a
+/// child in crewboard depends on its own reaping, so the binary calls this first.
+pub fn default_sigchld() {
+    // SAFETY: a zeroed sigaction with SIG_DFL, an empty mask and no flags is valid.
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = libc::SIG_DFL;
+        libc::sigemptyset(&mut sa.sa_mask);
+        let rc = libc::sigaction(libc::SIGCHLD, &sa, std::ptr::null_mut());
+        debug_assert_eq!(rc, 0, "sigaction(SIGCHLD, SIG_DFL) failed");
+    }
+}
+
 /// Ignore HUP (a detached job must not die with the terminal of its caller).
 pub fn ignore_hup() {
     // SAFETY: SIG_IGN is a valid disposition.
