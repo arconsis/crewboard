@@ -223,7 +223,9 @@ fn local_board_file(cd: &crate::config::ConfigDir, initiative: &str) -> CbResult
     }
 }
 
-/// Content of a file on a ref, or `None` on 404. Returns `(text, sha)`. The path and the ref
+/// Content of a file on a ref, or `None` on 404. Returns `(text, sha)`. A file that is there but
+/// has no text (a directory, a file over the size limit of the API, text that is not UTF-8) is
+/// an error (`ctx::trust_text`): init never takes it as empty. The path and the ref
 /// are encoded (a `/` stays): the default branch is a name from the server, and a `#`, a `?` or
 /// a `&` in it must not change which file or which ref the request names.
 fn file_on(
@@ -232,9 +234,10 @@ fn file_on(
     path: &str,
     git_ref: &str,
 ) -> CbResult<Option<(String, String)>> {
-    let (path, git_ref) = super::init_ci::encoded_on_ref(path, git_ref);
-    let got = optional(client.repo_file(repo, &path, Some(&git_ref)))?;
-    Ok(got.map(|f| (f.text.unwrap_or_default(), f.sha)))
+    let (encoded, git_ref) = super::init_ci::encoded_on_ref(path, git_ref);
+    let got = optional(client.repo_file(repo, &encoded, Some(&git_ref)))?;
+    got.map(|f| Ok((crate::ctx::trust_text(repo, path, f.text)?, f.sha)))
+        .transpose()
 }
 
 #[derive(Default)]

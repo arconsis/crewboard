@@ -53,9 +53,7 @@ impl FetchedBoard {
 pub fn fetch_board_file(client: &Client, repo: &str) -> CbResult<FetchedBoard> {
     split_repo(repo)?;
     let f = client.default_branch_file(repo, INITIATIVE_FILE)?;
-    let text = f
-        .text
-        .map_err(|why| CbError::config(format!("{repo}/{INITIATIVE_FILE} {why}")))?;
+    let text = crate::ctx::trust_text(repo, INITIATIVE_FILE, f.text)?;
     Ok(FetchedBoard {
         cfg: BoardConfig::parse(&text)?,
         sha: f.sha,

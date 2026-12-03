@@ -38,10 +38,20 @@ pub use token::{
 };
 
 /// The text of the authority file on the default branch of the main repo; `None` if it is not
-/// there. A REST read by `owner/name`, so it follows a transfer or rename redirect.
+/// there. A REST read by `owner/name`, so it follows a transfer or rename redirect. A file that
+/// is there but has no text (a directory, a file over the size limit of the API, text that is
+/// not UTF-8) is an error ([`trust_text`]), never an empty file: an empty file would mean the
+/// defaults.
 pub fn fetch_authority_text(client: &Client, repo: &str, path: &str) -> CbResult<Option<String>> {
     let got = optional(client.default_branch_file(repo, path))?;
-    Ok(got.map(|f| f.text.unwrap_or_default()))
+    got.map(|f| trust_text(repo, path, f.text)).transpose()
+}
+
+/// The text of a trust file that is there (`AUTHORITY.md`, the board file, a file that `init`
+/// compares), or the error `<repo>/<path> <why>` when the answer has no text. The one rule for
+/// every read of a trust file: a file that cannot be read is never taken as empty.
+pub fn trust_text(repo: &str, path: &str, text: Result<String, String>) -> CbResult<String> {
+    text.map_err(|why| CbError::config(format!("{repo}/{path} {why}")))
 }
 
 /// Read AUTHORITY.md of the main repo once where the context loads. The text is kept in the
@@ -570,4 +580,28 @@ pub fn load_world(ctx: &Ctx, extra_ids: &[String], cache: &mut StateCache) -> Cb
         unreadable,
         registry_comments: comments,
     })
+}
+
+#[cfg(test)]
+mod trust_text_tests {
+    use super::*;
+
+    #[test]
+    fn a_trust_file_without_text_is_an_error_that_names_it() {
+        assert_eq!(
+            trust_text("o/r", "AUTHORITY.md", Ok("x".into())).unwrap(),
+            "x"
+        );
+        assert_eq!(
+            trust_text("o/r", "AUTHORITY.md", Ok(String::new())).unwrap(),
+            ""
+        );
+        for why in ["has no content", "is not base64: x", "is not UTF-8: x"] {
+            let e = trust_text("o/r", "AUTHORITY.md", Err(why.into())).unwrap_err();
+            assert!(
+                matches!(&e, CbError::Config(m) if *m == format!("o/r/AUTHORITY.md {why}")),
+                "{e:?}"
+            );
+        }
+    }
 }

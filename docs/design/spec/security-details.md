@@ -443,7 +443,10 @@ error, because it could make the read of the trust file name another ref or anot
 the protection of the authority file names. The read of a trust file of the default branch for
 the agents (`Hosting::default_branch_file`) checks the path again, sends no request for such a
 path, and encodes each segment. The reads of `init` encode the paths and the branch names that
-they put into a request (the name of the default branch comes from the server).
+they put into a request (the name of the default branch comes from the server). A trust file
+that is there but cannot be read as text (a directory, a file over the size limit of the API,
+text that is not UTF-8) is an error, never an empty file; only a missing `AUTHORITY.md` means
+the defaults.
 The board has one of three identity modes ([Identity modes](identity.md#identity-modes)). On
 both crew modes (a shared `crew_login`, or no key: one own account per agent) an agent may not
 act as the owner: every agent command refuses the owner's token (`agent-uses-owner-token`), the
