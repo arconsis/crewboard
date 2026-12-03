@@ -64,6 +64,13 @@ Changed:
   refused `take` wrote a due heartbeat, which spec/agents allows. The check that nothing was
   written now counts the writes without the heartbeat. Mutants show that both tests still
   catch what they are named for. No product change.
+- Tests: a test of the stop of a wake failed on a slow host. Its leader was `sh -c "exit 0"`,
+  and the test took it as ended. On a slow host it had not ended within the grace. Its
+  "stranger" row was then a child of a live leader, and it got the KILL, as it should. Two
+  more cases in the same file had the same weak spot. The tests now wait for the leader
+  before the stop. A new test covers the case of a live leader: its child and its group get
+  the KILL. Mutants show that the tests catch a stop that ignores the start time of a
+  process. No product change.
 
 ## v0.20.0 (2026-12-03)
 
