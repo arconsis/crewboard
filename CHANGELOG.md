@@ -4,6 +4,19 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.20.0 (2026-12-03)
+
+Upgrade: run `crewboard update` on every host. Nothing changes on the board. Behaviour that
+changes for existing setups:
+
+- A scheduler unit that sets `CREWBOARD_WAKE_CMD` and runs `crewboard wake` without
+  `--wake-cmd` stops with "no wake command (--runtime, --wake-cmd or --tick)" (exit 64). Put
+  the command into `--wake-cmd`. A unit made by `wake install` is not affected.
+- The state cache gets a new key, `seen_signatures`. An older binary ignores it and drops it
+  when it saves; the next `watch` cycle of a new binary records again.
+- The late scan: when a list of the checks of a head cannot be read whole, the time since which
+  the head is green is earlier or unknown, never later. The CI verdict does not change.
+
 Fixed:
 
 - `watch`: a status change of a ticket counted as explained by a crewboard message when a fresh
