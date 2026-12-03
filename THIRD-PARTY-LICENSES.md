@@ -3085,7 +3085,7 @@ Used by:
 - pem-rfc7468 0.7.0 (https://github.com/RustCrypto/formats/tree/master/pem-rfc7468)
 - sec1 0.7.3 (https://github.com/RustCrypto/formats/tree/master/sec1)
 - sha2 0.10.9 (https://github.com/RustCrypto/hashes)
-- sha2 0.11.1 (https://github.com/RustCrypto/hashes)
+- sha2 0.11.3 (https://github.com/RustCrypto/hashes)
 - signature 2.2.0 (https://github.com/RustCrypto/traits/tree/master/signature)
 - ssh-cipher 0.2.0 (https://github.com/RustCrypto/SSH/tree/master/ssh-cipher)
 - ssh-encoding 0.2.0 (https://github.com/RustCrypto/SSH/tree/master/ssh-encoding)
