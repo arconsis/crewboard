@@ -1326,6 +1326,43 @@ fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
     );
 }
 
+/// The trust root read (`Hosting::default_branch_file`: `AUTHORITY.md` and the board file of the
+/// default branch) has a fixed set of callers. A new caller fails the test, so it is looked at.
+/// The test does not stop a read of a trust file through `repo_file` with a ref; it is a text
+/// match on the method name.
+#[test]
+fn the_trust_root_read_has_a_fixed_set_of_callers() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let callers: Vec<String> = source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src")
+        .filter(|f| {
+            fs::read_to_string(&f.path)
+                .unwrap()
+                .contains("default_branch_file(")
+        })
+        .map(|f| {
+            f.path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        callers,
+        [
+            "src/backend/hosting.rs",
+            "src/ctx/mod.rs",
+            "src/github/hosting.rs",
+            "src/ops/join.rs",
+        ],
+        "the files of src/ that name the trust root read"
+    );
+}
+
 /// The setup calls of `init` (`src/github/setup.rs`) write a repo: labels, an issue with its
 /// lock and pin, a branch, files, a pull request. They name no mark of the ratchet list, so
 /// that list does not see a new caller. This test does: only `src/ops/init.rs` names the
