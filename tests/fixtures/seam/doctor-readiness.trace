@@ -1,0 +1,8 @@
+GET /repos/fake-owner/fake-repo/contents/AUTHORITY.md
+GET /repos/fake-owner/fake-repo
+GET /repos/fake-owner/fake-repo/branches/main
+GET /repos/fake-owner/fake-repo/rules/branches/main
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+POST /graphql query node doc=e1fd55a24321a76d vars=[after,p] p=PVT_fake
+POST /graphql query nodes doc=b83b345f34cfde90 vars=[ids] ids*3
