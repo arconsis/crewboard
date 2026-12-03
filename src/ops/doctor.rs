@@ -1249,7 +1249,9 @@ fn check_board_side(
         ),
         Err(e) => fail(
             e.to_string(),
-            format!("the owner fixes the front matter of {file} on the default branch"),
+            format!(
+                "the owner fixes {file} on the default branch: a text file (UTF-8, under 1 MB) with a valid front matter"
+            ),
         ),
     };
     rep.push(file, v);

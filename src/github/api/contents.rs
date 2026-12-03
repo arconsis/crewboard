@@ -75,3 +75,46 @@ fn decode_contents(body: &Value) -> Result<String, String> {
         .map_err(|e| format!("is not base64: {e}"))?;
     String::from_utf8(bytes).map_err(|e| format!("is not UTF-8: {e}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_base64_text_answer_has_text() {
+        // "a\n" in base64, also in lines
+        assert_eq!(
+            decode_contents(&json!({"encoding": "base64", "content": "YQo=\n"})),
+            Ok("a\n".to_string())
+        );
+        // an empty file has text: the empty text
+        assert_eq!(
+            decode_contents(&json!({"encoding": "base64", "content": ""})),
+            Ok(String::new())
+        );
+        // a directory (a list), a file over the size limit (`encoding: none`), no content
+        for body in [
+            json!([{"name": "x"}]),
+            json!({"encoding": "none", "content": ""}),
+            json!({"sha": "abc"}),
+        ] {
+            assert_eq!(
+                decode_contents(&body),
+                Err("has no content".to_string()),
+                "{body}"
+            );
+        }
+        assert!(
+            decode_contents(&json!({"content": "***"}))
+                .unwrap_err()
+                .starts_with("is not base64")
+        );
+        // 0xff 0xfe is no UTF-8
+        assert!(
+            decode_contents(&json!({"content": "//4="}))
+                .unwrap_err()
+                .starts_with("is not UTF-8")
+        );
+    }
+}
