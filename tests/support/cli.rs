@@ -40,6 +40,18 @@ pub fn writes(fake: &FakeBoard) -> usize {
         .count()
 }
 
+/// [`writes`] without the writes of the `Heartbeat` field. `take`, `say` and `done` write a due
+/// heartbeat before the checks of the ticket (spec/agents, "Heartbeat during work"), so also
+/// when the ticket refuses them: on a slow host a refused command may do that write, and it is
+/// no write of the ticket. A field write sends one field per mutation, its id in the variables.
+pub fn writes_but_heartbeat(fake: &FakeBoard) -> usize {
+    fake.requests()
+        .iter()
+        .filter(|r| r.method != "GET" && (r.path != "/graphql" || r.body.contains("mutation")))
+        .filter(|r| !r.body.contains("\"PVTF_Heartbeat\""))
+        .count()
+}
+
 /// A test that ends here proves the CLI made no call the fake does not know.
 pub fn no_unhandled(fake: &FakeBoard) {
     assert!(fake.unhandled().is_empty(), "{:?}", fake.unhandled());
