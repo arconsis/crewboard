@@ -1,8 +1,11 @@
 //! The raw calls that `init` makes to set up the repos of an initiative: the facts of a repo,
 //! its labels, the registry issue with its lock and its pin, the permission of the agent
 //! account, the views of the project, and the pull request with the first files. The calls
-//! decide nothing: `ops::init` says what is missing and what to create, and it checks each
-//! repo name (`owner/name`) before it passes it here.
+//! decide nothing: `ops::init` says what is missing and what to create. `ops::init` checks each
+//! repo name (`owner/name`) before it passes it here, and each call checks it again before it
+//! builds a path. Only `ops::init` calls this module (`tests/layering.rs`). The two writes that
+//! `Record` also has get other names here (`make_label`, `new_issue`), because they read the
+//! answer in another way; the caller rules of `Record` then still see every caller of its writes.
 
 use super::api::{issues, users};
 use super::{Client, GhError, is_already_exists, optional};
@@ -11,8 +14,18 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-pub(crate) use super::api::issues::IssueSummary;
-pub(crate) use super::api::users::User;
+use super::api::issues::IssueSummary;
+use super::api::users::User;
+
+/// `repos/<owner>/<name>` for `owner/name`; another shape is an error, and no request is sent.
+fn repo_path(repo: &str) -> Result<String, GhError> {
+    match repo.split_once('/') {
+        Some((o, n)) if !o.is_empty() && !n.is_empty() && !n.contains('/') => {
+            Ok(format!("repos/{o}/{n}"))
+        }
+        _ => Err(GhError::Shape(format!("'{repo}' is not owner/repo"))),
+    }
+}
 
 /// What `init` reads of one repo. A field that the answer does not have is `None`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -36,7 +49,7 @@ fn repo_facts(body: &Value) -> RepoFacts {
 
 /// The facts of `repo`.
 pub(crate) fn repo(client: &Client, repo: &str) -> Result<RepoFacts, GhError> {
-    Ok(repo_facts(&client.get(&format!("repos/{repo}"))?.body))
+    Ok(repo_facts(&client.get(&repo_path(repo)?)?.body))
 }
 
 /// Was a label made by this call, or was it there?
@@ -47,7 +60,7 @@ pub(crate) enum Made {
 }
 
 /// Create the label `name` in `repo`. One that exists is left as it is.
-pub(crate) fn create_label(
+pub(crate) fn make_label(
     client: &Client,
     repo: &str,
     name: &str,
@@ -55,7 +68,7 @@ pub(crate) fn create_label(
     description: &str,
 ) -> Result<Made, GhError> {
     match client.post(
-        &format!("repos/{repo}/labels"),
+        &format!("{}/labels", repo_path(repo)?),
         &json!({"name": name, "color": color, "description": description}),
     ) {
         Ok(_) => Ok(Made::Created),
@@ -71,7 +84,7 @@ pub(crate) fn issue(client: &Client, repo: &str, number: u64) -> Result<IssueSum
 
 /// Create an issue. Returns its number and its node id; a field that the answer does not have
 /// is 0 or empty.
-pub(crate) fn create_issue(
+pub(crate) fn new_issue(
     client: &Client,
     repo: &str,
     title: &str,
@@ -79,7 +92,7 @@ pub(crate) fn create_issue(
     labels: &[&str],
 ) -> Result<(u64, String), GhError> {
     let r = client.post(
-        &format!("repos/{repo}/issues"),
+        &format!("{}/issues", repo_path(repo)?),
         &json!({"title": title, "body": body, "labels": labels}),
     )?;
     Ok((
@@ -96,7 +109,7 @@ pub(crate) fn create_issue(
 pub(crate) fn lock_issue(client: &Client, repo: &str, number: u64) -> Result<(), GhError> {
     client.send(
         "PUT",
-        &format!("repos/{repo}/issues/{number}/lock"),
+        &format!("{}/issues/{number}/lock", repo_path(repo)?),
         Some(&json!({})),
     )?;
     Ok(())
@@ -134,7 +147,10 @@ pub(crate) fn account(client: &Client, login: &str) -> Result<Option<User>, GhEr
 /// The permission of `login` on `repo` (`write`, `admin`, ...); `none` when the answer names
 /// no permission.
 pub(crate) fn permission(client: &Client, repo: &str, login: &str) -> Result<String, GhError> {
-    let p = client.get(&format!("repos/{repo}/collaborators/{login}/permission"))?;
+    let p = client.get(&format!(
+        "{}/collaborators/{login}/permission",
+        repo_path(repo)?
+    ))?;
     Ok(p.body
         .get("permission")
         .and_then(Value::as_str)
@@ -174,7 +190,7 @@ pub(crate) fn create_project_view(
 
 /// The commit at the head of `branch`. A repo without a commit answers with HTTP 409 or 404.
 pub(crate) fn branch_head(client: &Client, repo: &str, branch: &str) -> Result<String, GhError> {
-    let head = client.get(&format!("repos/{repo}/git/ref/heads/{branch}"))?;
+    let head = client.get(&format!("{}/git/ref/heads/{branch}", repo_path(repo)?))?;
     Ok(head
         .body
         .pointer("/object/sha")
@@ -185,7 +201,7 @@ pub(crate) fn branch_head(client: &Client, repo: &str, branch: &str) -> Result<S
 
 /// Is there a branch `branch`?
 pub(crate) fn branch_exists(client: &Client, repo: &str, branch: &str) -> Result<bool, GhError> {
-    Ok(optional(client.get(&format!("repos/{repo}/git/ref/heads/{branch}")))?.is_some())
+    Ok(optional(client.get(&format!("{}/git/ref/heads/{branch}", repo_path(repo)?)))?.is_some())
 }
 
 /// Create the branch `branch` at the commit `sha`.
@@ -196,7 +212,7 @@ pub(crate) fn create_branch(
     sha: &str,
 ) -> Result<(), GhError> {
     client.post(
-        &format!("repos/{repo}/git/refs"),
+        &format!("{}/git/refs", repo_path(repo)?),
         &json!({"ref": format!("refs/heads/{branch}"), "sha": sha}),
     )?;
     Ok(())
@@ -229,7 +245,7 @@ fn file_body(w: &FileWrite<'_>) -> Value {
 pub(crate) fn put_file(client: &Client, repo: &str, w: &FileWrite<'_>) -> Result<(), GhError> {
     client.send(
         "PUT",
-        &format!("repos/{repo}/contents/{}", w.path),
+        &format!("{}/contents/{}", repo_path(repo)?, w.path),
         Some(&file_body(w)),
     )?;
     Ok(())
@@ -243,7 +259,8 @@ pub(crate) fn open_pull_url(
     branch: &str,
 ) -> Result<Option<String>, GhError> {
     let open = client.get(&format!(
-        "repos/{repo}/pulls?state=open&head={head_owner}:{branch}"
+        "{}/pulls?state=open&head={head_owner}:{branch}",
+        repo_path(repo)?
     ))?;
     Ok(open
         .body
@@ -264,7 +281,7 @@ pub(crate) fn create_pull(
     body: &str,
 ) -> Result<String, GhError> {
     let pr = client.post(
-        &format!("repos/{repo}/pulls"),
+        &format!("{}/pulls", repo_path(repo)?),
         &json!({"title": title, "head": head, "base": base, "body": body}),
     )?;
     Ok(pr
@@ -318,6 +335,14 @@ mod tests {
             file_body(&w),
             json!({"message": "m", "content": "aGkK", "branch": "crewboard/init-x", "sha": "abc"})
         );
+    }
+
+    #[test]
+    fn a_repo_name_of_another_shape_builds_no_path() {
+        assert_eq!(repo_path("o/r").unwrap(), "repos/o/r");
+        for bad in ["o", "/r", "o/", "o/r/x", "../orgs/x"] {
+            assert!(matches!(repo_path(bad), Err(GhError::Shape(_))), "{bad}");
+        }
     }
 
     #[test]
