@@ -1223,7 +1223,11 @@ fn the_daily_digest_has_a_part_about_the_unattended_coordinator_with_facts_only(
     settle_day();
     let h = hub();
     h.set_authority_extra(&format!("{VERIFY}daily_digest: true\n"));
-    let ago = yesterday();
+    // 3 h before the end of the day before, not 1 h: the word `held` below comes from the rule
+    // that a pass more than 2 h old at the first sight of the tick gives no headless merge
+    // (`Held::Old`). With 1 h, a run before 00:59:30 UTC saw a younger pass, and the hold was
+    // `NotSeen`, which needs no person and has no `held`.
+    let ago = yesterday() + 2 * 3_600;
     let stamp = |n: u32| format!("{}\n", unattended_line(n, 10));
     // the day before: a pass and a fail on #5, an answer, a question to the owner
     let d = latest_done(&h, TICKET);
@@ -1326,11 +1330,14 @@ fn the_digest_names_a_merge_after_an_unattended_pass() {
 
 #[test]
 fn with_the_key_off_the_digest_is_the_one_without_the_key_and_reads_no_feed() {
+    // Each digest names its day, and the third part computes the date of the day before as the
+    // tick does: every hub waits out the end of a UTC day, so its tick is of the same day.
     let mut bodies = Vec::new();
     for extra in [
         "daily_digest: true\n",
         "unattended_coordinator: off\ndaily_digest: true\n",
     ] {
+        settle_day();
         let h = hub();
         h.set_authority_extra(extra);
         // a stamped message of the day before, which the state of this host does not know
@@ -1352,6 +1359,7 @@ fn with_the_key_off_the_digest_is_the_one_without_the_key_and_reads_no_feed() {
     assert_eq!(bodies[0], bodies[1]);
     // the key is off today, and the state holds stamped messages of the day before: the part
     // is there, so the owner reads what happened before the switch
+    settle_day();
     let h = hub();
     h.set_authority_extra("daily_digest: true\n");
     let ago = yesterday();
