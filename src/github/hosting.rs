@@ -98,6 +98,18 @@ impl OpenPullPages for PagesOf<'_> {
     }
 }
 
+/// The path of a trust file as it goes into the request: refused unless it is a plain file path
+/// (`base::trust_path`), then each segment percent-encoded. A plain name such as `AUTHORITY.md`
+/// or `docs/AUTHORITY.md` is unchanged.
+fn trust_file_path(path: &str) -> Result<String, GhError> {
+    if let Some(why) = crate::base::trust_path::trust_path_problem(path) {
+        return Err(GhError::Shape(format!(
+            "the trust file path {path:?} {why}; no request was sent"
+        )));
+    }
+    Ok(url_encode(path, true))
+}
+
 impl Hosting for Client {
     fn pull(&self, repo: &str, number: u64) -> Result<Pull, GhError> {
         pulls::get(self, repo, number)
@@ -233,7 +245,7 @@ impl Hosting for Client {
     }
 
     fn default_branch_file(&self, repo: &str, path: &str) -> Result<RepoFile, GhError> {
-        contents::file(self, repo, path, None)
+        contents::file(self, repo, &trust_file_path(path)?, None)
     }
 
     fn branch_info(&self, repo: &str, branch: &str) -> Result<Value, GhError> {
@@ -334,6 +346,38 @@ mod tests {
     use super::*;
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    #[test]
+    fn a_trust_file_path_is_encoded_and_a_path_that_could_name_a_ref_is_refused() {
+        assert_eq!(trust_file_path("AUTHORITY.md").unwrap(), "AUTHORITY.md");
+        assert_eq!(
+            trust_file_path(".crewboard.toml").unwrap(),
+            ".crewboard.toml"
+        );
+        assert_eq!(
+            trust_file_path("docs/AUTHORITY.md").unwrap(),
+            "docs/AUTHORITY.md"
+        );
+        // each segment is encoded: a `%` stays text, a space is no raw byte in the request
+        assert_eq!(
+            trust_file_path("my docs/%2e%2e.md").unwrap(),
+            "my%20docs/%252e%252e.md"
+        );
+        for bad in [
+            "AUTHORITY.md?ref=x",
+            "A#b",
+            "../A.md",
+            "/A.md",
+            "a\\b",
+            "A\n",
+            "",
+        ] {
+            assert!(
+                matches!(trust_file_path(bad), Err(GhError::Shape(_))),
+                "{bad:?}"
+            );
+        }
+    }
 
     #[test]
     fn the_merge_call_carries_the_verified_sha() {

@@ -317,6 +317,12 @@ impl BoardConfig {
         if self.repos.is_empty() {
             return Err(CbError::config("repos is empty"));
         }
+        if let Some(why) = crate::base::trust_path::trust_path_problem(&self.authority) {
+            return Err(CbError::config(format!(
+                "authority {:?} {why}: it must be a plain file path of the default branch (no `?`, `#`, `..` segment, leading `/`, backslash or control character)",
+                self.authority
+            )));
+        }
         for r in &self.repos {
             split_repo(r)?;
         }
@@ -527,6 +533,28 @@ registry_issue = 2
         assert!(cfg.former_for("example-org/other").is_empty());
         // the list is runtime state: it is not written to the file
         assert!(!toml::to_string(&cfg).unwrap().contains("former"));
+    }
+
+    #[test]
+    fn an_authority_path_that_could_name_another_ref_or_file_is_refused() {
+        let with = |a: &str| format!("{GOOD}authority = {a:?}\n");
+        for ok in ["AUTHORITY.md", "docs/AUTHORITY.md"] {
+            assert_eq!(BoardConfig::parse(&with(ok)).unwrap().authority, ok);
+        }
+        for bad in [
+            "AUTHORITY.md?ref=other",
+            "AUTHORITY.md#x",
+            "../AUTHORITY.md",
+            "docs/../AUTHORITY.md",
+            "/AUTHORITY.md",
+            "docs\\AUTHORITY.md",
+            "AUTHORITY.md\n",
+            "",
+        ] {
+            let e = BoardConfig::parse(&with(bad)).unwrap_err().to_string();
+            assert!(e.contains("authority"), "{bad:?}: {e}");
+            assert!(e.contains("plain file path"), "{bad:?}: {e}");
+        }
     }
 
     #[test]
