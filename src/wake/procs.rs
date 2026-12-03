@@ -75,6 +75,13 @@ pub(super) trait Os {
     fn signal_group(&self, pgid: u32, sig: i32);
     fn signal_pid(&self, pid: u32, sig: i32);
     fn group_alive(&self, pgid: u32) -> bool;
+    /// `child.try_wait()`; a test can make it fail.
+    fn try_wait(
+        &self,
+        child: &mut std::process::Child,
+    ) -> std::io::Result<Option<std::process::ExitStatus>> {
+        child.try_wait()
+    }
 }
 
 #[cfg(unix)]
@@ -145,9 +152,19 @@ pub(super) fn stop_group_with(
     }
     let end = std::time::Instant::now() + grace;
     let mut reaped = false;
+    // A wait that fails means the leader is not ours to reap: the kernel reaps by itself when
+    // SIGCHLD is ignored (`host_lock::sys::default_sigchld`). Its pid and the group id may then
+    // be taken by another process.
+    let mut lost: Option<std::io::Error> = None;
     loop {
-        reaped = reaped || matches!(child.try_wait(), Ok(Some(_)));
-        if reaped && !os.group_alive(pgid) {
+        if !reaped && lost.is_none() {
+            match os.try_wait(child) {
+                Ok(Some(_)) => reaped = true,
+                Ok(None) => {}
+                Err(e) => lost = Some(e),
+            }
+        }
+        if (reaped || lost.is_some()) && !os.group_alive(pgid) {
             break;
         }
         if std::time::Instant::now() >= end {
@@ -159,6 +176,16 @@ pub(super) fn stop_group_with(
     // that got the TERM (same pid, same start time) is a target. The tree of the leader is read
     // again only while the leader is still ours.
     let now = os.snapshot(note);
+    // A failed wait is a leader that the kernel reaped: it gets the rule of a reaped leader. Only
+    // a proven process (same pid and start time as at the TERM) is a target, and the group gets
+    // the KILL only while such a process is still a member: a group with a live member keeps its
+    // number, so it cannot belong to a stranger.
+    if let Some(e) = &lost {
+        note(&format!(
+            "cannot wait for the wake command ({e}): the KILL goes only to a process with the same pid and start time as at the TERM, and to the group only while one of them is in it"
+        ));
+        reaped = true;
+    }
     let mut targets = same_processes(&first, &now);
     if !reaped {
         for p in descendant_procs(&now, pgid) {
@@ -176,7 +203,10 @@ pub(super) fn stop_group_with(
             os.signal_pid(pid, libc::SIGKILL);
         }
     }
-    if let Err(e) = child.wait() {
+    // after a failed wait the kernel has reaped the leader: there is nothing to wait for
+    if lost.is_none()
+        && let Err(e) = child.wait()
+    {
         note(&format!("cannot reap the wake command: {e}"));
     }
 }
