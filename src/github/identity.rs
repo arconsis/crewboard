@@ -7,6 +7,12 @@ use super::{Client, GhError};
 use crate::backend::identity::{Account, Identity, RateLimit};
 use serde_json::Value;
 
+/// `permissions.push` of a `GET repos/<repo>` answer; `None` when the answer does not say it as a
+/// bool.
+fn push_of(body: &Value) -> Option<bool> {
+    body.pointer("/permissions/push").and_then(Value::as_bool)
+}
+
 impl Identity for Client {
     fn me(&self) -> Result<String, GhError> {
         self.viewer_login()
@@ -25,14 +31,33 @@ impl Identity for Client {
     }
 
     fn push_access(&self, repo: &str) -> Result<Option<bool>, GhError> {
-        Ok(self
-            .get(&format!("repos/{repo}"))?
-            .body
-            .pointer("/permissions/push")
-            .and_then(Value::as_bool))
+        Ok(push_of(&self.get(&format!("repos/{repo}"))?.body))
     }
 
     fn budget(&self, resource: &str) -> Result<RateLimit, GhError> {
         self.rate_limit_of(resource)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn push_access_is_said_only_by_a_bool() {
+        assert_eq!(push_of(&json!({"permissions": {"push": true}})), Some(true));
+        assert_eq!(
+            push_of(&json!({"permissions": {"push": false}})),
+            Some(false)
+        );
+        for body in [
+            json!({}),
+            json!([]),
+            json!({"permissions": {}}),
+            json!({"permissions": {"push": "true"}}),
+        ] {
+            assert_eq!(push_of(&body), None, "{body}");
+        }
     }
 }

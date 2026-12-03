@@ -56,8 +56,11 @@ Changed:
   to (login and user id), the scopes of the token, an account by its login, the write access
   of the token to a repo (`doctor --setup`), and the request budget (`status`). The checks of
   the owner, of an agent account and of a maintainer keep their compare of logins and user ids
-  where they are. Two more request traces cover `maintainer add` and `agent token`. The list of
-  files outside `src/github/` that name a GitHub call went from 17 to 8. No behaviour changes.
+  where they are. Not behind the trait yet: the reads of who the token belongs to in
+  `src/feed.rs` and `selftest`, the token read of `doctor --setup`, and the account read of
+  `init --crew-login` (through `src/github/setup.rs`). Two more request traces cover
+  `maintainer add` and `agent token`. The list of files outside `src/github/` that name a
+  GitHub call went from 17 to 8. No behaviour changes.
 - Code: the reads of the trust root are behind the trait `Hosting`: a file of the default
   branch (`AUTHORITY.md`, the board file; the call takes no ref argument), and the branch and
   its rules that the branch guard of `start`, `doctor` and `doctor --readiness` judges.
