@@ -2,6 +2,7 @@
 //! default branch of the repo and that branch. The answer is kept for the rest of the run, so
 //! `start` and `doctor` ask once. It never fails: a read that fails is `unknown`.
 
+use crate::backend::hosting::Hosting;
 use crate::base::GhError;
 use crate::domain::branch_guard::{Guard, ReadError, judge, judge_rules};
 use crate::github::Client;
@@ -28,13 +29,8 @@ fn to_read_error(e: GhError) -> ReadError {
 /// The name of the default branch of `repo` (one request). `Err`: the guard that says why it
 /// is unknown.
 fn default_branch_name(client: &Client, repo: &str) -> Result<String, Guard> {
-    match client.get(&format!("repos/{repo}")) {
-        Ok(r) => r
-            .body
-            .get("default_branch")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string)
-            .ok_or_else(|| Guard::Unknown("the repo answer has no default_branch".into())),
+    match client.default_branch_of(repo) {
+        Ok(b) => b.ok_or_else(|| Guard::Unknown("the repo answer has no default_branch".into())),
         Err(e) => {
             let (s, m) = to_read_error(e);
             Err(Guard::Unknown(format!(
@@ -44,20 +40,24 @@ fn default_branch_name(client: &Client, repo: &str) -> Result<String, Guard> {
     }
 }
 
-/// `GET repos/{repo}/{what}/{branch}`: the branch (`branches`) or its rules (`rules/branches`).
+/// The branch or its rules, as the backend answers.
+#[derive(Clone, Copy)]
+enum BranchRead {
+    Branch,
+    Rules,
+}
+
 fn branch_read(
     client: &Client,
     repo: &str,
-    what: &str,
+    what: BranchRead,
     branch: &str,
 ) -> Result<serde_json::Value, ReadError> {
-    client
-        .get(&format!(
-            "repos/{repo}/{what}/{}",
-            crate::rules::text::url_encode(branch, true)
-        ))
-        .map(|r| r.body)
-        .map_err(to_read_error)
+    match what {
+        BranchRead::Branch => client.branch_info(repo, branch),
+        BranchRead::Rules => client.branch_rule_list(repo, branch),
+    }
+    .map_err(to_read_error)
 }
 
 /// Read the guard of the default branch of `repo`; `(branch, guard)`. The branch is `?` when
@@ -67,11 +67,11 @@ fn read(client: &Client, repo: &str) -> (String, Guard) {
         Ok(b) => b,
         Err(g) => return ("?".into(), g),
     };
-    let info = branch_read(client, repo, "branches", &branch);
+    let info = branch_read(client, repo, BranchRead::Branch, &branch);
     let g = judge(&branch, info.as_ref());
     // a ruleset can apply while `protected` says false: ask the rules of the branch too
     if g == Guard::Open {
-        let rules = branch_read(client, repo, "rules/branches", &branch);
+        let rules = branch_read(client, repo, BranchRead::Rules, &branch);
         return (branch.clone(), judge_rules(g, &branch, rules.as_ref()));
     }
     (branch, g)
@@ -82,9 +82,9 @@ fn read(client: &Client, repo: &str) -> (String, Guard) {
 pub struct BranchFacts {
     pub branch: String,
     pub guard: Guard,
-    /// The answer of `GET repos/{r}/branches/{b}`.
+    /// The answer for the branch ([`Hosting::branch_info`]).
     pub info: Result<serde_json::Value, ReadError>,
-    /// The answer of `GET repos/{r}/rules/branches/{b}`.
+    /// The answer for its rules ([`Hosting::branch_rule_list`]).
     pub rules: Result<serde_json::Value, ReadError>,
 }
 
@@ -107,8 +107,8 @@ pub fn default_branch_facts(client: &Client, repo: &str) -> BranchFacts {
             };
         }
     };
-    let info = branch_read(client, repo, "branches", &branch);
-    let rules = branch_read(client, repo, "rules/branches", &branch);
+    let info = branch_read(client, repo, BranchRead::Branch, &branch);
+    let rules = branch_read(client, repo, BranchRead::Rules, &branch);
     let guard = judge_rules(judge(&branch, info.as_ref()), &branch, rules.as_ref());
     BranchFacts {
         branch,

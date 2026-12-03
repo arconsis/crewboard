@@ -1,9 +1,11 @@
 //! The repo and its pull requests (facts 8 to 10 of `docs/design/backend-contract.md`): the
 //! reads of a pull request (one PR, the open ones, the files of one), the merge at a commit, the
 //! delete of a branch, reads of a repo (a file, a directory, a comparison, the branches), and
-//! the rule of the default branch that `init` makes.
+//! the rule of the default branch that `init` makes, and the trust root: a file of the default
+//! branch and the guard of that branch.
 
 use crate::base::BackendError;
+use serde_json::Value;
 
 /// A list read with a bound: the items, and whether more were left after the last page read.
 #[derive(Debug, Clone, PartialEq)]
@@ -218,6 +220,20 @@ pub trait Hosting {
         path: &str,
         git_ref: Option<&str>,
     ) -> Result<RepoFile, BackendError>;
+
+    /// One file of the default branch of `repo`: the trust root (`AUTHORITY.md`, the board
+    /// file). The call has no ref: it always reads the default branch, never a branch that a
+    /// caller or a pull request names. `path` goes into the request as it is. A file that is not
+    /// there is the "not found" error of the server.
+    fn default_branch_file(&self, repo: &str, path: &str) -> Result<RepoFile, BackendError>;
+
+    /// The branch `branch` of `repo` as the server answers (the name is encoded for the path).
+    /// The branch guard judges it (`domain::branch_guard`).
+    fn branch_info(&self, repo: &str, branch: &str) -> Result<Value, BackendError>;
+
+    /// The rules that apply to the branch `branch` of `repo` as the server answers (the name is
+    /// encoded for the path). The branch guard judges them.
+    fn branch_rule_list(&self, repo: &str, branch: &str) -> Result<Value, BackendError>;
 
     /// The names of the entries of the directory `dir` of `repo` at `git_ref` (`dir` empty:
     /// the root). An answer that is no list gives no names. A directory that is not there is
