@@ -13,7 +13,7 @@
 use super::init_identity::Mode;
 use super::{Global, new_owner_client};
 use crate::backend::hosting::Hosting;
-use crate::backend::record::{IssueState, Record};
+use crate::backend::record::{IssueState, IssueSummary, Record};
 use crate::base::ids;
 use crate::board::{Board, OwnerInfo, OwnerKind, default_color, graphql_root, owner_info};
 use crate::config::{
@@ -21,7 +21,7 @@ use crate::config::{
 };
 use crate::error::{CbError, CbResult};
 use crate::github::projects;
-use crate::github::setup::{self, FileWrite, IssueSummary, Made};
+use crate::github::setup::{self, FileWrite, Made};
 use crate::github::{Client, GhError, optional};
 use crate::rules::fields::Field;
 use crate::rules::options::{is_noop, plan_options};
@@ -442,7 +442,7 @@ fn ensure_labels(client: &Client, repos: &[String], rep: &mut Report) -> CbResul
     for r in repos {
         for (name, color, desc) in LABELS {
             split_repo(r)?;
-            match setup::create_label(client, r, name, color, desc)? {
+            match setup::make_label(client, r, name, color, desc)? {
                 Made::Created => rep.line(format!("label {name} in {r}: created")),
                 Made::Existed => rep.line(format!("label {name} in {r}: exists (reused)")),
             }
@@ -497,7 +497,7 @@ fn ensure_registry_issue(
         }
         None => {
             split_repo(main)?;
-            let (n, node) = setup::create_issue(
+            let (n, node) = setup::new_issue(
                 client,
                 main,
                 &title,

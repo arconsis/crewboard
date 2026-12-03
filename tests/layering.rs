@@ -1227,9 +1227,9 @@ fn only_the_board_calls_the_board_writes_of_the_backend() {
 /// `Record` and is not on this list fails the test. The same holds for the three label writes
 /// of `Record`: `src/labels.rs` is the one file outside the seam that names them. `init` makes
 /// the registry issue and the labels of a new board through the setup calls of the GitHub
-/// module (`src/github/setup.rs`), which have the same names: both files are on the two lists.
-/// The test does not see a request that a file builds itself (`selftest` creates labels and
-/// issues that way); the ratchet list above is the guard for that.
+/// module, which have other names (`new_issue`, `make_label`; see the next test). The test does
+/// not see a request that a file builds itself (`selftest` creates labels and issues that way);
+/// the ratchet list above is the guard for that.
 #[test]
 fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
     let marks = [
@@ -1261,8 +1261,6 @@ fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
         [
             "src/backend/record.rs",
             "src/github/record.rs",
-            "src/github/setup.rs",
-            "src/ops/init.rs",
             "src/ops/owner_move.rs",
             "src/ops/tickets/new.rs",
             "src/ops/tickets/owner_merge.rs",
@@ -1323,11 +1321,41 @@ fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
         [
             "src/backend/record.rs",
             "src/github/record.rs",
-            "src/github/setup.rs",
             "src/labels.rs",
-            "src/ops/init.rs",
         ],
         "the files of src/ that name a write of a label"
+    );
+}
+
+/// The setup calls of `init` (`src/github/setup.rs`) write a repo: labels, an issue with its
+/// lock and pin, a branch, files, a pull request. They name no mark of the ratchet list, so
+/// that list does not see a new caller. This test does: only `src/ops/init.rs` names the
+/// module. The test is a text match on `github::setup`.
+#[test]
+fn only_init_calls_the_setup_calls_of_the_github_module() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let callers: Vec<String> = source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src")
+        .filter(|f| {
+            fs::read_to_string(&f.path)
+                .unwrap()
+                .contains("github::setup")
+        })
+        .map(|f| {
+            f.path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        callers,
+        ["src/ops/init.rs"],
+        "the files of src/ that name the setup calls of the GitHub module"
     );
 }
 
