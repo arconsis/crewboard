@@ -16,6 +16,7 @@ pub(crate) mod api;
 pub(crate) mod board;
 pub(crate) mod checks;
 pub(crate) mod hosting;
+pub(crate) mod identity;
 pub(crate) mod paging;
 pub(crate) mod projects;
 pub(crate) mod record;
@@ -359,12 +360,7 @@ pub enum Conditional {
     Modified(Rest),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RateLimit {
-    pub remaining: u64,
-    pub limit: u64,
-    pub reset: i64,
-}
+pub use crate::backend::identity::RateLimit;
 
 /// The environment variable that moves the API to a local server (tests with a fake GitHub).
 /// Only a build with debug assertions reads it ([`test_api_base`]).

@@ -60,6 +60,13 @@ Fixed:
 
 Changed:
 
+- Code: the reads of accounts and of the token are behind the new trait `Identity`
+  (`src/backend/identity.rs`, implemented in `src/github/identity.rs`): who the token belongs
+  to (login and user id), the scopes of the token, an account by its login, the write access
+  of the token to a repo (`doctor --setup`), and the request budget (`status`). The checks of
+  the owner, of an agent account and of a maintainer keep their compare of logins and user ids
+  where they are. Two more request traces cover `maintainer add` and `agent token`. The list of
+  files outside `src/github/` that name a GitHub call went from 17 to 8. No behaviour changes.
 - Code: the reads of the trust root are behind the trait `Hosting`: a file of the default
   branch (`AUTHORITY.md`, the board file; the call takes no ref argument), and the branch and
   its rules that the branch guard of `start`, `doctor` and `doctor --readiness` judges.

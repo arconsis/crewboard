@@ -3,6 +3,7 @@
 
 use super::{Ctx, Global, World, load_world, new_client, say};
 use crate::backend::hosting::Hosting;
+use crate::backend::identity::Identity;
 use crate::base::ids;
 use crate::base::runtime::Runtime;
 use crate::board::FieldValue;
@@ -63,7 +64,7 @@ pub fn fetch_board_file(client: &Client, repo: &str) -> CbResult<FetchedBoard> {
 /// The user id of the account that has `login` now: one GET. `None` when GitHub knows no such
 /// account, or names no id for it.
 pub fn user_id_of(client: &Client, login: &str) -> CbResult<Option<u64>> {
-    Ok(crate::github::optional(crate::github::api::users::get(client, login))?.and_then(|u| u.id))
+    Ok(crate::github::optional(client.account(login))?.and_then(|u| u.id))
 }
 
 /// The board config of the initiative: from `--initiative-file`, from the default branch of

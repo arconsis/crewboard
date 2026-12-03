@@ -7,6 +7,7 @@
 //! that tests nothing would be worse than a red one.
 
 use crate::backend::hosting::Hosting;
+use crate::backend::identity::Identity;
 use crate::error::{CbError, CbResult};
 use crate::github::{Client, optional};
 
@@ -120,7 +121,7 @@ pub fn plan(client: &Client, repo: &str, default_branch: &str) -> CbResult<CiPla
             )],
         });
     }
-    if let Some(scopes) = client.oauth_scopes()
+    if let Some(scopes) = client.token_scopes()
         && !scopes.split(',').any(|s| s.trim() == "workflow")
     {
         return Err(workflow_scope_error(&scopes));

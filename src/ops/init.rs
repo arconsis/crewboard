@@ -13,6 +13,7 @@
 use super::init_identity::Mode;
 use super::{Global, new_owner_client};
 use crate::backend::hosting::Hosting;
+use crate::backend::identity::Identity;
 use crate::backend::record::{IssueState, IssueSummary, Record};
 use crate::base::ids;
 use crate::board::{Board, OwnerInfo, OwnerKind, default_color, graphql_root, owner_info};
@@ -300,7 +301,7 @@ fn check_owner(
     a: &InitArgs<'_>,
     rep: &mut Report,
 ) -> CbResult<(String, Option<u64>)> {
-    let viewer = client.viewer_login()?;
+    let viewer = client.me()?;
     // the owner that init writes into the board config: the token must be that account
     let owner_login = a.owner_login.map_or(viewer.clone(), str::to_string);
     super::judge_owner(
@@ -312,7 +313,7 @@ fn check_owner(
     // before any write: the board needs the `project` scope of the owner token
     check_owner_scope(client, &viewer)?;
     rep.line(format!("owner: {owner_login}"));
-    Ok((owner_login, client.viewer_id()?))
+    Ok((owner_login, client.my_id()?))
 }
 
 /// An existing board config (`tables`: the file and where it is) that pins the user id of the
@@ -784,7 +785,7 @@ pub fn run(g: &Global, a: InitArgs<'_>) -> CbResult<String> {
 /// answer); a fine-grained token shows none, and the first board call judges it. The error
 /// names the exact `gh` line, and nothing was written.
 fn check_owner_scope(client: &Client, owner: &str) -> CbResult<()> {
-    let Some(scopes) = client.oauth_scopes() else {
+    let Some(scopes) = client.token_scopes() else {
         return Ok(());
     };
     if scopes.split(',').any(|s| s.trim() == "project") {

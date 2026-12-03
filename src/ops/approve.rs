@@ -8,6 +8,7 @@
 //! board with a crew login (agents may not act as the owner).
 
 use super::{Ctx, Global, World, load_world, new_owner_client, resolve_board_config};
+use crate::backend::identity::Identity;
 use crate::base::ids;
 use crate::board::{FieldValue, ItemRef, OptionInfo};
 use crate::error::{CbError, CbResult};
@@ -238,11 +239,7 @@ pub fn run(g: &Global, name: &str, role: Role) -> CbResult<Approval> {
     // the group of this registry read decides (spec/security-details#maintainers)
     super::require_maintainer(&ctx, "may approve")?;
     if role == Role::Coordinator {
-        check_coordinator_approver(
-            &ctx.client.viewer_login()?,
-            ctx.client.viewer_id()?,
-            &ctx.cfg,
-        )?;
+        check_coordinator_approver(&ctx.client.me()?, ctx.client.my_id()?, &ctx.cfg)?;
     }
     let entry = world.reg.agents.get(name.as_str()).ok_or_else(|| {
         CbError::refused(

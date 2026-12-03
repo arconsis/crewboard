@@ -10,11 +10,11 @@
 //! only reads.
 
 use super::{Ctx, Global, load_world, new_owner_client, require_root_owner, resolve_board_config};
+use crate::backend::identity::Identity;
 use crate::base::ids;
 use crate::clock::format_ts;
 use crate::error::{CbError, CbResult};
 use crate::feed;
-use crate::github::api::users;
 use crate::github::optional;
 use crate::owner_cmd::{maintainer_add_until_text, maintainer_text};
 use crate::state::StateCache;
@@ -79,7 +79,7 @@ pub fn add(g: &Global, login: &str) -> CbResult<String> {
             format!("{login} is a maintainer already (`crewboard maintainer list`)"),
         ));
     }
-    let user = optional(users::get(&ctx.client, login))?.ok_or_else(|| {
+    let user = optional(ctx.client.account(login))?.ok_or_else(|| {
         refused(
             ids::MAINTAINER_LOGIN_REFUSED,
             format!("GitHub knows no account {login}"),

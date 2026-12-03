@@ -2,6 +2,7 @@
 //! may run with it (spec/identity#identity-modes).
 
 use crate::agent_env::OwnerSource;
+use crate::backend::identity::Identity;
 use crate::base::ids;
 use crate::config::BoardConfig;
 use crate::error::{CbError, CbResult};
@@ -179,8 +180,8 @@ pub fn judge_maintainer(
 /// and the user id come from the token (cached per client).
 pub fn require_maintainer(ctx: &super::Ctx, action: &str) -> CbResult<()> {
     judge_maintainer(
-        &ctx.client.viewer_login()?,
-        ctx.client.viewer_id()?,
+        &ctx.client.me()?,
+        ctx.client.my_id()?,
         &ctx.cfg.maintainers(),
         crate::clock::now_epoch(),
         crate::agent_env::owner_source(),
@@ -192,8 +193,8 @@ pub fn require_maintainer(ctx: &super::Ctx, action: &str) -> CbResult<()> {
 /// root owner: refused with `maintainer-needs-root-owner` for any other token. The pinned user
 /// id decides when the board has one (`judge_root_id`), else the login of the token.
 pub fn require_root_owner(client: &Client, cfg: &BoardConfig, action: &str) -> CbResult<()> {
-    let viewer = client.viewer_login()?;
-    if let Some(decided) = judge_root_id(&viewer, client.viewer_id()?, &cfg.maintainers()) {
+    let viewer = client.me()?;
+    if let Some(decided) = judge_root_id(&viewer, client.my_id()?, &cfg.maintainers()) {
         return decided;
     }
     if cfg.owner_id.is_none() && crate::base::Login::of(&viewer).is(&cfg.owner_login) {
@@ -215,9 +216,9 @@ pub fn require_agent(client: &Client, cfg: &BoardConfig) -> CbResult<()> {
     if cfg.insecure_one_account {
         return Ok(());
     }
-    let viewer = client.viewer_login()?;
+    let viewer = client.me()?;
     judge_agent(&viewer, cfg)?;
-    judge_agent_id(&viewer, client.viewer_id()?, cfg)
+    judge_agent_id(&viewer, client.my_id()?, cfg)
 }
 
 /// The user id of an agent token against the pinned ids of the group: a maintainer that renamed

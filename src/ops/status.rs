@@ -5,6 +5,7 @@
 use super::agent_row::{AgentRow, caps_of_row, declared_tags, tier_of};
 use super::review_wait::ReviewWait;
 use super::{AgentCtx, Ctx, Global, load_world, new_client, resolve_board_config};
+use crate::backend::identity::Identity;
 use crate::clock::{fmt_age, format_ts, now_epoch, parse_ts};
 use crate::comments::Comment;
 use crate::config::BoardConfig;
@@ -349,8 +350,8 @@ struct Extras {
     many: Vec<(String, Vec<String>)>,
     agent_options: usize,
     option_warning: Option<String>,
-    core: crate::github::RateLimit,
-    gql: crate::github::RateLimit,
+    core: crate::backend::identity::RateLimit,
+    gql: crate::backend::identity::RateLimit,
 }
 
 /// The tickets: the local index plus the open `crew:work` issues, each read by id. Sets `busy`
@@ -576,8 +577,8 @@ fn read_extras(snap: &Snapshot) -> CbResult<Extras> {
         .has_field(Field::Agent)
         .map_or(0, |f| f.options.len());
     let option_warning = crate::rules::options::agent_options_warning(agent_options);
-    let core = ctx.client.rate_limit_of("core")?;
-    let gql = ctx.client.rate_limit_of("graphql")?;
+    let core = ctx.client.budget("core")?;
+    let gql = ctx.client.budget("graphql")?;
     Ok(Extras {
         pr_entries,
         many,
