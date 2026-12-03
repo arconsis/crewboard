@@ -1225,8 +1225,10 @@ fn only_the_board_calls_the_board_writes_of_the_backend() {
 /// every close; the close write is checked on its own, so only that file may name it). A file
 /// that names one of these four calls of
 /// `Record` and is not on this list fails the test. The same holds for the three label writes
-/// of `Record`: `src/labels.rs` is the one file outside the seam that names them. The test
-/// does not see a request that a file builds itself (`init` and `selftest` create labels and
+/// of `Record`: `src/labels.rs` is the one file outside the seam that names them. `init` makes
+/// the registry issue and the labels of a new board through the setup calls of the GitHub
+/// module (`src/github/setup.rs`), which have the same names: both files are on the two lists.
+/// The test does not see a request that a file builds itself (`selftest` creates labels and
 /// issues that way); the ratchet list above is the guard for that.
 #[test]
 fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
@@ -1259,6 +1261,8 @@ fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
         [
             "src/backend/record.rs",
             "src/github/record.rs",
+            "src/github/setup.rs",
+            "src/ops/init.rs",
             "src/ops/owner_move.rs",
             "src/ops/tickets/new.rs",
             "src/ops/tickets/owner_merge.rs",
@@ -1319,7 +1323,9 @@ fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
         [
             "src/backend/record.rs",
             "src/github/record.rs",
+            "src/github/setup.rs",
             "src/labels.rs",
+            "src/ops/init.rs",
         ],
         "the files of src/ that name a write of a label"
     );
