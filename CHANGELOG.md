@@ -8,9 +8,9 @@ Upgrade: a board file (`.crewboard.toml`, or the board table of an agent config)
 `authority` path is not a plain file path is now refused as a config error: a `?`, a `#`, a
 `.`, `..` or empty segment (also a trailing `/`), a leading `/`, a backslash, white space at
 either end, a control character or an invisible format character. Set a plain path such as
-`AUTHORITY.md` or `docs/AUTHORITY.md`; such a path gives the same request as before. A path
-with other special characters (a space inside, a `%`, a non-ASCII letter) is now sent encoded:
-a `%` in it is part of the file name, no longer an escape.
+`AUTHORITY.md` or `docs/AUTHORITY.md`; a path of letters, digits, `-`, `.`, `_`, `~` and `/`
+gives the same request as before. In a path with other characters a `%` is now part of the
+file name, no longer an escape, and `;`, `@`, `+`, `=`, `&` and `$` are sent encoded.
 
 Fixed:
 
@@ -26,10 +26,12 @@ Fixed:
   current checkout).
 - Security: other reads of trust files encode the names from the server that they put into a
   request: the reads of `init` (the board file, the authority file and the workflow directory
-  on the default branch, whose name comes from the server; a `#`, `?` or `&` in it cut or
-  changed the request), the two branch reads of the rule check of `init`, and the read of each
-  workflow file in the check of the CI triggers (a file named `ci.yml?ref=main` on a branch made
-  the check read the file of `main`). A normal name gives the same request as before.
+  on the default branch, the head of the default branch and the init branch; the name of the
+  default branch comes from the server, and a `#` or a `&` in it cut or changed the request),
+  the two branch reads of the rule check of `init`, and the read of each workflow file in the
+  check of the CI triggers (a file named `ci.yml#.yml` on a branch made the check read
+  `ci.yml` of the default branch). A name of letters, digits, `-`, `.`, `_`, `~` and `/` gives
+  the same request as before.
 
 Changed:
 

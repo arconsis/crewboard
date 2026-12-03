@@ -232,11 +232,8 @@ fn file_on(
     path: &str,
     git_ref: &str,
 ) -> CbResult<Option<(String, String)>> {
-    let got = optional(client.repo_file(
-        repo,
-        &crate::rules::text::url_encode(path, true),
-        Some(&crate::rules::text::url_encode(git_ref, true)),
-    ))?;
+    let (path, git_ref) = super::init_ci::encoded_on_ref(path, git_ref);
+    let got = optional(client.repo_file(repo, &path, Some(&git_ref)))?;
     Ok(got.map(|f| (f.text.unwrap_or_default(), f.sha)))
 }
 

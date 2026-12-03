@@ -442,8 +442,8 @@ white space at either end, a control character or an invisible format character 
 error, because it could make the read of the trust file name another ref or another file than
 the protection of the authority file names. The read of a trust file of the default branch for
 the agents (`Hosting::default_branch_file`) checks the path again, sends no request for such a
-path, and encodes each segment. The reads of `init` encode the path and the name of the default
-branch.
+path, and encodes each segment. The reads of `init` encode the paths and the branch names that
+they put into a request (the name of the default branch comes from the server).
 The board has one of three identity modes ([Identity modes](identity.md#identity-modes)). On
 both crew modes (a shared `crew_login`, or no key: one own account per agent) an agent may not
 act as the owner: every agent command refuses the owner's token (`agent-uses-owner-token`), the

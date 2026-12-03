@@ -222,9 +222,10 @@ pub trait Hosting {
     ) -> Result<RepoFile, BackendError>;
 
     /// One file of the default branch of `repo`: the trust root (`AUTHORITY.md`, the board
-    /// file). The call takes no ref argument. A path that is no plain file path (a `?`, a `#`,
-    /// a `..` segment, a leading `/`, a backslash, a control character: `base::trust_path`) is
-    /// an error and no request is sent; each segment of the path is encoded. A file that is not
+    /// file). The call takes no ref argument. A path that is no plain file path (the rule of
+    /// `base::trust_path`: no `?`, `#`, `.`, `..` or empty segment, leading `/`, backslash, white
+    /// space at either end, control or invisible format character) is an error and no request
+    /// is sent; each segment of the path is encoded. A file that is not
     /// there is the "not found" error of the server.
     fn default_branch_file(&self, repo: &str, path: &str) -> Result<RepoFile, BackendError>;
 
