@@ -223,21 +223,47 @@ fn local_board_file(cd: &crate::config::ConfigDir, initiative: &str) -> CbResult
     }
 }
 
-/// Content of a file on a ref, or `None` on 404. Returns `(text, sha)`. A file that is there but
-/// has no text (a directory, a file over the size limit of the API, text that is not UTF-8) is
-/// an error (`ctx::trust_text`): init never takes it as empty. The path and the ref
-/// are encoded (a `/` stays): the default branch is a name from the server, and a `#`, a `?` or
-/// a `&` in it must not change which file or which ref the request names.
+/// Content of a trust file on a ref, or `None` on 404. Returns `(text, sha)`. A file that is
+/// there but has no text (a directory, a file over the size limit of the API, text that is not
+/// UTF-8) is an error (`ctx::trust_text`). Only for a file whose text `init` trusts: the board
+/// file of the default branch, read before the first write (its `owner_id` decides who may run
+/// `init` again).
 fn file_on(
     client: &Client,
     repo: &str,
     path: &str,
     git_ref: &str,
 ) -> CbResult<Option<(String, String)>> {
+    let Some((text, sha)) = file_read(client, repo, path, git_ref)? else {
+        return Ok(None);
+    };
+    Ok(Some((crate::ctx::trust_text(repo, path, text)?, sha)))
+}
+
+/// Content of a file that `init` only compares with the text it wants, or `None` on 404. A file
+/// without text counts as a file with other text: `init` trusts nothing in it, leaves a file
+/// that it must not overwrite as it is, and overwrites a file of its own branch.
+fn file_to_compare(
+    client: &Client,
+    repo: &str,
+    path: &str,
+    git_ref: &str,
+) -> CbResult<Option<(Option<String>, String)>> {
+    Ok(file_read(client, repo, path, git_ref)?.map(|(text, sha)| (text.ok(), sha)))
+}
+
+/// One file on a ref, or `None` on 404: its text (or why there is none) and its blob SHA. The
+/// path and the ref are encoded (a `/` stays): the default branch is a name from the server, and
+/// a `#`, a `?` or a `&` in it must not change which file or which ref the request names.
+fn file_read(
+    client: &Client,
+    repo: &str,
+    path: &str,
+    git_ref: &str,
+) -> CbResult<Option<(Result<String, String>, String)>> {
     let (encoded, git_ref) = super::init_ci::encoded_on_ref(path, git_ref);
     let got = optional(client.repo_file(repo, &encoded, Some(&git_ref)))?;
-    got.map(|f| Ok((crate::ctx::trust_text(repo, path, f.text)?, f.sha)))
-        .transpose()
+    Ok(got.map(|f| (f.text, f.sha)))
 }
 
 #[derive(Default)]
@@ -1204,20 +1230,21 @@ fn open_pr(
     // initiative file on the default branch keeps every key that init does not set.
     let mut todo = Vec::new();
     for (path, text, overwrite) in &mut want {
-        // the initiative file was read before the first write (`run`)
+        // the initiative file was read before the first write (`run`); the other files are
+        // only compared, and a file without text is left as the owner wrote it
         let cur = if *path == INITIATIVE_FILE {
-            repo_file.clone()
+            repo_file.clone().map(|(t, sha)| (Some(t), sha))
         } else {
-            file_on(client, repo, path, default_branch)?
+            file_to_compare(client, repo, path, default_branch)?
         };
         if *path == INITIATIVE_FILE
-            && let Some((old, _)) = &cur
+            && let Some((Some(old), _)) = &cur
         {
             let what = format!("{INITIATIVE_FILE} on {default_branch} of {repo}");
             *text = board_text(Some(old), cfg, &what)?.0;
         }
         match cur {
-            Some((cur, _)) if cur == *text => {
+            Some((Some(cur), _)) if cur == *text => {
                 rep.line(format!("{path}: identical on {default_branch}"))
             }
             Some(_) if !*overwrite => rep.line(format!(
@@ -1250,8 +1277,11 @@ fn open_pr(
         setup::create_branch(client, repo, &branch, &base_sha)?;
     }
     for (path, text) in &todo {
-        let on_branch = file_on(client, repo, path, &branch)?;
-        if on_branch.as_ref().is_some_and(|(t, _)| t == text) {
+        let on_branch = file_to_compare(client, repo, path, &branch)?;
+        if on_branch
+            .as_ref()
+            .is_some_and(|(t, _)| t.as_deref() == Some(text.as_str()))
+        {
             continue;
         }
         let message = format!("crewboard init: {path} for initiative {}", cfg.initiative);

@@ -14,9 +14,9 @@ file name, no longer an escape, and `;`, `@`, `+`, `=`, `&` and `$` are sent enc
 
 Upgrade: an `AUTHORITY.md` on the default branch that is there but cannot be read as text (a
 directory at that path, a file over 1 MB, text that is not UTF-8) now stops the commands that
-need it with `<repo>/<path> <why>`, where they ran with the defaults before. `init` stops the
-same way for such a board file, authority file or workflow file. A missing `AUTHORITY.md`
-means the defaults, as before. Make the file a text file under 1 MB.
+need it with `<repo>/<path> <why>` (exit 4), where they ran with the defaults before. `init`
+stops the same way, before its first write, for such a board file on the default branch. A
+missing `AUTHORITY.md` means the defaults, as before. Make the file a text file under 1 MB.
 
 Fixed:
 
@@ -24,11 +24,12 @@ Fixed:
   file, so the defaults applied (fail-open): for a directory at the path of the key
   `authority`, a file over 1 MB (the API sends no content for it) or text that is not UTF-8.
   Now it is an error with the text that `join` already used for the board file
-  (`<repo>/<path> <why>`). The reads of `init` (the board file, the authority file and the
-  workflow on the default branch and on the init branch) took such a file as empty too; for
-  the board file that dropped the pin of the root owner from the check of a second `init`. They
-  stop with the same error now. A missing file is unchanged: no `AUTHORITY.md` means the
-  defaults, and `init` creates a missing file.
+  (`<repo>/<path> <why>`). `init` took such a board file of the default branch as empty too,
+  and so did not see its `owner_id` in the check of who may run `init` again; it stops with
+  the same error now, before its first write. The other files that `init` reads (the authority
+  file and the workflow on the default branch, the files on its own branch) are only compared
+  with the text it wants: a file without text still counts as other text, as before. A missing
+  file is unchanged: no `AUTHORITY.md` means the defaults, and `init` creates a missing file.
 - Security: the read of the authority file of the default branch could be made to read another
   branch. The path from the `authority` key of the board file went into the request as it was,
   so `authority = "AUTHORITY.md?ref=other"` read the file of the branch `other`, and a `%2e%2e`
