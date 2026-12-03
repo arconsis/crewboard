@@ -94,6 +94,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("config", "protocol"),
     ("ctx", "agent_env"),
     ("ctx", "authority"),
+    ("ctx", "backend"),
     ("ctx", "base"),
     ("ctx", "board"),
     ("ctx", "clock"),
@@ -1069,7 +1070,6 @@ fn github_call_marks(src: &str) -> Vec<&'static str> {
 /// name a GitHub call, and a file that stopped must leave the list.
 const STILL_NAMES_GITHUB: &[&str] = &[
     "src/board.rs",
-    "src/ctx/mod.rs",
     "src/ctx/token.rs",
     "src/feed.rs",
     "src/ops/agent/add/mod.rs",
@@ -1086,7 +1086,6 @@ const STILL_NAMES_GITHUB: &[&str] = &[
     "src/ops/selftest.rs",
     "src/ops/status.rs",
     "src/ops/update_cmd.rs",
-    "src/services/branch_guard.rs",
 ];
 
 fn files_that_name_github() -> BTreeSet<String> {

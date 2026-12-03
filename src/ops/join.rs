@@ -2,6 +2,7 @@
 //! agent item and the signed join request.
 
 use super::{Ctx, Global, World, load_world, new_client, say};
+use crate::backend::hosting::Hosting;
 use crate::base::ids;
 use crate::base::runtime::Runtime;
 use crate::board::FieldValue;
@@ -51,7 +52,7 @@ impl FetchedBoard {
 /// `join`, `start`, `resume` and `status`.
 pub fn fetch_board_file(client: &Client, repo: &str) -> CbResult<FetchedBoard> {
     split_repo(repo)?;
-    let f = crate::github::api::contents::file(client, repo, INITIATIVE_FILE, None)?;
+    let f = client.default_branch_file(repo, INITIATIVE_FILE)?;
     let text = f
         .text
         .map_err(|why| CbError::config(format!("{repo}/{INITIATIVE_FILE} {why}")))?;

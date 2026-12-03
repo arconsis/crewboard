@@ -6,6 +6,14 @@ This file lists the changes of crewboard, one section for each release.
 
 Changed:
 
+- Code: the reads of the trust root are behind the trait `Hosting`: a file of the default
+  branch (`AUTHORITY.md`, the board file; the call has no ref, so it cannot read another
+  branch), and the branch and its rules that the branch guard of `start`, `doctor` and
+  `doctor --readiness` judges. `src/ctx/mod.rs`, `src/ops/join.rs` and
+  `src/services/branch_guard.rs` call the trait. One more request trace covers
+  `doctor --readiness`. The list of files outside `src/github/` that name a GitHub call went
+  from 19 to 17 (`src/ops/join.rs` stays: it reads the user id of an account). No behaviour
+  changes.
 - Code: the GitHub calls that `init` built itself are in `src/github/setup.rs`: the facts of
   a repo, the labels, the registry issue with its lock and its pin, the permission of the
   agent account, the views, and the branch, the files and the pull request of the first files.

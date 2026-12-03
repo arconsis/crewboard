@@ -10,12 +10,12 @@ mod registry_view;
 mod token;
 
 use crate::agent_env::{AgentEnv, OwnerSource};
+use crate::backend::hosting::Hosting;
 use crate::board::{Board, FieldValue, ItemRef};
 use crate::comments::Comment;
 use crate::config::{AgentConfig, BoardConfig, ConfigDir, load_key};
 use crate::error::{CbError, CbResult};
 use crate::feed;
-use crate::github::api::contents;
 use crate::github::{Client, GhError, optional, resolve_owner_token, resolve_token};
 use crate::items::ItemSnapshot;
 use crate::protocol::names::AgentName;
@@ -40,7 +40,7 @@ pub use token::{
 /// The text of the authority file on the default branch of the main repo; `None` if it is not
 /// there. A REST read by `owner/name`, so it follows a transfer or rename redirect.
 pub fn fetch_authority_text(client: &Client, repo: &str, path: &str) -> CbResult<Option<String>> {
-    let got = optional(contents::file(client, repo, path, None))?;
+    let got = optional(client.default_branch_file(repo, path))?;
     Ok(got.map(|f| f.text.unwrap_or_default()))
 }
 

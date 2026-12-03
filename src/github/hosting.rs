@@ -232,6 +232,28 @@ impl Hosting for Client {
         contents::file(self, repo, path, git_ref)
     }
 
+    fn default_branch_file(&self, repo: &str, path: &str) -> Result<RepoFile, GhError> {
+        contents::file(self, repo, path, None)
+    }
+
+    fn branch_info(&self, repo: &str, branch: &str) -> Result<Value, GhError> {
+        Ok(self
+            .get(&format!(
+                "repos/{repo}/branches/{}",
+                url_encode(branch, true)
+            ))?
+            .body)
+    }
+
+    fn branch_rule_list(&self, repo: &str, branch: &str) -> Result<Value, GhError> {
+        Ok(self
+            .get(&format!(
+                "repos/{repo}/rules/branches/{}",
+                url_encode(branch, true)
+            ))?
+            .body)
+    }
+
     fn dir_names(&self, repo: &str, dir: &str, git_ref: &str) -> Result<Vec<String>, GhError> {
         contents::dir_names(self, repo, dir, git_ref)
     }
