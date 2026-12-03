@@ -242,6 +242,45 @@ fn h7b_eight_takers_on_a_stale_lock_one_holder_one_takeover_line() {
     assert!(!r.p("l.takeover").exists());
 }
 
+/// A parent that ignores SIGCHLD (a scheduler, a shell) passes that on across exec. The kernel
+/// would then reap the children of crewboard by itself: no wait could give their exit code, and
+/// a kill by pid or group number could hit a process that took the number. crewboard sets
+/// SIGCHLD back to its default first, so `lock run` still returns the code of its command.
+#[test]
+fn run_returns_the_code_of_its_command_also_when_the_parent_ignores_sigchld() {
+    use std::os::unix::process::CommandExt;
+    let r = Rig::new();
+    let mut c = r.cmd(&[
+        "run",
+        &r.s("l"),
+        "--holder",
+        "a@x",
+        "--no-board",
+        "--",
+        "sh",
+        "-c",
+        "exit 7",
+    ]);
+    // SAFETY: `signal` is async-signal-safe, and the closure calls nothing else
+    unsafe {
+        c.pre_exec(|| {
+            // SIG_IGN alone makes Linux reap by itself; macOS needs SA_NOCLDWAIT for that
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = libc::SIG_IGN;
+            sa.sa_flags = libc::SA_NOCLDWAIT;
+            libc::sigemptyset(&mut sa.sa_mask);
+            libc::sigaction(libc::SIGCHLD, &sa, std::ptr::null_mut());
+            Ok(())
+        });
+    }
+    let o = out_of(c.output().unwrap());
+    assert_eq!(o.code, 7, "{}", o.all());
+    assert!(
+        owner_field(&r.p("l"), "agent").is_none(),
+        "the lock is released"
+    );
+}
+
 #[test]
 fn h9_run_holds_the_lock_while_the_command_runs_releases_and_returns_its_code() {
     let r = Rig::new();
