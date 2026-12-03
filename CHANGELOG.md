@@ -16,6 +16,11 @@ Changed:
   Each setup call checks the repo name again before it builds a path. A new rule of
   `tests/layering.rs` holds that only `src/ops/init.rs` calls `src/github/setup.rs`. Two more
   request traces cover `init` with an agent account and a second run. No behaviour changes.
+- Tests: the digest test of the unattended coordinator failed every time between 00:00 and
+  00:59:30 UTC. Its pass was 1 h before the end of the day before. In that hour, the pass was
+  younger than 2 h at the first sight of the tick, so it was no reason to hold the merge, and
+  the word `held` was missing. The pass is now 3 h before that end. A second digest test now
+  waits out the end of a UTC day before each of its hubs. No product change.
 
 ## v0.20.0 (2026-12-03)
 
