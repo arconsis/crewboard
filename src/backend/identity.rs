@@ -6,8 +6,9 @@
 use crate::base::BackendError;
 
 /// One account as a read by its login gives it. A field that the answer does not have is
-/// `None`.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// `None`. It has no `PartialEq`: two accounts are never compared by value; a caller compares
+/// the user id, or a login through `base::Login`.
+#[derive(Debug, Clone)]
 pub struct Account {
     /// The numeric user id.
     pub id: Option<u64>,
