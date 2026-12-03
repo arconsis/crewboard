@@ -5,19 +5,31 @@ This file lists the changes of crewboard, one section for each release.
 ## Unreleased
 
 Upgrade: a board file (`.crewboard.toml`, or the board table of an agent config) whose
-`authority` path has a `?`, a `#`, a `..` segment, a leading `/`, a backslash or a control
-character is now refused as a config error. Set a plain path such as `AUTHORITY.md` or
-`docs/AUTHORITY.md`. A plain path behaves as before.
+`authority` path is not a plain file path is now refused as a config error: a `?`, a `#`, a
+`.`, `..` or empty segment (also a trailing `/`), a leading `/`, a backslash, white space at
+either end, a control character or an invisible format character. Set a plain path such as
+`AUTHORITY.md` or `docs/AUTHORITY.md`; such a path gives the same request as before. A path
+with other special characters (a space inside, a `%`, a non-ASCII letter) is now sent encoded:
+a `%` in it is part of the file name, no longer an escape.
 
 Fixed:
 
 - Security: the read of the authority file of the default branch could be made to read another
   branch. The path from the `authority` key of the board file went into the request as it was,
   so `authority = "AUTHORITY.md?ref=other"` read the file of the branch `other`, and a `%2e%2e`
-  in the path could become a `..` segment. The key is now checked where a board config is read
-  (`BoardConfig::validate`), and the read checks the path again, sends no request for a path of
-  another form, and encodes each segment. Changing the board file needs a merge of the owner, so
-  the gap needed the owner's merge or an edit of a local config.
+  in the path could become a `..` segment. Other forms (`docs/./AUTHORITY.md`, a trailing
+  space) made the read name another file than the one that the protection of the authority
+  file names. The key is now checked where a board config is read (`BoardConfig::validate`),
+  and the read checks the path again, sends no request for a path of another form, and encodes
+  each segment. Changing the board file needs a merge of the owner; the other sources of a
+  board config are local (an agent config, `--initiative-file`, the `.crewboard.toml` of the
+  current checkout).
+- Security: other reads of trust files encode the names from the server that they put into a
+  request: the reads of `init` (the board file, the authority file and the workflow directory
+  on the default branch, whose name comes from the server; a `#`, `?` or `&` in it cut or
+  changed the request), the two branch reads of the rule check of `init`, and the read of each
+  workflow file in the check of the CI triggers (a file named `ci.yml?ref=main` on a branch made
+  the check read the file of `main`). A normal name gives the same request as before.
 
 Changed:
 

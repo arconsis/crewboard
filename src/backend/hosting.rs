@@ -242,11 +242,11 @@ pub trait Hosting {
     fn dir_names(&self, repo: &str, dir: &str, git_ref: &str) -> Result<Vec<String>, BackendError>;
 
     /// Is the branch protected by the older kind of rule? `None`: the answer does not say, or
-    /// the read failed.
+    /// the read failed. The branch name is encoded for the path.
     fn branch_protected(&self, repo: &str, branch: &str) -> Option<bool>;
 
     /// Does a rule of the newer kind apply to the branch? `None`: the answer does not say, or
-    /// the read failed.
+    /// the read failed. The branch name is encoded for the path.
     fn branch_has_rules(&self, repo: &str, branch: &str) -> Option<bool>;
 
     /// The state of the rule `name` of `repo` (for example `active`), or `unknown` when the

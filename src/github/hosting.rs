@@ -271,15 +271,21 @@ impl Hosting for Client {
     }
 
     fn branch_protected(&self, repo: &str, branch: &str) -> Option<bool> {
-        self.get(&format!("repos/{repo}/branches/{branch}"))
-            .ok()
-            .and_then(|r| r.body.get("protected").and_then(Value::as_bool))
+        self.get(&format!(
+            "repos/{repo}/branches/{}",
+            url_encode(branch, true)
+        ))
+        .ok()
+        .and_then(|r| r.body.get("protected").and_then(Value::as_bool))
     }
 
     fn branch_has_rules(&self, repo: &str, branch: &str) -> Option<bool> {
-        self.get(&format!("repos/{repo}/rules/branches/{branch}"))
-            .ok()
-            .and_then(|r| r.body.as_array().map(|a| !a.is_empty()))
+        self.get(&format!(
+            "repos/{repo}/rules/branches/{}",
+            url_encode(branch, true)
+        ))
+        .ok()
+        .and_then(|r| r.body.as_array().map(|a| !a.is_empty()))
     }
 
     fn rule_state(&self, repo: &str, name: &str) -> Option<String> {

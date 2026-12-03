@@ -80,9 +80,14 @@ pub struct CiPlan {
     pub lines: Vec<String>,
 }
 
-/// The names of the entries of a directory listing. A missing directory is empty.
+/// The names of the entries of a directory listing. A missing directory is empty. The directory
+/// and the ref are encoded (a `/` stays), as in the file reads of `init`.
 fn names_in(client: &Client, repo: &str, dir: &str, git_ref: &str) -> CbResult<Vec<String>> {
-    let names = optional(client.dir_names(repo, dir, git_ref))?;
+    let names = optional(client.dir_names(
+        repo,
+        &crate::rules::text::url_encode(dir, true),
+        &crate::rules::text::url_encode(git_ref, true),
+    ))?;
     Ok(names.unwrap_or_default())
 }
 
