@@ -51,13 +51,22 @@ fn proc_row(pid: u32, ppid: u32, pgid: u32, started: &str) -> Proc {
     }
 }
 
-/// A child that has already ended, in a group of its own.
-fn ended_child() -> std::process::Child {
+/// A child in a group of its own that runs `script`.
+fn child_running(script: &str) -> std::process::Child {
     use std::os::unix::process::CommandExt;
     let mut c = std::process::Command::new("sh");
-    c.args(["-c", "exit 0"]);
+    c.args(["-c", script]);
     c.process_group(0);
     c.spawn().unwrap()
+}
+
+/// A child that has already ended and is reaped, in a group of its own. The wait makes it
+/// certain: on a loaded host `sh` may not have ended within the grace of the test, and a leader
+/// that is not reaped makes its children targets (see the test of a live leader).
+fn ended_child() -> std::process::Child {
+    let mut c = child_running("exit 0");
+    c.wait().unwrap();
+    c
 }
 
 /// The table of a wake whose leader is `leader`: one grandchild in a session of its own.
@@ -130,6 +139,42 @@ fn a_pid_that_another_process_took_is_not_killed_one_that_is_the_same_is() {
         !sent
             .iter()
             .any(|s| s.ends_with(&format!(" {}", libc::SIGKILL))),
+        "{sent:?}"
+    );
+}
+
+/// While the leader is not reaped, its pid (the group id) is still ours, and a process whose
+/// parent is the leader is its child: it gets the KILL, and so does the group, also when it
+/// started after the TERM.
+#[test]
+fn a_child_of_a_leader_that_is_not_reaped_gets_the_kill_with_the_group() {
+    // The leader waits for its input. `Child::wait` closes that input before it waits, so the
+    // leader ends only at the final wait of the stop, after the decision: it is not reaped
+    // during the grace on any host.
+    let mut child = {
+        use std::os::unix::process::CommandExt;
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", "read x"]);
+        c.stdin(std::process::Stdio::piped());
+        c.process_group(0);
+        c.spawn().unwrap()
+    };
+    let leader = child.id();
+    let os = FakeOs::new(
+        vec![
+            tree(leader, "Sat Oct 24 10:00:00 2026"),
+            tree(leader, "Sat Oct 24 10:00:02 2026"),
+        ],
+        true,
+    );
+    stop_group_with(&mut child, &|_| {}, &os, Duration::from_millis(100));
+    let sent = os.sent();
+    assert!(
+        sent.contains(&format!("group {}", libc::SIGKILL)),
+        "{sent:?}"
+    );
+    assert!(
+        sent.contains(&format!("pid 4242 {}", libc::SIGKILL)),
         "{sent:?}"
     );
 }
