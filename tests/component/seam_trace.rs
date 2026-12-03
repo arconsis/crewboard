@@ -227,6 +227,7 @@ fn line(r: &Req, heads: &[String]) -> String {
 
 /// The trace files. A test below fails when the directory holds another set of files.
 const TRACES: &[&str] = &[
+    "agent-token",
     "approve",
     "approve-at-limit",
     "assign",
@@ -245,6 +246,7 @@ const TRACES: &[&str] = &[
     "init-with-ci",
     "late-scan-poll",
     "late-scan-status",
+    "maintainer-add",
     "merge",
     "mine-open-pr",
     "owner-move-closed",
@@ -898,6 +900,71 @@ fn the_calls_of_doctor_readiness() {
         },
     );
     no_unhandled(&fake);
+}
+
+/// `maintainer add` of the root owner on a crew board with own accounts: it reads who the
+/// token belongs to, and the user id of the new maintainer by its login.
+#[test]
+fn the_calls_of_maintainer_add() {
+    let fake = FakeBoard::new();
+    let own = FakeBoard::board_toml().replace("insecure_one_account = true\n", "");
+    fake.set_file(REPO, ".crewboard.toml", &own);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        crewboard::config::ConfigDir(dir.path().to_path_buf()).board_config_path(INITIATIVE),
+        &own,
+    )
+    .unwrap();
+    fake.set_user_id("maint-a", 501);
+    traced(
+        || fake.requests(),
+        "maintainer-add",
+        &[],
+        || {
+            let o = fake.run(
+                dir.path(),
+                &["maintainer", "add", "maint-a", "--initiative", INITIATIVE],
+            );
+            assert_eq!(o.code, 0, "{}", o.all());
+        },
+    );
+    no_unhandled(&fake);
+}
+
+/// `agent token`: the token from standard input is checked against GitHub (who it belongs to,
+/// and its scopes) before it is written.
+#[test]
+fn the_calls_of_agent_token() {
+    use std::io::Write;
+    let fake = FakeBoard::new();
+    fake.set_viewer("crew-bot");
+    fake.set_scopes("project, repo");
+    let home = tempfile::tempdir().unwrap();
+    traced(
+        || fake.requests(),
+        "agent-token",
+        &[],
+        || {
+            let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_crewboard"));
+            c.args(["agent", "token", "--initiative", "my-crew"])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", home.path())
+                .env("CREWBOARD_API_BASE", fake.base())
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+            let mut child = c.spawn().unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(b"ghp_crewTokenSECRET1234567890\n")
+                .unwrap();
+            let o = child.wait_with_output().unwrap();
+            assert_eq!(o.status.code(), Some(0), "{o:?}");
+        },
+    );
 }
 
 #[test]
