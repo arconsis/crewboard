@@ -6,7 +6,8 @@
 /// `?` or a `#` (they could name another ref in the request), a control character, an
 /// invisible format character, an empty segment (also a trailing `/`), a `.` segment or a `..`
 /// segment. So the file that the read names is the file that the protection of the authority
-/// file names (`rules::protected`), and the owner sees the path as it is.
+/// file names (`rules::protected`). The list of invisible characters is not complete (other
+/// display-only characters pass); they cannot make the read and the protection differ.
 pub fn trust_path_problem(path: &str) -> Option<&'static str> {
     if path.is_empty() {
         return Some("is empty");

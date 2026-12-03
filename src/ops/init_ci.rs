@@ -80,14 +80,20 @@ pub struct CiPlan {
     pub lines: Vec<String>,
 }
 
+/// A path and a ref as they go into a request of `init`: both encoded, a `/` kept. A plain name
+/// (`main`, `crewboard/init-<name>`, `AUTHORITY.md`, `.github/workflows`) is unchanged.
+pub(crate) fn encoded_on_ref(path: &str, git_ref: &str) -> (String, String) {
+    (
+        crate::rules::text::url_encode(path, true),
+        crate::rules::text::url_encode(git_ref, true),
+    )
+}
+
 /// The names of the entries of a directory listing. A missing directory is empty. The directory
 /// and the ref are encoded (a `/` stays), as in the file reads of `init`.
 fn names_in(client: &Client, repo: &str, dir: &str, git_ref: &str) -> CbResult<Vec<String>> {
-    let names = optional(client.dir_names(
-        repo,
-        &crate::rules::text::url_encode(dir, true),
-        &crate::rules::text::url_encode(git_ref, true),
-    ))?;
+    let (dir, git_ref) = encoded_on_ref(dir, git_ref);
+    let names = optional(client.dir_names(repo, &dir, &git_ref))?;
     Ok(names.unwrap_or_default())
 }
 
@@ -138,6 +144,25 @@ pub fn plan(client: &Client, repo: &str, default_branch: &str) -> CbResult<CiPla
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_from_the_server_cannot_cut_or_change_a_request_of_init() {
+        for (path, git_ref) in [
+            ("AUTHORITY.md", "main"),
+            (".crewboard.toml", "crewboard/init-demo"),
+            (".github/workflows", "main"),
+            ("", "main"),
+        ] {
+            assert_eq!(
+                encoded_on_ref(path, git_ref),
+                (path.to_string(), git_ref.to_string())
+            );
+        }
+        assert_eq!(
+            encoded_on_ref("AUTHORITY.md", "a#b&ref=c"),
+            ("AUTHORITY.md".to_string(), "a%23b%26ref%3Dc".to_string())
+        );
+    }
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

@@ -10,6 +10,7 @@
 use super::api::{issues, users};
 use super::{Client, GhError, is_already_exists, optional};
 use crate::backend::board::OwnerKind;
+use crate::rules::text::url_encode;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
@@ -189,8 +190,13 @@ pub(crate) fn create_project_view(
 }
 
 /// The commit at the head of `branch`. A repo without a commit answers with HTTP 409 or 404.
+/// The branch name is encoded (a `/` stays): the default branch is a name from the server.
 pub(crate) fn branch_head(client: &Client, repo: &str, branch: &str) -> Result<String, GhError> {
-    let head = client.get(&format!("{}/git/ref/heads/{branch}", repo_path(repo)?))?;
+    let head = client.get(&format!(
+        "{}/git/ref/heads/{}",
+        repo_path(repo)?,
+        url_encode(branch, true)
+    ))?;
     Ok(head
         .body
         .pointer("/object/sha")
@@ -199,9 +205,14 @@ pub(crate) fn branch_head(client: &Client, repo: &str, branch: &str) -> Result<S
         .to_string())
 }
 
-/// Is there a branch `branch`?
+/// Is there a branch `branch`? The branch name is encoded (a `/` stays).
 pub(crate) fn branch_exists(client: &Client, repo: &str, branch: &str) -> Result<bool, GhError> {
-    Ok(optional(client.get(&format!("{}/git/ref/heads/{branch}", repo_path(repo)?)))?.is_some())
+    Ok(optional(client.get(&format!(
+        "{}/git/ref/heads/{}",
+        repo_path(repo)?,
+        url_encode(branch, true)
+    )))?
+    .is_some())
 }
 
 /// Create the branch `branch` at the commit `sha`.

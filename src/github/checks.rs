@@ -575,6 +575,32 @@ mod tests {
     }
 
     #[test]
+    fn a_workflow_file_name_cannot_cut_the_request_or_name_another_ref() {
+        let log: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        let get = |p: &str| -> Result<Rest, GhError> {
+            log.borrow_mut().push(p.to_string());
+            let body = if p.contains("/workflows?") {
+                json!([{"name": "ci.yml#.yml", "path": ".github/workflows/ci.yml#.yml"}])
+            } else {
+                json!({"content": ""})
+            };
+            Ok(Rest {
+                etag: None,
+                link_next: None,
+                body,
+            })
+        };
+        let _ = OverGet(&get).definitions("o/r", Some("abc"), false);
+        assert_eq!(
+            log.into_inner(),
+            vec![
+                "repos/o/r/contents/.github/workflows?ref=abc",
+                "repos/o/r/contents/.github/workflows/ci.yml%23.yml?ref=abc",
+            ]
+        );
+    }
+
+    #[test]
     fn a_branch_name_keeps_its_slash_and_a_ref_does_not() {
         // a branch is a path: `/` stays, every other special byte is encoded
         let got = paths(|c| {
