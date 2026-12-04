@@ -1047,6 +1047,8 @@ const GITHUB_CALL_MARKS: &[&str] = &[
     "paged_from(",
     "github::api",
     "OverGet(",
+    // a raw read of who the token belongs to, under any name of the client
+    ".get(\"user\")",
 ];
 
 /// The marks of `GITHUB_CALL_MARKS` that the production code of `src` holds. A comment line does
@@ -1071,8 +1073,6 @@ fn github_call_marks(src: &str) -> Vec<&'static str> {
 const STILL_NAMES_GITHUB: &[&str] = &[
     "src/board.rs",
     "src/feed.rs",
-    "src/ops/agent/add/mod.rs",
-    "src/ops/agent/shim.rs",
     "src/ops/doctor.rs",
     "src/ops/repo_migration.rs",
     "src/ops/selftest.rs",

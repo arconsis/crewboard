@@ -13,7 +13,6 @@
 use super::{absolute, missing_dir};
 use crate::error::{CbError, CbResult};
 use crate::fsutil::{Mode, is_executable, set_mode, write_atomic};
-use crate::github::api::users::noreply_email;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -401,7 +400,9 @@ pub fn run_shim(a: &ShimArgs, config_dir_flag: Option<&Path>) -> CbResult<()> {
         }
         let email = match (&a.email, &cached) {
             (Some(e), _) => e.clone(),
-            (None, Some((l, id))) if *l == login => noreply_email(&login, id),
+            (None, Some((l, id))) if *l == login => {
+                crate::base::Login::of(&login).noreply_email(id)
+            }
             _ => {
                 return Err(CbError::config(format!(
                     "no id for the crew login {login} in {}/crew-id; run `crewboard agent add` first",

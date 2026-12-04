@@ -28,7 +28,6 @@ use super::install_wake;
 use super::{AddRole, absolute};
 use crate::agent_env;
 use crate::exit::Exit;
-use crate::github::api::users::noreply_email;
 use checkout::{step_git, step_work_dir};
 use next::{after_start_lines, after_wake_line, approve_line};
 use output::{Run, TOTAL, redact, say};
@@ -192,7 +191,7 @@ fn run_steps(p: &Plan) -> u8 {
         }
         Err(f) => return run.fail(f),
     };
-    let email = noreply_email(&login, &id);
+    let email = crate::base::Login::of(&login).noreply_email(&id);
 
     match step_work_dir(p, &mut run, &shim, &login) {
         Ok(r) => say(5, "work dir", &r),

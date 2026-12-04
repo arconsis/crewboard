@@ -17,21 +17,3 @@ pub fn get(client: &Client, login: &str) -> Result<User, GhError> {
         kind: s("type"),
     })
 }
-
-/// The e-mail that GitHub accepts for an account: `<id>+<login>@users.noreply.github.com`.
-pub fn noreply_email(login: &str, id: &str) -> String {
-    format!("{id}+{login}@users.noreply.github.com")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_noreply_email_has_the_id_first() {
-        assert_eq!(
-            noreply_email("crew-bot", "4242"),
-            "4242+crew-bot@users.noreply.github.com"
-        );
-    }
-}

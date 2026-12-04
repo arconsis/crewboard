@@ -60,6 +60,12 @@ Fixed:
 
 Changed:
 
+- Code: the e-mail format of an account for commits (`<id>+<login>@users.noreply.github.com`)
+  is `base::Login::noreply_email`, a pure function next to the compare of logins; it was in the
+  GitHub API module. `agent add`, the gh shim and `doctor --setup` call it there. The ratchet
+  of `tests/layering.rs` also marks a raw read of who the token belongs to (`.get("user")`), so
+  `doctor.rs` stays on its list until that read moves. The list of files outside `src/github/`
+  that name a GitHub call went from 8 to 6. No behaviour changes.
 - Code: the reads of accounts and of the token are behind the new trait `Identity`
   (`src/backend/identity.rs`, implemented in `src/github/identity.rs`): who the token belongs
   to (login and user id), the scopes of the token, an account by its login, the write access
