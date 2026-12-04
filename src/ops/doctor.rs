@@ -1015,7 +1015,7 @@ fn without_join_hint(message: &str) -> String {
         .to_string()
 }
 
-/// The token: its login and, for a classic token, its scopes. Returns the client and the login if
+/// The token: its login, its user id and, for a classic token, its scopes. Returns the client and the login if
 /// the token is one the board allows.
 fn check_token(
     rep: &mut SetupReport,
@@ -1029,10 +1029,12 @@ fn check_token(
     );
     let token = new_client().and_then(|c| -> CbResult<_> {
         let login = c.me()?;
-        Ok((c, login))
+        // the id of the same `GET /user` answer, cached on the client: no second request
+        let id = c.my_id()?;
+        Ok((c, login, id))
     });
     match token {
-        Ok((c, login)) => match super::judge_agent(&login, cfg) {
+        Ok((c, login, id)) => match super::judge_agent_token(&login, id, cfg) {
             Ok(()) => {
                 let who = match &cfg.crew_login {
                     _ if cfg.insecure_one_account => format!(
@@ -1293,9 +1295,15 @@ fn check_board_side(
     let v = match super::load_world(&ctx, std::slice::from_ref(&agent.item_id), &mut cache) {
         Ok(w) => {
             // the group of this registry read (spec/security-details#maintainers): a token of a
-            // maintainer in an agent dir, and a maintainer that is an agent's account
+            // maintainer in an agent dir, and a maintainer that is an agent's account. The check is
+            // by login and by user id, as every agent command checks it: a maintainer that
+            // renamed the account keeps the pinned id (the id is cached: no second request).
             if let Some(login) = account
-                && let Err(e) = super::judge_agent(login, &ctx.cfg)
+                && let Err(e) = ctx
+                    .client
+                    .my_id()
+                    .map_err(CbError::from)
+                    .and_then(|id| super::judge_agent_token(login, id, &ctx.cfg))
             {
                 rep.push(
                     "maintainer token",

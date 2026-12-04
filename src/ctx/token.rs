@@ -217,8 +217,14 @@ pub fn require_agent(client: &Client, cfg: &BoardConfig) -> CbResult<()> {
         return Ok(());
     }
     let viewer = client.me()?;
-    judge_agent(&viewer, cfg)?;
-    judge_agent_id(&viewer, client.my_id()?, cfg)
+    judge_agent_token(&viewer, client.my_id()?, cfg)
+}
+
+/// The token of an agent by its login ([`judge_agent`]) and then by its user id
+/// (`judge_agent_id`): the one check of [`require_agent`] and of `doctor --setup`. Pure.
+pub fn judge_agent_token(viewer: &str, id: Option<u64>, cfg: &BoardConfig) -> CbResult<()> {
+    judge_agent(viewer, cfg)?;
+    judge_agent_id(viewer, id, cfg)
 }
 
 /// The user id of an agent token against the pinned ids of the group: a maintainer that renamed
@@ -463,6 +469,40 @@ mod tests {
         let mut t = b.clone();
         t.insecure_one_account = true;
         assert!(judge_agent_id("dev-a", None, &t).is_ok());
+    }
+
+    #[test]
+    fn the_agent_token_check_is_the_login_and_then_the_user_id() {
+        let b = listed(board(None));
+        let rule = |r: CbResult<()>| match r {
+            Err(CbError::Refused(r)) => r.rule.as_str().to_string(),
+            other => format!("{other:?}"),
+        };
+        // by login: a maintainer, whatever the id
+        assert_eq!(
+            rule(judge_agent_token("maint-a", Some(9), &b)),
+            "agent-uses-owner-token"
+        );
+        // by id: a renamed maintainer, a renamed root owner, a token without a user id
+        assert_eq!(
+            rule(judge_agent_token("new-login", Some(501), &b)),
+            "agent-uses-owner-token"
+        );
+        let mut pinned = board(None);
+        pinned.owner_id = Some(7);
+        assert_eq!(
+            rule(judge_agent_token("renamed-login", Some(7), &pinned)),
+            "agent-uses-owner-token"
+        );
+        assert_eq!(
+            rule(judge_agent_token("dev-a", None, &b)),
+            "agent-uses-owner-token"
+        );
+        // control: an agent account passes; the trial passes anything
+        assert!(judge_agent_token("dev-a", Some(9), &b).is_ok());
+        let mut t = b.clone();
+        t.insecure_one_account = true;
+        assert!(judge_agent_token("maint-a", None, &t).is_ok());
     }
 
     #[test]
