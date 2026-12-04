@@ -235,6 +235,7 @@ const TRACES: &[&str] = &[
     "close-owner-merge",
     "close-why",
     "doctor-readiness",
+    "doctor-repo-move",
     "doctor-setup",
     "done",
     "done-paths-ignored",
@@ -984,6 +985,47 @@ fn the_calls_of_doctor_setup() {
             assert!(
                 o.stdout
                     .contains("acts as fake-crew, the shared agent account"),
+                "{}",
+                o.all()
+            );
+        },
+    );
+    no_unhandled(&fake);
+}
+
+/// `doctor --repo-move` of the owner after the repo moved: it reads AUTHORITY.md of the new
+/// name, the registry, the open ticket issues and a page of the newest closed ones, and the
+/// comments of each issue. Read only.
+#[test]
+fn the_calls_of_doctor_repo_move() {
+    use crate::support::authority::{NEEDS_OWNER_ALL, authority_with};
+    const NEW: &str = "new-owner/new-repo";
+    let (fake, c, b) = crew();
+    fake.file("AUTHORITY.md", AUTHORITY);
+    let t = ticket(&fake, "trace: repo move", true);
+    let ts = t.to_string();
+    run_ok(&fake, &c, &["assign", &ts, "--to", &b.name]);
+    run_ok(&fake, &b, &["take", &ts]);
+    fake.rename_repo(NEW);
+    fake.retarget_agent(&c, NEW);
+    fake.retarget_agent(&b, NEW);
+    let until = crewboard::clock::format_ts(crewboard::clock::now_epoch() + 3600);
+    let extra = format!("former_repos:\n  - {{ name: {REPO}, until: {until} }}\n");
+    fake.file_in(
+        NEW,
+        "AUTHORITY.md",
+        &authority_with("fake-owner", NEEDS_OWNER_ALL, &extra),
+    );
+    let dir = fake.owner_dir_for(NEW);
+    traced(
+        || fake.requests(),
+        "doctor-repo-move",
+        &[],
+        || {
+            let o = fake.run(dir.path(), &["doctor", "--repo-move"]);
+            assert_eq!(o.code, 0, "{}", o.all());
+            assert!(
+                o.stdout.contains("current name new-owner/new-repo"),
                 "{}",
                 o.all()
             );
