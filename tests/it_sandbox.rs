@@ -1304,7 +1304,7 @@ fn it_new_item_is_readable_by_id_whether_or_not_the_listing_shows_it() {
 
 #[test]
 #[ignore = "needs CREWBOARD_IT=1 and a sandbox board"]
-fn it_adding_an_option_keeps_item_values_and_a_list_without_ids_is_refused() {
+fn it_adding_an_option_keeps_item_values_and_a_dropped_option_is_carried_back() {
     let _g = it!();
     let mut ctx = owner_ctx();
     let mut c = Cleanup::new();
@@ -1374,21 +1374,24 @@ fn it_adding_an_option_keeps_item_values_and_a_list_without_ids_is_refused() {
         "item value must survive"
     );
 
-    // 2. a list that drops an earlier id is refused BEFORE any write
+    // 2. a list that drops an earlier option loses nothing: the writer reads the list right
+    //    before the write and carries every option that the caller did not name (a second
+    //    writer may have added it; spec/board#fields), so "one" keeps its id and its place
     let lossy: Vec<_> = merged.iter().filter(|d| d.name != "one").cloned().collect();
     let (board, client) = ctx.board_and_client();
-    let e = board
-        .write_options(client, Scratch(&name), &lossy)
-        .unwrap_err();
-    assert!(e.to_string().contains("option-id-lost"), "{e}");
-    let still = ctx
-        .board
-        .read_options(ctx.client(), Scratch(&name))
-        .unwrap();
+    let carried = board.write_options(client, Scratch(&name), &lossy).unwrap();
+    assert_eq!(carried.len(), 3, "{carried:?}");
+    for b in &before {
+        assert!(
+            carried.iter().any(|a| a.id == b.id),
+            "option id {} lost by a list that did not name it",
+            b.id
+        );
+    }
     assert_eq!(
-        still.len(),
-        3,
-        "the refused write must not have changed anything"
+        scratch_value(&ctx, item.as_str(), &name).as_deref(),
+        Some("two"),
+        "item value must survive a list that drops another option"
     );
 
     // 3. control: the raw write without ids DOES clear the value, so the
