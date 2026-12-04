@@ -54,6 +54,9 @@ pub fn dir_names(
         .unwrap_or_default())
 }
 
+/// The reason of [`decode_contents`] for an answer without content.
+pub(crate) const NO_CONTENT: &str = "has no content";
+
 /// The text of a file from the answer of the contents API: base64 in lines, UTF-8 inside. The
 /// one decoder for every read of a repo file. `Err` holds the reason as text that completes
 /// `<file> ...`: no content (a directory, or a file over the 1 MB limit of the API, which
@@ -68,7 +71,7 @@ pub(crate) fn decode_contents(body: &Value) -> Result<String, String> {
             .and_then(Value::as_str)
             .is_none_or(|e| e == "base64")
     }) else {
-        return Err("has no content".to_string());
+        return Err(NO_CONTENT.to_string());
     };
     let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
     let bytes = STANDARD
