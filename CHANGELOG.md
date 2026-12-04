@@ -39,6 +39,15 @@ Changed:
   `backend`, and the page bound `MAX_PAGES` of a list read is in `base`. No behaviour changes
   for the CLI. For code that uses the library target (the crate is not published): the path
   `crewboard::github::GhError` is removed, and the error type has no public path now.
+- Code: `tests/layering.rs` holds the end state of the backend seam as named lists that fail in
+  both directions (a new entry and an entry that is not true any more), so each list can only
+  shrink: the 19 files outside `src/github/` that name a concrete GitHub type (7 for good, each
+  with its reason, and 12 until every command reads through the traits; the about 130 uses of
+  `ctx.client()` that do not name the type wait for that too), and the exact
+  `github` items of each of the 17 files of the command layer (`ops/`, `services/`, `ctx/`; none
+  in `wake/`). A new test keeps `domain`, `events`, `registry`, `rules` and `ticket` free of the
+  backend and of the commands. `src/board.rs` names no `github` item now: `init` imports
+  `default_color` and `graphql_root` from `src/github/board.rs`. No behaviour changes.
 
 ## v0.20.2 (2026-12-04)
 

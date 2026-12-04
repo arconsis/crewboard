@@ -18,12 +18,13 @@ use crate::backend::optional;
 use crate::backend::record::{IssueState, IssueSummary, Record};
 use crate::base::BackendError;
 use crate::base::ids;
-use crate::board::{Board, OwnerInfo, OwnerKind, default_color, graphql_root, owner_info};
+use crate::board::{Board, OwnerInfo, OwnerKind, owner_info};
 use crate::config::{
     BoardConfig, INITIATIVE_FILE, merge_init_keys, split_repo, valid_initiative_name,
 };
 use crate::error::{CbError, CbResult};
 use crate::github::Client;
+use crate::github::board::{default_color, graphql_root};
 use crate::github::projects;
 use crate::github::setup::{self, FileWrite, Made};
 use crate::rules::fields::Field;
