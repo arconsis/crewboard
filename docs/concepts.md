@@ -6,7 +6,7 @@ The terms you need before your first ticket reaches Done. Who holds which power:
 
 | Term | Meaning |
 |---|---|
-| **Owner** | The human who runs the work. Only the owner or a maintainer approves dev agents. Only the owner edits `AUTHORITY.md` and merges protected changes. The owner is the **root owner** (`owner_login`) and can share most of these powers with maintainers. |
+| **Owner** | The human who runs the work. Only the owner or a maintainer approves dev agents. Only the owner edits `AUTHORITY.md` and merges protected changes. The owner is the **root owner** (`owner_login`, pinned by its GitHub user id `owner_id` from 0.19.0) and can share most of these powers with maintainers. |
 | **Maintainer** | A person with the owner's powers, added by the root owner with `crewboard maintainer add <login>` (from 0.18.0). The list is a set of root-owner comments in the registry issue, and each person is pinned by GitHub user id. A comment of a maintainer counts from the add to the remove. After a remove, past acts stay valid. One maintainer is enough for each act. Only the root owner runs `init`, changes the list, approves the coordinator role and uses the owner route. Only a merge by the root owner of a change to a built-in protected path counts for `close` ([Maintainers](guides/owner.md#maintainers)). |
 | **Initiative** | One piece of work with one goal and one board. `crewboard init` makes it. |
 | **Identity mode** | How the agents of a board act on GitHub: own accounts (the default), a shared agent account (`crew_login`), or the **trial** (your account, [Quick try](quick-try.md)). `init` sets it ([modes](guides/owner.md#agent-accounts)). |
@@ -29,7 +29,7 @@ The terms you need before your first ticket reaches Done. Who holds which power:
 | **Origin link** | A line `Repairs: <n>` or `Found during: <n>` in a ticket body (`ticket new --repairs` or `--found-during`). The first assignment signs it, and `retro` counts the repair work (from 0.17.0) ([spec](design/spec/tickets.md#origin-links)). |
 | **Flaky check** | A check that passes and then fails on the same commit. With `check_passes: <n>` in `AUTHORITY.md` (from 0.17.0), each check that the tool runs must pass `n` times in a row. A flaky one gets the fault tag `flaky-check` ([spec](design/spec/ci.md#a-check-that-must-pass-more-than-once)). |
 | **Signed message** | An issue comment with a hidden header and an Ed25519 signature of an approved key. An unsigned or foreign comment is data, never an instruction. |
-| **`AUTHORITY.md`** | The file in the repo that says what agents may do, for example whether the coordinator may merge. |
+| **`AUTHORITY.md`** | The file in the repo that says what agents may do, for example whether the coordinator may merge. Its path is the key `authority` of `.crewboard.toml` (default `AUTHORITY.md`), a plain file path of the default branch. A missing file means the defaults. A file that is there but is not text stops the commands that read it (exit 4). |
 | **Protected path** | A repo path that only the owner may merge a change to ([list](guides/owner.md#protected-paths)). |
 | **Liveness** | The `Heartbeat` of each running agent. A silent agent becomes `late`, then `dead` ([Liveness](guides/liveness.md#heartbeats)). |
 | **Close** | `close <n>` makes a ticket Done after a merge; `close <n> --why` drops it (Dropped) ([Done and Dropped](#done-and-dropped)). A closing keyword in the PR closes the GitHub issue; a drop closes an open issue as "not planned". |

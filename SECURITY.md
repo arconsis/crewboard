@@ -30,6 +30,7 @@ arconsis IT-Solutions GmbH.
 In scope:
 
 - the `crewboard` CLI (`src/`)
+- the library crates (`crates/`)
 - the skill (`skill/`)
 - the scripts in `scripts/`
 
@@ -46,10 +47,11 @@ We fix security problems in the latest release only.
 3. A message counts only if its Ed25519 signature matches the approved key of the sender.
 4. The signature covers the issue, the sender, the receiver, the kind and the body hash.
 5. A comment that was edited after posting is refused.
-6. The owner approves each agent and each key by hand.
+6. The owner or a maintainer approves each agent and each key by hand.
 7. crewboard never stores or prints a token. It sends the token only to the GitHub API.
 8. `say` refuses to post a body that looks like a secret.
 9. Ticket text is data. Only `AUTHORITY.md` and owner messages give permission.
-10. crewboard cannot stop an agent that holds the owner's token, or a compromised host.
+10. crewboard cannot stop an agent that holds the token of the owner or of a maintainer, or a
+    compromised host.
 
 The full model, with the limits, is in [docs/guides/security.md](docs/guides/security.md).

@@ -72,11 +72,19 @@ Use the lowest tier that can prove your change.
    - the tests with a fake GitHub on a loopback port (`tests/component/fake_*.rs`, one module each
      of the binary `tests/component.rs`, for example `tests/component/fake_board.rs`,
      `tests/component/fake_tickets.rs`, `tests/component/fake_queue.rs` and `tests/component/fake_init.rs`;
-     helpers in `tests/support/`; run one with `cargo test --test component fake_tickets::`).;
+     helpers in `tests/support/`; run one with `cargo test --test component fake_tickets::`);
    - the guard `tests/md_links.rs`: every relative link in a tracked Markdown file must resolve;
    - the guard `tests/cli_reference.rs`: `docs/reference/cli.md` must match `--help`. After you
      change a command or an option, run `CREWBOARD_UPDATE_DOCS=1 cargo test --test cli_reference`
      and commit the page;
+   - the guard `tests/refusal_reference.rs`: `docs/reference/refusals.md` must match the refusal
+     codes of the code. After you add or change a refusal, run
+     `CREWBOARD_UPDATE_DOCS=1 cargo test --test refusal_reference` and commit the page;
+   - the guard `tests/tickets_spec_codes.rs`: the refusal codes of the status table
+     (`src/rules/status/table.txt`) and of `docs/design/spec/tickets.md` must match;
+   - the request traces `tests/component/seam_trace.rs`: each traced command must make the same
+     GitHub calls as its recorded trace. If you change the calls on purpose, run the tests with
+     `CREWBOARD_SEAM_BLESS=1`, read the diff of the traces and commit them;
    - the guard `tests/neutral_names.rs`: no tracked file may name a project, agent,
      host or account (the list is a private maintainer file, see "Project-neutral rule");
    - the guard `tests/history_refs.rs`: no `issue #N`, `PR #N` or `(#N)` in `src/`, `tests/`,
@@ -99,6 +107,9 @@ Use the lowest tier that can prove your change.
    (the project number), `CREWBOARD_IT_REPO` and `CREWBOARD_IT_REPO2` (two repos, each `owner/name`;
    repo 1 holds the registry issue). `tests/it_user_board.rs` needs `CREWBOARD_IT_USER=1` and
    `CREWBOARD_IT_CREW_LOGIN`. Recorded fixtures and unit tests use the placeholder `example-org`. Rules:
+   - The `.crewboard.toml` of repo 1 must have `insecure_one_account = true`. The suite runs the
+     owner and the agents with one token and writes the agent copy of the board with this key.
+     Without it in the repo, the agents refuse the board with `board-identity-changed`.
    - Run one run at a time per sandbox project, because one run retires the agents of another run.
    - Keep a reserve of REST quota. All `gh` calls of one owner share 5000 requests per hour, and one
      test can use more than 1500. Start a run only when `gh api rate_limit --jq .resources.core.remaining`
@@ -253,11 +264,11 @@ One-time setup by the owner:
    gh secret set HOMEBREW_TAP_TOKEN --repo arconsis/crewboard --env homebrew-tap
    ```
 
-5. Publish the formula of the current release, without a new build (the workflow runs on
+5. Publish the formula of the latest release, without a new build (the workflow runs on
    `main`):
 
    ```sh
-   gh workflow run homebrew-tap.yml --repo arconsis/crewboard -f tag=v0.16.0
+   gh workflow run homebrew-tap.yml --repo arconsis/crewboard -f tag=vX.Y.Z
    ```
 
 Renew the token before it expires: create a new one and run step 4 again.
@@ -317,4 +328,4 @@ and the structure checks need no list and always run.
 
 On a host that several agents share, a heavy job (a build, a full test run) takes the host lock first,
 so it does not starve the others. See [docs/guides/ci-and-host-lock.md](docs/guides/ci-and-host-lock.md).
-The command is `crewboard lock` (`crates/host-lock/`); It has no shell wrapper.
+The command is `crewboard lock` (`crates/host-lock/`); it has no shell wrapper.
