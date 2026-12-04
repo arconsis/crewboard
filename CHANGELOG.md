@@ -62,6 +62,12 @@ Changed:
   extensions` names `maintainer`, `retro` and `check`; `agent add --model` names
   `copilot/<model>`. A new guard test, `tests/exit_codes_reference.rs`, compares the exit codes
   page with the exit codes of the code, so the page cannot drift.
+- Tests: two tests failed on a slow host. The late-agent test checked that the heartbeat of a
+  watch was less than 60 s old when the test read it. It now checks that the heartbeat is from
+  after the start of the watch. The maintainer test compares the audit text of two runs. Its
+  fake registry log took its times from the clock at each helper call. So the join of an agent
+  could fall before or after the approval of another agent. The three agents of that test now
+  have fixed times (`FakeBoard::agent_at`, `FakeBoard::joined_as_at`).
 
 ## v0.20.1 (2026-12-04)
 
