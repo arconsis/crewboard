@@ -1015,7 +1015,7 @@ not quiet. A quiet tick writes no such line. `--host-lock` is refused for such a
 grant for `lock run`. `--shim-dir` is refused too: the `gh` shim runs `agent with-env`, which a
 headless config dir refuses inside a wake (below); `gh` reads the token of `--env-file`.
 
-**The runtimes.** Every runtime of `wake` can be the model: `claude`, `codex` and `hermes`.
+**The runtimes.** Every runtime of `wake` can be the model: `claude`, `codex`, `copilot` and `hermes`.
 None is preferred. The limit of the model is the scope and the budget above, which are in
 crewboard and hold for every runtime. The flags of the runtime are an extra layer where the
 runtime has them:
@@ -1024,6 +1024,7 @@ runtime has them:
 |---|---|---|
 | `claude` | `claude -p --permission-mode dontAsk --allowedTools <list> --add-dir <state dir> -- <prompt>` | A list of tools without `Edit` and `Write`: `crewboard`, `git log`, `git show`, `git diff`, `git status`, `gh pr view`, `gh pr diff`, `gh pr checks`, `gh run view`, `gh issue view`, the read tools and the shell helpers of a dev wake. `--allow` adds a tool. The list is no boundary: `git diff --output=<file>` writes a file, for example. |
 | `codex` | `codex exec --sandbox workspace-write -c sandbox_workspace_write.network_access=true --add-dir <config dir> <prompt>` | The flags of a dev wake. Codex has no list of tools: the model can run every program in its sandbox and write in the work dir and the config dir. The config dir holds the local counts and the `headless` key. |
+| `copilot` | `copilot --allow-tool=<list> --deny-tool=write,<config files> --no-ask-user --disable-builtin-mcps --secret-env-vars=COPILOT_GITHUB_TOKEN --disallow-temp-dir --add-dir <state dir> -p <prompt>` | A list of tools without any write: `crewboard`, `git log`, `git show`, `git diff`, `git status`, `git fetch` and the shell helpers of a dev wake; `--deny-tool` denies every write and the config files of the CLI. No rule for `gh`: a rule of the Copilot CLI names only the first subcommand, so `shell(gh pr)` would also allow `gh pr merge`. The model reads a pull request through `crewboard mine` and `git`. `--allow` adds a rule. The model login is `COPILOT_GITHUB_TOKEN` of the env file. |
 | `hermes` | `hermes chat -Q -s crewboard -q <prompt>` | The flags of a dev wake. Hermes has no list of tools and no sandbox flag here: the model can run every program as the OS user. |
 
 `--runtime-flags` replaces the flags of a runtime, and `--model` names its model, as for a dev

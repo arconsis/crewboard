@@ -400,7 +400,7 @@ keys are not read by crewboard; the models read them as the owner's rules.
 ---
 # ENFORCED: crewboard reads these keys and refuses what they forbid
 initiative: payments-v2
-owner: owner-login
+owner: owner-login                  # deprecated: owner_login of .crewboard.toml is the one source
 coordinator_may_create_tickets: true
 coordinator_may_split_tickets: true
 coordinator_may_merge: false        # true only if the owner allows it
@@ -545,14 +545,15 @@ obeyed as written, so an old file does not loosen. crewboard still obeys the fil
 
 The warning names both keys, the winner and the effective rule (needs_owner wins; the coordinator
 may NOT merge; nothing is loosened). Today there is one such pair: `coordinator_may_merge`
-with `merge` in `needs_owner`. Behaviour is unchanged in this release. A later release makes
-`start` refuse a file with this pair (rule `authority-contradicting-keys`), because removing the
-`needs_owner` refusal would loosen the file silently.
+with `merge` in `needs_owner`. Not built: a later release may make `start` refuse a file with
+this pair (rule `authority-contradicting-keys`), because removing the `needs_owner` refusal would
+loosen the file silently.
 
 ### `owner:` and `owner_login`
 
 Two files name the owner: `owner:` in AUTHORITY.md and `owner_login` in `.crewboard.toml`. Every
-trust decision (owner comments, an agent's account must differ from the owner's) reads `owner_login`.
+trust decision (owner comments, an agent's account must differ from the owner's) reads `owner_id`
+of `.crewboard.toml` when it is set, else `owner_login`.
 `owner:` can only agree with it, because `start` refuses a different login
 (`authority-owner-mismatch`, unchanged). Therefore `owner_login` is the one source:
 

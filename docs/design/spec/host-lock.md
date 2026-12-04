@@ -272,7 +272,12 @@ after such a stop and took it over 35 s later (`empty-after-grace`).
    `set -m` branch and no dependence on a `setsid` binary). The group kill of a wake budget stop
    does not reach the job. The caller must not be inside a lock it holds by re-entry (exit 64).
 4. **Budget stop.** `crewboard wake` sends TERM to the wake group and waits (at most 10 s) while any
-   process of the group lives, so that a `run` in it releases its lock. Then it releases the
+   process of the group lives, so that a `run` in it releases its lock. Then it sends KILL, but
+   only to a process that is still the one that got the TERM (the same pid and the same start
+   time), and to the group only while it still has such a member: a pid that an unrelated process
+   took again is left alone. A wait for the wake command that fails counts as a reaped command
+   (the kernel reaped it). `crewboard` sets SIGCHLD back to its default at start, so the wake
+   reaps its own children. Then it releases the
    `--host-lock` dirs of `--agent`, but not a lock whose owner file says `detached=1` or whose pid
    is still alive: that lock belongs to a job, not to the wake.
 5. **Release is atomic.** `release` (and the supervisor at the end of a job) renames the lock dir to a unique name (`<dir>.rel.*`), then

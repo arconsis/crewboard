@@ -309,6 +309,10 @@ GitHub treats a repo name `<owner>/<repo>` case-insensitively: `Acme/Widgets` an
 
 ## Owner messages
 
+"The owner's account" on this page is the root owner (the account of `owner_id`, else of
+`owner_login`) or a maintainer, for a comment inside its stretch from the add to the remove
+([Maintainers](security-details.md#maintainers)).
+
 - A comment by the owner's account without a crewboard header is an owner message, in
   every phase.
 - A comment by the owner's account WITH a crewboard header is an agent message, in every

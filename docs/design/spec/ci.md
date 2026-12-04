@@ -39,7 +39,11 @@ made before a CI change gets no run until it merges the base branch.
 `pull_request` to the base branch. The reader covers `on: push`, `on: [push, pull_request]`,
 a block list, `on: {push: {branches: [...]}}`, the block form, `branches-ignore`, `!` patterns,
 and the globs `*` and `**`. A form that it cannot read gives the warning "cannot confirm", never a
-sure "no trigger". A read error is a warning too; the check never stops `init` or `start`.
+sure "no trigger". A read error is a warning too; the check never stops `init` or `start`. A
+listed workflow file that is not text (a directory, a submodule, a symlink that is not to a file,
+a file over the 1 MB limit of the contents API, text that is not UTF-8) is such a read error,
+never an empty file: `warning: cannot read the workflows of <repo> (<reason>)`, where the reason
+names the file, for example `workflow big.yml has no content (...)`.
 
 The `done` refusal `evidence-ci-missing` (and the `verify` failure) names the likely cause: no
 workflow ran for the SHA; check the triggers for `<dev_branch_prefix>**`; merge the base branch
@@ -86,8 +90,10 @@ times in one day. crewboard can see this case for itself.
      run of an external CI);
    - the PR has at most 300 files (GitHub judges `paths` filters on at most 300 changed files);
      the old paths of renamed files count as changed files too;
-   - the reader understood every workflow file at the head SHA (no "cannot confirm"), and no
-     workflow has an event that is not in GitHub's event list;
+   - every workflow file at the head SHA could be read as text, the reader understood each one
+     (no "cannot confirm"), and no workflow has an event that is not in GitHub's event list. A
+     file that is not text refuses with `the workflows of <repo> cannot be read (... workflow
+     <name> has no content ...)`;
    - at least one workflow runs for the PR by its event and branch filter (`push` with the PR
      branch; `pull_request` and `pull_request_target` with the base branch). Without one, CI is
      missing, not skipped;

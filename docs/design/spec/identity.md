@@ -56,14 +56,17 @@ every agent command refuses the owner's token, and `start` refuses a token of an
 that the registry bound to the agent (phase 1b). See
 [Token handling](security-details.md#token-handling).
 
-**The owner token.** An owner command (`init`, `approve`, `audit`, and `pause`, `resume`, `stop`
-and `agent profile set` with `--agent`) runs with the owner's own `gh` login. It reads the
+**The owner token.** An owner command (`init`, `approve`, `audit`, `move`, and `pause`, `resume`,
+`stop` and `agent profile set` with `--agent`) runs with the owner's own `gh` login. It reads the
 `--env-file` of the call, else the output of `gh auth token`; it runs `gh` without the four token
 variables. It ignores `GH_TOKEN` and `GITHUB_TOKEN`, and prints one note on standard error that
 names a token variable that was set (never its value). So an agent token in the owner's terminal
 never decides who an owner command acts as. The owner command then reads `GET /user` and refuses
-a login that is not the board owner (`owner-command-not-owner`): the `owner_login` of the board
-config, or for `init` the owner that it is about to write. In an agent dir without
+an account that is neither the root owner nor a maintainer (`owner-command-not-owner`). The root
+owner is the account of `owner_id` of the board config, else of `owner_login`; a maintainer counts
+in its stretch from the add to the remove
+([Maintainers](security-details.md#maintainers)). `init` and `maintainer add|remove` accept the
+root owner only; for `init` it is the owner that it is about to write. In an agent dir without
 `--env-file`, an owner command keeps the order of an agent command (`agent.env`, else a token
 variable, else `owner-token-in-agent-dir`) and never runs `gh`: there the login of `gh` is the
 owner's, and an agent must not reach it through crewboard. A plain dir has no `agent.env`, so no
