@@ -4,6 +4,15 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Fixed:
+
+- Build: two checkouts (git worktrees) that share one `CARGO_TARGET_DIR` share the output of
+  `build.rs`, and cargo does not run it again for the other checkout. The skill table named
+  each skill file by its absolute path, so a build in one checkout could embed the skill of the
+  other, or fail with `couldn't read <other checkout>/skill/...` when that checkout was removed.
+  The table now names each file by `env!("CARGO_MANIFEST_DIR")`, so a compile reads the skill of
+  its own checkout. Release builds were not affected.
+
 ## v0.20.1 (2026-12-04)
 
 A security release. Run `crewboard update` on every host. Nothing changes on the board for a
