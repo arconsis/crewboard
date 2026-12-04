@@ -1,0 +1,5 @@
+GET /repos/new-owner/new-repo/contents/AUTHORITY.md
+GET /repos/new-owner/new-repo/issues/1/comments?per_page=100
+GET /repos/new-owner/new-repo/issues?labels=crew:work&per_page=100&state=open
+GET /repos/new-owner/new-repo/issues?direction=desc&labels=crew:work&per_page=20&sort=updated&state=closed
+GET /repos/new-owner/new-repo/issues/10/comments?per_page=100
