@@ -159,7 +159,10 @@ pub(crate) fn permission(client: &Client, repo: &str, login: &str) -> Result<Str
         .to_string())
 }
 
-/// The REST root of the owner of a project.
+/// The REST root of the owner of a project: `orgs/<login>` or `users/<login>`. Both the field
+/// list and the view creation take the LOGIN. GitHub's docs name the user form
+/// `POST /users/{user_id}/projectsV2/{n}/views`, but the numeric id answers 404 and the login
+/// works (verified live on 2026-10-16 against a user-owned project).
 fn owner_base(kind: &OwnerKind, login: &str) -> String {
     match kind {
         OwnerKind::Org => format!("orgs/{login}"),
