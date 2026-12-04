@@ -156,53 +156,67 @@ modules on the `ops` list of `tests/layering.rs`.
 ### GitHub
 
 GitHub is the one backend. What crewboard needs from it, fact by fact, is in the
-[backend contract](backend-contract.md). A seam of traits is built in steps in `src/backend/`:
-a trait there names no path and no call of GitHub, and `src/github/` implements it. The first
-trait is `Checks` (`src/backend/checks.rs`, implemented in `src/github/checks.rs`): the reads of
-the checks of a commit, and of the workflow files and branch rules that decide whether checks
-run and are required. The results of the checks are typed values (`src/base/ci.rs`: a run, a
-check run, the combined status, one status), so the judgement in `src/domain/ci/evaluate.rs`
-reads no JSON key of GitHub; the parsers are in `src/github/checks.rs`.
-The second is `Hosting` (`src/backend/hosting.rs`, implemented in `src/github/hosting.rs`): the
-trust root (a file of the default branch, which takes no ref argument, and the reads of the
-branch guard), the reads of a pull request, the merge at the verified SHA and the delete of a branch, and four
-reads of a repo (how far a commit is behind a branch, the first branch that starts with a text,
-the default branch, the files of a comparison), one file of a repo and the names in a
-directory, the commits of the default branch from a time on, and the reads and the creation of
-the rule of the default branch that `init` makes.
-The third is `BoardStore` (`src/backend/board.rs`, implemented in `src/github/board.rs`): the
-reads and the writes of the board and the calls for the built-in workflows of the project. An
-item of the board is named by an `ItemId` (`src/base/item_id.rs`), not by free text; it is
-stored as plain text in the agent config, the join body and the state file.
+[backend contract](backend-contract.md).
+
+**The seam.** Five traits in `src/backend/` name what the commands need from the server. A trait
+there names no path and no call of GitHub, and the production code of `src/backend/` imports only
+`base`. In production each trait is implemented in one adapter file of `src/github/`:
+
+| Trait | What it covers | Adapter |
+|---|---|---|
+| `Record` (`src/backend/record.rs`) | An issue: read, create, write the body, reopen, close, the lists by label, the pull requests that refer to it, the labels. The comments: of one issue and the feed of a repo (both with an ETag), the edit history, post, edit and delete. | `src/github/record.rs`, `src/github/comments.rs` |
+| `Identity` (`src/backend/identity.rs`) | Who the token belongs to (login and user id), its scopes, an account by its login, the write access to a repo, the request budget. The compare of logins and user ids stays in `base` and in the callers. | `src/github/identity.rs` |
+| `Hosting` (`src/backend/hosting.rs`) | The trust root (a file of the default branch, with no ref argument, and the reads of the branch guard), a pull request and its files, the merge at the verified SHA, the delete of a branch, reads of a repo (a file, a directory, a comparison, the branches, the commits from a time on), and the rule of the default branch that `init` makes. | `src/github/hosting.rs` |
+| `Checks` (`src/backend/checks.rs`) | The results of the checks of a commit as typed values (`src/base/ci.rs`), so the judgement in `src/domain/ci/evaluate.rs` reads no JSON key of GitHub; the workflow files and branch rules that decide whether checks run and are required. | `src/github/checks.rs` |
+| `BoardStore` (`src/backend/board.rs`) | The reads and the writes of the board and the built-in workflows of the project. An item is named by an `ItemId` (`src/base/item_id.rs`), stored as plain text. | `src/github/board.rs` |
+
 `Board` (`src/board.rs`) is the one caller of a write of a value, a row or an option list, and
-it checks the rules first. The delete of a built-in workflow has no rule of the crew; its one
-caller is `src/builtin_workflows.rs`. A status update is posted from one file,
-`src/ops/report_status.rs`.
-The fourth is `Record` (`src/backend/record.rs`, implemented in `src/github/record.rs`). It has
-the calls for an issue that the ticket commands make: the read, the creation, the write of the
-body, the reopen, the close, the lists by label, the pull requests that refer to an issue, and
-the label calls of `src/labels.rs`, the issue lists of `doctor --repo-move`, and the comments:
-the comments of one issue and the comment feed of a repo (both with an ETag), the edit history
-of comments, and post, edit and delete of a comment (`src/github/comments.rs`). Not behind it
-yet: the issue and label calls of `init` and `selftest`.
-The fifth is `Identity` (`src/backend/identity.rs`, implemented in `src/github/identity.rs`):
-who the token belongs to (login and user id), the scopes of the token, an account by its login,
-the write access of the token to a repo, and the request budget. The compare of logins and
-user ids stays with the callers and in `base`. Not behind it yet: the read of who the token
-belongs to in `selftest`, and the account read of `init --crew-login` (through
-`src/github/setup.rs`).
-A second implementation of the five traits is the memory backend
-(`src/backend/memory.rs`); a method that it does not model fails with "is not modelled". Only the unit tests of the crate compile it (`#[cfg(test)]`; a release
-build never has it, and `tests/layering.rs` checks the gate). It holds issues, comments and one
-board in maps, logs each call, and lets a test edit or delete a comment as another account or
-fail the next call. `src/backend/contract_tests.rs` runs the same cases on it and on the GitHub
-adapter (on a loopback server): the comments, and the repo, its pull requests and the token. So
-the two cannot drift. It sits beside the HTTP fake
-of `tests/support`, which stays the proof of the adapter and of the binary.
-Every other read and every write still calls GitHub directly.
-`tests/layering.rs` lists the files outside `src/github/` that name a GitHub call; the list may
-only get shorter. A file that calls GitHub for another purpose is a named exception there, with
-its reason: `update_cmd.rs` has its own client for the release download of crewboard.
+it checks the rules of the crew first. The delete of a built-in workflow has one caller,
+`src/builtin_workflows.rs`, and a status update is posted from `src/ops/report_status.rs` only.
+A context loads only from a `Backend` (`src/ctx/backend.rs`): `Backend::agent` and
+`Backend::owner` are the only ways to make one, so every context has a client from one of the
+two orders of a token.
+
+**The memory backend.** `src/backend/memory.rs` implements the five traits for the unit tests of
+the crate only (`#[cfg(test)]`; a release build never has it). It holds issues, comments, one
+board, pull requests, files, check results and accounts, and the login, user id and scopes of
+the token, logs each call, and lets a
+test edit or delete a comment as another account, move the head of a pull request or fail a
+call. A method that it does not model returns the error "memory backend: <call> is not
+modelled"; the three methods without an error type (`branch_protected`, `branch_has_rules`,
+`rule_state`) and `Checks::counted` panic with that text. None of them gives a default. `src/backend/contract_tests.rs` runs two lists of cases (the comments; the
+repo, its pull requests, its checks and the token) on it and on the GitHub adapter over a
+loopback server, so the two cannot drift. It sits beside the HTTP fake of `tests/support`,
+which stays the proof of the adapter and of the binary.
+
+**What still names GitHub.** The commands still hold the concrete client (`Ctx::client`), so
+the seam is not closed. `tests/layering.rs` keeps the rest as named lists. Each list fails
+for a new entry and for an entry that is not true any more, so it can only shrink:
+
+- Rule 1, `rule1_only_the_named_files_name_a_concrete_github_type`: the files outside
+  `src/github/` that name `Client`, `Rest`, `paging` or `reqwest`. Seven for good, each with its
+  reason (`PERMANENT_GITHUB_TYPES`: the client of a context, the check of a token that
+  `crew-token` was given, the read of the board file with the token of `agent add --env-file`,
+  the three setup files of `init`, the release download of `update`), and twelve that only the
+  stage below would remove (`WAITS_FOR_THE_CTX_STAGE`).
+- Rule 2, `no_new_file_outside_the_github_module_names_a_github_call`: no file outside
+  `src/github/` names a REST path, a GraphQL call or a raw call of the client, except
+  `src/ops/selftest.rs` (it waits for a decision of the owner) and `src/ops/update_cmd.rs`.
+- Rule 3, `the_backend_seam_imports_only_base`.
+- Rule 4, `rule4_the_command_layer_names_only_the_listed_github_items`: each file of `ops/`,
+  `services/`, `ctx/`, `wake/` and `board.rs` names exactly the `github` items of its line in
+  `COMMAND_LAYER_GITHUB_ITEMS`. `wake/` and `board.rs` name none.
+- Rule 5, `rule5_the_judging_modules_import_no_backend_and_no_command`: `domain`, `events`,
+  `registry`, `rules` and `ticket` import no backend and no command.
+- Rule 6, `the_memory_backend_is_compiled_only_for_the_unit_tests`, and
+  `each_seam_trait_has_one_production_implementation_the_github_adapter`.
+- `the_uses_of_the_concrete_client_of_a_context_only_go_down` counts the uses of `ctx.client()`
+  and `ctx.board_and_client()` outside `src/ctx/` and `src/github/` (about 130).
+
+**A follow-up, not started.** The stage "`Ctx` over `&dyn` backends" would give each command the
+traits instead of the client: about 130 call sites. It would empty `WAITS_FOR_THE_CTX_STAGE` and
+let a whole command run on the memory backend. The owner decides whether it is done; it is not
+a planned step.
 
 - `src/github/mod.rs`: the client for GraphQL and REST.
   - A GraphQL answer with HTTP 200 and an `errors` array is a failure.
