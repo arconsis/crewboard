@@ -19,11 +19,20 @@ use crate::backend::board::{
     BoardSchema, BoardStore, CellValue, Draft, FieldInfo, IssueBody, ItemId, ItemSnapshot,
     ListedValue, Missing, OptionInfo, OptionInput, OwnerInfo, OwnerKind, StatusUpdate, Workflow,
 };
+use crate::backend::checks::{
+    CheckRun, Checks, CombinedStatus, RulesRead, Run, Shaped, SourceRead, StatusItem,
+};
+use crate::backend::hosting::{
+    BranchDelete, BranchMatch, CommitInfo, Hosting, Listed, OpenPullPages, Order, Pull, PullFile,
+    PullSummary, RepoFile,
+};
+use crate::backend::identity::{Account, Identity, RateLimit};
 use crate::backend::record::{
     CloseReason, CommentData, CommentsRead, EditHistory, EditorData, IssueInfo, IssueState,
     IssueSummary, PostedComment, Record, ReferringPulls,
 };
 use crate::base::BackendError;
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -140,7 +149,7 @@ struct MemBoard {
 #[derive(Debug)]
 struct State {
     me: String,
-    me_id: u64,
+    me_id: Option<u64>,
     clock: i64,
     next: u64,
     fail_next: Option<BackendError>,
@@ -151,6 +160,39 @@ struct State {
     labels: BTreeMap<String, BTreeSet<String>>,
     comments: BTreeMap<u64, MemComment>,
     board: Option<MemBoard>,
+    host: Host,
+}
+
+/// The facts of the repos, their pull requests, their checks and of the token (`Hosting`,
+/// `Checks`, `Identity`).
+#[derive(Debug, Default)]
+struct Host {
+    scopes: Option<String>,
+    /// login -> user id (`None`: the account has no id, a bot)
+    accounts: BTreeMap<String, Option<u64>>,
+    push: BTreeMap<String, Option<bool>>,
+    default_branch: BTreeMap<String, String>,
+    branches: BTreeSet<(String, String)>,
+    pulls: BTreeMap<(String, u64), Pull>,
+    behind: BTreeMap<(String, String, String), u64>,
+    /// (repo, ref, path) -> text, or why there is none; the ref of the default branch is its name
+    files: BTreeMap<(String, String, String), Result<String, String>>,
+    branch_info: BTreeMap<(String, String), Value>,
+    branch_rules: BTreeMap<(String, String), Value>,
+    checks: BTreeMap<(String, String), CiSeed>,
+    required: BTreeMap<(String, String), Vec<String>>,
+}
+
+/// The check results of one commit ([`MemoryBackend::set_checks`]).
+#[derive(Debug, Clone, Default)]
+pub struct CiSeed {
+    pub runs: Vec<Run>,
+    pub check_runs: Vec<CheckRun>,
+    pub statuses: Vec<StatusItem>,
+    /// The state of the combined status; `None`: `pending` with no status, as GitHub says.
+    pub combined: Option<String>,
+    /// The token may not read the sources: each read is unreadable (HTTP 403 on GitHub).
+    pub unreadable: bool,
 }
 
 /// The memory backend. The account of the calls is `me` (`new`); a test can post as another
@@ -166,7 +208,7 @@ impl MemoryBackend {
         MemoryBackend {
             s: RefCell::new(State {
                 me: me.to_string(),
-                me_id,
+                me_id: Some(me_id),
                 clock: START,
                 next: 100,
                 fail_next: None,
@@ -176,6 +218,7 @@ impl MemoryBackend {
                 labels: BTreeMap::new(),
                 comments: BTreeMap::new(),
                 board: None,
+                host: Host::default(),
             }),
         }
     }
@@ -185,31 +228,50 @@ impl MemoryBackend {
         self.s.borrow().calls.clone()
     }
 
-    /// The writes among [`MemoryBackend::calls`]: every call that is not a read.
+    /// The writes among [`MemoryBackend::calls`]: every call that is not on the list of reads, so
+    /// a write that is added later counts as a write without a change here.
     pub fn writes(&self) -> Vec<String> {
         const READS: &[&str] = &[
-            "issue ",
-            "pulls_referring ",
-            "issues_labelled ",
-            "newest_closed_issues ",
-            "label_exists ",
-            "issue_comments ",
-            "comments_since ",
-            "comment_edits ",
-            "board_owner ",
-            "board_schema ",
-            "board_items ",
-            "board_issue_bodies ",
-            "board_item_ids ",
-            "board_select_values ",
-            "board_draft ",
-            "board_workflows ",
-            "board_last_status_actor ",
-            "board_newest_status_update ",
+            "issue",
+            "pulls_referring",
+            "issues_labelled",
+            "newest_closed_issues",
+            "label_exists",
+            "issue_comments",
+            "comments_since",
+            "comment_edits",
+            "board_owner",
+            "board_schema",
+            "board_items",
+            "board_issue_bodies",
+            "board_item_ids",
+            "board_select_values",
+            "board_draft",
+            "board_workflows",
+            "board_last_status_actor",
+            "board_newest_status_update",
+            "me",
+            "my_id",
+            "account",
+            "push_access",
+            "budget",
+            "pull",
+            "commits_behind",
+            "default_branch_of",
+            "repo_file",
+            "branch_info",
+            "branch_rule_list",
+            "runs",
+            "check_runs",
+            "combined_status",
+            "statuses",
+            "run",
+            "required",
+            "default_branch",
         ];
         self.calls()
             .into_iter()
-            .filter(|c| !READS.iter().any(|r| c.starts_with(r)))
+            .filter(|c| !READS.contains(&c.split(' ').next().unwrap_or("")))
             .collect()
     }
 
@@ -748,7 +810,7 @@ impl Record for MemoryBackend {
             }
             (s.me.clone(), s.me_id)
         };
-        let id = self.comment_by(repo, number, Some(&me), Some(me_id), body);
+        let id = self.comment_by(repo, number, Some(&me), me_id, body);
         let c = self.comment(id).unwrap();
         Ok(PostedComment {
             id,
@@ -767,7 +829,7 @@ impl Record for MemoryBackend {
         if !known {
             return Err(not_found(format!("comment {id} of {repo}")));
         }
-        self.edit_by(id, &me, Some(me_id), body);
+        self.edit_by(id, &me, me_id, body);
         Ok(())
     }
 
@@ -1156,6 +1218,597 @@ impl BoardStore for MemoryBackend {
         let mut s = self.s.borrow_mut();
         let b = Self::board_of(&mut s, project_id)?;
         Ok(b.updates.last().cloned())
+    }
+}
+
+/// The error of a method that the memory backend does not model. It is loud on purpose: a test
+/// that needs the method fails until someone models it, and never gets a quiet default.
+fn not_modelled(call: &str) -> BackendError {
+    BackendError::Shape(format!("memory backend: {call} is not modelled"))
+}
+
+/// The answer of a read that the token may not make (HTTP 403 on GitHub).
+/// The same words as the GitHub adapter for a 403 without the header that names the permission.
+const NOT_ACCESSIBLE: &str =
+    "HTTP 403, token lacks a permission (Resource not accessible by integration)";
+
+/// The text of a file that has no content (the same words as the GitHub adapter).
+pub(crate) const NO_CONTENT: &str = "has no content";
+
+impl MemoryBackend {
+    /// The token belongs to `login` with the user id `id` (`None`: the answer has no id).
+    pub fn set_identity(&self, login: &str, id: Option<u64>) {
+        let mut s = self.s.borrow_mut();
+        s.me = login.to_string();
+        s.me_id = id;
+    }
+
+    /// The scopes of a classic token (`None`: a fine-grained token).
+    pub fn set_scopes(&self, scopes: Option<&str>) {
+        self.s.borrow_mut().host.scopes = scopes.map(str::to_string);
+    }
+
+    /// The account `login` exists with the user id `id`.
+    pub fn account_seed(&self, login: &str, id: Option<u64>) {
+        self.s
+            .borrow_mut()
+            .host
+            .accounts
+            .insert(login.to_string(), id);
+    }
+
+    /// May the token push to `repo`? (`None`: the answer does not say.)
+    pub fn set_push(&self, repo: &str, push: Option<bool>) {
+        self.s.borrow_mut().host.push.insert(repo.to_string(), push);
+    }
+
+    /// The default branch of `repo` is `branch`, and the branch exists.
+    pub fn set_default_branch(&self, repo: &str, branch: &str) {
+        let mut s = self.s.borrow_mut();
+        s.host
+            .default_branch
+            .insert(repo.to_string(), branch.to_string());
+        s.host
+            .branches
+            .insert((repo.to_string(), branch.to_string()));
+    }
+
+    /// The pull request `number` of `repo`. Its head branch exists.
+    pub fn pull_seed(&self, repo: &str, number: u64, pull: Pull) {
+        let mut s = self.s.borrow_mut();
+        if let Some(h) = &pull.head_ref {
+            s.host.branches.insert((repo.to_string(), h.clone()));
+        }
+        s.host.pulls.insert((repo.to_string(), number), pull);
+    }
+
+    /// A push moves the head of the pull request `number` to `sha`.
+    pub fn move_head(&self, repo: &str, number: u64, sha: &str) {
+        if let Some(p) = self
+            .s
+            .borrow_mut()
+            .host
+            .pulls
+            .get_mut(&(repo.to_string(), number))
+        {
+            p.head_sha = Some(sha.to_string());
+        }
+    }
+
+    /// The commit `head` is `n` commits behind the branch `base`.
+    pub fn set_behind(&self, repo: &str, base: &str, head: &str, n: u64) {
+        self.s
+            .borrow_mut()
+            .host
+            .behind
+            .insert((repo.to_string(), base.to_string(), head.to_string()), n);
+    }
+
+    /// The file `path` of `repo` at `git_ref` (`None`: the default branch, which must be set)
+    /// has `text`; `Err`: the file is there but has no text (the reason).
+    pub fn set_file(
+        &self,
+        repo: &str,
+        git_ref: Option<&str>,
+        path: &str,
+        text: Result<&str, &str>,
+    ) {
+        let mut s = self.s.borrow_mut();
+        let r = match git_ref {
+            Some(r) => r.to_string(),
+            None => s
+                .host
+                .default_branch
+                .get(repo)
+                .cloned()
+                .expect("set_default_branch first"),
+        };
+        s.host.files.insert(
+            (repo.to_string(), r, path.to_string()),
+            text.map(str::to_string).map_err(str::to_string),
+        );
+    }
+
+    /// The answer for the branch `branch` of `repo` (`GET repos/{r}/branches/{b}`).
+    pub fn set_branch_info(&self, repo: &str, branch: &str, answer: Value) {
+        self.s
+            .borrow_mut()
+            .host
+            .branch_info
+            .insert((repo.to_string(), branch.to_string()), answer);
+    }
+
+    /// The answer for the rules of the branch `branch` of `repo`.
+    pub fn set_branch_rules(&self, repo: &str, branch: &str, answer: Value) {
+        self.s
+            .borrow_mut()
+            .host
+            .branch_rules
+            .insert((repo.to_string(), branch.to_string()), answer);
+    }
+
+    /// The check results of the commit `sha` of `repo`.
+    pub fn set_checks(&self, repo: &str, sha: &str, seed: CiSeed) {
+        self.s
+            .borrow_mut()
+            .host
+            .checks
+            .insert((repo.to_string(), sha.to_string()), seed);
+    }
+
+    /// The branch `base` of `repo` requires the checks `names`.
+    pub fn set_required(&self, repo: &str, base: &str, names: &[&str]) {
+        self.s.borrow_mut().host.required.insert(
+            (repo.to_string(), base.to_string()),
+            names.iter().map(|n| n.to_string()).collect(),
+        );
+    }
+
+    fn seed_of(&self, repo: &str, sha: &str) -> Option<CiSeed> {
+        self.s
+            .borrow()
+            .host
+            .checks
+            .get(&(repo.to_string(), sha.to_string()))
+            .cloned()
+    }
+
+    /// The read of one source of check results: unreadable, or the list. A commit without
+    /// [`MemoryBackend::set_checks`] is not modelled: an error, never a quiet "no checks".
+    fn source<T>(
+        &self,
+        repo: &str,
+        sha: &str,
+        list: impl Fn(&CiSeed) -> T,
+    ) -> Result<SourceRead<T>, BackendError> {
+        let seed = self
+            .seed_of(repo, sha)
+            .ok_or_else(|| not_modelled(&format!("the checks of {sha} (no set_checks)")))?;
+        Ok(if seed.unreadable {
+            SourceRead::Unreadable(NOT_ACCESSIBLE.into())
+        } else {
+            SourceRead::Read(list(&seed))
+        })
+    }
+}
+
+impl Identity for MemoryBackend {
+    fn me(&self) -> Result<String, BackendError> {
+        self.enter("me -".into())?;
+        Ok(self.s.borrow().me.clone())
+    }
+
+    fn my_id(&self) -> Result<Option<u64>, BackendError> {
+        self.enter("my_id -".into())?;
+        Ok(self.s.borrow().me_id)
+    }
+
+    fn token_scopes(&self) -> Option<String> {
+        // GitHub names the scopes in the header of an answer: before the first request, none
+        let s = self.s.borrow();
+        if s.calls.is_empty() {
+            return None;
+        }
+        s.host.scopes.clone()
+    }
+
+    fn account(&self, login: &str) -> Result<Account, BackendError> {
+        self.enter(format!("account {login}"))?;
+        let s = self.s.borrow();
+        let id = s
+            .host
+            .accounts
+            .get(login)
+            .ok_or_else(|| not_found(format!("account {login}")))?;
+        Ok(Account {
+            id: *id,
+            node_id: Some(format!("U_{login}")),
+            kind: Some("User".into()),
+        })
+    }
+
+    fn push_access(&self, repo: &str) -> Result<Option<bool>, BackendError> {
+        self.enter(format!("push_access {repo}"))?;
+        let s = self.s.borrow();
+        s.host
+            .push
+            .get(repo)
+            .copied()
+            .ok_or_else(|| not_found(format!("repo {repo}")))
+    }
+
+    fn budget(&self, resource: &str) -> Result<RateLimit, BackendError> {
+        self.enter(format!("budget {resource}"))?;
+        Ok(RateLimit {
+            remaining: 5000,
+            limit: 5000,
+            reset: START + 3600,
+        })
+    }
+}
+
+impl Hosting for MemoryBackend {
+    fn pull(&self, repo: &str, number: u64) -> Result<Pull, BackendError> {
+        self.enter(format!("pull {repo}#{number}"))?;
+        let s = self.s.borrow();
+        s.host
+            .pulls
+            .get(&(repo.to_string(), number))
+            .cloned()
+            .ok_or_else(|| not_found(format!("pull {repo}#{number}")))
+    }
+
+    fn open_pulls(&self, _repo: &str, _order: Order) -> Result<Vec<PullSummary>, BackendError> {
+        Err(not_modelled("open_pulls"))
+    }
+
+    fn find_open_pull(
+        &self,
+        _repo: &str,
+        _order: Order,
+        _hit: &dyn Fn(&PullSummary) -> bool,
+    ) -> Result<Option<PullSummary>, BackendError> {
+        Err(not_modelled("find_open_pull"))
+    }
+
+    fn open_pull_pages<'a>(
+        &'a self,
+        _repo: &str,
+        _order: Order,
+    ) -> Result<Box<dyn OpenPullPages + 'a>, BackendError> {
+        Err(not_modelled("open_pull_pages"))
+    }
+
+    fn pull_files(
+        &self,
+        _repo: &str,
+        _number: u64,
+        _max_pages: usize,
+    ) -> Result<Listed<PullFile>, BackendError> {
+        Err(not_modelled("pull_files"))
+    }
+
+    fn merge_pull(
+        &self,
+        repo: &str,
+        number: u64,
+        sha: &str,
+        method: &str,
+    ) -> Result<Option<String>, BackendError> {
+        self.enter(format!("merge_pull {repo}#{number} {sha} {method}"))?;
+        let mut s = self.s.borrow_mut();
+        let (n, now) = Self::tick(&mut s);
+        let (me, me_id) = (s.me.clone(), s.me_id);
+        let p = s
+            .host
+            .pulls
+            .get_mut(&(repo.to_string(), number))
+            .ok_or_else(|| not_found(format!("pull {repo}#{number}")))?;
+        let refuse = |status: u16, message: &str| BackendError::Http {
+            status,
+            message: message.to_string(),
+            accepted_permissions: None,
+        };
+        if !matches!(method, "merge" | "squash" | "rebase") {
+            return Err(refuse(422, "Invalid request: merge_method is not valid"));
+        }
+        let blocked = matches!(p.mergeable_state.as_deref(), Some("dirty" | "blocked"));
+        if p.merged || p.state.as_deref() != Some("open") || blocked {
+            return Err(refuse(405, "Pull Request is not mergeable"));
+        }
+        // the server checks the head: a moved head is refused, and nothing is merged
+        if p.head_sha.as_deref() != Some(sha) {
+            return Err(refuse(
+                409,
+                "Head branch was modified. Review and try the merge again.",
+            ));
+        }
+        let commit = format!("{n:040x}");
+        p.merged = true;
+        p.state = Some("closed".into());
+        p.merge_commit_sha = Some(commit.clone());
+        p.merged_by = Some(me);
+        p.merged_by_id = me_id;
+        p.merged_at = Some(ts(now));
+        Ok(Some(commit))
+    }
+
+    fn delete_branch(&self, repo: &str, branch: &str) -> Result<BranchDelete, BackendError> {
+        if branch
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        {
+            return Ok(BranchDelete::NotSent(
+                "its name has an empty segment or a dot segment, so no request was sent"
+                    .to_string(),
+            ));
+        }
+        self.enter(format!("delete_branch {repo} {branch}"))?;
+        let mut s = self.s.borrow_mut();
+        if s.host.default_branch.get(repo).map(String::as_str) == Some(branch) {
+            return Err(BackendError::Http {
+                status: 422,
+                message: "Cannot delete the default branch".into(),
+                accepted_permissions: None,
+            });
+        }
+        if s.host
+            .branches
+            .remove(&(repo.to_string(), branch.to_string()))
+        {
+            Ok(BranchDelete::Deleted)
+        } else {
+            Err(BackendError::Http {
+                status: 422,
+                message: "Reference does not exist".into(),
+                accepted_permissions: None,
+            })
+        }
+    }
+
+    fn commits_behind(
+        &self,
+        repo: &str,
+        base: &str,
+        head: &str,
+    ) -> Result<Option<u64>, BackendError> {
+        self.enter(format!("commits_behind {repo} {base}...{head}"))?;
+        let s = self.s.borrow();
+        s.host
+            .behind
+            .get(&(repo.to_string(), base.to_string(), head.to_string()))
+            .map(|n| Some(*n))
+            .ok_or_else(|| not_found(format!("compare {base}...{head}")))
+    }
+
+    fn first_branch_starting(
+        &self,
+        _repo: &str,
+        _start: &str,
+    ) -> Result<BranchMatch, BackendError> {
+        Err(not_modelled("first_branch_starting"))
+    }
+
+    fn default_branch_of(&self, repo: &str) -> Result<Option<String>, BackendError> {
+        self.enter(format!("default_branch_of {repo}"))?;
+        let s = self.s.borrow();
+        s.host
+            .default_branch
+            .get(repo)
+            .map(|b| Some(b.clone()))
+            .ok_or_else(|| not_found(format!("repo {repo}")))
+    }
+
+    fn compare_files(
+        &self,
+        _repo: &str,
+        _base: &str,
+        _head: &str,
+    ) -> Result<Vec<PullFile>, BackendError> {
+        Err(not_modelled("compare_files"))
+    }
+
+    fn repo_file(
+        &self,
+        repo: &str,
+        path: &str,
+        git_ref: Option<&str>,
+    ) -> Result<RepoFile, BackendError> {
+        self.enter(format!(
+            "repo_file {repo} {path} {}",
+            git_ref.unwrap_or("-")
+        ))?;
+        let s = self.s.borrow();
+        let r = match git_ref {
+            Some(r) => r.to_string(),
+            None => s
+                .host
+                .default_branch
+                .get(repo)
+                .cloned()
+                .ok_or_else(|| not_found(format!("repo {repo}")))?,
+        };
+        let text = s
+            .host
+            .files
+            .get(&(repo.to_string(), r, path.to_string()))
+            .cloned()
+            .ok_or_else(|| not_found(format!("file {path} of {repo}")))?;
+        Ok(RepoFile {
+            sha: format!("blob-{path}"),
+            text,
+        })
+    }
+
+    fn default_branch_file(&self, repo: &str, path: &str) -> Result<RepoFile, BackendError> {
+        if let Some(why) = crate::base::trust_path::trust_path_problem(path) {
+            return Err(BackendError::Shape(format!(
+                "the trust file path {path:?} {why}; no request was sent"
+            )));
+        }
+        self.repo_file(repo, path, None)
+    }
+
+    fn branch_info(&self, repo: &str, branch: &str) -> Result<Value, BackendError> {
+        self.enter(format!("branch_info {repo} {branch}"))?;
+        let s = self.s.borrow();
+        s.host
+            .branch_info
+            .get(&(repo.to_string(), branch.to_string()))
+            .cloned()
+            .ok_or_else(|| not_found(format!("branch {branch} of {repo}")))
+    }
+
+    fn branch_rule_list(&self, repo: &str, branch: &str) -> Result<Value, BackendError> {
+        self.enter(format!("branch_rule_list {repo} {branch}"))?;
+        let s = self.s.borrow();
+        if !s.host.default_branch.contains_key(repo) {
+            return Err(not_found(format!("repo {repo}")));
+        }
+        // no rule applies: the empty list, as GitHub answers
+        Ok(s.host
+            .branch_rules
+            .get(&(repo.to_string(), branch.to_string()))
+            .cloned()
+            .unwrap_or_else(|| json!([])))
+    }
+
+    fn dir_names(
+        &self,
+        _repo: &str,
+        _dir: &str,
+        _git_ref: &str,
+    ) -> Result<Vec<String>, BackendError> {
+        Err(not_modelled("dir_names"))
+    }
+
+    fn branch_protected(&self, _repo: &str, _branch: &str) -> Option<bool> {
+        panic!("memory backend: branch_protected is not modelled")
+    }
+
+    fn branch_has_rules(&self, _repo: &str, _branch: &str) -> Option<bool> {
+        panic!("memory backend: branch_has_rules is not modelled")
+    }
+
+    fn rule_state(&self, _repo: &str, _name: &str) -> Option<String> {
+        panic!("memory backend: rule_state is not modelled")
+    }
+
+    fn require_pull_request_on_default_branch(
+        &self,
+        _repo: &str,
+        _name: &str,
+    ) -> Result<(), BackendError> {
+        Err(not_modelled("require_pull_request_on_default_branch"))
+    }
+
+    fn commits_since(
+        &self,
+        _repo: &str,
+        _since: &str,
+        _max_pages: usize,
+    ) -> Result<Listed<CommitInfo>, BackendError> {
+        Err(not_modelled("commits_since"))
+    }
+}
+
+impl Checks for MemoryBackend {
+    fn runs(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<Shaped<Vec<Run>>>, BackendError> {
+        self.enter(format!("runs {repo} {sha} {declared}"))?;
+        self.source(repo, sha, |c| Ok(c.runs.clone()))
+    }
+
+    fn check_runs(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<Shaped<Vec<CheckRun>>>, BackendError> {
+        self.enter(format!("check_runs {repo} {sha} {declared}"))?;
+        self.source(repo, sha, |c| Ok(c.check_runs.clone()))
+    }
+
+    fn combined_status(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<CombinedStatus>, BackendError> {
+        self.enter(format!("combined_status {repo} {sha} {declared}"))?;
+        self.source(repo, sha, |c| CombinedStatus {
+            sha: Some(sha.to_string()),
+            total_count: Some(c.statuses.len() as u64),
+            state: Some(c.combined.clone().unwrap_or_else(|| "pending".into())),
+        })
+    }
+
+    fn statuses(
+        &self,
+        repo: &str,
+        sha: &str,
+        declared: bool,
+    ) -> Result<SourceRead<Shaped<Vec<StatusItem>>>, BackendError> {
+        self.enter(format!("statuses {repo} {sha} {declared}"))?;
+        self.source(repo, sha, |c| Ok(c.statuses.clone()))
+    }
+
+    fn run(&self, repo: &str, id: u64) -> Result<Option<Run>, BackendError> {
+        self.enter(format!("run {repo} {id}"))?;
+        let s = self.s.borrow();
+        Ok(s.host
+            .checks
+            .iter()
+            .filter(|((r, _), _)| r == repo)
+            .flat_map(|(_, c)| c.runs.iter())
+            .find(|r| r.id == id)
+            .cloned())
+    }
+
+    fn required(&self, repo: &str, base: &str) -> Result<Option<Vec<String>>, BackendError> {
+        self.enter(format!("required {repo} {base}"))?;
+        let s = self.s.borrow();
+        Ok(s.host
+            .required
+            .get(&(repo.to_string(), base.to_string()))
+            .map(|names| {
+                let mut n = names.clone();
+                n.sort();
+                n.dedup();
+                n
+            }))
+    }
+
+    fn definitions(
+        &self,
+        _repo: &str,
+        _at: Option<&str>,
+        _strict: bool,
+    ) -> Result<Vec<(String, String)>, BackendError> {
+        Err(not_modelled("definitions"))
+    }
+
+    fn branch(&self, _repo: &str, _branch: &str) -> Result<Value, BackendError> {
+        Err(not_modelled("branch"))
+    }
+
+    fn branch_rules(&self, _repo: &str, _branch: &str) -> Result<RulesRead, BackendError> {
+        Err(not_modelled("branch_rules"))
+    }
+
+    fn default_branch(&self, repo: &str) -> Option<String> {
+        if self.enter(format!("default_branch {repo}")).is_err() {
+            return None;
+        }
+        self.s.borrow().host.default_branch.get(repo).cloned()
+    }
+
+    fn counted<'a>(&'a self, _on_request: &'a dyn Fn()) -> Box<dyn Checks + 'a> {
+        panic!("memory backend: counted is not modelled")
     }
 }
 

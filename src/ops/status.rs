@@ -575,7 +575,10 @@ fn read_extras(snap: &Snapshot) -> CbResult<Extras> {
             t.issue,
             agent,
         )
-        .map(|(repo, n)| super::pr_state::read_pr(ctx.client(), &repo, n));
+        .map(|(repo, n)| {
+            let c = ctx.client();
+            super::pr_state::read_pr(c, c, &repo, n)
+        });
         pr_entries.push((t.key(), st.to_string(), view));
     }
     let many = multiple_in_progress(&snap.tickets);
