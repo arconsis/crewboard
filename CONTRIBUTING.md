@@ -80,6 +80,9 @@ Use the lowest tier that can prove your change.
    - the guard `tests/refusal_reference.rs`: `docs/reference/refusals.md` must match the refusal
      codes of the code. After you add or change a refusal, run
      `CREWBOARD_UPDATE_DOCS=1 cargo test --test refusal_reference` and commit the page;
+   - the guard `tests/exit_codes_reference.rs`: `docs/reference/exit-codes.md` must name the codes
+     of `src/exit.rs`, `src/wake/exit.rs` and `crates/host-lock/src/exit.rs`. The page is written
+     by hand: after you add or change an exit code, edit it;
    - the guard `tests/tickets_spec_codes.rs`: the refusal codes of the status table
      (`src/rules/status/table.txt`) and of `docs/design/spec/tickets.md` must match;
    - the request traces `tests/component/seam_trace.rs`: each traced command must make the same

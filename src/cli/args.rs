@@ -1384,7 +1384,8 @@ pub enum AgentAction {
         #[arg(long)]
         crew_login: Option<String>,
         /// The model, passed to `join --model`: the runtime label of the join request is
-        /// `claude-code/<model>` for the runtime claude, else `codex/<model>` or `hermes/<model>`.
+        /// `claude-code/<model>` for the runtime claude, else `codex/<model>`, `copilot/<model>` or
+        /// `hermes/<model>`.
         #[arg(long)]
         model: Option<String>,
         /// The initiative, for the default names (default: that of the board config).

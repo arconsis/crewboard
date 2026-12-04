@@ -58,6 +58,10 @@ Changed:
   two requests. A new request trace of `doctor --repo-move` holds its calls. `repo_migration.rs`
   leaves the list of files outside `src/github/` that name a GitHub call (5 to 4). No behaviour
   changes.
+- Docs: the skill and the help texts match 0.20. The overview line of `crewboard help
+  extensions` names `maintainer`, `retro` and `check`; `agent add --model` names
+  `copilot/<model>`. A new guard test, `tests/exit_codes_reference.rs`, compares the exit codes
+  page with the exit codes of the code, so the page cannot drift.
 
 ## v0.20.1 (2026-12-04)
 

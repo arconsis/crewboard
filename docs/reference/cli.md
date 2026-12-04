@@ -50,7 +50,7 @@ Coordinator: tickets
   close          Close or drop a ticket (Done and Dropped are final)
 
 More
-  crewboard help extensions   audit, move, report-status, prune, lock, repeat
+  crewboard help extensions   audit, move, maintainer, retro, check, lock
   crewboard help scheduler    wake, poll, tick, heartbeat (called by schedulers)
 New crew (owner): `crewboard agent token`, `crewboard init`,
 then for each agent `crewboard agent add` on its host and `crewboard approve`.
@@ -382,7 +382,7 @@ Options:
           The login of the account that this agent acts as: the shared one or your own (default: the login of the token)
 
       --model <MODEL>
-          The model, passed to `join --model`: the runtime label of the join request is `claude-code/<model>` for the runtime claude, else `codex/<model>` or `hermes/<model>`
+          The model, passed to `join --model`: the runtime label of the join request is `claude-code/<model>` for the runtime claude, else `codex/<model>`, `copilot/<model>` or `hermes/<model>`
 
       --initiative <INITIATIVE>
           The initiative, for the default names (default: that of the board config)
