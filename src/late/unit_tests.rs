@@ -6,6 +6,17 @@ const H: i64 = 3600;
 const SHA1: &str = "1111111111111111111111111111111111111111";
 const SHA2: &str = "2222222222222222222222222222222222222222";
 
+/// The keys of the seen map in the state file hold the item id as text: a state file of an
+/// earlier version keeps its entries.
+#[test]
+fn the_seen_keys_hold_the_item_id_as_text() {
+    assert_eq!(seen_key("PVTI_x", Wait::Take), "PVTI_x|take");
+    assert_eq!(
+        told_up_key("PVTI_x", Wait::Verify, "tick"),
+        "PVTI_x|review-not-verified|tick"
+    );
+}
+
 fn row(n: u64, status: &str, agent: &str, entered_ago: i64) -> TicketRow {
     TicketRow {
         repo: "o/r".into(),

@@ -1037,6 +1037,16 @@ pub fn build_trust(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The join body names the item id as `item=<id>` (the protocol text of a join), and the
+    /// parse of a join reads it back as the same text.
+    #[test]
+    fn the_join_body_names_the_item_id_as_text() {
+        assert_eq!(
+            join_body("PVTI_x", "ssh-ed25519 AAAA k", "claude-code", "t1"),
+            "Join request.\nitem=PVTI_x\nkey=ssh-ed25519 AAAA k\nruntime=claude-code\nhost=t1\n"
+        );
+    }
     use crate::comments::tests::comment;
     use crate::protocol::names::{Re, Timestamp};
     use crate::protocol::signature::{Outgoing, generate_key, sign_message};
