@@ -52,14 +52,8 @@ fn world_as(cfg: BoardConfig, a: &str, b: &str) -> World {
         ],
     );
     let mut items = HashMap::new();
-    items.insert(
-        "PVTI_a".to_string(),
-        item("PVTI_a", &pub_line(&ka, "claude@a")),
-    );
-    items.insert(
-        "PVTI_b".to_string(),
-        item("PVTI_b", &pub_line(&kb, "hermes@b")),
-    );
+    items.insert("PVTI_a".into(), item("PVTI_a", &pub_line(&ka, "claude@a")));
+    items.insert("PVTI_b".into(), item("PVTI_b", &pub_line(&kb, "hermes@b")));
     let trust = build_trust(&reg, &items, 15);
     assert_eq!(trust.agents.len(), 2, "{:?}", trust.problems);
     World { ka, kb, trust, cfg }
@@ -900,12 +894,12 @@ fn security_scan_reports_no_history_of_a_left_agent() {
     );
     let mut items = HashMap::new();
     items.insert(
-        "PVTI_a".to_string(),
+        "PVTI_a".into(),
         item("PVTI_a", &pub_line(&w.ka, "claude@a")),
     );
     let mut left = item("PVTI_b", &pub_line(&w.kb, "hermes@b"));
     left.fields.insert("State".into(), "left".into());
-    items.insert("PVTI_b".to_string(), left);
+    items.insert("PVTI_b".into(), left);
     let trust = build_trust(&reg, &items, 15);
     assert!(trust.get("hermes@b").is_none(), "not an agent now");
     let old = msg(7, &w.kb, "hermes@b", "claude@a", "done earlier");

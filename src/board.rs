@@ -17,6 +17,8 @@
 //!   discover items and to report items that are missing from it.
 
 use crate::backend::board::{BoardSchema, BoardStore, CellValue, Missing, OptionInput};
+/// The id of a board item, the type of every item id of [`Board`].
+pub use crate::base::ItemId;
 use crate::base::ids;
 use crate::error::{CbError, CbResult};
 use crate::github::Client;
@@ -53,18 +55,18 @@ impl FieldName for Field {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemRef<'a> {
     pub item: Item,
-    pub id: &'a str,
+    pub id: &'a ItemId,
 }
 
 impl<'a> ItemRef<'a> {
-    pub fn work(id: &'a str) -> Self {
+    pub fn work(id: &'a ItemId) -> Self {
         ItemRef {
             item: Item::Work,
             id,
         }
     }
 
-    pub fn agent(id: &'a str) -> Self {
+    pub fn agent(id: &'a ItemId) -> Self {
         ItemRef {
             item: Item::Agent,
             id,
@@ -182,7 +184,7 @@ impl Board {
     pub fn read_items(
         &self,
         client: &Client,
-        ids: &[String],
+        ids: &[ItemId],
     ) -> CbResult<Vec<Option<ItemSnapshot>>> {
         Ok(client.board_items(ids, Missing::AsAnswered)?)
     }
@@ -193,7 +195,7 @@ impl Board {
     pub fn read_issue_bodies(
         &self,
         client: &Client,
-        ids: &[String],
+        ids: &[ItemId],
     ) -> CbResult<Vec<Option<IssueBody>>> {
         Ok(client.board_issue_bodies(ids)?)
     }
@@ -202,15 +204,15 @@ impl Board {
     pub fn read_items_tolerant(
         &self,
         client: &Client,
-        ids: &[String],
+        ids: &[ItemId],
     ) -> CbResult<Vec<Option<ItemSnapshot>>> {
         Ok(client.board_items(ids, Missing::IsNone)?)
     }
 
     /// Read one item by id; it must exist and belong to this project.
-    pub fn read_item(&self, client: &Client, id: &str) -> CbResult<ItemSnapshot> {
+    pub fn read_item(&self, client: &Client, id: &ItemId) -> CbResult<ItemSnapshot> {
         let it = self
-            .read_items_tolerant(client, &[id.to_string()])?
+            .read_items_tolerant(client, std::slice::from_ref(id))?
             .into_iter()
             .next()
             .flatten()
@@ -224,7 +226,7 @@ impl Board {
     }
 
     /// All item ids that the (eventually consistent) listing returns. Pages through all.
-    pub fn list_item_ids(&self, client: &Client) -> CbResult<Vec<String>> {
+    pub fn list_item_ids(&self, client: &Client) -> CbResult<Vec<ItemId>> {
         Ok(client.board_item_ids(&self.project_id)?)
     }
 
@@ -242,7 +244,7 @@ impl Board {
 
     /// The draft issue behind an agent item: its id (`DI_...`, not the item id) and body.
     /// `None` if the item is not a draft issue.
-    pub fn read_draft(&self, client: &Client, item_id: &str) -> CbResult<Option<Draft>> {
+    pub fn read_draft(&self, client: &Client, item_id: &ItemId) -> CbResult<Option<Draft>> {
         Ok(client.board_draft(item_id)?)
     }
 
@@ -254,7 +256,7 @@ impl Board {
     }
 
     /// Create a draft item (an agent item). Returns its id.
-    pub fn add_draft(&self, client: &Client, title: &str, body: &str) -> CbResult<String> {
+    pub fn add_draft(&self, client: &Client, title: &str, body: &str) -> CbResult<ItemId> {
         Ok(client.board_add_draft(&self.project_id, title, body)?)
     }
 
@@ -276,7 +278,7 @@ impl Board {
 
     /// The `Status` of a ticket. The Status flow (spec/tickets#status-flow-and-writers) is checked
     /// by the caller with the transition rules of [`crate::rules::status`].
-    pub fn write_status(&self, client: &Client, item_id: &str, to: Status) -> CbResult<()> {
+    pub fn write_status(&self, client: &Client, item_id: &ItemId, to: Status) -> CbResult<()> {
         self.put(
             client,
             item_id,
@@ -287,7 +289,7 @@ impl Board {
 
     /// The `State` of an agent item. The lifecycle (spec/board#lifecycle) is checked by the
     /// caller with the transition rules of [`crate::rules::lifecycle`].
-    pub fn write_state(&self, client: &Client, item_id: &str, to: State) -> CbResult<()> {
+    pub fn write_state(&self, client: &Client, item_id: &ItemId, to: State) -> CbResult<()> {
         self.put(client, item_id, Field::State, FieldValue::Option(to.name()))
     }
 
@@ -296,7 +298,7 @@ impl Board {
     fn put(
         &self,
         client: &Client,
-        item_id: &str,
+        item_id: &ItemId,
         field: Field,
         value: FieldValue<'_>,
     ) -> CbResult<()> {
@@ -310,7 +312,13 @@ impl Board {
     }
 
     /// The text write. Refuses a value over 1024 bytes before any request.
-    fn set_text(&self, client: &Client, item_id: &str, field: Field, value: &str) -> CbResult<()> {
+    fn set_text(
+        &self,
+        client: &Client,
+        item_id: &ItemId,
+        field: Field,
+        value: &str,
+    ) -> CbResult<()> {
         check_text_field(value)?;
         let f = self.field(field)?;
         Ok(client.board_write(&self.project_id, item_id, &f.id, CellValue::Text(value))?)
@@ -318,12 +326,12 @@ impl Board {
 
     /// Add an issue to the project. Idempotent: an issue that is on the board returns its
     /// existing item id. Returns the item id.
-    pub fn add_issue_item(&self, client: &Client, issue_node_id: &str) -> CbResult<String> {
+    pub fn add_issue_item(&self, client: &Client, issue_node_id: &str) -> CbResult<ItemId> {
         Ok(client.board_add_issue(&self.project_id, issue_node_id)?)
     }
 
     /// Clear a field value.
-    fn clear_field(&self, client: &Client, item_id: &str, field: Field) -> CbResult<()> {
+    fn clear_field(&self, client: &Client, item_id: &ItemId, field: Field) -> CbResult<()> {
         let f = self.field(field)?;
         Ok(client.board_write(&self.project_id, item_id, &f.id, CellValue::Clear)?)
     }
@@ -332,7 +340,7 @@ impl Board {
     fn set_select(
         &self,
         client: &Client,
-        item_id: &str,
+        item_id: &ItemId,
         field: Field,
         option: &str,
     ) -> CbResult<()> {
@@ -347,7 +355,13 @@ impl Board {
     }
 
     /// Set a number field. A number field has no options: nothing to keep or resend.
-    fn set_number(&self, client: &Client, item_id: &str, field: Field, value: i64) -> CbResult<()> {
+    fn set_number(
+        &self,
+        client: &Client,
+        item_id: &ItemId,
+        field: Field,
+        value: i64,
+    ) -> CbResult<()> {
         let f = self.field(field)?;
         if f.data_type != "NUMBER" {
             return Err(CbError::refused(

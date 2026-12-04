@@ -26,10 +26,13 @@ fn in_work(r: &TicketRow) -> bool {
 
 /// The other tickets in work that the check reads: not the ticket `item_id` itself, newest
 /// change first, at most [`MAX_OTHERS`]. Returns them and the count before the cut.
-fn others_in_work<'a>(rows: &'a [TicketRow], item_id: &str) -> (Vec<&'a TicketRow>, usize) {
+fn others_in_work<'a>(
+    rows: &'a [TicketRow],
+    item_id: &crate::base::ItemId,
+) -> (Vec<&'a TicketRow>, usize) {
     let mut work: Vec<&TicketRow> = rows
         .iter()
-        .filter(|r| r.item_id != item_id && in_work(r))
+        .filter(|r| r.item_id != *item_id && in_work(r))
         .collect();
     work.sort_by_key(|r| std::cmp::Reverse(r.updated));
     let all = work.len();
@@ -45,17 +48,21 @@ pub(super) fn names_paths(body: &str) -> bool {
 /// The issue bodies of the items `ids`, one entry per id. An id that GitHub cannot resolve (an
 /// item deleted after the rows were read) answers the whole read with an error: such ids are
 /// dropped, and the read is repeated once without them.
-fn read_bodies(ac: &AgentCtx, ids: &[String]) -> CbResult<Vec<Option<IssueBody>>> {
+fn read_bodies(ac: &AgentCtx, ids: &[crate::base::ItemId]) -> CbResult<Vec<Option<IssueBody>>> {
     let (board, client) = (&ac.ctx.board, &ac.ctx.client);
     match board.read_issue_bodies(client, ids) {
         Err(CbError::Network(GhError::GraphQl(m))) if !unresolvable_ids(&m).is_empty() => {
             let gone = unresolvable_ids(&m);
-            let kept: Vec<String> = ids.iter().filter(|i| !gone.contains(i)).cloned().collect();
+            let kept: Vec<crate::base::ItemId> = ids
+                .iter()
+                .filter(|i| !gone.iter().any(|g| *i == g.as_str()))
+                .cloned()
+                .collect();
             let mut read = board.read_issue_bodies(client, &kept)?.into_iter();
             Ok(ids
                 .iter()
                 .map(|i| {
-                    if gone.contains(i) {
+                    if gone.iter().any(|g| i == g.as_str()) {
                         None
                     } else {
                         read.next().flatten()
@@ -81,7 +88,7 @@ fn not_checked(why: &str) -> String {
 /// another ticket is in work. A failed read is a warning line too. Empty: nothing to say.
 pub(super) fn warning(
     ac: &AgentCtx,
-    (key, item_id): (&str, &str),
+    (key, item_id): (&str, &crate::base::ItemId),
     body: &str,
     rows: Result<&[TicketRow], &str>,
 ) -> String {
@@ -97,7 +104,7 @@ pub(super) fn warning(
     if work.is_empty() {
         return String::new();
     }
-    let ids: Vec<String> = work.iter().map(|r| r.item_id.clone()).collect();
+    let ids: Vec<crate::base::ItemId> = work.iter().map(|r| r.item_id.clone()).collect();
     let bodies = match read_bodies(ac, &ids) {
         Ok(b) => b,
         Err(e) => return not_checked(&e.to_string()),
@@ -160,7 +167,7 @@ mod tests {
                 ..row(n, "In Progress", Some("a@x"), None)
             })
             .collect();
-        let (work, all) = others_in_work(&rows, "none");
+        let (work, all) = others_in_work(&rows, &"none".into());
         assert_eq!((work.len(), all), (MAX_OTHERS, MAX_OTHERS + 3));
         // the newest change first; the three oldest are cut
         assert_eq!(work[0].issue, MAX_OTHERS as u64 + 3);

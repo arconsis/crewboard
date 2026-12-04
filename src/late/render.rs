@@ -12,7 +12,7 @@ impl Late {
                 issue,
                 item_id,
                 agent,
-            } => Some((key, repo, *issue, item_id, agent.as_deref())),
+            } => Some((key, repo, *issue, item_id.as_str(), agent.as_deref())),
             Subject::Agent { .. } => None,
         }
     }

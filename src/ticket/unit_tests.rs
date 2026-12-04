@@ -58,14 +58,8 @@ fn w() -> W {
         ],
     );
     let mut items = HashMap::new();
-    items.insert(
-        "PVTI_a".to_string(),
-        item("PVTI_a", &pub_line(&ka, "claude@a")),
-    );
-    items.insert(
-        "PVTI_b".to_string(),
-        item("PVTI_b", &pub_line(&kb, "hermes@b")),
-    );
+    items.insert("PVTI_a".into(), item("PVTI_a", &pub_line(&ka, "claude@a")));
+    items.insert("PVTI_b".into(), item("PVTI_b", &pub_line(&kb, "hermes@b")));
     let trust = build_trust(&reg, &items, 15);
     assert_eq!(trust.agents.len(), 2);
     W { ka, kb, trust, cfg }
@@ -255,14 +249,8 @@ fn old_coordinator_messages_count_after_a_handover() {
     );
     assert!(reg.notes.is_empty(), "{:?}", reg.notes);
     let mut items = HashMap::new();
-    items.insert(
-        "PVTI_a".to_string(),
-        item("PVTI_a", &pub_line(&ka, "claude@a")),
-    );
-    items.insert(
-        "PVTI_b".to_string(),
-        item("PVTI_b", &pub_line(&kb, "hermes@b")),
-    );
+    items.insert("PVTI_a".into(), item("PVTI_a", &pub_line(&ka, "claude@a")));
+    items.insert("PVTI_b".into(), item("PVTI_b", &pub_line(&kb, "hermes@b")));
     let trust = build_trust(&reg, &items, 15);
     let a =
         |id, to: &str, kind, body: &str| signed(id, "owner-login", &ka, "claude@a", to, kind, body);
@@ -296,7 +284,10 @@ fn old_coordinator_messages_count_after_a_handover() {
     assert_eq!(role_of(10), Role::Coordinator);
     assert_eq!(role_of(30), Role::Dev);
     // a fresh cache finds the ticket of the old coordinator, not the later dev "info"
-    assert_eq!(find_item_id(&v).as_deref(), Some("PVTI_t1"));
+    assert_eq!(
+        find_item_id(&v).as_ref().map(|i| i.as_str()),
+        Some("PVTI_t1")
+    );
     // its answer to a block still counts
     assert!(answer_after_block(
         &v[..3],
@@ -962,13 +953,17 @@ fn the_item_id_comes_only_from_a_verified_info_of_the_coordinator() {
     let w = w();
     let good = by_a(&w, 10, "owner", Kind::Info, &info_body("PVTI_real", 15));
     assert_eq!(
-        find_item_id(&msgs(&w, std::slice::from_ref(&good))).as_deref(),
+        find_item_id(&msgs(&w, std::slice::from_ref(&good)))
+            .as_ref()
+            .map(|i| i.as_str()),
         Some("PVTI_real")
     );
     // the dev cannot announce an item
     let dev = by_b(&w, 11, "owner", Kind::Info, &info_body("PVTI_evil", 15));
     assert_eq!(
-        find_item_id(&msgs(&w, &[good.clone(), dev])).as_deref(),
+        find_item_id(&msgs(&w, &[good.clone(), dev]))
+            .as_ref()
+            .map(|i| i.as_str()),
         Some("PVTI_real")
     );
     assert_eq!(
@@ -1017,7 +1012,10 @@ fn an_adopted_branch_comes_only_from_a_signed_info_of_a_coordinator() {
     );
     // pass: the item id is still found, and the branch is read for that PR (any letter case)
     let m = msgs(&w, std::slice::from_ref(&good));
-    assert_eq!(find_item_id(&m).as_deref(), Some("PVTI_real"));
+    assert_eq!(
+        find_item_id(&m).as_ref().map(|i| i.as_str()),
+        Some("PVTI_real")
+    );
     assert_eq!(adopted_branch(&m, "o/r", 9).as_deref(), Some(branch));
     assert_eq!(adopted_branch(&m, "O/R", 9).as_deref(), Some(branch));
     // another PR, or a ticket that adopted nothing: no branch
@@ -1110,7 +1108,9 @@ fn an_assignment_event_names_the_status() {
 }
 
 fn snaps(rows: &[TicketRow]) -> BTreeMap<String, TicketSnap> {
-    rows.iter().map(|r| (r.item_id.clone(), r.snap())).collect()
+    rows.iter()
+        .map(|r| (r.item_id.to_string(), r.snap()))
+        .collect()
 }
 
 fn kinds(e: &[Event]) -> Vec<&str> {

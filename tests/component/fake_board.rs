@@ -398,9 +398,10 @@ fn a_deleted_single_item_is_not_a_network_failure() {
     let a = fake.agent("claude@fake-a", Role::Dev);
     let client = Client::for_base(Token::new("fake-token"), &fake.base()).unwrap();
     let board = Board::load(&client, OWNER, PROJECT).unwrap();
-    assert_eq!(board.read_item(&client, &a.item_id).unwrap().id, a.item_id);
+    let item = crewboard::board::ItemId::from(a.item_id.as_str());
+    assert_eq!(board.read_item(&client, &item).unwrap().id, item);
     fake.delete_item(&a.item_id);
-    let error = board.read_item(&client, &a.item_id).unwrap_err();
+    let error = board.read_item(&client, &item).unwrap_err();
     assert_eq!(error.exit(), crewboard::exit::Exit::Config);
     assert!(
         error

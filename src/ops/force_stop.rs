@@ -37,7 +37,7 @@ fn target<'a>(
     world: &'a World,
     name: &str,
     me: Option<&str>,
-) -> CbResult<(&'a str, Option<State>, Option<Departure>)> {
+) -> CbResult<(&'a crate::base::ItemId, Option<State>, Option<Departure>)> {
     if me == Some(name) {
         return Err(CbError::refused(
             ids::STOP_FORCE_SELF,
@@ -68,16 +68,12 @@ fn target<'a>(
             ),
         ));
     }
-    let item_id = entry
-        .join
-        .as_ref()
-        .map(|j| j.item_id.as_str())
-        .ok_or_else(|| {
-            CbError::refused(
-                ids::NO_JOIN_REQUEST,
-                format!("{name} has no agent item on the board"),
-            )
-        })?;
+    let item_id = entry.join.as_ref().map(|j| &j.item_id).ok_or_else(|| {
+        CbError::refused(
+            ids::NO_JOIN_REQUEST,
+            format!("{name} has no agent item on the board"),
+        )
+    })?;
     if let Some(d) = entry.departure.filter(|d| d.ended()) {
         return Err(CbError::refused(
             ids::STOP_FORCE_ALREADY_LEFT,
@@ -94,7 +90,7 @@ fn target<'a>(
 
 /// Write `State left` and `Doing left` on the item of the agent. `who` is the owner or the
 /// coordinator; the stopped agent cannot write its own item any more.
-fn mark_left(ctx: &Ctx, item_id: &str, who: Actor) -> CbResult<()> {
+fn mark_left(ctx: &Ctx, item_id: &crate::base::ItemId, who: Actor) -> CbResult<()> {
     ctx.board.write_state(&ctx.client, item_id, State::Left)?;
     ctx.board.write(
         &ctx.client,

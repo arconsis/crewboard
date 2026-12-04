@@ -237,7 +237,7 @@ fn return_tickets(c: &Cycle, tickets: &[&TicketRow], why: &str, duty: &mut Duty)
         match reassign_derived(c.ac, r, why) {
             Ok(earlier) => {
                 duty.snaps.push((
-                    r.item_id.clone(),
+                    r.item_id.to_string(),
                     TicketSnap {
                         status: Some(Status::Backlog.name().into()),
                         agent: None,
@@ -513,7 +513,7 @@ fn owner_route_duty(c: &Cycle, cache: &mut StateCache, duty: &mut Duty) -> CbRes
     let run = super::tickets::owner_net::run(c.ac, c.world, c.rows, cache);
     for r in run.reopened {
         duty.snaps.push((
-            r.item_id,
+            r.item_id.to_string(),
             TicketSnap {
                 status: Some(Status::Done.name().into()),
                 agent: r.agent,

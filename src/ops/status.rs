@@ -61,7 +61,7 @@ pub fn ready_warnings(rows: &[AgentRow], tickets: &[TicketLine]) -> Vec<String> 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TicketLine {
     pub key: String,
-    pub item_id: String,
+    pub item_id: crate::base::ItemId,
     pub status: Option<String>,
     pub agent: Option<String>,
     /// The optional `Order` field: the position in the queue of the agent.
@@ -190,9 +190,13 @@ pub fn foreign_comments(
 }
 
 /// Items named by id (the registry) that the item listing does not return.
-pub fn missing_from_listing(known: &[String], listed: &[String]) -> Vec<String> {
-    let set: BTreeSet<&String> = listed.iter().collect();
-    let mut m: Vec<String> = known.iter().filter(|k| !set.contains(k)).cloned().collect();
+pub fn missing_from_listing(
+    known: &[crate::base::ItemId],
+    listed: &[crate::base::ItemId],
+) -> Vec<crate::base::ItemId> {
+    let set: BTreeSet<&crate::base::ItemId> = listed.iter().collect();
+    let mut m: Vec<crate::base::ItemId> =
+        known.iter().filter(|k| !set.contains(k)).cloned().collect();
     m.sort();
     m.dedup();
     m
@@ -292,7 +296,7 @@ fn open_board(g: &Global, with_diff: bool) -> CbResult<Opened> {
 struct Opened {
     ctx: Ctx,
     cache: StateCache,
-    extra: Vec<String>,
+    extra: Vec<crate::base::ItemId>,
     /// For a joined agent: the copy of the board config against the default branch.
     board_diff: Option<Result<Option<String>, String>>,
 }
@@ -322,7 +326,7 @@ struct Snapshot {
     /// Items that the board lists.
     listed: usize,
     /// Items known by id but absent from the (eventually consistent) listing.
-    missing: Vec<String>,
+    missing: Vec<crate::base::ItemId>,
     /// The whole feed of every repo.
     comments: Vec<Comment>,
     late: LateView,
@@ -399,7 +403,7 @@ fn read_tickets(
             verified_waiting_since: None,
             log_status: None,
             owner_wait_since: None,
-            issue_closed: closed.contains(&t.item_id),
+            issue_closed: closed.contains(t.item_id.as_str()),
         })
         .collect();
     tickets.sort_by(|a, b| a.key.cmp(&b.key));
@@ -467,7 +471,7 @@ fn read_snapshot(g: &Global) -> CbResult<Snapshot> {
     let now = now_epoch();
     let mut rows = build_rows(&ctx, &world, now);
     let (trows, mut tickets) = read_tickets(&ctx, &world, &cache, &mut rows, now)?;
-    let known: Vec<String> = rows.iter().filter_map(|r| r.item_id.clone()).collect();
+    let known: Vec<crate::base::ItemId> = rows.iter().filter_map(|r| r.item_id.clone()).collect();
     let listed = ctx.board.list_item_ids(&ctx.client)?;
     let missing = missing_from_listing(&known, &listed);
     let mut comments: Vec<Comment> = Vec::new();
@@ -487,7 +491,11 @@ fn read_snapshot(g: &Global) -> CbResult<Snapshot> {
     // they cost.
     let found = super::late::status_late(&ctx, &world, &trows, &comments, now);
     for t in &mut tickets {
-        if let Some((_, since)) = found.verified.iter().find(|(id, _)| *id == t.item_id) {
+        if let Some((_, since)) = found
+            .verified
+            .iter()
+            .find(|(id, _)| *id == t.item_id.as_str())
+        {
             t.verified_waiting_since = Some(*since);
         }
     }
@@ -1002,6 +1010,7 @@ fn trust_word(r: &AgentRow) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::ItemId;
 
     #[test]
     fn a_late_or_dead_agent_marks_the_tickets_a_reassign_returns_also_for_the_legacy_status() {
@@ -1023,9 +1032,10 @@ mod tests {
 
     #[test]
     fn missing_from_listing_finds_the_absent_ids_and_only_those() {
-        let known = vec!["a".to_string(), "b".to_string(), "c".to_string()];
-        let listed = vec!["a".to_string(), "c".to_string(), "zzz".to_string()];
-        assert_eq!(missing_from_listing(&known, &listed), vec!["b".to_string()]);
+        let ids = |v: &[&str]| v.iter().map(|s| ItemId::from(*s)).collect::<Vec<_>>();
+        let known = ids(&["a", "b", "c"]);
+        let listed = ids(&["a", "c", "zzz"]);
+        assert_eq!(missing_from_listing(&known, &listed), ids(&["b"]));
         // control: everything listed means nothing missing
         assert!(missing_from_listing(&known, &known).is_empty());
         // an empty listing misses everything (the check can fire)
@@ -1055,7 +1065,7 @@ mod tests {
     fn line(key: &str, status: &str, agent: Option<&str>) -> TicketLine {
         TicketLine {
             key: key.into(),
-            item_id: format!("PVTI_{key}"),
+            item_id: format!("PVTI_{key}").into(),
             status: Some(status.into()),
             agent: agent.map(str::to_string),
             order: None,
@@ -1107,7 +1117,7 @@ mod tests {
         let t = |n: u64, status: &str, agent: &str| crate::ticket::TicketRow {
             repo: "a/b".into(),
             issue: n,
-            item_id: format!("PVTI_{n}"),
+            item_id: format!("PVTI_{n}").into(),
             status: Some(status.into()),
             agent: Some(agent.into()),
             order: None,

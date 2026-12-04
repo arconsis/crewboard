@@ -88,7 +88,11 @@ fn rows_of(
             it.project_number.is_none_or(|n| n == project) && status.is(it.get(Field::Status))
         })
         .filter_map(|it| {
-            let (key, _) = cache.index.tickets.iter().find(|(_, v)| **v == it.id)?;
+            let (key, _) = cache
+                .index
+                .tickets
+                .iter()
+                .find(|(_, v)| v.as_str() == it.id.as_str())?;
             // The rows of this view carry no priority and no order.
             Some(crate::ticket::TicketRow {
                 order: None,
@@ -151,27 +155,27 @@ pub struct TickChecks {
 /// The ids of the board items that the tick acts on, by what it does with them.
 struct Buckets {
     /// In Review: the tick verifies and merges them, or leaves them.
-    review: Vec<String>,
+    review: Vec<crate::base::ItemId>,
     /// In Progress and old enough for an escalated stale-work marker.
-    old: Vec<String>,
+    old: Vec<crate::base::ItemId>,
     /// In Progress with a PR in the Evidence field, for the merged-PR note.
-    pr: Vec<String>,
+    pr: Vec<crate::base::ItemId>,
     /// In work (In Progress, Blocked, Ready) whose issue is closed (the state comes with the
     /// items).
-    closed: Vec<String>,
+    closed: Vec<crate::base::ItemId>,
     /// Blocked, issue not closed. Empty while the unattended coordinator is off, as the two
     /// lists after it are.
-    blocked: Vec<String>,
+    blocked: Vec<crate::base::ItemId>,
     /// Ready without an agent, issue not closed.
-    ready_unassigned: Vec<String>,
+    ready_unassigned: Vec<crate::base::ItemId>,
     /// Backlog without an agent and with a Gate, issue not closed: a reassign may have returned
     /// it.
-    backlog_returned: Vec<String>,
+    backlog_returned: Vec<crate::base::ItemId>,
 }
 
 impl Buckets {
     /// The items of the judgment list that are not in Review.
-    fn judgment(&self) -> impl Iterator<Item = &String> {
+    fn judgment(&self) -> impl Iterator<Item = &crate::base::ItemId> {
         self.blocked
             .iter()
             .chain(&self.ready_unassigned)
@@ -179,7 +183,7 @@ impl Buckets {
     }
 
     fn of(s: &Scan<'_>) -> Buckets {
-        let ids = |keep: &dyn Fn(&crate::items::ItemSnapshot) -> bool| -> Vec<String> {
+        let ids = |keep: &dyn Fn(&crate::items::ItemSnapshot) -> bool| -> Vec<crate::base::ItemId> {
             s.items
                 .iter()
                 .filter(|it| it.project_number.is_none_or(|n| n == s.project) && keep(it))
@@ -217,12 +221,12 @@ impl Buckets {
 }
 
 /// The `repo#n` key of the ticket of a board item, from the cache.
-fn issue_of(cache: &crate::state::StateCache, id: &str) -> Option<String> {
+fn issue_of(cache: &crate::state::StateCache, id: &crate::base::ItemId) -> Option<String> {
     cache
         .index
         .tickets
         .iter()
-        .find(|(_, v)| v.as_str() == id)
+        .find(|(_, v)| v.as_str() == id.as_str())
         .map(|(k, _)| k.clone())
 }
 
@@ -252,16 +256,20 @@ fn discover_missing(
     // here does not fail the tick: the caller prints its reason, and the next tick scans again.
     let mut scan_failed = None;
     if judgment {
-        let unknown = |cache: &crate::state::StateCache| -> Vec<String> {
+        let unknown = |cache: &crate::state::StateCache| -> Vec<crate::base::ItemId> {
             b.judgment()
                 .filter(|id| issue_of(cache, id).is_none())
                 .cloned()
                 .collect()
         };
         let before = unknown(cache);
-        let new = before
-            .iter()
-            .any(|id| !cache.tick.unattended_unknown.contains(id));
+        let new = before.iter().any(|id| {
+            !cache
+                .tick
+                .unattended_unknown
+                .iter()
+                .any(|u| id == u.as_str())
+        });
         if !scanned && new {
             match discover_tickets(&ac.ctx.reader(), &world.trust, &mut cache.index) {
                 Ok(()) => {}
@@ -269,7 +277,7 @@ fn discover_missing(
             }
         }
         if scan_failed.is_none() {
-            cache.tick.unattended_unknown = unknown(cache);
+            cache.tick.unattended_unknown = unknown(cache).iter().map(|i| i.to_string()).collect();
         }
     }
     // The issue of an owner-merged ticket is closed, so the scan of open issues does not list it.
@@ -301,7 +309,7 @@ fn closes_and_notes(
     let (closed_out, closed_done) = owner_closed_lines(ac, s, &b.closed, cache)?;
     *cache = ac.load_cache();
     let mut progress_rows = rows_of(s.items, cache, s.project, Status::InProgress);
-    progress_rows.retain(|r| !closed_done.contains(&r.item_id));
+    progress_rows.retain(|r| !closed_done.contains(r.item_id.as_str()));
     let mut net = owner_net::tick_lines(ac, s.world, &done_rows, cache);
     // The dev of an In Progress ticket hears that its PR was merged.
     net.push_str(&merged_pr::tick_lines(
@@ -326,7 +334,7 @@ fn closes_and_notes(
 
 /// The Review tickets; an item without a ticket gets a `left` line in `out`.
 fn review_tickets(
-    ids: &[String],
+    ids: &[crate::base::ItemId],
     cache: &crate::state::StateCache,
     out: &mut String,
 ) -> Vec<TicketRef> {
@@ -335,7 +343,7 @@ fn review_tickets(
         match issue_of(cache, id).and_then(|k| TicketRef::parse(&k)) {
             Some(t) => review.push(t),
             None => out.push_str(&left(
-                id,
+                id.as_str(),
                 "a board item in Review has no signed info comment with its ticket",
             )),
         }
@@ -457,7 +465,7 @@ fn judgment_lines(
             // A Backlog item without a ticket is no ticket that a reassign returned.
             if !backlog {
                 out.push_str(&left(
-                    id,
+                    id.as_str(),
                     &format!(
                         "a board item in {} has no signed info comment with its ticket",
                         item.get(Field::Status).unwrap_or("?")
@@ -467,7 +475,8 @@ fn judgment_lines(
             continue;
         };
         // The signed log of this Backlog ticket said "not returned", and the item is as it was.
-        if backlog && cache.tick.unattended_not_returned.get(id) == Some(&item.updated_at) {
+        if backlog && cache.tick.unattended_not_returned.get(id.as_str()) == Some(&item.updated_at)
+        {
             continue;
         }
         let floor = crate::ops::unattended::floor_of(&cache.tick, &tref);
@@ -477,9 +486,9 @@ fn judgment_lines(
                     cache
                         .tick
                         .unattended_not_returned
-                        .insert(id.clone(), item.updated_at.clone());
+                        .insert(id.to_string(), item.updated_at.clone());
                 } else {
-                    cache.tick.unattended_not_returned.remove(id);
+                    cache.tick.unattended_not_returned.remove(id.as_str());
                 }
                 if let Some(n) = r.need {
                     needs.push((tref, n));
@@ -491,7 +500,7 @@ fn judgment_lines(
     cache
         .tick
         .unattended_not_returned
-        .retain(|id, _| b.backlog_returned.contains(id));
+        .retain(|id, _| b.backlog_returned.iter().any(|b| b == id.as_str()));
     // A lost save costs the reads again at the next tick.
     if cache.tick != before {
         ac.save_cache(&mut cache);
@@ -813,7 +822,7 @@ fn owner_overdue(
         let row =
             issue_of(&known, &it.id).and_then(|key| crate::ticket::TicketRow::from_item(it, &key));
         let Some(r) = row else {
-            out.unread(it.id.clone(), || {
+            out.unread(it.id.to_string(), || {
                 scan_error
                     .clone()
                     .unwrap_or_else(|| "no ticket is known for the board item".into())
@@ -929,15 +938,19 @@ fn tell_owner_review(
 fn owner_closed_lines(
     ac: &AgentCtx,
     s: &Scan<'_>,
-    ids: &[String],
+    ids: &[crate::base::ItemId],
     cache: &crate::state::StateCache,
 ) -> CbResult<(String, std::collections::BTreeSet<String>)> {
     let (world, me) = (s.world, s.me);
     let mut keys: Vec<(TicketRef, String)> = ids
         .iter()
         .filter_map(|id| {
-            let (k, _) = cache.index.tickets.iter().find(|(_, v)| v.as_str() == id)?;
-            Some((TicketRef::parse(k)?, id.clone()))
+            let (k, _) = cache
+                .index
+                .tickets
+                .iter()
+                .find(|(_, v)| v.as_str() == id.as_str())?;
+            Some((TicketRef::parse(k)?, id.to_string()))
         })
         .collect();
     keys.sort();

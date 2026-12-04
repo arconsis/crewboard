@@ -221,7 +221,7 @@ fn write_assignment(
     ac: &mut AgentCtx,
     world: &World,
     me: &Me,
-    item_id: &str,
+    item_id: &crate::base::ItemId,
     a: &Assignment<'_>,
     out: &mut String,
 ) -> CbResult<()> {

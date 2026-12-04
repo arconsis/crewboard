@@ -315,7 +315,7 @@ pub(super) fn gate_field_value(gate: &str) -> Option<&str> {
 /// (`signed Gate` or `body`). Returns the line for the answer; empty when the field agrees.
 pub(super) fn sync_gate_field(
     ac: &AgentCtx,
-    item_id: &str,
+    item_id: &crate::base::ItemId,
     current: Option<&str>,
     (gate, source): (&str, &str),
     who: &WriteCtx,
@@ -405,7 +405,7 @@ pub(super) fn post_assignment(
         to_agent(to.as_str())?,
         Kind::Request,
         Re::None,
-        &lines.message(&t.info.title, &t.key(), &t.item_id, extra),
+        &lines.message(&t.info.title, &t.key(), t.item_id.as_str(), extra),
     )
 }
 

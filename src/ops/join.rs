@@ -129,7 +129,7 @@ fn agent_config(
     runtime: &str,
     cfg: &BoardConfig,
     existing: Option<&AgentConfig>,
-    item_id: String,
+    item_id: crate::base::ItemId,
     host: String,
     board_sha: Option<String>,
 ) -> AgentConfig {
@@ -156,7 +156,7 @@ fn agent_config(
 /// `join` must not try to write it (the rule table would refuse it).
 fn write_agent_fields(
     ctx: &Ctx,
-    item_id: &str,
+    item_id: &crate::base::ItemId,
     approved: bool,
     key_line: &str,
     host: &str,
@@ -294,7 +294,7 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
             To::Owner,
             Kind::Request,
             Re::None,
-            &join_body(&item_id, &key_line, &runtime, &host),
+            &join_body(item_id.as_str(), &key_line, &runtime, &host),
             &now_ts(),
         )?)
     };

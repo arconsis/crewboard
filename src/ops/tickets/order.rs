@@ -248,7 +248,7 @@ pub(super) fn move_queued(
 /// Write `Order`. The field is created on first use, on a board that `init` did not make.
 pub(super) fn write_order(
     ac: &mut AgentCtx,
-    item_id: &str,
+    item_id: &crate::base::ItemId,
     order: i64,
     who: &WriteCtx,
 ) -> CbResult<()> {

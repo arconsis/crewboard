@@ -302,7 +302,7 @@ pub(super) fn adopt_info(
     info: IssueInfo,
     repo: &str,
     adoption: Option<&Adoption>,
-) -> CbResult<(String, String)> {
+) -> CbResult<(crate::base::ItemId, String)> {
     let n = info.number;
     // writer first: only the coordinator (or the owner) puts tickets on the board
     check_status_transition(None, Status::Backlog, me.actor, &Transition::Create)?;
@@ -366,7 +366,7 @@ pub(super) fn adopt_info(
     cache
         .index
         .tickets
-        .insert(format!("{repo}#{n}"), item_id.clone());
+        .insert(format!("{repo}#{n}"), item_id.to_string());
     ac.save_cache(&mut cache);
     Ok((item_id, out))
 }

@@ -37,7 +37,7 @@ pub const CREW_PREFIX: &str = crate::protocol::header::PREFIX;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JoinInfo {
     pub name: AgentName,
-    pub item_id: String,
+    pub item_id: crate::base::ItemId,
     /// Public key line as posted.
     pub key_line: String,
     pub runtime: String,
@@ -237,7 +237,7 @@ pub fn parse_join(msg: &Message, comment_id: u64, login: &str) -> Option<JoinInf
     let lines = join_lines(msg.header.kind, &msg.header.to, &msg.body)?;
     Some(JoinInfo {
         name: msg.header.from.clone(),
-        item_id: lines.item,
+        item_id: lines.item.into(),
         key_line: lines.key,
         runtime: lines.runtime,
         host: lines.host,
@@ -710,7 +710,7 @@ fn apply_owner(
             };
             let fp = join_fp(&join);
             if let Some(want) = &item
-                && want != &join.item_id
+                && want.as_str() != join.item_id.as_str()
             {
                 reg.notes.push(format!(
                     "approval of {n} (comment {comment_id}) is void: item {want} is not the item of the join"
@@ -880,7 +880,7 @@ pub fn state_may_speak(state: &str) -> bool {
 pub struct TrustedAgent {
     pub name: AgentName,
     pub role: Role,
-    pub item_id: String,
+    pub item_id: crate::base::ItemId,
     /// The GitHub login that the approval bound: the account of the agent.
     pub login: String,
 }
@@ -951,7 +951,7 @@ impl Trust {
 /// `problems`; it does not mute the agent (spec/board#fields: the signed log decides).
 pub fn build_trust(
     reg: &Registry,
-    items: &HashMap<String, ItemSnapshot>,
+    items: &HashMap<crate::base::ItemId, ItemSnapshot>,
     project_number: u64,
 ) -> Trust {
     let mut t = Trust::default();
@@ -1038,8 +1038,7 @@ pub fn build_trust(
 pub(crate) mod tests {
     use super::*;
 
-    /// The join body names the item id as `item=<id>` (the protocol text of a join), and the
-    /// parse of a join reads it back as the same text.
+    /// The join body names the item id as `item=<id>` (the protocol text of a join).
     #[test]
     fn the_join_body_names_the_item_id_as_text() {
         assert_eq!(
@@ -1145,7 +1144,7 @@ insecure_one_account = true
         )
     }
 
-    fn no_items() -> HashMap<String, ItemSnapshot> {
+    fn no_items() -> HashMap<crate::base::ItemId, ItemSnapshot> {
         HashMap::new()
     }
 
@@ -1692,7 +1691,7 @@ insecure_one_account = true
         let line = pub_line(&k, "claude@a");
         let ok = |state: &str, key: &str, proj: u64| {
             let mut m = HashMap::new();
-            m.insert("PVTI_a".to_string(), item("PVTI_a", key, state, proj));
+            m.insert("PVTI_a".into(), item("PVTI_a", key, state, proj));
             build_trust(&reg, &m, 15).agents.contains_key("claude@a")
         };
         assert!(ok("active", &line, 15), "key, state and project agree");
@@ -1701,7 +1700,7 @@ insecure_one_account = true
         for state in ["requested", "left", ""] {
             assert!(ok(state, &line, 15), "state '{state}': the log decides");
             let mut m = HashMap::new();
-            m.insert("PVTI_a".to_string(), item("PVTI_a", &line, state, 15));
+            m.insert("PVTI_a".into(), item("PVTI_a", &line, state, 15));
             let t = build_trust(&reg, &m, 15);
             assert!(
                 t.problems.iter().any(|p| p.contains(&format!(
@@ -1714,7 +1713,7 @@ insecure_one_account = true
         // control: a State that fits reports nothing
         for state in ["approved", "active", "paused", "draining"] {
             let mut m = HashMap::new();
-            m.insert("PVTI_a".to_string(), item("PVTI_a", &line, state, 15));
+            m.insert("PVTI_a".into(), item("PVTI_a", &line, state, 15));
             assert!(build_trust(&reg, &m, 15).problems.is_empty(), "{state}");
         }
         let other = pub_line(&generate_key().unwrap(), "claude@a");
@@ -1728,7 +1727,7 @@ insecure_one_account = true
             "key unreadable: the signed join decides"
         );
         let mut m = HashMap::new();
-        m.insert("PVTI_a".to_string(), item("PVTI_a", &other, "active", 15));
+        m.insert("PVTI_a".into(), item("PVTI_a", &other, "active", 15));
         let t = build_trust(&reg, &m, 15);
         assert!(
             t.problems.iter().any(|p| p.contains("Key field")),
@@ -1746,7 +1745,7 @@ insecure_one_account = true
             ],
         );
         let mut m = HashMap::new();
-        m.insert("PVTI_a".to_string(), item("PVTI_a", &line, "active", 15));
+        m.insert("PVTI_a".into(), item("PVTI_a", &line, "active", 15));
         let t = build_trust(&left, &m, 15);
         assert!(!t.agents.contains_key("claude@a"));
         assert!(
@@ -1760,15 +1759,15 @@ insecure_one_account = true
         assert!(t.problems[0].contains("not readable"));
         // role comes from the approval
         let mut m = HashMap::new();
-        m.insert("PVTI_a".to_string(), item("PVTI_a", &line, "active", 15));
+        m.insert("PVTI_a".into(), item("PVTI_a", &line, "active", 15));
         let t = build_trust(&reg, &m, 15);
         assert_eq!(t.get("claude@a").unwrap().role, Role::Coordinator);
         assert!(t.coordinator_exists());
     }
 
-    fn items_with(id: &str, key: &str, state: &str) -> HashMap<String, ItemSnapshot> {
+    fn items_with(id: &str, key: &str, state: &str) -> HashMap<crate::base::ItemId, ItemSnapshot> {
         let mut m = HashMap::new();
-        m.insert(id.to_string(), item(id, key, state, 15));
+        m.insert(id.into(), item(id, key, state, 15));
         m
     }
 

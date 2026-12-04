@@ -225,7 +225,7 @@ impl Scanner<'_> {
             && self
                 .inp
                 .seen
-                .get(&seen_key(&r.item_id, wait))
+                .get(&seen_key(r.item_id.as_str(), wait))
                 .map(String::as_str)
                 == Some(value)
     }
@@ -243,7 +243,7 @@ impl Scanner<'_> {
     }
 
     fn clear(&mut self, r: &TicketRow, wait: Wait) {
-        self.out.clear.push((r.item_id.clone(), wait));
+        self.out.clear.push((r.item_id.to_string(), wait));
     }
 
     /// In Progress: the `push` wait (no branch yet) and the `done` wait (a green PR head without
@@ -343,7 +343,7 @@ impl Scanner<'_> {
             });
             match verdict {
                 Some(Verdict::Verified(since)) => {
-                    self.out.verified.push((r.item_id.clone(), since))
+                    self.out.verified.push((r.item_id.to_string(), since))
                 }
                 Some(Verdict::OwnerMerge) => {}
                 Some(Verdict::Unverified) | None => self.out.late.push(l),

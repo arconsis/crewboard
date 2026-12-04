@@ -7,6 +7,7 @@
 //! the size limits, and it calls this trait.
 
 use crate::base::BackendError;
+pub use crate::base::ItemId;
 use crate::base::fields::Field;
 use std::collections::BTreeMap;
 
@@ -64,7 +65,7 @@ pub struct BoardSchema {
 /// One item of the board, read by id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemSnapshot {
-    pub id: String,
+    pub id: ItemId,
     pub updated_at: String,
     pub item_type: String,
     pub project_number: Option<u64>,
@@ -90,7 +91,7 @@ impl ItemSnapshot {
 /// The value of one single-select field on one listed item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedValue {
-    pub item_id: String,
+    pub item_id: ItemId,
     pub option_id: Option<String>,
     pub name: Option<String>,
 }
@@ -166,16 +167,16 @@ pub trait BoardStore {
     /// Items by id: one entry per id, `None` for an unknown id.
     fn board_items(
         &self,
-        ids: &[String],
+        ids: &[ItemId],
         missing: Missing,
     ) -> Result<Vec<Option<ItemSnapshot>>, BackendError>;
 
     /// The issue bodies of items by item id: one entry per id, `None` for an unknown id or an
     /// item that is no issue.
-    fn board_issue_bodies(&self, ids: &[String]) -> Result<Vec<Option<IssueBody>>, BackendError>;
+    fn board_issue_bodies(&self, ids: &[ItemId]) -> Result<Vec<Option<IssueBody>>, BackendError>;
 
     /// All item ids that the listing of the board `project_id` returns. The listing can lag.
-    fn board_item_ids(&self, project_id: &str) -> Result<Vec<String>, BackendError>;
+    fn board_item_ids(&self, project_id: &str) -> Result<Vec<ItemId>, BackendError>;
 
     /// The value of the single-select field `field` on every listed item.
     fn board_select_values(
@@ -185,20 +186,20 @@ pub trait BoardStore {
     ) -> Result<Vec<ListedValue>, BackendError>;
 
     /// The draft issue behind an item. `None` if the item is not a draft issue.
-    fn board_draft(&self, item_id: &str) -> Result<Option<Draft>, BackendError>;
+    fn board_draft(&self, item_id: &ItemId) -> Result<Option<Draft>, BackendError>;
 
     /// Write (or clear) the value of the field `field_id` on one item.
     fn board_write(
         &self,
         project_id: &str,
-        item_id: &str,
+        item_id: &ItemId,
         field_id: &str,
         value: CellValue<'_>,
     ) -> Result<(), BackendError>;
 
     /// Add the issue `content_id` to the board. An issue that is on the board returns its item
     /// id. Returns the item id.
-    fn board_add_issue(&self, project_id: &str, content_id: &str) -> Result<String, BackendError>;
+    fn board_add_issue(&self, project_id: &str, content_id: &str) -> Result<ItemId, BackendError>;
 
     /// Create a draft item. Returns its item id.
     fn board_add_draft(
@@ -206,7 +207,7 @@ pub trait BoardStore {
         project_id: &str,
         title: &str,
         body: &str,
-    ) -> Result<String, BackendError>;
+    ) -> Result<ItemId, BackendError>;
 
     /// Write the body of a draft issue.
     fn board_set_draft_body(&self, draft_id: &str, body: &str) -> Result<(), BackendError>;

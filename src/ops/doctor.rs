@@ -851,7 +851,7 @@ pub fn read_git_identity(work_dir: &Path) -> Option<GitIdentity> {
 pub fn judge_registry(
     world: &super::World,
     me: &str,
-    item_id: &str,
+    item_id: &crate::base::ItemId,
     cfg: &crate::config::BoardConfig,
     join_cmd: &str,
     token: Option<&str>,

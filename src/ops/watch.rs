@@ -233,7 +233,7 @@ pub fn collect(
                 cache
                     .index
                     .tickets
-                    .insert(format!("{}#{}", c.repo, c.issue), id);
+                    .insert(format!("{}#{}", c.repo, c.issue), id.to_string());
             }
         }
     }
@@ -992,7 +992,7 @@ mod tests {
             .into_iter()
             .collect(),
         };
-        let trust = build_trust(&reg, &HashMap::from([("PVTI_a".to_string(), item)]), 15);
+        let trust = build_trust(&reg, &HashMap::from([("PVTI_a".into(), item)]), 15);
         let original = signed(
             10,
             "owner-login",

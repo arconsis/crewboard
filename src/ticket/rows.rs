@@ -45,11 +45,12 @@ pub fn earlier_work(msgs: &[VMsg]) -> Option<crate::protocol::acts::EarlierWork>
     crate::protocol::acts::earlier_work_of(&m.body)
 }
 
-pub fn find_item_id(msgs: &[VMsg]) -> Option<String> {
+pub fn find_item_id(msgs: &[VMsg]) -> Option<crate::base::ItemId> {
     msgs.iter()
         .rev()
         .filter(|m| m.sender.actor().is_coordinator() && m.kind == Some(Kind::Info))
         .find_map(|m| crate::protocol::acts::item_id_of(&m.body))
+        .map(crate::base::ItemId::from)
 }
 
 /// One ticket as the board shows it.
@@ -57,7 +58,7 @@ pub fn find_item_id(msgs: &[VMsg]) -> Option<String> {
 pub struct TicketRow {
     pub repo: String,
     pub issue: u64,
-    pub item_id: String,
+    pub item_id: crate::base::ItemId,
     pub status: Option<BoardStatus>,
     pub agent: Option<String>,
     /// The optional `Order` field (number): the position in the queue of the agent, lowest first.
@@ -164,9 +165,9 @@ pub fn ticket_events(
     let mut next = BTreeMap::new();
     let show = |s: Option<&str>| s.unwrap_or("(none)").to_string();
     for row in rows {
-        next.insert(row.item_id.clone(), row.snap());
+        next.insert(row.item_id.to_string(), row.snap());
         let mine = row.is_agent(me);
-        match prev.get(&row.item_id) {
+        match prev.get(row.item_id.as_str()) {
             None => {
                 if mine && !row.ended() {
                     events.push(ticket_event(

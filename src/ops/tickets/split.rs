@@ -285,7 +285,7 @@ fn link_old_body(ac: &AgentCtx, p: &SplitPlan, new_key: &str, done: &mut Done) -
 fn queue_new_ticket(
     ac: &mut AgentCtx,
     p: &SplitPlan,
-    item_id: &str,
+    item_id: &crate::base::ItemId,
     new_key: &str,
     out: &mut String,
     done: &mut Done,

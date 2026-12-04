@@ -8,6 +8,7 @@
 
 use super::Reader;
 use crate::backend::record::{IssueState, Record};
+use crate::base::ItemId;
 use crate::config::BoardConfig;
 use crate::error::{CbError, CbResult};
 use crate::feed;
@@ -27,7 +28,7 @@ const ATTEMPTS: usize = 6;
 /// comment.
 pub(crate) struct TicketLog {
     pub(crate) key: String,
-    pub(crate) item_id: String,
+    pub(crate) item_id: crate::base::ItemId,
 }
 
 /// Which issues [`each_ticket_issue`] lists.
@@ -93,7 +94,7 @@ pub(crate) fn discover_tickets(r: &Reader, trust: &Trust, index: &mut TicketInde
         Listing::Open,
         |_| false,
         |t| {
-            index.tickets.insert(t.key, t.item_id);
+            index.tickets.insert(t.key, t.item_id.to_string());
         },
     )?;
     index.tickets_scanned = true;
@@ -116,7 +117,7 @@ pub(crate) fn discover_closed_tickets(
         Listing::Closed,
         |key| known.contains(key),
         |t| {
-            index.tickets.insert(t.key, t.item_id);
+            index.tickets.insert(t.key, t.item_id.to_string());
         },
     )
 }
@@ -138,11 +139,15 @@ pub(crate) fn all_item_ids(
     reg: &Registry,
     trust: &Trust,
     index: &TicketIndex,
-) -> CbResult<Vec<String>> {
+) -> CbResult<Vec<ItemId>> {
     // `all_ticket_logs` reads every `crew:work` issue, open or closed, so it covers what a scan of
     // the open issues finds; the local index adds tickets that it knew before
     let logs = all_ticket_logs(r, trust)?;
-    let mut ids: Vec<String> = index.tickets.values().cloned().collect();
+    let mut ids: Vec<ItemId> = index
+        .tickets
+        .values()
+        .map(|s| ItemId::from(s.as_str()))
+        .collect();
     ids.extend(logs.iter().map(|l| l.item_id.clone()));
     ids.extend(r.board.list_item_ids(r.client)?);
     ids.extend(
@@ -177,7 +182,7 @@ enum Read {
     /// The items of the ids, in the same order (`None`: GitHub returned no item for the id).
     Items(Vec<Option<ItemSnapshot>>),
     /// Every attempt ended in a node error; `ids` are the ids that were left after the last one.
-    Exhausted { ids: Vec<String> },
+    Exhausted { ids: Vec<ItemId> },
 }
 
 /// Read items by id. An id that GitHub cannot resolve (the item was deleted from the board) makes
@@ -186,10 +191,10 @@ enum Read {
 /// returned as it is.
 fn read_items_retrying(
     r: &Reader,
-    ids: &[String],
+    ids: &[ItemId],
     mut forget: impl FnMut(&[String]),
 ) -> CbResult<Read> {
-    let mut ids: Vec<String> = ids.to_vec();
+    let mut ids: Vec<ItemId> = ids.to_vec();
     for _ in 0..ATTEMPTS {
         if ids.is_empty() {
             return Ok(Read::Empty);
@@ -202,7 +207,7 @@ fn read_items_retrying(
                     return Err(CbError::Network(GhError::GraphQl(m)));
                 }
                 forget(&gone);
-                ids.retain(|i| !gone.contains(i));
+                ids.retain(|i| !gone.iter().any(|g| i == g.as_str()));
             }
             Err(e) => return Err(e),
         }
@@ -253,9 +258,9 @@ pub(crate) fn read_ticket_rows(
 pub(crate) fn read_ticket_rows_and_closed(
     r: &Reader,
     tickets: &mut BTreeMap<String, String>,
-) -> CbResult<(Vec<TicketRow>, BTreeSet<String>)> {
+) -> CbResult<(Vec<TicketRow>, BTreeSet<ItemId>)> {
     fold_spellings(tickets, &r.cfg.repos);
-    let ids: Vec<String> = tickets.values().cloned().collect();
+    let ids: Vec<ItemId> = tickets.values().map(|s| ItemId::from(s.as_str())).collect();
     let read = read_items_retrying(r, &ids, |gone| tickets.retain(|_, id| !gone.contains(id)))?;
     let items = match read {
         Read::Empty => return Ok((Vec::new(), BTreeSet::new())),
@@ -286,7 +291,7 @@ pub(crate) fn read_ticket_rows_and_closed(
 
 /// Read items by id; an id that GitHub cannot resolve (the item was deleted) is left out and
 /// the read repeats. Items of another project are left out.
-pub(crate) fn read_items_tolerant(r: &Reader, ids: &[String]) -> CbResult<Vec<ItemSnapshot>> {
+pub(crate) fn read_items_tolerant(r: &Reader, ids: &[ItemId]) -> CbResult<Vec<ItemSnapshot>> {
     match read_items_retrying(r, ids, |_| {})? {
         Read::Empty => Ok(Vec::new()),
         Read::Items(items) => Ok(items

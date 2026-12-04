@@ -189,9 +189,9 @@ fn item(id: &str) -> ItemSnapshot {
 }
 
 fn trust_of(reg: &Registry) -> Trust {
-    let items: HashMap<String, ItemSnapshot> = ["PVTI_1", "PVTI_2"]
+    let items: HashMap<crate::base::ItemId, ItemSnapshot> = ["PVTI_1", "PVTI_2"]
         .iter()
-        .map(|i| (i.to_string(), item(i)))
+        .map(|i| (crate::base::ItemId::from(*i), item(i)))
         .collect();
     build_trust(reg, &items, 15)
 }

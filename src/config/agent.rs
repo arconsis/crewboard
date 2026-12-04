@@ -13,7 +13,7 @@ pub struct AgentConfig {
     pub runtime: String,
     pub host: String,
     /// Node id of the agent item on the board (spec/board#item-ids-are-the-source-of-truth).
-    pub item_id: String,
+    pub item_id: crate::base::ItemId,
     /// Blob SHA of the `.crewboard.toml` that `board` was read from. `start` writes
     /// it when it refreshes the copy; `status` compares it with the default branch. Absent: the
     /// copy has no known source version, and `status` compares the content.

@@ -834,7 +834,7 @@ impl FakeBoard {
             name: name.into(),
             runtime: "fake/it".into(),
             host: "fake-host".into(),
-            item_id: item_id.clone(),
+            item_id: item_id.as_str().into(),
             board,
             tools: None,
             board_sha: None,

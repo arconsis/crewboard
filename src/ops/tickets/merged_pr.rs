@@ -112,7 +112,13 @@ pub(super) fn tick_lines(
         let Some(url) = item.get(Field::Evidence).and_then(pr_of_evidence) else {
             continue;
         };
-        if cache.tick.merged_told.get(&row.item_id).map(String::as_str) == Some(url) {
+        if cache
+            .tick
+            .merged_told
+            .get(row.item_id.as_str())
+            .map(String::as_str)
+            == Some(url)
+        {
             continue;
         }
         let Ok(u) = parse_pr_url(url) else {
@@ -168,7 +174,7 @@ pub(super) fn tick_lines(
         cache
             .tick
             .merged_told
-            .insert(row.item_id.clone(), url.to_string());
+            .insert(row.item_id.to_string(), url.to_string());
     }
     Ok(out)
 }

@@ -77,7 +77,7 @@ pub(crate) fn read_messages(
 pub(crate) struct Ticket {
     pub(crate) repo: String,
     pub(crate) issue: u64,
-    pub(crate) item_id: String,
+    pub(crate) item_id: crate::base::ItemId,
     pub(crate) item: ItemSnapshot,
     pub(crate) info: IssueInfo,
     pub(crate) comments: Vec<Comment>,

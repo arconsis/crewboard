@@ -171,7 +171,9 @@ the default branch, the files of a comparison), one file of a repo and the names
 directory, the commits of the default branch from a time on, and the reads and the creation of
 the rule of the default branch that `init` makes.
 The third is `BoardStore` (`src/backend/board.rs`, implemented in `src/github/board.rs`): the
-reads and the writes of the board and the calls for the built-in workflows of the project.
+reads and the writes of the board and the calls for the built-in workflows of the project. An
+item of the board is named by an `ItemId` (`src/base/item_id.rs`), not by free text; it is
+stored as plain text in the agent config, the join body and the state file.
 `Board` (`src/board.rs`) is the one caller of a write of a value, a row or an option list, and
 it checks the rules first. The delete of a built-in workflow has no rule of the crew; its one
 caller is `src/builtin_workflows.rs`. A status update is posted from one file,

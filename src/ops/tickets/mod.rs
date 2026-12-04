@@ -132,9 +132,9 @@ pub(crate) fn load_signed(ac: &AgentCtx, tref: &TicketRef) -> CbResult<Loaded> {
 /// `watch` does not report its own change as an event.
 fn remember(ac: &AgentCtx, t: &Ticket, status: Status, agent: Option<&str>) {
     let mut cache = ac.load_cache();
-    cache.index.tickets.insert(t.key(), t.item_id.clone());
+    cache.index.tickets.insert(t.key(), t.item_id.to_string());
     cache.index.ticket_snaps.insert(
-        t.item_id.clone(),
+        t.item_id.to_string(),
         TicketSnap {
             status: Some(status.name().to_string()),
             agent: agent.map(str::to_string),
@@ -158,7 +158,7 @@ fn set_status(ac: &AgentCtx, t: &Ticket, to: Status) -> CbResult<()> {
 /// writes without the check.
 pub(crate) fn write_status(
     ac: &AgentCtx,
-    item_id: &str,
+    item_id: &crate::base::ItemId,
     key: &str,
     expected: Option<Status>,
     to: Status,
@@ -174,7 +174,11 @@ pub(crate) fn write_status(
 
 /// The Status write of a command that has called [`check_status_unchanged`] before its signed
 /// message: no second read.
-pub(crate) fn set_select_status(ac: &AgentCtx, item_id: &str, to: Status) -> CbResult<()> {
+pub(crate) fn set_select_status(
+    ac: &AgentCtx,
+    item_id: &crate::base::ItemId,
+    to: Status,
+) -> CbResult<()> {
     ac.ctx.board.write_status(&ac.ctx.client, item_id, to)?;
     Ok(())
 }
@@ -193,7 +197,7 @@ pub(crate) enum StatusNow {
 /// Status write calls this before the post, so a moved ticket gets no message.
 pub(crate) fn check_status_unchanged(
     ac: &AgentCtx,
-    item_id: &str,
+    item_id: &crate::base::ItemId,
     key: &str,
     expected: Status,
     wanted: Option<Status>,
@@ -382,7 +386,7 @@ fn check_owner_route(t: &Ticket) -> Result<(), Refusal> {
 /// [`Board::write`]: crate::board::Board::write
 fn write_work(
     ac: &AgentCtx,
-    item_id: &str,
+    item_id: &crate::base::ItemId,
     field: Field,
     value: FieldValue<'_>,
     who: &WriteCtx,

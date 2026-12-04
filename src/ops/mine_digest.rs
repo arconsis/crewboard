@@ -881,8 +881,8 @@ mod tests {
             ],
         );
         let items = HashMap::from([
-            ("PVTI_a".to_string(), item("PVTI_a", &pub_line(&ka, COORD))),
-            ("PVTI_b".to_string(), item("PVTI_b", &pub_line(&kb, ME))),
+            ("PVTI_a".into(), item("PVTI_a", &pub_line(&ka, COORD))),
+            ("PVTI_b".into(), item("PVTI_b", &pub_line(&kb, ME))),
         ]);
         let trust = build_trust(&reg, &items, 15);
         W { ka, kb, trust, cfg }

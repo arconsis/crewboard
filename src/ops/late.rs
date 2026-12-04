@@ -840,7 +840,7 @@ mod tests {
                 key: format!("o/r#{n}"),
                 repo: "o/r".into(),
                 issue: n,
-                item_id: format!("PVTI_{n}"),
+                item_id: format!("PVTI_{n}").into(),
                 agent: Some(agent.into()),
             },
             since: T0 - since_ago,

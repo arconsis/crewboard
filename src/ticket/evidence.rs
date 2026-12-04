@@ -184,7 +184,7 @@ pub fn announced_item_ids(
         .into_iter()
         .filter_map(|(t, cs)| {
             find_item_id(&verified_messages(&cs, cfg, trust))
-                .map(|id| (cfg.spelled(&t).to_string(), id))
+                .map(|id| (cfg.spelled(&t).to_string(), id.to_string()))
         })
         .collect()
 }

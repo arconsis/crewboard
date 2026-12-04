@@ -176,7 +176,7 @@ pub enum Subject {
         key: String,
         repo: String,
         issue: u64,
-        item_id: String,
+        item_id: crate::base::ItemId,
         agent: Option<String>,
     },
     /// An agent, by its name. `coordinator`: it is the coordinator.

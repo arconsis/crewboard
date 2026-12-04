@@ -102,7 +102,7 @@ pub use crate::github::write_cap::{BROKEN_MARK, WAKE_WRITES_ENV, WAKE_WRITES_FIL
 /// AUTHORITY.md that the context read. The item is read only when the key is set. When the cap
 /// cannot be set up, one line `write cap off: <reason>` goes to stderr: AUTHORITY.md not read,
 /// a front matter that does not parse, a count file that is missing or not writable.
-fn install_write_cap(ctx: &Ctx, item_id: &str) {
+fn install_write_cap(ctx: &Ctx, item_id: &crate::base::ItemId) {
     use crate::github::write_cap::{WakeWrites, WriteCap, check_file, wake_writes};
     let ww = wake_writes();
     // outside a wake nothing counts; a `--tick` unit gives its model no count file
@@ -489,16 +489,20 @@ pub struct World {
     pub reg: Registry,
     pub trust: Trust,
     /// Items by id, for every id that the registry (and the caller) named.
-    pub items: HashMap<String, ItemSnapshot>,
+    pub items: HashMap<crate::base::ItemId, ItemSnapshot>,
     /// Ids that were asked for but that GitHub did not return.
-    pub unreadable: Vec<String>,
+    pub unreadable: Vec<crate::base::ItemId>,
     pub registry_comments: Vec<Comment>,
 }
 
 /// Read the registry issue and every agent item by id
 /// (spec/board#item-ids-are-the-source-of-truth), and build the trust table. `extra_ids` are read
 /// as well (for example the agent's own item).
-pub fn load_world(ctx: &Ctx, extra_ids: &[String], cache: &mut StateCache) -> CbResult<World> {
+pub fn load_world(
+    ctx: &Ctx,
+    extra_ids: &[crate::base::ItemId],
+    cache: &mut StateCache,
+) -> CbResult<World> {
     let mut root = crate::base::Named::logins_only(vec![ctx.cfg.owner_login.clone()]);
     root.ids.extend(ctx.cfg.owner_id);
     let (mut comments, etag) = feed::issue_comments(
@@ -528,7 +532,7 @@ pub fn load_world(ctx: &Ctx, extra_ids: &[String], cache: &mut StateCache) -> Cb
         // agents may not act as any login that the root owner ever added
         require_agent(&ctx.client, &ctx.cfg)?;
     }
-    let mut ids: Vec<String> = reg
+    let mut ids: Vec<crate::base::ItemId> = reg
         .agents
         .values()
         .filter_map(|a| a.join.as_ref().map(|j| j.item_id.clone()))
