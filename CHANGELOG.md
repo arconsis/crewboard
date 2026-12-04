@@ -4,6 +4,14 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Fixed:
+
+- Tests: step 2 of a live sandbox test expected `write_options` to refuse a list that drops an
+  earlier option (`option-id-lost`). Since 0.6.0 the writer reads the list right before the
+  write and carries every option that the caller did not name, so nothing is lost and nothing is
+  refused. The test now checks that (`it_adding_an_option_keeps_item_values_and_a_dropped_option_is_carried_back`).
+  The live suite had not run for many releases, so the stale step was not seen.
+
 ## v0.21.0 (2026-12-04)
 
 A refactor release: one backend seam inside the binary. Nothing changes on the board, in the
