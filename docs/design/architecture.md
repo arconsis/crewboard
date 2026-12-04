@@ -179,8 +179,8 @@ caller is `src/builtin_workflows.rs`. A status update is posted from one file,
 The fourth is `Record` (`src/backend/record.rs`, implemented in `src/github/record.rs`). It has
 the calls for an issue that the ticket commands make: the read, the creation, the write of the
 body, the reopen, the close, the lists by label, the pull requests that refer to an issue, and
-the label calls of `src/labels.rs`. Not behind it yet: the comments of an issue, and the issue
-and label calls of `init`, `selftest` and `doctor --repo-move`.
+the label calls of `src/labels.rs` and the issue lists of `doctor --repo-move`. Not behind it
+yet: the comments of an issue, and the issue and label calls of `init` and `selftest`.
 The fifth is `Identity` (`src/backend/identity.rs`, implemented in `src/github/identity.rs`):
 who the token belongs to (login and user id), the scopes of the token, an account by its login,
 the write access of the token to a repo, and the request budget. The compare of logins and
