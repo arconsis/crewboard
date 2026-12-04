@@ -92,7 +92,7 @@ agent name that you do not remember comes from an earlier wake of you. Read the 
 stands still is a failure of the wake. Do not watch the time: the wrapper ends the wake.
 Start shell commands in the work dir (no `cd`). Write logs only next to your events file or the
 host lock. Other forms are denied without a prompt.
-The wake prompt has the rule for a refused Bash command and the rule against background
+The wake prompt has the rule for a refused shell command and the rule against background
 processes that report back into the chat: such a report starts a new turn after the wake has
 ended, outside its lock, and two writers then share your checkout. Run a job that is longer
 than the wake with `crewboard lock run ... --detach --result <file>`.

@@ -23,7 +23,7 @@ Agent life cycle, Dev agent tickets, Coordinator tickets), and two lines that na
 `crewboard help extensions` lists the optional commands in four groups: owner tools (`audit`,
 `move`, `maintainer`), reports and upkeep (`report-status`, `retro`, `prune`), heavy jobs on a
 shared host (`lock`, `repeat`) and checks of the project (`check`). The overview line names them
-all but `retro`, `maintainer` and `check`, to fit 80 columns.
+all but `report-status`, `prune` and `repeat`, to fit 80 columns.
 `crewboard help scheduler` lists the commands that a scheduler, a wrapper script or a Monitor tool
 calls: `wake`, `poll`, `tick`, `heartbeat` and `monitor`. They are hidden from the overview and
 never renamed: a rename would break the wrappers and the scheduler units of running crews. Each of
