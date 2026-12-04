@@ -748,28 +748,35 @@ impl FakeBoard {
     /// a config dir for the CLI. The item is `active`, with a fresh heartbeat and a cursor
     /// 10 minutes back.
     pub fn agent(&self, name: &str, role: Role) -> Agent {
-        self.agent_with(name, role, true, OWNER)
+        self.agent_with(name, role, true, OWNER, now_epoch())
     }
 
     /// [`FakeBoard::agent`], but the join is a comment of the GitHub account `login` (the
     /// agent's own account, or a shared agent account), and the approval names it.
     pub fn agent_as(&self, name: &str, role: Role, login: &str) -> Agent {
-        self.agent_with(name, role, true, login)
+        self.agent_with(name, role, true, login, now_epoch())
     }
 
     /// [`FakeBoard::joined`], with the join posted by the GitHub account `login`.
     pub fn joined_as(&self, name: &str, login: &str) -> Agent {
-        self.agent_with(name, Role::Dev, false, login)
+        self.agent_with(name, Role::Dev, false, login, now_epoch())
     }
 
     /// An agent that has joined and waits for the owner: a key, a board item with
     /// `State = requested`, a signed join request an hour ago, no approval and no `Agent`
     /// option. `approve` is the next step.
     pub fn joined(&self, name: &str) -> Agent {
-        self.agent_with(name, Role::Dev, false, OWNER)
+        self.agent_with(name, Role::Dev, false, OWNER, now_epoch())
     }
 
-    fn agent_with(&self, name: &str, role: Role, approved: bool, login: &str) -> Agent {
+    /// [`FakeBoard::joined_as`] as if `now` were the time now: the join is at `now` - 1 h. Two
+    /// helpers that read the clock one after the other may get the same second or seconds
+    /// apart; a test whose output depends on the order of the joins of two agents pins it.
+    pub fn joined_as_at(&self, name: &str, login: &str, now: i64) -> Agent {
+        self.agent_with(name, Role::Dev, false, login, now)
+    }
+
+    fn agent_with(&self, name: &str, role: Role, approved: bool, login: &str, now: i64) -> Agent {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         let cd = ConfigDir(dir.clone());
@@ -779,7 +786,6 @@ impl FakeBoard {
         let mut pubkey = key.public_key().clone();
         pubkey.set_comment(name);
         let key_line = pubkey.to_openssh().unwrap();
-        let now = now_epoch();
         if approved {
             self.item(
                 &item_id,

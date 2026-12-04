@@ -1195,6 +1195,7 @@ fn a_mixed_crew_with_an_old_ping_and_a_late_agent_keeps_watch_and_poll_working()
     assert_eq!(events_of(&v, "agent-dead"), 0, "{v}");
     assert_eq!(liveness_traffic(&s), 1, "the old ping only");
     // the late dev watches: it writes a heartbeat, does not answer, and ends without an error
+    let before = now_epoch();
     let w = s.run(&s.dev, &["watch", "--timeout", "1s", "--interval", "1s"]);
     assert!(w.code == 0 || w.code == 1, "{}", w.all());
     assert!(!w.stderr.contains("error"), "{}", w.all());
@@ -1204,7 +1205,9 @@ fn a_mixed_crew_with_an_old_ping_and_a_late_agent_keeps_watch_and_poll_working()
         .item_field(&s.dev.item_id, "Heartbeat")
         .and_then(|h| crewboard::clock::parse_ts(&h))
         .expect("heartbeat");
-    assert!(now_epoch() - hb < 60, "the watch wrote a heartbeat");
+    // the heartbeat of the watch is from the time of its cycle, after `before` (the old one is
+    // 40 min older), at any host speed
+    assert!(hb >= before, "the watch wrote a heartbeat");
     // the dev is alive again: the next coordinator cycle does not move its ticket
     let (v, _) = s.poll(&s.coord);
     assert_eq!(events_of(&v, "agent-dead"), 0, "{v}");
