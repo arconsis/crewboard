@@ -131,7 +131,7 @@ close the gap.
    before the agent's own ack (the `take`) count as read. The ack is found in the same feed read.
 6. **No cursor.** An agent without a readable cursor never watched; the check passes.
 7. **Read-only.** The check never moves a cursor, never saves an ETag, and never changes the
-   state cache. `poll --quiet` and `watch` stay the only commands that move the cursor.
+   state cache. `poll` (without `--quiet`) and `watch` stay the only commands that move the cursor.
 8. **Cost (measured with the fake GitHub, one repo, one ticket).** One `poll --quiet` makes 6
    requests: REST 3 (`GET /users/<owner>`, the registry comments, the comment feed) and GraphQL 3
    (agent items and ticket rows). An unchanged feed is

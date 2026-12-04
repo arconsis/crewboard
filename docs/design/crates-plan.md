@@ -1,6 +1,6 @@
 # Crates of the workspace
 
-This page records how the code is cut into crates, and the question that is still open.
+This page records how the code is cut into crates, and why there is no core crate.
 
 ## Decision
 
@@ -42,14 +42,14 @@ lock for one 10-line calendar rule. `clock` keeps its own copy of that rule inst
   (sha2, ssh-key)              (libc; lock, clock, spawn, fsutil, ignore)
 ```
 
-## Open question: a crate `crewboard-core`
+## No crate `crewboard-core` (decided 2026-11-02)
 
 A third library crate could take every module that the command layer (`cli`, `wake`, `ops`,
 `ctx`, `unread`) imports: about 82 files and 39k lines. The binary would keep the command layer
 and `skill_embed` (about 59k lines). No module outside the command layer imports one inside it,
 so the cut has no cycle.
 
-The question is open. These are the reasons against the split now:
+The owner decided on 2026-11-02: no core crate now. The reasons against the split:
 
 - **Build time.** The measurements below show no build-time problem that the split could solve.
   Most edits are in `ops` (37k lines), and `ops` recompiles in both layouts. After an edit in

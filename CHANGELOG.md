@@ -29,6 +29,12 @@ Changed:
   workflow that is not text (fail closed). The 40-minute memory of signatures. Copilot and
   `--wake-cmd` in the runtime lists. The guard tests in CONTRIBUTING. `retro` suggestions and
   `--draft-rules` in the extensions guide.
+- Docs: the design specs match 0.20. Owner commands and owner messages name the root owner
+  (`owner_id`, else `owner_login`) or a maintainer, and `move` is an owner command. Copilot is in
+  the runtime lists, the CLI flags and the table of the unattended coordinator. `retro` is among
+  the commands that answer no with 1. `poll --quiet` moves no cursor. A workflow file that is not
+  text is a read error. The KILL rule of the budget stop. The unattended loops run `crewboard
+  wake`. The crates page records the decision: no core crate.
 
 ## v0.20.1 (2026-12-04)
 

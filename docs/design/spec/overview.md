@@ -66,7 +66,7 @@ Non-goals:
 | Tickets and messages | Issues and comments in the initiative's repos. |
 | Registry issue | The initiative's main repo. |
 | `AUTHORITY.md` | Root of the initiative's main repo. |
-| `.crewboard.toml` | Root of the initiative's main repo: project number, linked repos, owner login, the identity mode: `crew_login` (an optional shared agent account), `insecure_one_account = true` (the owner's consent to a one-person trial without an agent account; never together with `crew_login`), or neither (each agent acts as its own account, which the owner's approval binds). No secrets. Agents find the board through it. |
+| `.crewboard.toml` | Root of the initiative's main repo: project number, linked repos, owner login and the user id of the root owner (`owner_id`), the path of the authority file (`authority`, default `AUTHORITY.md`), the identity mode: `crew_login` (an optional shared agent account), `insecure_one_account = true` (the owner's consent to a one-person trial without an agent account; never together with `crew_login`), or neither (each agent acts as its own account, which the owner's approval binds). No secrets. Agents find the board through it. |
 | Agent key and credentials | Only on the agent host ([Build and distribution](#build-and-distribution)). |
 
 Rules:
@@ -95,8 +95,8 @@ Rules:
 | Runtime | How the loop runs |
 |---|---|
 | Claude Code, interactive | The `Monitor` tool runs `crewboard watch` and wakes the session on output. Or `/loop`. |
-| Claude Code, unattended | launchd, cron or a systemd timer runs `crewboard poll --quiet`; on exit 0 it runs a fresh `claude -p <permission flags> "Use the crewboard skill. Run crewboard watch --timeout 1m and handle every event."` (a new session per wake; the board is the memory; see `docs/guides/runtimes/unattended-claude.md`). (`poll --quiet` moves no cursor; `watch` reads the events and moves it.) |
-| Hermes | A Hermes cron job runs `crewboard poll --quiet` every 5 min and starts the agent only on exit 0. |
+| Claude Code, unattended | launchd, cron or a systemd timer runs `crewboard wake` (the unit of `crewboard wake install`). The wake polls (`poll --quiet`) and starts a fresh `claude -p` only when there is work: a new session per wake; the board is the memory (see `docs/guides/runtimes/unattended-claude.md`). (`poll --quiet` moves no cursor; `watch` reads the events and moves it.) |
+| Hermes | A Hermes cron job with `--no-agent` runs `crewboard wake --runtime hermes` every 5 min; the wake starts the Hermes agent only when there is work (see `docs/guides/runtimes/hermes-cron.md`). |
 | Codex | Scheduler plus `codex exec`, in the same pattern. |
 | Copilot CLI | Scheduler plus `copilot -p` with tool rules, in the same pattern (`wake --runtime copilot`; see `docs/guides/runtimes/copilot.md`). |
 
