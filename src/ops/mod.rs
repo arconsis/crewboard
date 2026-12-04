@@ -60,9 +60,9 @@ use crate::error::{CbError, CbResult};
 
 // The contexts live in `crate::ctx` (below the commands); the commands keep the short paths.
 pub use crate::ctx::{
-    AgentCtx, Ctx, Global, IdentityMode, World, judge_agent, judge_agent_account, judge_owner,
-    load_world, new_client, new_owner_client, require_agent, require_maintainer,
-    require_root_owner,
+    AgentCtx, Ctx, Global, IdentityMode, World, judge_agent, judge_agent_account,
+    judge_agent_token, judge_owner, load_world, new_client, new_owner_client, require_agent,
+    require_maintainer, require_root_owner,
 };
 
 /// The context of a reader of the board, as `status` opens it: a joined agent reads with its own

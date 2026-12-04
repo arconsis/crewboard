@@ -185,8 +185,8 @@ The fifth is `Identity` (`src/backend/identity.rs`, implemented in `src/github/i
 who the token belongs to (login and user id), the scopes of the token, an account by its login,
 the write access of the token to a repo, and the request budget. The compare of logins and
 user ids stays with the callers and in `base`. Not behind it yet: the reads of who the token
-belongs to in `feed.rs` and `selftest`, the token read of `doctor --setup` (its own `GET /user`),
-and the account read of `init --crew-login` (through `src/github/setup.rs`).
+belongs to in `feed.rs` and `selftest`, and the account read of `init --crew-login` (through
+`src/github/setup.rs`).
 Every other read and every write still calls GitHub directly.
 `tests/layering.rs` lists the files outside `src/github/` that name a GitHub call; the list may
 only get shorter.

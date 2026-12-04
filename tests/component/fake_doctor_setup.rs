@@ -383,6 +383,54 @@ fn red_the_owner_token_fails_the_token_check() {
     assert_eq!(line(&o, "board").0, "skip", "{}", o.all());
 }
 
+/// The root owner renamed the account and its token is in the agent dir: the login is not the
+/// owner's, the user id is the pinned `owner_id`. Every agent command refuses that token, so
+/// `doctor --setup` does too.
+#[test]
+fn red_the_token_of_a_renamed_root_owner_fails_the_token_check() {
+    let s = ready();
+    let cd = ConfigDir(s.agent.dir.clone());
+    let mut cfg = cd.load_agent("fake").unwrap();
+    cfg.board.owner_id = Some(1);
+    cd.save_agent(&cfg).unwrap();
+    s.fake.set_viewer("owner-renamed");
+    s.fake.set_user_id("owner-renamed", 1);
+    let o = doctor(&s);
+    assert_eq!(o.code, 2, "{}", o.all());
+    let (st, l) = line(&o, "token");
+    assert_eq!(st, "FAIL", "{}", o.all());
+    assert!(l.contains("the pinned user id 1 of the root owner"), "{l}");
+    assert!(
+        l.contains("must hold the token of the agent's account"),
+        "{l}"
+    );
+}
+
+/// A maintainer (added in the registry issue with its user id) renamed the account and its token
+/// is in the agent dir: the group of the registry read knows the id, not the new login.
+#[test]
+fn red_the_token_of_a_renamed_maintainer_fails_the_maintainer_token_check() {
+    let s = ready();
+    s.fake.set_user_id("maint-a", 501);
+    let now = crewboard::clock::now_epoch();
+    s.fake.comment_at(
+        crate::support::board::REGISTRY,
+        OWNER,
+        "/crew maintainer add maint-a id=501",
+        now - 60,
+        now - 60,
+    );
+    s.fake.set_viewer("maint-renamed");
+    s.fake.set_user_id("maint-renamed", 501);
+    let o = doctor(&s);
+    assert_eq!(o.code, 2, "{}", o.all());
+    // the agent config knows no maintainer: only the check after the registry read sees it
+    assert_eq!(line(&o, "token").0, "ok", "{}", o.all());
+    let (st, l) = line(&o, "maintainer token");
+    assert_eq!(st, "FAIL", "{}", o.all());
+    assert!(l.contains("the user id 501 of a maintainer"), "{l}");
+}
+
 #[test]
 fn red_a_classic_token_without_the_project_scope_fails_the_scope_check() {
     let s = ready();
