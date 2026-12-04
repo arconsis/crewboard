@@ -12,7 +12,7 @@ pub fn authority_text(ctx: &Ctx) -> CbResult<Option<String>> {
     if let Some(t) = ctx.authority_text_cached() {
         return Ok(t);
     }
-    let t = super::fetch_authority_text(&ctx.client, ctx.main_repo(), &ctx.cfg.authority)?;
+    let t = super::fetch_authority_text(ctx.client(), ctx.main_repo(), &ctx.cfg.authority)?;
     ctx.keep_authority_text(t.clone());
     Ok(t)
 }

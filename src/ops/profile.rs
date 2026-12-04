@@ -103,7 +103,7 @@ fn write_caps(
     who: &WriteCtx,
 ) -> CbResult<()> {
     ctx.board.write(
-        &ctx.client,
+        ctx.client(),
         ItemRef::agent(item_id),
         FIELD,
         FieldValue::Text(composed),
@@ -168,11 +168,11 @@ pub fn write_facts(
         out.push_str(&format!("capabilities: {composed}\n"));
     }
     // the body: keep the background text, replace the facts
-    if let Some(d) = ctx.board.read_draft(&ctx.client, item_id)? {
+    if let Some(d) = ctx.board.read_draft(ctx.client(), item_id)? {
         let b = Body::parse(&d.body);
         let text = Body::render(name, &new, &b.about, &found.markdown());
         if text != d.body {
-            ctx.board.set_draft_body(&ctx.client, &d.id, &text)?;
+            ctx.board.set_draft_body(ctx.client(), &d.id, &text)?;
             out.push_str("agent item body: facts written\n");
         }
     }
@@ -255,7 +255,7 @@ fn plan(
     if !board_has_field(ctx) {
         return Err(missing_field_error(ctx));
     }
-    let draft = ctx.board.read_draft(&ctx.client, &item.id)?;
+    let draft = ctx.board.read_draft(ctx.client(), &item.id)?;
     let body = draft
         .as_ref()
         .map(|d| Body::parse(&d.body))
@@ -292,7 +292,7 @@ fn apply(
         let about = new_about.unwrap_or(&body.about);
         let text = Body::render(name, &applied.caps, about, &body.facts_md);
         if text != d.body {
-            ctx.board.set_draft_body(&ctx.client, &d.id, &text)?;
+            ctx.board.set_draft_body(ctx.client(), &d.id, &text)?;
             out.push_str("agent item body: profile written\n");
         }
     } else {
@@ -387,7 +387,7 @@ pub fn set_agent(g: &Global, agent: &str, change: &Change) -> CbResult<String> {
     let text = owner_cmd::profile_text(&name, change);
     crate::ops::say::check_body_text(&text)?;
     let (id, url) =
-        feed::post_comment(&ctx.client, ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
+        feed::post_comment(ctx.client(), ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
     let mut out = format!(
         "owner profile change of {name} recorded (comment {id}, {url}):\n{}",
         describe(&applied)
@@ -461,7 +461,7 @@ pub fn show(g: &Global, agent: Option<&str>, json_out: bool) -> CbResult<String>
         .and_then(|j| world.items.get(&j.item_id))
         .ok_or_else(|| CbError::config(format!("the item of {target} is not readable by id")))?;
     let caps = caps_of(Some(item));
-    let draft = ctx.board.read_draft(&ctx.client, &item.id)?;
+    let draft = ctx.board.read_draft(ctx.client(), &item.id)?;
     let body = draft
         .as_ref()
         .map(|d| Body::parse(&d.body))

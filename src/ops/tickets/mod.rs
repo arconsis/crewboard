@@ -168,7 +168,7 @@ pub(crate) fn write_status(
     {
         return Ok(());
     }
-    ac.ctx.board.write_status(&ac.ctx.client, item_id, to)?;
+    ac.ctx.board.write_status(ac.ctx.client(), item_id, to)?;
     Ok(())
 }
 
@@ -179,7 +179,7 @@ pub(crate) fn set_select_status(
     item_id: &crate::base::ItemId,
     to: Status,
 ) -> CbResult<()> {
-    ac.ctx.board.write_status(&ac.ctx.client, item_id, to)?;
+    ac.ctx.board.write_status(ac.ctx.client(), item_id, to)?;
     Ok(())
 }
 
@@ -202,7 +202,7 @@ pub(crate) fn check_status_unchanged(
     expected: Status,
     wanted: Option<Status>,
 ) -> CbResult<StatusNow> {
-    let now = ac.ctx.board.read_item(&ac.ctx.client, item_id)?;
+    let now = ac.ctx.board.read_item(ac.ctx.client(), item_id)?;
     let seen = now.get(Field::Status).and_then(Status::parse_board);
     if seen == Some(expected) {
         return Ok(StatusNow::Unchanged);
@@ -271,7 +271,7 @@ fn agent_label_lines(
     existing: &[String],
     new: Option<&str>,
 ) -> String {
-    match crate::labels::sync_agent_label(&ac.ctx.client, repo, issue, existing, new) {
+    match crate::labels::sync_agent_label(ac.ctx.client(), repo, issue, existing, new) {
         Ok(s) => s,
         Err(e) => format!("warning: the agent label of {repo}#{issue} was not updated: {e}\n"),
     }
@@ -279,7 +279,7 @@ fn agent_label_lines(
 
 /// `needs-owner` on or off. A failed write is a warning line.
 fn needs_owner_lines(ac: &AgentCtx, repo: &str, issue: u64, on: bool) -> String {
-    match crate::labels::set_needs_owner(&ac.ctx.client, repo, issue, on) {
+    match crate::labels::set_needs_owner(ac.ctx.client(), repo, issue, on) {
         Ok(()) => format!(
             "label 'needs-owner' {}\n",
             if on { "set" } else { "removed" }
@@ -393,7 +393,7 @@ fn write_work(
 ) -> CbResult<()> {
     ac.ctx
         .board
-        .write(&ac.ctx.client, ItemRef::work(item_id), field, value, who)
+        .write(ac.ctx.client(), ItemRef::work(item_id), field, value, who)
 }
 
 fn work_write_ctx(me: &Me, assigned: bool) -> WriteCtx {

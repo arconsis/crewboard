@@ -66,7 +66,7 @@ pub(crate) fn find(ac: &AgentCtx, repo: &str, issue: u64, agent: &str) -> Option
     };
     let prs = ac
         .ctx
-        .client
+        .client()
         .open_pulls(repo, Order::Updated)
         .map_err(warn)
         .ok()?;
@@ -75,7 +75,7 @@ pub(crate) fn find(ac: &AgentCtx, repo: &str, issue: u64, agent: &str) -> Option
     }
     let found = ac
         .ctx
-        .client
+        .client()
         .first_branch_starting(repo, &format!("{prefix}{agent}/{issue}-"))
         .map_err(warn)
         .ok()?;

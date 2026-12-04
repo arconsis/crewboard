@@ -631,11 +631,11 @@ pub fn tick(
         ));
     }
     // One item listing, then the items by id.
-    let ids = ac.ctx.board.list_item_ids(&ac.ctx.client)?;
+    let ids = ac.ctx.board.list_item_ids(ac.ctx.client())?;
     let items: Vec<_> = ac
         .ctx
         .board
-        .read_items(&ac.ctx.client, &ids)?
+        .read_items(ac.ctx.client(), &ids)?
         .into_iter()
         .flatten()
         .collect();

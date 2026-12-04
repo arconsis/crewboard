@@ -100,7 +100,7 @@ fn read_comments(ctx: &Ctx, since: Option<i64>) -> CbResult<BTreeMap<TicketRef, 
     let owner = &ctx.cfg.maintainers().named_set();
     let mut by: BTreeMap<TicketRef, Vec<Comment>> = BTreeMap::new();
     for repo in &ctx.cfg.repos {
-        let feed = feed::feed_since(&ctx.client, repo, since.unwrap_or(0), None, owner)
+        let feed = feed::feed_since(ctx.client(), repo, since.unwrap_or(0), None, owner)
             .map_err(|e| too_many_comments(e, repo, since))?;
         if since.is_none() {
             for c in feed.comments {
@@ -119,7 +119,7 @@ fn read_comments(ctx: &Ctx, since: Option<i64>) -> CbResult<BTreeMap<TicketRef, 
         touched.sort_unstable();
         touched.dedup();
         for issue in touched {
-            let (comments, _) = feed::issue_comments(&ctx.client, repo, issue, None, owner)
+            let (comments, _) = feed::issue_comments(ctx.client(), repo, issue, None, owner)
                 .map_err(|e| too_many_comments(e, repo, since))?;
             by.insert(TicketRef::new(repo.as_str(), issue), comments);
         }
@@ -191,7 +191,7 @@ fn fault_of(e: &GhError) -> ReadFault {
 /// [`REVERT_PAGES`] pages is cut: no part of it counts.
 fn read_window(ctx: &Ctx, w: &Window) -> Result<Vec<BaseCommit>, ReadFault> {
     let list = ctx
-        .client
+        .client()
         .commits_since(&w.repo, &format_ts(w.since), REVERT_PAGES)
         .map_err(|e| fault_of(&e))?;
     if list.truncated {

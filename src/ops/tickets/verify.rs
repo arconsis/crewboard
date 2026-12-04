@@ -245,7 +245,7 @@ fn read_verify(
         evidence: &pre.named.evidence,
         ignore: &pre.auth.ci_ignore,
     };
-    let (facts, findings) = fetch_ci(&ac.ctx.client, &q)?;
+    let (facts, findings) = fetch_ci(ac.ctx.client(), &q)?;
     // spec/ci#files-that-every-workflow-ignores: the same judgement as `done`, for the head of
     // the evidence. Reads only when no CI run exists.
     let no_run = judge_no_run_for(ac, &facts, ci_none && declared, &pr, &ev.sha, &base, None)?;

@@ -324,7 +324,7 @@ pub fn reassign_derived(
 ) -> CbResult<Option<crate::protocol::acts::EarlierWork>> {
     // The row comes from a listing that lags by minutes: the transition is judged on the Status
     // that the item has now, read by id. A ticket that another agent holds now is not touched.
-    let item = ac.ctx.board.read_item(&ac.ctx.client, &row.item_id)?;
+    let item = ac.ctx.board.read_item(ac.ctx.client(), &row.item_id)?;
     if item.get(Field::Agent) != row.agent.as_deref() {
         return Ok(None);
     }
@@ -379,7 +379,7 @@ pub fn reassign_derived(
         &agent_writer,
     )?;
     // The ticket has no agent now: its agent label goes too (a help, so only a warning).
-    match fetch_issue(&ac.ctx.client, &row.repo, row.issue) {
+    match fetch_issue(ac.ctx.client(), &row.repo, row.issue) {
         Ok(info) => {
             let lines = agent_label_lines(ac, &row.repo, row.issue, &info.labels, None);
             if lines.starts_with("warning") {

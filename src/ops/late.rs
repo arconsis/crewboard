@@ -151,7 +151,7 @@ impl<'a> GhProbe<'a> {
         };
         // the reads count for this probe: each request (each page of a list) is one call
         let count = || self.calls.set(self.calls.get() + 1);
-        let checks = self.ctx.client.counted(&count);
+        let checks = self.ctx.client().counted(&count);
         let (facts, _, seen) = fetch_ci_seen(&*checks, &q).ok()?;
         match facts {
             CiFacts::Green { .. } => {
@@ -193,7 +193,7 @@ impl<'a> Probe for GhProbe<'a> {
         self.calls.set(self.calls.get() + 1);
         let found = self
             .ctx
-            .client
+            .client()
             .first_branch_starting(repo, &format!("{prefix}{agent}/{issue}-"))
             .ok()?;
         match found {
@@ -205,7 +205,7 @@ impl<'a> Probe for GhProbe<'a> {
 
     fn open_pr(&self, repo: &str, head_prefix: &str) -> Option<Option<OpenPr>> {
         let ctx: &'a Ctx = self.ctx;
-        let client = &ctx.client;
+        let client = ctx.client();
         let mut prs = self.prs.borrow_mut();
         let pages = prs.entry(repo.to_string()).or_insert_with(|| {
             self.calls.set(self.calls.get() + 1);
@@ -321,7 +321,7 @@ impl GhProbe<'_> {
             None => {
                 self.calls.set(self.calls.get() + 1);
                 owned = crate::feed::issue_comments(
-                    &self.ctx.client,
+                    self.ctx.client(),
                     &t.repo,
                     t.issue,
                     None,

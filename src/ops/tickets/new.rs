@@ -276,7 +276,7 @@ fn check_origin_target(ac: &AgentCtx, origin: &Origin) -> CbResult<()> {
             t.repo, ac.ctx.cfg.initiative
         )));
     };
-    let info = match fetch_issue(&ac.ctx.client, repo, t.issue) {
+    let info = match fetch_issue(ac.ctx.client(), repo, t.issue) {
         Ok(i) => i,
         Err(CbError::Network(e)) if e.is_not_found() => {
             return Err(refused("does not exist".to_string()));
@@ -333,7 +333,7 @@ pub(super) fn adopt_info(
         }
         None => put_on_board(ac, me, &info, repo, adoption, &mut out)?,
     };
-    let item = ac.ctx.board.read_item(&ac.ctx.client, &item_id)?;
+    let item = ac.ctx.board.read_item(ac.ctx.client(), &item_id)?;
     let wc = work_write_ctx(me, false);
     if item.get(Field::Kind).is_none() {
         write_work(ac, &item_id, Field::Kind, FieldValue::Option("Work"), &wc)?;
@@ -343,7 +343,7 @@ pub(super) fn adopt_info(
         check_status_transition(None, Status::Backlog, me.actor, &Transition::Create)?;
         ac.ctx
             .board
-            .write_status(&ac.ctx.client, &item_id, Status::Backlog)?;
+            .write_status(ac.ctx.client(), &item_id, Status::Backlog)?;
         out.push_str("Status set to Backlog\n");
     }
     // A ticket with a signed Gate shows that one in the field: the body is not signed. Without
@@ -440,7 +440,7 @@ pub fn ticket_new(ac: &mut AgentCtx, a: NewArgs<'_>) -> CbResult<String> {
     }
     let info = ac
         .ctx
-        .client
+        .client()
         .create_issue(&repo, a.title.trim(), &body, &[WORK_LABEL])?;
     let n = info.number;
     let title = a.title.trim();
@@ -488,7 +488,7 @@ pub fn ticket_adopt(
     check_repo(&ac.ctx.cfg, &tref.repo)?;
     let world = load_world_cached(ac)?;
     let me = me_of(ac, &world)?;
-    let info = fetch_issue(&ac.ctx.client, &tref.repo, tref.issue)?;
+    let info = fetch_issue(ac.ctx.client(), &tref.repo, tref.issue)?;
     let read = super::assign_checks::body_origin(ac, &info.body, &tref)?;
     if let Some(o) = &read.origin {
         check_origin_target(ac, o)?;

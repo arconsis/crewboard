@@ -472,13 +472,13 @@ fn read_snapshot(g: &Global) -> CbResult<Snapshot> {
     let mut rows = build_rows(&ctx, &world, now);
     let (trows, mut tickets) = read_tickets(&ctx, &world, &cache, &mut rows, now)?;
     let known: Vec<crate::base::ItemId> = rows.iter().filter_map(|r| r.item_id.clone()).collect();
-    let listed = ctx.board.list_item_ids(&ctx.client)?;
+    let listed = ctx.board.list_item_ids(ctx.client())?;
     let missing = missing_from_listing(&known, &listed);
     let mut comments: Vec<Comment> = Vec::new();
     for repo in &ctx.cfg.repos {
         comments.extend(
             feed::feed_since(
-                &ctx.client,
+                ctx.client(),
                 repo,
                 0,
                 None,
@@ -575,7 +575,7 @@ fn read_extras(snap: &Snapshot) -> CbResult<Extras> {
             t.issue,
             agent,
         )
-        .map(|(repo, n)| super::pr_state::read_pr(&ctx.client, &repo, n));
+        .map(|(repo, n)| super::pr_state::read_pr(ctx.client(), &repo, n));
         pr_entries.push((t.key(), st.to_string(), view));
     }
     let many = multiple_in_progress(&snap.tickets);
@@ -585,8 +585,8 @@ fn read_extras(snap: &Snapshot) -> CbResult<Extras> {
         .has_field(Field::Agent)
         .map_or(0, |f| f.options.len());
     let option_warning = crate::rules::options::agent_options_warning(agent_options);
-    let core = ctx.client.budget("core")?;
-    let gql = ctx.client.budget("graphql")?;
+    let core = ctx.client().budget("core")?;
+    let gql = ctx.client().budget("graphql")?;
     Ok(Extras {
         pr_entries,
         many,

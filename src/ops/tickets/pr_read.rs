@@ -48,6 +48,6 @@ impl MergedPr {
 }
 
 pub(super) fn read_pr(ctx: &Ctx, repo: &str, number: u64) -> CbResult<Option<MergedPr>> {
-    let got = optional(ctx.client.pull(repo, number))?;
+    let got = optional(ctx.client().pull(repo, number))?;
     Ok(got.map(|p| MergedPr::from_pull(repo, number, p)))
 }

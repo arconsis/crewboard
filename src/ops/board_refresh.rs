@@ -103,10 +103,10 @@ pub fn apply(
 /// The refresh of `start`: one read of the file.
 pub fn refresh(ac: &AgentCtx) -> CbResult<Refresh> {
     let repo = ac.ctx.main_repo();
-    match fetch_board_file(&ac.ctx.client, repo) {
+    match fetch_board_file(ac.ctx.client(), repo) {
         Ok(f) => Ok(Refresh {
             text: apply(ac, repo, &f, &|login| {
-                super::join::user_id_of(&ac.ctx.client, login)
+                super::join::user_id_of(ac.ctx.client(), login)
             })?,
             fresh: Some(f.cfg),
         }),
@@ -122,7 +122,7 @@ pub fn refresh(ac: &AgentCtx) -> CbResult<Refresh> {
 /// same file.
 pub fn differs(ac: &AgentCtx) -> Result<Option<String>, String> {
     let repo = ac.ctx.main_repo();
-    let f = fetch_board_file(&ac.ctx.client, repo).map_err(|e| read_note(repo, &e))?;
+    let f = fetch_board_file(ac.ctx.client(), repo).map_err(|e| read_note(repo, &e))?;
     if ac.agent.board_sha.as_deref() == Some(f.sha.as_str()) || f.cfg == ac.agent.board {
         return Ok(None);
     }

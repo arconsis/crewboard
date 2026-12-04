@@ -72,7 +72,7 @@ struct Assignment<'a> {
 /// The issue of a ticket to assign: a work issue that is open and has a `Gate:` line. Returns
 /// the issue and the gate.
 fn read_assignable_issue(ac: &AgentCtx, repo: &str, n: u64) -> CbResult<(IssueInfo, String)> {
-    let info = fetch_issue(&ac.ctx.client, repo, n)?;
+    let info = fetch_issue(ac.ctx.client(), repo, n)?;
     check_work_issue(&info, repo)?;
     if !info.open {
         return Err(CbError::refused(
@@ -132,7 +132,7 @@ fn ticket_on_board(
         }
         None => put_on_board(ac, me, &info, repo, None, out)?,
     };
-    let item = ac.ctx.board.read_item(&ac.ctx.client, &item_id)?;
+    let item = ac.ctx.board.read_item(ac.ctx.client(), &item_id)?;
     let late = crate::ticket::out_of_window_messages(&comments, &ac.ctx.cfg, &world.trust);
     let t = Ticket {
         repo: repo.to_string(),
@@ -152,7 +152,7 @@ fn ticket_on_board(
             check_status_transition(None, Status::Backlog, me.actor, &Transition::Create)?;
             ac.ctx
                 .board
-                .write_status(&ac.ctx.client, &item_id, Status::Backlog)?;
+                .write_status(ac.ctx.client(), &item_id, Status::Backlog)?;
             out.push_str("Status set to Backlog\n");
             Status::Backlog
         }

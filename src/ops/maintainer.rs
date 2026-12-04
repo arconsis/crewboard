@@ -79,7 +79,7 @@ pub fn add(g: &Global, login: &str) -> CbResult<String> {
             format!("{login} is a maintainer already (`crewboard maintainer list`)"),
         ));
     }
-    let user = optional(ctx.client.account(login))?.ok_or_else(|| {
+    let user = optional(ctx.client().account(login))?.ok_or_else(|| {
         refused(
             ids::MAINTAINER_LOGIN_REFUSED,
             format!("GitHub knows no account {login}"),
@@ -108,7 +108,7 @@ pub fn add(g: &Global, login: &str) -> CbResult<String> {
     }
     let text = maintainer_text(true, login, id);
     let (cid, url) =
-        feed::post_comment(&ctx.client, ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
+        feed::post_comment(ctx.client(), ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
     Ok(format!(
         "{text} (comment {cid}, {url})\n{login} is a maintainer from now on: one maintainer is enough for each owner act but init, the maintainer list, the coordinator role and a merge of a trust-root path. Give the person Write access to the repos and the board\n"
     ))
@@ -135,7 +135,7 @@ pub fn remove(g: &Global, login: &str) -> CbResult<String> {
     // the remove copies the pinned id of the add
     let text = maintainer_text(false, &m.login, m.id);
     let (cid, url, created) =
-        feed::post_comment_at(&ctx.client, ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
+        feed::post_comment_at(ctx.client(), ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
     let done = format!(
         "{text} (comment {cid}, {url})\nthe comments of {login} from now on do not count, also a reject or a stop; its past acts stay. Also remove the repo and board access of the person\n"
     );
@@ -154,7 +154,7 @@ pub fn remove(g: &Global, login: &str) -> CbResult<String> {
             m.login, m.id
         ),
         (_, None) => format!("GitHub gave no created_at for the remove comment {cid}"),
-        (n, Some(_)) => match feed::edit_comment(&ctx.client, ctx.main_repo(), n, &add) {
+        (n, Some(_)) => match feed::edit_comment(ctx.client(), ctx.main_repo(), n, &add) {
             Ok(()) => return Ok(format!("{done}add comment {n} now reads: {add}\n")),
             Err(e) => format!("the edit of the add comment {n} failed: {e}"),
         },

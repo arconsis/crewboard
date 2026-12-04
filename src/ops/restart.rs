@@ -236,7 +236,7 @@ pub fn dev_block(rows: &[TicketRow], me: &str, events: usize, rearm: &str) -> St
 fn open_crew_prs(ac: &AgentCtx, prefix: &str) -> CbResult<Vec<PrLine>> {
     let mut out = Vec::new();
     for repo in &ac.ctx.cfg.repos {
-        for pr in ac.ctx.client.open_pulls(repo, Order::Created)? {
+        for pr in ac.ctx.client().open_pulls(repo, Order::Created)? {
             if !pr.head_ref.starts_with(prefix) || out.len() >= 30 {
                 continue;
             }
@@ -246,7 +246,7 @@ fn open_crew_prs(ac: &AgentCtx, prefix: &str) -> CbResult<Vec<PrLine>> {
                 base: &pr.base_ref,
                 ..CiQuery::default()
             };
-            let ci = match fetch_ci(&ac.ctx.client, &q) {
+            let ci = match fetch_ci(ac.ctx.client(), &q) {
                 Ok((f, _)) => ci_word(&f),
                 Err(_) => "unreadable".to_string(),
             };

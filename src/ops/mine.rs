@@ -280,7 +280,7 @@ pub struct OpenPrRef {
 /// The head of a PR, for the message of a wake that ended at its time budget. `None` when the
 /// PR does not exist.
 pub fn pr_head(ac: &AgentCtx, repo: &str, number: u64) -> CbResult<Option<PrHead>> {
-    let got = crate::backend::optional(ac.ctx.client.pull(repo, number))?;
+    let got = crate::backend::optional(ac.ctx.client().pull(repo, number))?;
     Ok(got.and_then(|p| {
         Some(PrHead {
             head_ref: p.head_ref?,
@@ -293,7 +293,7 @@ pub fn pr_head(ac: &AgentCtx, repo: &str, number: u64) -> CbResult<Option<PrHead
 pub fn open_prs(ac: &AgentCtx, repo: &str) -> CbResult<Vec<OpenPrRef>> {
     Ok(ac
         .ctx
-        .client
+        .client()
         .open_pulls(repo, Order::Created)?
         .into_iter()
         .map(|p| OpenPrRef {
@@ -316,7 +316,7 @@ fn find_pr(
     if let Some((_, ev)) = latest_done(msgs, me)
         && let Ok(u) = parse_pr_url(&ev.pr)
     {
-        let pr = ac.ctx.client.pull(&u.repo, u.number)?;
+        let pr = ac.ctx.client().pull(&u.repo, u.number)?;
         if let (Some(head), Some(base)) = (pr.head_sha, pr.base_ref) {
             return Ok(Some((format!("{}#{}", u.repo, u.number), head, base)));
         }
@@ -324,7 +324,7 @@ fn find_pr(
     let mut repos: Vec<&String> = ac.ctx.cfg.repos.iter().collect();
     repos.sort_by_key(|x| !crate::base::same_repo(x, &r.repo));
     for repo in repos {
-        if let Some(p) = ac.ctx.client.find_open_pull(repo, Order::Created, &|p| {
+        if let Some(p) = ac.ctx.client().find_open_pull(repo, Order::Created, &|p| {
             crate::base::is_ticket_branch(&p.head_ref, me, r.issue)
         })? {
             return Ok(Some((
@@ -366,12 +366,12 @@ fn in_progress_facts(ac: &AgentCtx, msgs: &[VMsg], o: &mut Owned) {
         ..CiQuery::default()
     };
     // One compare read; skipped silently on error. Advice, not a verdict.
-    o.behind = behind_by(&ac.ctx.client, &repo, &base, &head)
+    o.behind = behind_by(ac.ctx.client(), &repo, &base, &head)
         .filter(|n| *n > 0)
         .map(|n| (base.clone(), n));
     o.ci = Some(pr_ci(
         pr,
-        fetch_ci(&ac.ctx.client, &q).map(|(facts, _)| facts),
+        fetch_ci(ac.ctx.client(), &q).map(|(facts, _)| facts),
     ));
 }
 

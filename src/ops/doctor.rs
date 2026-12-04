@@ -1276,7 +1276,7 @@ fn check_board_side(
         None => rep.warnings.push(NO_OWNER_ID.to_string()),
         Some(pinned) => {
             // a 404 is "no account has the login"; any other error is no verdict on the login
-            let read = crate::github::optional(ctx.client.account(&ctx.cfg.owner_login))
+            let read = crate::github::optional(ctx.client().account(&ctx.cfg.owner_login))
                 .map(|user| user.and_then(|u| u.id))
                 .map_err(CbError::from);
             rep.push(
@@ -1302,7 +1302,7 @@ fn check_board_side(
             // renamed the account keeps the pinned id (the id is cached: no second request).
             if let Some(login) = account
                 && let Err(e) = ctx
-                    .client
+                    .client()
                     .my_id()
                     .map_err(CbError::from)
                     .and_then(|id| super::judge_agent_token(login, id, &ctx.cfg))

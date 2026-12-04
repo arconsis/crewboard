@@ -128,7 +128,7 @@ fn install_write_cap(ctx: &Ctx, item_id: &crate::base::ItemId) {
         return;
     };
     // a read that fails caps the agent: a coordinator is known only from its item
-    if let Ok(item) = ctx.board.read_item(&ctx.client, item_id)
+    if let Ok(item) = ctx.board.read_item(ctx.client(), item_id)
         && item
             .get(Field::Role)
             .is_some_and(|r| r.eq_ignore_ascii_case("coordinator"))
@@ -137,10 +137,10 @@ fn install_write_cap(ctx: &Ctx, item_id: &crate::base::ItemId) {
     }
     match ww {
         WakeWrites::File(f) => match check_file(&f) {
-            Ok(()) => ctx.client.set_write_cap(WriteCap::new(f, cap)),
+            Ok(()) => ctx.client().set_write_cap(WriteCap::new(f, cap)),
             Err(why) => off(&why),
         },
-        WakeWrites::Broken(why) => ctx.client.set_write_cap(WriteCap::broken(why, cap)),
+        WakeWrites::Broken(why) => ctx.client().set_write_cap(WriteCap::broken(why, cap)),
         WakeWrites::NotInWake | WakeWrites::NoFile => {}
     }
 }
@@ -168,7 +168,9 @@ impl Global {
 
 /// A client, the board config and the board schema.
 pub struct Ctx {
-    pub client: Client,
+    /// The client and the order of its token. Private: the client of a context is the one that
+    /// [`Ctx::load`] got; [`Ctx::client`] lends it out.
+    backend: Backend,
     pub cfg: BoardConfig,
     pub board: Board,
     pub cd: ConfigDir,
@@ -179,8 +181,6 @@ pub struct Ctx {
     /// The context of an agent command ([`AgentCtx::load`]): [`load_world`] refuses the token of
     /// any login of the maintainer group (`agent-uses-owner-token`).
     pub(crate) agent: bool,
-    /// The order that gave the token of `client` ([`Backend::role`]). It records the source only.
-    token_role: TokenRole,
     /// The text of AUTHORITY.md (default branch of the main repo) that the context read when it
     /// loaded: `None` outer = not read (read failed, or forgotten); `Some(None)` = no such file.
     /// [`authority_text`] hands it out, so a command reads the file once.
@@ -237,20 +237,18 @@ impl Ctx {
     /// The context of a command over `backend`: only [`Backend::agent`] and [`Backend::owner`]
     /// make one, so the client of every context comes from one of the two orders of a token.
     pub fn load(backend: Backend, cfg: BoardConfig, cd: ConfigDir) -> CbResult<Ctx> {
-        let (client, token_role) = backend.into_parts();
         let hb_interval = crate::late::liveness::resolve_interval(
             cfg.heartbeat_interval.as_deref(),
             test_heartbeat_interval().as_deref(),
         )?;
-        let board = Board::load(&client, &cfg.project_owner, cfg.project_number)?;
+        let board = Board::load(backend.client(), &cfg.project_owner, cfg.project_number)?;
         let mut cfg = cfg;
-        let (former, kept) = read_authority(&client, &cfg);
+        let (former, kept) = read_authority(backend.client(), &cfg);
         cfg.former_repos = former;
         Ok(Ctx {
             authority: std::sync::Mutex::new(kept),
             agent: false,
-            client,
-            token_role,
+            backend,
             cfg,
             board,
             cd,
@@ -258,9 +256,20 @@ impl Ctx {
         })
     }
 
+    /// The client of this context.
+    pub fn client(&self) -> &Client {
+        self.backend.client()
+    }
+
+    /// The board schema to change and the client that writes the change, borrowed at once (a
+    /// write of the options or of a field of the board).
+    pub fn board_and_client(&mut self) -> (&mut Board, &Client) {
+        (&mut self.board, self.backend.client())
+    }
+
     /// The order that gave the token of this context (`TokenRole`).
     pub fn token_role(&self) -> TokenRole {
-        self.token_role
+        self.backend.role()
     }
 
     pub fn main_repo(&self) -> &str {
@@ -270,7 +279,7 @@ impl Ctx {
     /// The parts of this context that the ticket services read with.
     pub(crate) fn reader(&self) -> Reader<'_> {
         Reader {
-            client: &self.client,
+            client: self.client(),
             cfg: &self.cfg,
             board: &self.board,
         }
@@ -388,7 +397,7 @@ impl AgentCtx {
         let agent = ctx.cd.load_agent_auto(g.initiative.as_deref())?;
         let name = agent.agent_name()?;
         let key = load_key(&ctx.cd.key_path(&name))?;
-        require_agent(&ctx.client, &ctx.cfg)?;
+        require_agent(ctx.client(), &ctx.cfg)?;
         ctx.agent = true;
         install_write_cap(&ctx, &agent.item_id);
         Ok(AgentCtx {
@@ -434,7 +443,7 @@ impl AgentCtx {
     pub fn write_own(&self, field: Field, value: FieldValue<'_>) -> CbResult<()> {
         crate::github::write_cap::uncounted(|| {
             self.ctx.board.write(
-                &self.ctx.client,
+                self.ctx.client(),
                 ItemRef::agent(&self.agent.item_id),
                 field,
                 value,
@@ -448,11 +457,11 @@ impl AgentCtx {
     /// `resume` and `start` write the State before their signed notice, and a command that the
     /// cap refuses must leave no write at all.
     pub fn write_own_state(&self, to: State) -> CbResult<()> {
-        self.ctx.client.admit_writes()?;
+        self.ctx.client().admit_writes()?;
         crate::github::write_cap::uncounted(|| {
             self.ctx
                 .board
-                .write_state(&self.ctx.client, &self.agent.item_id, to)
+                .write_state(self.ctx.client(), &self.agent.item_id, to)
         })
     }
 
@@ -485,7 +494,7 @@ pub fn load_world(
     let mut root = crate::base::Named::logins_only(vec![ctx.cfg.owner_login.clone()]);
     root.ids.extend(ctx.cfg.owner_id);
     let (mut comments, etag) = feed::issue_comments(
-        &ctx.client,
+        ctx.client(),
         ctx.main_repo(),
         ctx.cfg.registry_issue,
         cache.poll.registry.as_ref(),
@@ -495,7 +504,7 @@ pub fn load_world(
     // (spec/security-details#maintainers): one more read only when such a comment exists
     let named = crate::registry::maintainer_logins(&ctx.cfg, &comments);
     if named.logins.len() > 1 {
-        feed::resolve_owner_edits(&ctx.client, &mut comments, &named)?;
+        feed::resolve_owner_edits(ctx.client(), &mut comments, &named)?;
     }
     if let Some(e) = etag {
         cache.poll.registry = Some(crate::state::CachedComments {
@@ -509,7 +518,7 @@ pub fn load_world(
     ctx.cfg.maintainer_list.set(reg.maintainers.clone());
     if ctx.agent {
         // agents may not act as any login that the root owner ever added
-        require_agent(&ctx.client, &ctx.cfg)?;
+        require_agent(ctx.client(), &ctx.cfg)?;
     }
     let mut ids: Vec<crate::base::ItemId> = reg
         .agents
@@ -519,7 +528,7 @@ pub fn load_world(
         .collect();
     ids.sort();
     ids.dedup();
-    let read = ctx.board.read_items_tolerant(&ctx.client, &ids)?;
+    let read = ctx.board.read_items_tolerant(ctx.client(), &ids)?;
     let mut items = HashMap::new();
     let mut unreadable = Vec::new();
     for (id, it) in ids.iter().zip(read) {

@@ -60,12 +60,12 @@ pub(crate) fn post(ac: &AgentCtx, agent: &str, status: &str, text: &str) -> CbRe
     let project = &ac.ctx.board.project_id;
     let id = ac
         .ctx
-        .client
+        .client()
         .board_add_status_update(project, status, &body)?;
     // Read it back: the newest update must be this one, with the from= line in its body.
     let back = ac
         .ctx
-        .client
+        .client()
         .board_newest_status_update(project)?
         .ok_or_else(|| GhError::Shape("project has no status update after the create".into()))?;
     let (back_id, back_body) = (back.id.as_str(), back.body.as_str());

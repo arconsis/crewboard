@@ -49,10 +49,10 @@ fn sync_repo(
     repo: &str,
     warnings: &mut Vec<String>,
 ) -> Result<(), crate::error::CbError> {
-    let list = ac
-        .ctx
-        .client
-        .issues_labelled(repo, crate::labels::NEEDS_OWNER, IssueState::All)?;
+    let list =
+        ac.ctx
+            .client()
+            .issues_labelled(repo, crate::labels::NEEDS_OWNER, IssueState::All)?;
     for i in list {
         let (n, closed) = (i.number, !i.open);
         let row = rows.iter().find(|r| r.tref().is(repo, n));
@@ -62,7 +62,7 @@ fn sync_repo(
             let (_, msgs) = read_messages(&ac.ctx.reader(), &world.trust, repo, n)?;
             question_open(&msgs, row.and_then(|r| r.agent.as_deref())).is_none()
         };
-        if stale && let Err(e) = crate::labels::set_needs_owner(&ac.ctx.client, repo, n, false) {
+        if stale && let Err(e) = crate::labels::set_needs_owner(ac.ctx.client(), repo, n, false) {
             warnings.push(format!(
                 "crewboard: warning: the label needs-owner of {repo}#{n} was not removed: {e}"
             ));

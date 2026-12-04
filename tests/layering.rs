@@ -1652,3 +1652,44 @@ fn the_client_guards_see_each_planted_mark_and_skip_comments_and_tests() {
     let in_tests = "fn f() {}\n#[cfg(test)]\nmod tests {\n    fn g() { Backend::owner(); }\n}\n";
     assert!(marks_in(in_tests, OWNER_CLIENT_MARKS).is_empty());
 }
+
+/// The uses of the concrete client through a context (`ctx.client()`, `ctx.board_and_client()`) in the production code of
+/// `src/` outside `src/ctx/` and `src/github/`. A command that reads or writes through a trait of
+/// `src/backend/` does not need it; the work on the backend seam moves the uses there. It counts
+/// the places that name these calls on a value called `ctx`, not every call: a call through
+/// another name or a kept `let client = ctx.client();` counts once or not at all. It makes a new
+/// use visible in review; it is no proof.
+fn concrete_client_uses() -> usize {
+    let call = Regex::new(r"ctx\s*\.(client|board_and_client)\(\)").unwrap();
+    source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src" && !test_only(&f.path))
+        .filter(|f| f.module.first().is_none_or(|m| m != "github" && m != "ctx"))
+        .map(|f| {
+            let text: String = production(&fs::read_to_string(&f.path).unwrap())
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            call.find_iter(&text).count()
+        })
+        .sum()
+}
+
+/// The number of [`concrete_client_uses`]. It may only go down: lower it when a use moves to a
+/// trait of the backend.
+const CONCRETE_CLIENT_USES: usize = 129;
+
+#[test]
+fn the_uses_of_the_concrete_client_of_a_context_only_go_down() {
+    let n = concrete_client_uses();
+    assert!(
+        n <= CONCRETE_CLIENT_USES,
+        "{n} uses of ctx.client() outside src/ctx/ and src/github/, more than \
+         {CONCRETE_CLIENT_USES}. Use a trait of src/backend/ instead"
+    );
+    assert_eq!(
+        n, CONCRETE_CLIENT_USES,
+        "fewer uses of ctx.client() than before: lower CONCRETE_CLIENT_USES to {n}"
+    );
+}

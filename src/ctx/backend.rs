@@ -80,11 +80,6 @@ impl Backend {
     pub fn into_client(self) -> Client {
         self.client
     }
-
-    /// The client and the role, for the context that keeps both.
-    pub(super) fn into_parts(self) -> (Client, TokenRole) {
-        (self.client, self.role)
-    }
 }
 
 /// The token of an agent command. The only call of [`resolve_token`], the only reader of

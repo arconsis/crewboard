@@ -21,6 +21,9 @@ Changed:
   login) make one, so no context holds a client from another source. Layering tests fix the
   places that turn a token into a client and, per file, the calls of each order. No behaviour
   changes.
+- Code: the client of a context is private (`Ctx::client()`); no code can replace the client
+  of a loaded context. A layering test counts the uses of the concrete client outside `src/ctx/`
+  and `src/github/`, and the count may only go down. No behaviour changes.
 
 ## v0.20.2 (2026-12-04)
 
