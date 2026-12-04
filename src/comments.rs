@@ -276,6 +276,19 @@ pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
+    /// A cached comment as the state file holds it, with every field and an edit history, and
+    /// one of an older binary without the optional fields. Both read back and write out
+    /// byte-equal: the shape of the cache on disk does not change.
+    #[test]
+    fn a_cached_comment_keeps_its_shape_on_disk() {
+        let full = r#"{"id":99,"repo":"example-org/app","issue":2,"author":"owner-login","author_id":501,"created":"2026-10-15T14:00:00Z","updated":"2026-10-15T14:05:00Z","created_epoch":1760536800,"updated_epoch":1760537100,"body":"hello","url":"https://github.com/example-org/app/issues/2#issuecomment-99","node_id":"IC_99","edits":{"author_id":501,"editors":[{"login":"owner-login","id":501},{"login":"(unknown)"}]}}"#;
+        let old = r#"{"id":7,"repo":"example-org/app","issue":2,"author":"dev-a","created":"2026-10-15T14:00:00Z","updated":"2026-10-15T14:00:00Z","created_epoch":1760536800,"updated_epoch":1760536800,"body":"b","url":""}"#;
+        for text in [full, old] {
+            let c: Comment = serde_json::from_str(text).unwrap();
+            assert_eq!(serde_json::to_string(&c).unwrap(), text);
+        }
+    }
+
     pub fn comment(id: u64, author: &str, body: &str) -> Comment {
         Comment {
             id,

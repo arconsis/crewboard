@@ -249,11 +249,13 @@ const TRACES: &[&str] = &[
     "late-scan-poll",
     "late-scan-status",
     "maintainer-add",
+    "maintainer-remove",
     "merge",
     "mine-open-pr",
     "owner-move-closed",
     "poll",
     "poll-after-say",
+    "poll-edited-owner-comment",
     "reassign-branch-only",
     "reassign-open-pr",
     "report-status",
@@ -1030,6 +1032,64 @@ fn the_calls_of_doctor_repo_move() {
                 o.all()
             );
         },
+    );
+    no_unhandled(&fake);
+}
+
+/// `maintainer remove` of the root owner: it posts the remove comment and then edits the add
+/// comment to name the end of the power (the one edit of a comment that crewboard makes).
+#[test]
+fn the_calls_of_maintainer_remove() {
+    let fake = FakeBoard::new();
+    let own = FakeBoard::board_toml().replace("insecure_one_account = true\n", "");
+    fake.set_file(REPO, ".crewboard.toml", &own);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        crewboard::config::ConfigDir(dir.path().to_path_buf()).board_config_path(INITIATIVE),
+        &own,
+    )
+    .unwrap();
+    fake.set_user_id("maint-a", 501);
+    let o = fake.run(
+        dir.path(),
+        &["maintainer", "add", "maint-a", "--initiative", INITIATIVE],
+    );
+    assert_eq!(o.code, 0, "{}", o.all());
+    traced(
+        || fake.requests(),
+        "maintainer-remove",
+        &[],
+        || {
+            let o = fake.run(
+                dir.path(),
+                &[
+                    "maintainer",
+                    "remove",
+                    "maint-a",
+                    "--initiative",
+                    INITIATIVE,
+                ],
+            );
+            assert_eq!(o.code, 0, "{}", o.all());
+            assert!(o.stdout.contains("now reads:"), "{}", o.all());
+        },
+    );
+    no_unhandled(&fake);
+}
+
+/// A `poll` that meets an edited comment of the owner in the registry issue: it reads who
+/// edited it (the editors query by node id), as for every edited comment of a maintainer.
+#[test]
+fn the_calls_of_a_poll_with_an_edited_owner_comment() {
+    let (fake, _c, b) = crew();
+    fake.file("AUTHORITY.md", AUTHORITY);
+    let id = fake.owner_comment(crate::support::board::REGISTRY, "a note of the owner");
+    fake.edit_comment(id, "a note of the owner, edited");
+    traced(
+        || fake.requests(),
+        "poll-edited-owner-comment",
+        &[],
+        || fake.poll_json(&b),
     );
     no_unhandled(&fake);
 }
