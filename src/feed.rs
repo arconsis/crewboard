@@ -1,6 +1,6 @@
 //! Comment IO: the per-repo feed, one issue's comments, posting, editing and deleting.
 //!
-//! The layer between the backend ([`Record`]: the calls) and the callers (`ops/say.rs`,
+//! The layer between the backend (`Record`: the calls) and the callers (`ops/say.rs`,
 //! `ops/watch.rs`). It turns the comments of the backend into [`Comment`]s, reads with ETags
 //! and a cursor, reads who edited a comment of a maintainer, and posts a comment once only.
 
@@ -15,7 +15,7 @@ use crate::github::{
 };
 use crate::state::CachedComments;
 
-/// The comment reads of the backend that the feed makes. Every [`Record`] has them; a test gives
+/// The comment reads of the backend that the feed makes. Every `Record` has them; a test gives
 /// a fake of these three reads only.
 trait CommentReads {
     fn issue_comments(
@@ -141,7 +141,7 @@ pub struct Feed {
     pub etag: Option<String>,
 }
 
-/// The comments of one repo that changed since `since_epoch` ([`Record::comments_since`],
+/// The comments of one repo that changed since `since_epoch` (`Record::comments_since`,
 /// spec/events#polling-and-rate-limits), ascending by (`updated_at`, id), with the editors of
 /// edited maintainer comments.
 pub fn feed_since(
@@ -299,7 +299,7 @@ pub fn post_comment_at(
     Ok((r.id, r.url, created))
 }
 
-/// Replace the body of a comment ([`Record::edit_comment`]). Only the author of a comment, or an
+/// Replace the body of a comment (`Record::edit_comment`). Only the author of a comment, or an
 /// account with Write, can.
 pub fn edit_comment(client: &Client, repo: &str, id: u64, body: &str) -> CbResult<()> {
     Record::edit_comment(client, repo, id, body)?;
