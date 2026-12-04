@@ -48,6 +48,12 @@ Changed:
   two requests. A new request trace of `doctor --repo-move` holds its calls. `repo_migration.rs`
   leaves the list of files outside `src/github/` that name a GitHub call (5 to 4). No behaviour
   changes.
+- Tests: two tests failed on a slow host. The late-agent test checked that the heartbeat of a
+  watch was less than 60 s old when the test read it. It now checks that the heartbeat is from
+  after the start of the watch. The maintainer test compared two runs whose fake registry log
+  took its times from the clock at each helper call, so an agent's join could fall before or
+  after two approvals. The join of that agent now has a fixed later time
+  (`FakeBoard::joined_as_at`).
 
 ## v0.20.1 (2026-12-04)
 
