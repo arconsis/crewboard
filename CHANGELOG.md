@@ -20,6 +20,18 @@ missing `AUTHORITY.md` means the defaults, as before. Make the file a text file 
 
 Fixed:
 
+- Security: a workflow file that is listed in `.github/workflows` but cannot be read as text
+  (a directory with a `.yml` name, a submodule, a file over 1 MB, for which the API sends no
+  content, or text that is not base64 or not UTF-8) counted as an empty file. The CI judge of
+  `done` and `verify` without a CI run still refused, but only because an empty file has no
+  `on:` key, and with a wrong reason. Now the reader uses the one decoder of the repo files
+  and the file is an error with its reason in both modes: the judge refuses with
+  `the workflows of <repo> cannot be read (... workflow <name> has no content ...)`. The
+  check at `init` and `start` now gives the warning `cannot read the workflows of <repo>
+  (<reason>)`, also when another workflow runs for crew branches, where it gave no warning or
+  `could not read the triggers of <name>` before. A missing `.github/workflows` is unchanged
+  (no workflow), and a listing entry without a path is now left out without a read when not
+  strict.
 - Security: an `AUTHORITY.md` that was there but could not be read as text counted as an empty
   file, so the defaults applied (fail-open): for a directory at the path of the key
   `authority`, a file over 1 MB (the API sends no content for it) or text that is not UTF-8.

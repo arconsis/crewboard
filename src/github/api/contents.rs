@@ -57,8 +57,9 @@ pub fn dir_names(
 /// The text of a file from the answer of the contents API: base64 in lines, UTF-8 inside. The
 /// one decoder for every read of a repo file. `Err` holds the reason as text that completes
 /// `<file> ...`: no content (a directory, or a file over the 1 MB limit of the API, which
-/// answers `encoding: none`), not base64, or not UTF-8.
-fn decode_contents(body: &Value) -> Result<String, String> {
+/// answers `encoding: none`), not base64, or not UTF-8. The reads of the workflow files use it
+/// too ([`crate::github::checks`]).
+pub(crate) fn decode_contents(body: &Value) -> Result<String, String> {
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
     let content = body.get("content").and_then(Value::as_str);
