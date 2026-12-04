@@ -28,6 +28,12 @@ Changed:
   unit tests only; a release build does not have it. One list of comment cases runs on it and on
   the GitHub adapter, so the two cannot drift. The first tests on it check the rules of `Board`
   (a refused write sends nothing) and the edit checks of the feed. No behaviour changes.
+- Code: the guard of the default branch, `behind_by`, the PR line of `status` and the token
+  checks `require_agent` and `require_root_owner` take a trait of the backend (`Hosting`,
+  `Checks`, `Identity`), not the GitHub client. The memory backend implements those traits too
+  (a method it does not model fails with "is not modelled"), and one list of cases runs on it and
+  on the GitHub adapter. A layering test keeps GitHub the only production implementation of each
+  trait. No behaviour changes.
 
 ## v0.20.2 (2026-12-04)
 

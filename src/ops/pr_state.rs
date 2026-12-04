@@ -11,10 +11,10 @@
 
 use super::restart::ci_word;
 use super::tickets::merge::{Mergeable, judge_mergeable};
+use crate::backend::checks::Checks;
 use crate::backend::hosting::Hosting;
 use crate::comments::Comment;
 use crate::config::BoardConfig;
-use crate::github::Client;
 use crate::registry::Trust;
 use crate::rules::evidence::parse_pr_url;
 use crate::rules::status::Status;
@@ -120,8 +120,9 @@ pub fn done_pr(
     parse_pr_url(&ev.pr).ok().map(|p| (p.repo, p.number))
 }
 
-/// Read one PR: the PR (head, base, merge state) and the CI of the head.
-pub fn read_pr(client: &Client, repo: &str, number: u64) -> PrView {
+/// Read one PR: the PR (head, base, merge state) from `client`, and the CI of the head from
+/// `checks`.
+pub fn read_pr(client: &dyn Hosting, checks: &dyn Checks, repo: &str, number: u64) -> PrView {
     let pr = format!("{repo}#{number}");
     let Ok(r) = client.pull(repo, number) else {
         return PrView {
@@ -141,7 +142,7 @@ pub fn read_pr(client: &Client, repo: &str, number: u64) -> PrView {
                 base,
                 ..CiQuery::default()
             };
-            fetch_ci(client, &q).ok().map(|(f, _)| ci_word(&f))
+            fetch_ci(checks, &q).ok().map(|(f, _)| ci_word(&f))
         }
         _ => None,
     };

@@ -6,7 +6,6 @@ use crate::backend::identity::Identity;
 use crate::base::ids;
 use crate::config::BoardConfig;
 use crate::error::{CbError, CbResult};
-use crate::github::Client;
 
 /// The decision of the pinned user id of the root owner (`owner_id`) for a token with the login
 /// `viewer` and the user id `viewer_id`. `None`: the board pins no id, or the token is neither
@@ -192,7 +191,7 @@ pub fn require_maintainer(ctx: &super::Ctx, action: &str) -> CbResult<()> {
 /// The commands that change the group (`crewboard maintainer add|remove`) need the token of the
 /// root owner: refused with `maintainer-needs-root-owner` for any other token. The pinned user
 /// id decides when the board has one (`judge_root_id`), else the login of the token.
-pub fn require_root_owner(client: &Client, cfg: &BoardConfig, action: &str) -> CbResult<()> {
+pub fn require_root_owner(client: &dyn Identity, cfg: &BoardConfig, action: &str) -> CbResult<()> {
     let viewer = client.me()?;
     if let Some(decided) = judge_root_id(&viewer, client.my_id()?, &cfg.maintainers()) {
         return decided;
@@ -212,7 +211,7 @@ pub fn require_root_owner(client: &Client, cfg: &BoardConfig, action: &str) -> C
 /// [`judge_agent`] with the login read from the token (cached per client), and the user id of the
 /// token: a maintainer that renamed the account keeps the pinned id and is refused too. It reads
 /// `GET /user` on every crew board; the trial reads nothing.
-pub fn require_agent(client: &Client, cfg: &BoardConfig) -> CbResult<()> {
+pub fn require_agent(client: &dyn Identity, cfg: &BoardConfig) -> CbResult<()> {
     if cfg.insecure_one_account {
         return Ok(());
     }

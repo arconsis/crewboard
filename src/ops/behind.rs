@@ -4,11 +4,10 @@
 //! never a reason to fail.
 
 use crate::backend::hosting::Hosting;
-use crate::github::Client;
 
 /// The number of commits that `head` is behind `base`; `None` when it cannot be read.
 /// `head` is a SHA, so a branch of a fork or a branch name with odd characters is no problem.
-pub fn behind_by(client: &Client, repo: &str, base: &str, head: &str) -> Option<u64> {
+pub fn behind_by(client: &dyn Hosting, repo: &str, base: &str, head: &str) -> Option<u64> {
     client.commits_behind(repo, base, head).ok()?
 }
 

@@ -1355,7 +1355,7 @@ fn the_trust_root_read_has_a_fixed_set_of_callers() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
     let callers: Vec<String> = source_files()
         .iter()
-        .filter(|f| f.tree.dir == "src")
+        .filter(|f| f.tree.dir == "src" && !test_only(&f.path))
         .filter(|f| {
             fs::read_to_string(&f.path)
                 .unwrap()
@@ -1375,6 +1375,7 @@ fn the_trust_root_read_has_a_fixed_set_of_callers() {
         callers,
         [
             "src/backend/hosting.rs",
+            "src/backend/memory.rs",
             "src/ctx/mod.rs",
             "src/github/hosting.rs",
             "src/ops/join.rs",
@@ -1432,12 +1433,17 @@ fn the_github_call_check_sees_each_planted_mark_and_skips_comments_and_tests() {
 fn only_merge_calls_the_merge_and_the_branch_delete_of_the_backend() {
     let allowed = [
         "src/backend/hosting.rs",
+        // the memory backend implements them for the unit tests; it calls none of them
+        "src/backend/memory.rs",
         "src/github/hosting.rs",
         "src/ops/tickets/merge.rs",
     ];
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut callers: BTreeSet<String> = BTreeSet::new();
-    for f in source_files().iter().filter(|f| f.tree.dir == "src") {
+    for f in source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src" && !test_only(&f.path))
+    {
         let text = fs::read_to_string(&f.path).unwrap();
         if text.contains("merge_pull(") || text.contains("delete_branch(") {
             callers.insert(
@@ -1465,7 +1471,7 @@ fn only_init_rule_calls_the_creation_of_the_branch_rule() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
     let rule_makers: Vec<String> = source_files()
         .iter()
-        .filter(|f| f.tree.dir == "src")
+        .filter(|f| f.tree.dir == "src" && !test_only(&f.path))
         .filter(|f| {
             fs::read_to_string(&f.path)
                 .unwrap()
@@ -1485,6 +1491,7 @@ fn only_init_rule_calls_the_creation_of_the_branch_rule() {
         rule_makers,
         [
             "src/backend/hosting.rs",
+            "src/backend/memory.rs",
             "src/github/hosting.rs",
             "src/ops/init_rule.rs",
         ],
@@ -1703,7 +1710,12 @@ fn the_uses_of_the_concrete_client_of_a_context_only_go_down() {
 
 /// The modules of `src/backend/mod.rs` that only the unit tests may compile: the memory backend
 /// and its tests (plan section 8, rule 6: never in a release build).
-const TEST_ONLY_BACKEND_MODS: &[&str] = &["contract_tests", "memory", "memory_tests"];
+const TEST_ONLY_BACKEND_MODS: &[&str] = &[
+    "contract_tests",
+    "memory",
+    "memory_services_tests",
+    "memory_tests",
+];
 
 /// The modules of `names` that `text` declares without `#[cfg(test)]` on the line before, and
 /// the ones it does not declare at all.
@@ -1772,4 +1784,84 @@ fn the_test_only_check_sees_a_planted_module_without_its_gate() {
         ),
         ["MemoryBackend"]
     );
+}
+
+/// The traits of the backend seam, each with the one file of the GitHub adapter that
+/// implements it. The only other implementation is the memory backend, which only the unit
+/// tests compile ([`the_memory_backend_is_compiled_only_for_the_unit_tests`]). The check is a
+/// text match: it sees `impl Name for`, `impl<..> Name for` and `impl path::Name for`, and it
+/// refuses an import of the trait under another name (`Name as`), which would hide an impl. It
+/// cannot see an impl that a macro writes; it makes a new implementation visible in review.
+const SEAM_TRAITS: &[(&str, &str)] = &[
+    ("BoardStore", "src/github/board.rs"),
+    ("Checks", "src/github/checks.rs"),
+    ("Hosting", "src/github/hosting.rs"),
+    ("Identity", "src/github/identity.rs"),
+    ("Record", "src/github/record.rs"),
+];
+
+/// `impl` ... `Name for` on one item: a generic list, a path and nested generics before the
+/// name are allowed, a `{` or `;` between them is not.
+fn impl_of(name: &str) -> Regex {
+    Regex::new(&format!(r"\bimpl\b[^{{;]*?\b{name}\s+for\b")).unwrap()
+}
+
+/// The files of `src/` whose production code matches `re`, as paths from the repo root.
+fn production_files_matching(re: &Regex) -> Vec<String> {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src" && !test_only(&f.path))
+        .filter(|f| re.is_match(&production(&fs::read_to_string(&f.path).unwrap())))
+        .map(|f| {
+            f.path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+#[test]
+fn each_seam_trait_has_one_production_implementation_the_github_adapter() {
+    for (t, adapter) in SEAM_TRAITS {
+        let mut want = vec![adapter.to_string(), "src/backend/memory.rs".to_string()];
+        want.sort();
+        assert_eq!(
+            production_files_matching(&impl_of(t)),
+            want,
+            "the files of src/ that implement {t}"
+        );
+        let alias = Regex::new(&format!(r"\b{t}\s+as\b")).unwrap();
+        assert_eq!(
+            production_files_matching(&alias),
+            Vec::<String>::new(),
+            "an import of {t} under another name"
+        );
+    }
+}
+
+#[test]
+fn the_implementation_check_sees_a_planted_impl() {
+    let id = impl_of("Identity");
+    for planted in [
+        "impl Identity for Fake {}",
+        "impl<'a> Identity for Fake<'a> {}",
+        "impl crate::backend::identity::Identity for Fake {}",
+        "impl<T: Into<Vec<u8>>> Identity for Wrap<T> {}",
+        "impl<F: Fn() -> String> Identity for F {}",
+        "impl<T>\n    Identity\n    for T {}",
+    ] {
+        assert!(id.is_match(planted), "{planted}");
+    }
+    for other in [
+        "impl IdentityX for Fake {}",
+        "impl<T: Identity> Other for T {}",
+        "impl Fake { fn f() {} }\nfn g() -> impl Identity {}",
+    ] {
+        assert!(!id.is_match(other), "{other}");
+    }
 }

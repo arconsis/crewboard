@@ -416,3 +416,503 @@ fn read_request(
     let body = String::from_utf8_lossy(&buf[head_end..]).to_string();
     Some((method, path, headers, body))
 }
+
+// ---------------------------------------------------------------------------------------------
+// The contract of the repo, its pull requests and the token (`Hosting`, `Identity`): one more
+// list of cases ([`HOST_CASES`]), the same two runners. Each runner puts the same facts
+// ([`host_facts`] on the memory backend, [`RestHost`] on the loopback) before a case.
+
+use super::checks::{CheckRun, Checks, Run, SourceRead, StatusItem};
+use super::hosting::{BranchDelete, Hosting};
+use super::identity::Identity;
+use super::memory::CiSeed;
+use crate::base::BackendError;
+
+/// A backend that a case of [`HOST_CASES`] reads: the repo, its pull requests, its checks and
+/// the token.
+trait HostBackend: Hosting + Checks + Identity {}
+impl<T: Hosting + Checks + Identity> HostBackend for T {}
+
+const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+/// A commit whose checks the token may not read.
+const HIDDEN: &str = "fedcba9876543210fedcba9876543210fedcba98";
+
+/// The facts of every case, on the memory backend: the token `dev-bot` (id 5, classic scopes),
+/// the account `maint-a` (id 501), the repo `o/r` (default branch `main`, the token may push),
+/// the open PR 5 (head `SHA` on `dev-a/7-fix`, base `main`), `README.md` on `main` and on the
+/// branch `dev`, the directory `docs`, and the head 2 commits behind `main`.
+fn host_facts() -> MemoryBackend {
+    let m = MemoryBackend::new(ME, ME_ID);
+    m.set_scopes(Some("repo, project"));
+    m.account_seed("maint-a", Some(501));
+    m.set_default_branch("o/r", "main");
+    m.set_push("o/r", Some(true));
+    m.pull_seed(
+        "o/r",
+        5,
+        super::hosting::Pull {
+            state: Some("open".into()),
+            head_ref: Some("dev-a/7-fix".into()),
+            head_sha: Some(SHA.into()),
+            base_ref: Some("main".into()),
+            mergeable_state: Some("clean".into()),
+            ..Default::default()
+        },
+    );
+    m.set_file("o/r", None, "README.md", Ok("hello\n"));
+    m.set_file("o/r", Some("dev"), "README.md", Ok("dev text\n"));
+    m.set_file("o/r", None, "docs", Err(super::memory::NO_CONTENT));
+    m.set_behind("o/r", "main", SHA, 2);
+    m.set_branch_info("o/r", "main", json!({"name": "main", "protected": false}));
+    m.set_required("o/r", "main", &["build"]);
+    m.set_checks(
+        "o/r",
+        SHA,
+        CiSeed {
+            runs: vec![Run {
+                id: 77,
+                name: Some("ci".into()),
+                event: Some("push".into()),
+                status: Some("completed".into()),
+                conclusion: Some("success".into()),
+                head_sha: Some(SHA.into()),
+                check_suite_id: Some(7),
+                ..Run::default()
+            }],
+            check_runs: vec![CheckRun {
+                id: 70,
+                name: Some("build".into()),
+                status: Some("completed".into()),
+                conclusion: Some("success".into()),
+                head_sha: Some(SHA.into()),
+                check_suite_id: Some(7),
+                ..CheckRun::default()
+            }],
+            statuses: vec![StatusItem {
+                id: 9,
+                context: Some("ci/ext".into()),
+                state: Some("success".into()),
+                ..StatusItem::default()
+            }],
+            combined: Some("success".into()),
+            unreadable: false,
+        },
+    );
+    m.set_checks(
+        "o/r",
+        HIDDEN,
+        CiSeed {
+            unreadable: true,
+            ..CiSeed::default()
+        },
+    );
+    m
+}
+
+/// Who the token is, its scopes, an account by login, and the push access of a repo.
+fn the_token_and_an_account_are_read(r: &dyn HostBackend) {
+    assert_eq!(r.me().unwrap(), ME);
+    assert_eq!(r.my_id().unwrap(), Some(ME_ID));
+    assert_eq!(r.token_scopes().as_deref(), Some("repo, project"));
+    assert_eq!(r.account("maint-a").unwrap().id, Some(501));
+    assert!(r.account("ghost").unwrap_err().is_not_found());
+    assert_eq!(r.push_access("o/r").unwrap(), Some(true));
+    assert!(r.push_access("o/none").unwrap_err().is_not_found());
+}
+
+/// The default branch of a repo, and one pull request; what is not there is "not found".
+fn the_default_branch_and_a_pull_are_read(r: &dyn HostBackend) {
+    assert_eq!(r.default_branch_of("o/r").unwrap().as_deref(), Some("main"));
+    assert!(r.default_branch_of("o/none").unwrap_err().is_not_found());
+    let p = r.pull("o/r", 5).unwrap();
+    assert_eq!(p.state.as_deref(), Some("open"));
+    assert_eq!(p.head_sha.as_deref(), Some(SHA));
+    assert_eq!(p.head_ref.as_deref(), Some("dev-a/7-fix"));
+    assert_eq!(p.base_ref.as_deref(), Some("main"));
+    assert_eq!(p.mergeable_state.as_deref(), Some("clean"));
+    assert!(!p.merged);
+    assert!(r.pull("o/r", 6).unwrap_err().is_not_found());
+    assert_eq!(r.commits_behind("o/r", "main", SHA).unwrap(), Some(2));
+}
+
+/// A file of the default branch and of another branch; a directory has no text; a file that
+/// is not there is "not found"; a trust path that is no plain path is refused.
+fn files_are_read_by_branch(r: &dyn HostBackend) {
+    assert_eq!(
+        r.repo_file("o/r", "README.md", None).unwrap().text,
+        Ok("hello\n".to_string())
+    );
+    assert_eq!(
+        r.default_branch_file("o/r", "README.md").unwrap().text,
+        Ok("hello\n".to_string())
+    );
+    assert_eq!(
+        r.repo_file("o/r", "README.md", Some("dev")).unwrap().text,
+        Ok("dev text\n".to_string())
+    );
+    assert_eq!(
+        r.repo_file("o/r", "docs", None).unwrap().text,
+        Err(super::memory::NO_CONTENT.to_string())
+    );
+    assert!(
+        r.repo_file("o/r", "missing.md", None)
+            .unwrap_err()
+            .is_not_found()
+    );
+    // no plain path: refused before any request (a 404 of a server would be another error)
+    let e = r.default_branch_file("o/r", "../x").unwrap_err();
+    assert!(matches!(e, BackendError::Shape(_)), "{e:?}");
+}
+
+/// The check sources of a commit, one run by id, the required checks of a branch, and a
+/// commit whose sources the token may not read; the judgement of the CI on top of them.
+fn the_checks_of_a_commit_are_read(r: &dyn HostBackend) {
+    let SourceRead::Read(Ok(runs)) = r.runs("o/r", SHA, false).unwrap() else {
+        panic!("the runs")
+    };
+    let run = (
+        runs.len(),
+        runs[0].id,
+        runs[0].event.as_deref(),
+        runs[0].check_suite_id,
+    );
+    assert_eq!(run, (1, 77, Some("push"), Some(7)));
+    assert_eq!(runs[0].conclusion.as_deref(), Some("success"));
+    let SourceRead::Read(Ok(checks)) = r.check_runs("o/r", SHA, false).unwrap() else {
+        panic!("the check runs")
+    };
+    assert_eq!(checks[0].name.as_deref(), Some("build"));
+    assert_eq!(checks[0].check_suite_id, Some(7));
+    let SourceRead::Read(c) = r.combined_status("o/r", SHA, false).unwrap() else {
+        panic!("the combined status")
+    };
+    assert_eq!(
+        (c.state.as_deref(), c.total_count),
+        (Some("success"), Some(1))
+    );
+    let SourceRead::Read(Ok(st)) = r.statuses("o/r", SHA, false).unwrap() else {
+        panic!("the statuses")
+    };
+    assert_eq!(st[0].context.as_deref(), Some("ci/ext"));
+    assert_eq!(r.run("o/r", 77).unwrap().map(|x| x.id), Some(77));
+    assert!(r.run("o/r", 78).unwrap().is_none());
+    assert_eq!(
+        r.required("o/r", "main").unwrap(),
+        Some(vec!["build".to_string()])
+    );
+    assert_eq!(r.required("o/r", "dev").unwrap(), None);
+    // the token may not read: unreadable with the reason, never an empty list
+    for read in [
+        r.runs("o/r", HIDDEN, false)
+            .map(|x| matches!(x, SourceRead::Unreadable(_))),
+        r.check_runs("o/r", HIDDEN, false)
+            .map(|x| matches!(x, SourceRead::Unreadable(_))),
+        r.statuses("o/r", HIDDEN, false)
+            .map(|x| matches!(x, SourceRead::Unreadable(_))),
+    ] {
+        assert!(read.unwrap());
+    }
+    let SourceRead::Unreadable(why) = r.runs("o/r", HIDDEN, false).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        why,
+        "HTTP 403, token lacks a permission (Resource not accessible by integration)"
+    );
+    // the judgement over the sources
+    let q = crate::services::ci_evidence::CiQuery {
+        repo: "o/r",
+        sha: SHA,
+        base: "main",
+        ..Default::default()
+    };
+    let facts = crate::services::ci_evidence::fetch_ci(r, &q).unwrap().0;
+    assert!(
+        matches!(facts, crate::rules::evidence::CiFacts::Green { .. }),
+        "{facts:?}"
+    );
+}
+
+/// A branch and its rules are read; a branch is deleted once; the default branch and a name
+/// with a dot segment are not.
+fn a_branch_is_read_and_deleted_once(r: &dyn HostBackend) {
+    assert_eq!(
+        r.branch_info("o/r", "main").unwrap()["protected"],
+        json!(false)
+    );
+    assert_eq!(r.branch_rule_list("o/r", "main").unwrap(), json!([]));
+    assert_eq!(
+        r.delete_branch("o/r", "dev-a/7-fix").unwrap(),
+        BranchDelete::Deleted
+    );
+    let gone = r.delete_branch("o/r", "dev-a/7-fix").unwrap_err();
+    assert!(
+        matches!(gone, BackendError::Http { status: 422, .. }),
+        "{gone:?}"
+    );
+    let main = r.delete_branch("o/r", "main").unwrap_err();
+    assert!(
+        matches!(main, BackendError::Http { status: 422, .. }),
+        "{main:?}"
+    );
+    assert!(matches!(
+        r.delete_branch("o/r", "dev-a/../main").unwrap(),
+        BranchDelete::NotSent(_)
+    ));
+}
+
+/// The merge is at the verified head only: another SHA is refused (409) and merges nothing; at
+/// the head it merges and closes the PR; a merged PR is not merged again (405).
+fn a_merge_is_at_the_verified_head_only(r: &dyn HostBackend) {
+    let stale = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    let e = r.merge_pull("o/r", 5, stale, "squash").unwrap_err();
+    assert!(matches!(e, BackendError::Http { status: 409, .. }), "{e:?}");
+    assert!(!r.pull("o/r", 5).unwrap().merged);
+    assert!(r.merge_pull("o/r", 5, SHA, "squash").unwrap().is_some());
+    let p = r.pull("o/r", 5).unwrap();
+    assert!(p.merged);
+    assert_eq!(p.state.as_deref(), Some("closed"));
+    let e = r.merge_pull("o/r", 5, SHA, "squash").unwrap_err();
+    assert!(matches!(e, BackendError::Http { status: 405, .. }), "{e:?}");
+}
+
+/// One case of the host contract: its name and the check it runs on a backend.
+type HostCase = (&'static str, fn(&dyn HostBackend));
+
+/// THE list of host cases. Both runners run each of them.
+const HOST_CASES: &[HostCase] = &[
+    (
+        "the_token_and_an_account_are_read",
+        the_token_and_an_account_are_read,
+    ),
+    (
+        "the_default_branch_and_a_pull_are_read",
+        the_default_branch_and_a_pull_are_read,
+    ),
+    ("files_are_read_by_branch", files_are_read_by_branch),
+    (
+        "a_merge_is_at_the_verified_head_only",
+        a_merge_is_at_the_verified_head_only,
+    ),
+    (
+        "the_checks_of_a_commit_are_read",
+        the_checks_of_a_commit_are_read,
+    ),
+    (
+        "a_branch_is_read_and_deleted_once",
+        a_branch_is_read_and_deleted_once,
+    ),
+];
+
+#[test]
+fn the_host_contract_holds_on_the_memory_backend() {
+    for (name, case) in HOST_CASES {
+        eprintln!("memory: {name}");
+        case(&host_facts());
+    }
+}
+
+#[test]
+fn the_host_contract_holds_on_the_github_adapter() {
+    for (name, case) in HOST_CASES {
+        let port = RestHost::start();
+        let c = Client::for_base(
+            Token::new("contract-token"),
+            &format!("http://127.0.0.1:{port}"),
+        )
+        .unwrap();
+        eprintln!("github: {name}");
+        case(&c);
+    }
+}
+
+#[test]
+fn the_host_case_names_are_unique() {
+    let mut names: Vec<&str> = HOST_CASES.iter().map(|(n, _)| *n).collect();
+    let all = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), all, "a case name twice");
+}
+
+/// A loopback server with the facts of [`host_facts`], answering as the GitHub REST API does:
+/// `GET /user` (with the `x-oauth-scopes` header on every answer), `GET /users/{login}`,
+/// `GET /repos/{r}` (default branch, permissions), `GET /repos/{r}/pulls/{n}`, `PUT
+/// /repos/{r}/pulls/{n}/merge` (409 for another head, 405 for a merged PR), `GET
+/// /repos/{r}/contents/{path}[?ref=]` (a file in base64, a directory as a list), `GET
+/// /repos/{r}/compare/{base}...{head}`, and 404 for everything else.
+struct RestHost {
+    merged: bool,
+    /// The head branch of PR 5 is there until it is deleted.
+    head_branch: bool,
+}
+
+impl RestHost {
+    fn start() -> u16 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let state = Arc::new(Mutex::new(RestHost {
+            merged: false,
+            head_branch: true,
+        }));
+        std::thread::spawn(move || {
+            for conn in l.incoming() {
+                let Ok(mut c) = conn else { continue };
+                let Some((method, path, _, body)) = read_request(&mut c) else {
+                    continue;
+                };
+                let (status, out) = state.lock().unwrap().answer(&method, &path, &body);
+                let reason = match status {
+                    200 => "OK",
+                    204 => "No Content",
+                    403 => "Forbidden",
+                    405 => "Method Not Allowed",
+                    409 => "Conflict",
+                    422 => "Unprocessable Entity",
+                    _ => "Not Found",
+                };
+                // a 204 has no body
+                let text = if out.is_null() {
+                    String::new()
+                } else {
+                    out.to_string()
+                };
+                let head = format!(
+                    "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\nx-oauth-scopes: repo, project\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    text.len()
+                );
+                let _ = c.write_all(head.as_bytes());
+                let _ = c.write_all(text.as_bytes());
+            }
+        });
+        port
+    }
+
+    fn answer(&mut self, method: &str, path: &str, body: &str) -> (u16, Value) {
+        use base64::Engine;
+        let run_json = || {
+            json!({
+                "id": 77, "name": "ci", "event": "push", "status": "completed",
+                "conclusion": "success", "head_sha": SHA, "check_suite_id": 7
+            })
+        };
+        let b64 = |t: &str| base64::engine::general_purpose::STANDARD.encode(t);
+        let file =
+            |t: &str| json!({"type": "file", "encoding": "base64", "content": b64(t), "sha": "b1"});
+        let missing = (404, json!({"message": "Not Found"}));
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+        match (method, parts.as_slice()) {
+            ("GET", ["user"]) => (200, json!({"login": ME, "id": ME_ID})),
+            ("GET", ["users", "maint-a"]) => {
+                (200, json!({"id": 501, "node_id": "U_m", "type": "User"}))
+            }
+            ("GET", ["repos", "o", "r"]) => (
+                200,
+                json!({"default_branch": "main", "permissions": {"push": true}}),
+            ),
+            ("GET", ["repos", "o", "r", "pulls", "5"]) => (
+                200,
+                json!({
+                    "number": 5,
+                    "state": if self.merged { "closed" } else { "open" },
+                    "head": {"ref": "dev-a/7-fix", "sha": SHA, "repo": {"full_name": "o/r"}},
+                    "base": {"ref": "main", "repo": {"default_branch": "main"}},
+                    "mergeable_state": "clean",
+                    "merged": self.merged,
+                    "merge_commit_sha": if self.merged { Value::from("c0ffee") } else { Value::Null },
+                }),
+            ),
+            ("PUT", ["repos", "o", "r", "pulls", "5", "merge"]) => {
+                let sha = serde_json::from_str::<Value>(body)
+                    .ok()
+                    .and_then(|v| v.get("sha").and_then(Value::as_str).map(str::to_string));
+                if self.merged {
+                    (405, json!({"message": "Pull Request is not mergeable"}))
+                } else if sha.as_deref() != Some(SHA) {
+                    (
+                        409,
+                        json!({"message": "Head branch was modified. Review and try the merge again."}),
+                    )
+                } else {
+                    self.merged = true;
+                    (200, json!({"sha": "c0ffee", "merged": true}))
+                }
+            }
+            ("GET", ["repos", "o", "r", "contents", "README.md"]) => match query {
+                "" => (200, file("hello\n")),
+                "ref=dev" => (200, file("dev text\n")),
+                _ => missing,
+            },
+            ("GET", ["repos", "o", "r", "contents", "docs"]) if query.is_empty() => {
+                (200, json!([{"name": "a.md", "type": "file"}]))
+            }
+            ("GET", ["repos", "o", "r", "compare", range]) if *range == format!("main...{SHA}") => {
+                (200, json!({"behind_by": 2, "ahead_by": 1}))
+            }
+            // the checks: a 403 for the commit that the token may not read
+            ("GET", ["repos", "o", "r", "actions", "runs"])
+            | ("GET", ["repos", "o", "r", "commits", _, "check-runs"])
+            | ("GET", ["repos", "o", "r", "commits", _, "status"])
+            | ("GET", ["repos", "o", "r", "commits", _, "statuses"])
+                if path.contains(HIDDEN) || query.contains(HIDDEN) =>
+            {
+                (
+                    403,
+                    json!({"message": "Resource not accessible by integration"}),
+                )
+            }
+            ("GET", ["repos", "o", "r", "actions", "runs"]) if query.contains(SHA) => (
+                200,
+                json!({"total_count": 1, "workflow_runs": [run_json()]}),
+            ),
+            ("GET", ["repos", "o", "r", "actions", "runs", "77"]) => (200, run_json()),
+            ("GET", ["repos", "o", "r", "commits", sha, "check-runs"]) if *sha == SHA => (
+                200,
+                json!({"total_count": 1, "check_runs": [{
+                    "id": 70, "name": "build", "status": "completed", "conclusion": "success",
+                    "head_sha": SHA, "check_suite": {"id": 7}
+                }]}),
+            ),
+            ("GET", ["repos", "o", "r", "commits", sha, "status"]) if *sha == SHA => (
+                200,
+                json!({"sha": SHA, "total_count": 1, "state": "success", "statuses": []}),
+            ),
+            ("GET", ["repos", "o", "r", "commits", sha, "statuses"]) if *sha == SHA => (
+                200,
+                json!([{"id": 9, "context": "ci/ext", "state": "success"}]),
+            ),
+            (
+                "GET",
+                [
+                    "repos",
+                    "o",
+                    "r",
+                    "branches",
+                    "main",
+                    "protection",
+                    "required_status_checks",
+                ],
+            ) => (
+                200,
+                json!({"contexts": ["build"], "checks": [{"context": "build"}]}),
+            ),
+            ("GET", ["repos", "o", "r", "branches", "main"]) => {
+                (200, json!({"name": "main", "protected": false}))
+            }
+            ("GET", ["repos", "o", "r", "rules", "branches", "main"]) => (200, json!([])),
+            ("DELETE", ["repos", "o", "r", "git", "refs", "heads", rest @ ..]) => {
+                let branch = rest.join("/");
+                if branch == "main" {
+                    (422, json!({"message": "Cannot delete the default branch"}))
+                } else if branch == "dev-a/7-fix" && self.head_branch {
+                    self.head_branch = false;
+                    (204, Value::Null)
+                } else {
+                    (422, json!({"message": "Reference does not exist"}))
+                }
+            }
+            _ => missing,
+        }
+    }
+}

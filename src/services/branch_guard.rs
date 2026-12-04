@@ -5,7 +5,6 @@
 use crate::backend::hosting::Hosting;
 use crate::base::GhError;
 use crate::domain::branch_guard::{Guard, ReadError, judge, judge_rules};
-use crate::github::Client;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -28,7 +27,7 @@ fn to_read_error(e: GhError) -> ReadError {
 
 /// The name of the default branch of `repo` (one request). `Err`: the guard that says why it
 /// is unknown.
-fn default_branch_name(client: &Client, repo: &str) -> Result<String, Guard> {
+fn default_branch_name(client: &dyn Hosting, repo: &str) -> Result<String, Guard> {
     match client.default_branch_of(repo) {
         Ok(b) => b.ok_or_else(|| Guard::Unknown("the repo answer has no default_branch".into())),
         Err(e) => {
@@ -48,7 +47,7 @@ enum BranchRead {
 }
 
 fn branch_read(
-    client: &Client,
+    client: &dyn Hosting,
     repo: &str,
     what: BranchRead,
     branch: &str,
@@ -62,7 +61,7 @@ fn branch_read(
 
 /// Read the guard of the default branch of `repo`; `(branch, guard)`. The branch is `?` when
 /// the repo answer has none.
-fn read(client: &Client, repo: &str) -> (String, Guard) {
+fn read(client: &dyn Hosting, repo: &str) -> (String, Guard) {
     let branch = match default_branch_name(client, repo) {
         Ok(b) => b,
         Err(g) => return ("?".into(), g),
@@ -91,7 +90,7 @@ pub struct BranchFacts {
 /// The default branch of `repo` for `doctor --readiness`. Three requests (the repo, the branch,
 /// its rules), not cached: the rules are read also for a protected branch, as a ruleset holds
 /// the pull request rule and the required checks.
-pub fn default_branch_facts(client: &Client, repo: &str) -> BranchFacts {
+pub fn default_branch_facts(client: &dyn Hosting, repo: &str) -> BranchFacts {
     let branch = match default_branch_name(client, repo) {
         Ok(b) => b,
         Err(g) => {
@@ -119,7 +118,7 @@ pub fn default_branch_facts(client: &Client, repo: &str) -> BranchFacts {
 }
 
 /// The guard of the default branch of `repo`, read once per run.
-pub fn default_branch_guard(client: &Client, repo: &str) -> (String, Guard) {
+pub fn default_branch_guard(client: &dyn Hosting, repo: &str) -> (String, Guard) {
     if let Ok(c) = cache().lock()
         && let Some(hit) = c.get(repo)
     {
@@ -133,7 +132,7 @@ pub fn default_branch_guard(client: &Client, repo: &str) -> (String, Guard) {
 }
 
 /// The line that `start` and `doctor --board` print for `repo`.
-pub fn guard_line(client: &Client, repo: &str) -> String {
+pub fn guard_line(client: &dyn Hosting, repo: &str) -> String {
     let (branch, g) = default_branch_guard(client, repo);
     crate::domain::branch_guard::line(repo, &branch, &g).0
 }

@@ -14,6 +14,8 @@ pub mod identity;
 #[cfg(test)]
 pub(crate) mod memory;
 #[cfg(test)]
+mod memory_services_tests;
+#[cfg(test)]
 mod memory_tests;
 pub mod record;
 
