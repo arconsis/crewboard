@@ -146,7 +146,7 @@ pub fn reassign(
             &lines.message(
                 &t.info.title,
                 &t.key(),
-                &t.item_id,
+                t.item_id.as_str(),
                 &format!("reason: {reason}\n{override_lines}"),
             ),
         )?;

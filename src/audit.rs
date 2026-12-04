@@ -115,7 +115,7 @@ pub struct Report {
 pub struct BoardTicket {
     /// `owner/repo#number`.
     pub key: String,
-    pub item_id: String,
+    pub item_id: crate::base::ItemId,
     pub status: Option<String>,
     pub agent: Option<String>,
 }

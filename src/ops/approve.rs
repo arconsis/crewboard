@@ -215,14 +215,10 @@ fn crew_of(world: &World) -> Vec<CrewMember> {
         .map(|e| CrewMember {
             name: e.name.clone(),
             role: e.approval.as_ref().map(|a| a.role),
-            state: world
-                .items
-                .get(
-                    &e.join
-                        .as_ref()
-                        .map(|j| j.item_id.clone())
-                        .unwrap_or_default(),
-                )
+            state: e
+                .join
+                .as_ref()
+                .and_then(|j| world.items.get(&j.item_id))
                 .and_then(|i| i.get(Field::State))
                 .and_then(State::parse)
                 .unwrap_or(State::Approved),
@@ -338,7 +334,7 @@ pub fn run(g: &Global, name: &str, role: Role) -> CbResult<Approval> {
             &ctx.client,
             ctx.main_repo(),
             ctx.cfg.registry_issue,
-            &approve_text(&name, role, &fp, &join.item_id, &join.login),
+            &approve_text(&name, role, &fp, join.item_id.as_str(), &join.login),
         )?;
         out.push_str(&format!("approval comment {id}: {url}\n"));
         if again {

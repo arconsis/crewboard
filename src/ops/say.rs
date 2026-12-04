@@ -547,7 +547,7 @@ mod tests {
         );
         let mut items = HashMap::new();
         items.insert(
-            "PVTI_a".to_string(),
+            "PVTI_a".into(),
             crate::items::ItemSnapshot {
                 id: "PVTI_a".into(),
                 updated_at: "2026-10-15T14:00:00Z".into(),

@@ -14,7 +14,7 @@ pub struct AgentRow {
     pub heartbeat_age: Option<i64>,
     pub runtime: Option<String>,
     pub host: Option<String>,
-    pub item_id: Option<String>,
+    pub item_id: Option<crate::base::ItemId>,
     /// The GitHub login of the agent: the account that wrote its join (the approval binds it).
     pub login: Option<String>,
     /// The `Capabilities` field as stored (spec/profiles), if the board has it and it is set.

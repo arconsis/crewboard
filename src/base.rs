@@ -9,6 +9,7 @@ pub mod ci;
 pub mod fields;
 pub mod ids;
 pub mod install_path;
+mod item_id;
 mod login;
 mod named;
 pub mod quoted;
@@ -22,6 +23,7 @@ mod ticket_ref;
 pub use branch::is_ticket_branch;
 /// The one rule for repo names: ASCII lower case (spec/messages#repo-names).
 pub use crewboard_protocol::canonical::{repo_key, same_repo};
+pub use item_id::ItemId;
 pub use login::Login;
 pub use named::Named;
 pub use ticket_ref::TicketRef;

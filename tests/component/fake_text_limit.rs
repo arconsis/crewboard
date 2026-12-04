@@ -5,7 +5,7 @@
 //! not touch the process environment and is safe next to other tests.
 
 use crate::support::board::{FakeBoard, OWNER, PROJECT};
-use crewboard::board::{Board, FieldValue, ItemRef};
+use crewboard::board::{Board, FieldValue, ItemId, ItemRef};
 use crewboard::github::{Client, Token};
 use crewboard::rules::Actor;
 use crewboard::rules::fields::{Field, WriteCtx};
@@ -13,7 +13,7 @@ use crewboard::rules::fields::{Field, WriteCtx};
 #[test]
 fn text_fields_accept_1024_bytes_and_refuse_1025_without_writing() {
     let fake = FakeBoard::new();
-    let id = fake.item("PVTI_text", &[("Doing", "x")]);
+    let id = ItemId::from(fake.item("PVTI_text", &[("Doing", "x")]));
     let client = Client::for_base(Token::new("ghp_faketoken"), &fake.base()).unwrap();
     let board = Board::load(&client, OWNER, PROJECT).unwrap();
     let writes = || {
@@ -62,7 +62,7 @@ fn text_fields_accept_1024_bytes_and_refuse_1025_without_writing() {
 #[test]
 fn a_write_that_the_field_writer_table_refuses_sends_no_request() {
     let fake = FakeBoard::new();
-    let id = fake.item("PVTI_rule", &[("Doing", "x")]);
+    let id = ItemId::from(fake.item("PVTI_rule", &[("Doing", "x")]));
     let client = Client::for_base(Token::new("ghp_faketoken"), &fake.base()).unwrap();
     let board = Board::load(&client, OWNER, PROJECT).unwrap();
     let writes = || {

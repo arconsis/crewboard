@@ -54,7 +54,7 @@ pub fn run(ac: &mut AgentCtx) -> CbResult<String> {
     // Every ticket that exists, by id (the agent items are not tickets).
     let cache = ac.load_cache();
     let mut ids = all_item_ids(&ac.ctx.reader(), &world.reg, &world.trust, &cache.index)?;
-    let agent_items: Vec<&String> = world
+    let agent_items: Vec<&crate::base::ItemId> = world
         .reg
         .agents
         .values()
@@ -129,7 +129,10 @@ pub fn run(ac: &mut AgentCtx) -> CbResult<String> {
 }
 
 /// `Agent` value (or `None`) of each item, by id.
-fn agent_values(ac: &AgentCtx, ids: &[String]) -> CbResult<BTreeMap<String, Option<String>>> {
+fn agent_values(
+    ac: &AgentCtx,
+    ids: &[crate::base::ItemId],
+) -> CbResult<BTreeMap<crate::base::ItemId, Option<String>>> {
     let items = read_items_tolerant(&ac.ctx.reader(), ids)?;
     Ok(items
         .into_iter()

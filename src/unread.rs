@@ -457,7 +457,7 @@ mod tests {
             ("PVTI_b", &kb, "hermes@b"),
             ("PVTI_c", &kc, "codex@c"),
         ] {
-            items.insert(id.to_string(), item(id, &pub_line(k, n)));
+            items.insert(id.into(), item(id, &pub_line(k, n)));
         }
         let trust = build_trust(&reg, &items, 15);
         assert_eq!(trust.agents.len(), 3, "{:?}", trust.problems);

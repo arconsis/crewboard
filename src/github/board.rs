@@ -3,8 +3,8 @@
 
 use super::{Client, GhError};
 use crate::backend::board::{
-    BoardSchema, BoardStore, CellValue, Draft, FieldInfo, IssueBody, ItemSnapshot, ListedValue,
-    Missing, OptionInfo, OptionInput, OwnerInfo, OwnerKind, StatusUpdate, Workflow,
+    BoardSchema, BoardStore, CellValue, Draft, FieldInfo, IssueBody, ItemId, ItemSnapshot,
+    ListedValue, Missing, OptionInfo, OptionInput, OwnerInfo, OwnerKind, StatusUpdate, Workflow,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -151,7 +151,7 @@ fn parse_item_node(v: &Value) -> Result<Option<ItemSnapshot>, GhError> {
         }
     }
     Ok(Some(ItemSnapshot {
-        id: s("id")?,
+        id: ItemId::from(s("id")?),
         updated_at: s("updatedAt")?,
         item_type: s("type")?,
         project_number: v.pointer("/project/number").and_then(Value::as_u64),
@@ -164,7 +164,7 @@ fn parse_item_node(v: &Value) -> Result<Option<ItemSnapshot>, GhError> {
 }
 
 /// Items by id, in one request for each 100 ids.
-fn read_items(client: &Client, ids: &[String]) -> Result<Vec<Option<ItemSnapshot>>, GhError> {
+fn read_items(client: &Client, ids: &[ItemId]) -> Result<Vec<Option<ItemSnapshot>>, GhError> {
     let q =
         format!("query($ids:[ID!]!){{nodes(ids:$ids){{... on ProjectV2Item{{{ITEM_FRAGMENT}}}}}}}");
     let mut out = Vec::with_capacity(ids.len());
@@ -197,7 +197,7 @@ fn read_items(client: &Client, ids: &[String]) -> Result<Vec<Option<ItemSnapshot
 /// Only an exact node-resolution error for the requested id counts as a missing item.
 fn read_items_tolerant(
     client: &Client,
-    ids: &[String],
+    ids: &[ItemId],
 ) -> Result<Vec<Option<ItemSnapshot>>, GhError> {
     let read = read_items(client, ids);
     let Err(GhError::GraphQl(message)) = &read else {
@@ -382,7 +382,7 @@ impl BoardStore for Client {
 
     fn board_items(
         &self,
-        ids: &[String],
+        ids: &[ItemId],
         missing: Missing,
     ) -> Result<Vec<Option<ItemSnapshot>>, GhError> {
         match missing {
@@ -391,7 +391,7 @@ impl BoardStore for Client {
         }
     }
 
-    fn board_issue_bodies(&self, ids: &[String]) -> Result<Vec<Option<IssueBody>>, GhError> {
+    fn board_issue_bodies(&self, ids: &[ItemId]) -> Result<Vec<Option<IssueBody>>, GhError> {
         const Q: &str = "query($ids:[ID!]!){nodes(ids:$ids){... on ProjectV2Item{id content{... on Issue{state body}}}}}";
         let mut out = Vec::with_capacity(ids.len());
         for chunk in ids.chunks(100) {
@@ -408,7 +408,7 @@ impl BoardStore for Client {
         Ok(out)
     }
 
-    fn board_item_ids(&self, project_id: &str) -> Result<Vec<String>, GhError> {
+    fn board_item_ids(&self, project_id: &str) -> Result<Vec<ItemId>, GhError> {
         let q = "query($p:ID!,$after:String){node(id:$p){... on ProjectV2{items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id}}}}}";
         let mut ids = Vec::new();
         each_item_page(self, project_id, q, json!({}), |nodes| {
@@ -416,7 +416,7 @@ impl BoardStore for Client {
                 nodes
                     .iter()
                     .filter_map(|n| n.get("id").and_then(Value::as_str))
-                    .map(str::to_string),
+                    .map(ItemId::from),
             );
         })?;
         Ok(ids)
@@ -440,7 +440,7 @@ impl BoardStore for Client {
                         .map(str::to_string)
                 };
                 out.push(ListedValue {
-                    item_id: id.to_string(),
+                    item_id: ItemId::from(id),
                     option_id: s("optionId"),
                     name: s("name"),
                 });
@@ -449,7 +449,7 @@ impl BoardStore for Client {
         Ok(out)
     }
 
-    fn board_draft(&self, item_id: &str) -> Result<Option<Draft>, GhError> {
+    fn board_draft(&self, item_id: &ItemId) -> Result<Option<Draft>, GhError> {
         let d = self.graphql(
             "query($i:ID!){node(id:$i){... on ProjectV2Item{content{__typename ... on DraftIssue{id body}}}}}",
             json!({"i": item_id}),
@@ -477,7 +477,7 @@ impl BoardStore for Client {
     fn board_write(
         &self,
         project_id: &str,
-        item_id: &str,
+        item_id: &ItemId,
         field_id: &str,
         value: CellValue<'_>,
     ) -> Result<(), GhError> {
@@ -502,7 +502,7 @@ impl BoardStore for Client {
         Ok(())
     }
 
-    fn board_add_issue(&self, project_id: &str, content_id: &str) -> Result<String, GhError> {
+    fn board_add_issue(&self, project_id: &str, content_id: &str) -> Result<ItemId, GhError> {
         let d = self.graphql(
             "mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}",
             json!({"p": project_id, "c": content_id}),
@@ -512,6 +512,7 @@ impl BoardStore for Client {
             "/addProjectV2ItemById/item/id",
             "addProjectV2ItemById returned no item id",
         )
+        .map(ItemId::from)
     }
 
     fn board_add_draft(
@@ -519,7 +520,7 @@ impl BoardStore for Client {
         project_id: &str,
         title: &str,
         body: &str,
-    ) -> Result<String, GhError> {
+    ) -> Result<ItemId, GhError> {
         let d = self.graphql(
             "mutation($p:ID!,$t:String!,$b:String!){addProjectV2DraftIssue(input:{projectId:$p,title:$t,body:$b}){projectItem{id}}}",
             json!({"p": project_id, "t": title, "b": body}),
@@ -529,6 +530,7 @@ impl BoardStore for Client {
             "/addProjectV2DraftIssue/projectItem/id",
             "addProjectV2DraftIssue returned no item id",
         )
+        .map(ItemId::from)
     }
 
     fn board_set_draft_body(&self, draft_id: &str, body: &str) -> Result<(), GhError> {

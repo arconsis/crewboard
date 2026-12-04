@@ -66,7 +66,7 @@ pub struct Finding {
     pub base: String,
     /// The board item and its change stamp when the ticket was judged: a reopen marks that
     /// stamp as judged, because the Status stays Done and the finding would repeat.
-    pub item_id: String,
+    pub item_id: crate::base::ItemId,
     pub stamp: String,
 }
 
@@ -79,7 +79,7 @@ impl Finding {
 /// What a reopen did to one ticket.
 #[derive(Debug, Clone)]
 pub struct Reopened {
-    pub item_id: String,
+    pub item_id: crate::base::ItemId,
     pub agent: Option<String>,
     pub text: String,
 }
@@ -113,7 +113,7 @@ pub fn scan(
         .iter()
         .filter(|r| r.in_status(Status::Done))
         .filter(|r| {
-            let seen = cache.owner.owner_route_judged.get(&r.item_id);
+            let seen = cache.owner.owner_route_judged.get(r.item_id.as_str());
             seen != Some(&stamp(r)) && !(ticking && seen == Some(&tick_stamp(r)))
         })
         .collect();
@@ -141,7 +141,7 @@ pub fn scan(
                 cache
                     .owner
                     .owner_route_judged
-                    .insert(row.item_id.clone(), stamp(row));
+                    .insert(row.item_id.to_string(), stamp(row));
             }
         }
     }
@@ -286,7 +286,7 @@ pub fn run(ac: &AgentCtx, world: &World, rows: &[TicketRow], cache: &mut StateCa
                 cache
                     .owner
                     .owner_route_judged
-                    .insert(f.item_id.clone(), f.stamp.clone());
+                    .insert(f.item_id.to_string(), f.stamp.clone());
             }
             Err(e) => {
                 out.failure = Some(format!("{}: {e}", f.key()));
@@ -317,7 +317,7 @@ pub fn tick_lines(
         cache
             .owner
             .owner_route_judged
-            .insert(f.item_id.clone(), f.stamp.clone());
+            .insert(f.item_id.to_string(), f.stamp.clone());
     }
     if let Some(e) = scanned.failure {
         out.push_str(&format!(

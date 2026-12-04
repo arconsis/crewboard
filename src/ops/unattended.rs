@@ -771,7 +771,7 @@ mod tests {
             issue_state: None,
             fields,
         };
-        let items = std::collections::HashMap::from([("PVTI_a".to_string(), item)]);
+        let items = std::collections::HashMap::from([("PVTI_a".into(), item)]);
         let trust = crate::registry::build_trust(&reg, &items, 15);
         assert!(trust.get("claude@a").is_some(), "{:?}", trust.problems);
         (cfg, trust, key)

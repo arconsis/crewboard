@@ -35,7 +35,7 @@ pub struct CiFinished {
     pub ticket: String,
     pub repo: String,
     pub issue: u64,
-    pub item_id: String,
+    pub item_id: crate::base::ItemId,
     pub sha: String,
     /// `owner/repo#n` of the PR.
     pub pr: String,
@@ -146,7 +146,8 @@ pub fn ci_scan(inp: &Inputs<'_>, probe: &dyn Probe) -> CiScan {
             Some(CiState::Red(why)) => (CiResult::Red, why),
             Some(CiState::NoCi) => {
                 if seen(CI_NONE_SEEN) != Some(pr.head_sha.as_str()) {
-                    out.none_seen.push((r.item_id.clone(), pr.head_sha.clone()));
+                    out.none_seen
+                        .push((r.item_id.to_string(), pr.head_sha.clone()));
                     continue;
                 }
                 (CiResult::None, Vec::new())

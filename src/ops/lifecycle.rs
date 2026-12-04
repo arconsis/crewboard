@@ -603,7 +603,7 @@ mod tests {
             updated: None,
             repo: "a/b".into(),
             issue: n,
-            item_id: format!("PVTI_{n}"),
+            item_id: format!("PVTI_{n}").into(),
             status: Some(status.into()),
             agent: Some(agent.into()),
             order: None,

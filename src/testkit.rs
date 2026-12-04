@@ -11,7 +11,7 @@ pub(crate) fn row(n: u64, status: &str, agent: Option<&str>, order: Option<i64>)
     TicketRow {
         repo: "a/b".into(),
         issue: n,
-        item_id: format!("PVTI_{n}"),
+        item_id: format!("PVTI_{n}").into(),
         status: Some(status.into()),
         agent: agent.map(str::to_string),
         order,

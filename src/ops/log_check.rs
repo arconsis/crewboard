@@ -64,17 +64,17 @@ pub fn candidates<'a>(
             .and_then(crate::rules::status::Status::parse)
             .is_some_and(crate::rules::status::Status::ended)
     };
-    queue.retain(|i, _| rows.iter().any(|r| r.item_id == *i));
+    queue.retain(|i, _| rows.iter().any(|r| r.item_id.as_str() == i.as_str()));
     let mut out = Vec::new();
     for r in rows.iter().filter(|r| !own.contains(r.item_id.as_str())) {
         let moved = prev
-            .get(&r.item_id)
+            .get(r.item_id.as_str())
             .filter(|p| p.status.as_deref() != r.status_str());
-        if (moved.is_some() && r.ended()) || (pending.contains(&r.item_id) && !waiting(r)) {
-            queue.remove(&r.item_id);
+        if (moved.is_some() && r.ended()) || (pending.contains(r.item_id.as_str()) && !waiting(r)) {
+            queue.remove(r.item_id.as_str());
             out.push(r);
         } else if moved.is_some_and(was_ended) {
-            queue.entry(r.item_id.clone()).or_insert(now);
+            queue.entry(r.item_id.to_string()).or_insert(now);
         }
     }
     let mut oldest: Vec<(i64, String)> = queue
@@ -85,7 +85,7 @@ pub fn candidates<'a>(
     oldest.sort();
     for (_, item) in oldest.into_iter().take(SETBACKS_PER_CYCLE) {
         queue.remove(&item);
-        out.extend(rows.iter().find(|r| r.item_id == item));
+        out.extend(rows.iter().find(|r| r.item_id.as_str() == item.as_str()));
     }
     out
 }
@@ -174,11 +174,11 @@ pub(super) fn status_log_duty(
     cache
         .liveness
         .status_pending
-        .retain(|i| rows.iter().any(|r| r.item_id == *i));
+        .retain(|i| rows.iter().any(|r| r.item_id.as_str() == i.as_str()));
     let mut out = LogCheck::default();
     for row in todo {
         let quiet = row.updated.is_none_or(|u| now - u >= QUIET_SECS);
-        let was_pending = cache.liveness.status_pending.contains(&row.item_id);
+        let was_pending = cache.liveness.status_pending.contains(row.item_id.as_str());
         // A mismatch that waits for the item to be quiet needs no new read.
         if was_pending && !quiet {
             continue;
@@ -200,7 +200,10 @@ pub(super) fn status_log_duty(
                 "crewboard: cannot check {} against the log: its comment list is too large; read again when its board row changes",
                 row.key()
             );
-            cache.liveness.status_pending.insert(row.item_id.clone());
+            cache
+                .liveness
+                .status_pending
+                .insert(row.item_id.to_string());
             let (_, note) = super::own_notes::judge_read(
                 &mut cache.notes,
                 ac.name.as_str(),
@@ -220,7 +223,10 @@ pub(super) fn status_log_duty(
                     "crewboard: cannot read {} to check its Status against the log ({e}); next cycle",
                     row.key()
                 );
-                cache.liveness.status_pending.insert(row.item_id.clone());
+                cache
+                    .liveness
+                    .status_pending
+                    .insert(row.item_id.to_string());
                 out.security.extend(super::own_notes::check_read(
                     ac,
                     world,
@@ -248,13 +254,16 @@ pub(super) fn status_log_duty(
         let board = row.status_str();
         match judge(status_contradicts(&log, board), was_pending, quiet) {
             Verdict::Clear => {
-                cache.liveness.status_pending.remove(&row.item_id);
+                cache.liveness.status_pending.remove(row.item_id.as_str());
             }
             Verdict::Wait => {
-                cache.liveness.status_pending.insert(row.item_id.clone());
+                cache
+                    .liveness
+                    .status_pending
+                    .insert(row.item_id.to_string());
             }
             Verdict::Report => {
-                cache.liveness.status_pending.remove(&row.item_id);
+                cache.liveness.status_pending.remove(row.item_id.as_str());
                 let ekey = event_key(&row.tref(), last_signed);
                 if reported.contains(&ekey) {
                     continue;
@@ -275,7 +284,10 @@ pub(super) fn status_log_duty(
                             "crewboard: cannot report the Status mismatch of {}: {e}",
                             row.key()
                         );
-                        cache.liveness.status_pending.insert(row.item_id.clone());
+                        cache
+                            .liveness
+                            .status_pending
+                            .insert(row.item_id.to_string());
                     }
                 }
             }
@@ -366,7 +378,7 @@ mod tests {
             .collect();
         let prev: BTreeMap<_, _> = rows
             .iter()
-            .map(|r| (r.item_id.clone(), snap("Done")))
+            .map(|r| (r.item_id.to_string(), snap("Done")))
             .collect();
         let none = BTreeSet::new();
         let own = HashSet::new();
@@ -386,7 +398,7 @@ mod tests {
         // the next cycles: the snapshot follows the board, so only the queue is left
         let now: BTreeMap<_, _> = rows
             .iter()
-            .map(|r| (r.item_id.clone(), snap("Review")))
+            .map(|r| (r.item_id.to_string(), snap("Review")))
             .collect();
         let second = ids(candidates(
             &rows,

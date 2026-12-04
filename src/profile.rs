@@ -242,7 +242,7 @@ mod tests {
             fields,
         };
         let mut m = HashMap::new();
-        m.insert("PVTI_a".to_string(), item);
+        m.insert("PVTI_a".into(), item);
         (c.clone(), build_trust(&reg, &m, 15), k)
     }
 

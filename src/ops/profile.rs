@@ -96,7 +96,12 @@ fn board_has_field(ctx: &Ctx) -> bool {
 }
 
 /// Write the `Capabilities` field of an agent item.
-fn write_caps(ctx: &Ctx, item_id: &str, composed: &str, who: &WriteCtx) -> CbResult<()> {
+fn write_caps(
+    ctx: &Ctx,
+    item_id: &crate::base::ItemId,
+    composed: &str,
+    who: &WriteCtx,
+) -> CbResult<()> {
     ctx.board.write(
         &ctx.client,
         ItemRef::agent(item_id),
@@ -126,7 +131,7 @@ pub fn caps_of(item: Option<&ItemSnapshot>) -> Caps {
 pub fn write_facts(
     ctx: &Ctx,
     name: &str,
-    item_id: &str,
+    item_id: &crate::base::ItemId,
     item: Option<&ItemSnapshot>,
     tools: Option<&[String]>,
 ) -> CbResult<String> {
@@ -184,7 +189,7 @@ pub const TOOLCHAIN_FLAG: &str = "toolchain:unreachable";
 /// field gets a warning, not a failure.
 pub fn set_toolchain_flag(
     ctx: &Ctx,
-    item_id: &str,
+    item_id: &crate::base::ItemId,
     item: Option<&ItemSnapshot>,
     failing: bool,
 ) -> CbResult<String> {

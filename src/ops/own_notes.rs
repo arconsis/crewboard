@@ -263,7 +263,8 @@ pub fn to_read<'a>(
         .filter(|(r, key)| !done.contains(&r.key()) && !notes.of(key).is_empty())
         .collect();
     let changed = |r: &TicketRow| {
-        !own.contains(r.item_id.as_str()) && prev.get(&r.item_id).is_some_and(|p| *p != r.snap())
+        !own.contains(r.item_id.as_str())
+            && prev.get(r.item_id.as_str()).is_some_and(|p| *p != r.snap())
     };
     // `Some(at)`: a too-large ticket, read last at `at`; `due` once the slow interval is over
     let large = |k: &str| notes.notes_too_large.get(k).copied();
@@ -960,7 +961,7 @@ mod tests {
             .collect();
         let prev: BTreeMap<_, _> = rows
             .iter()
-            .map(|r| (r.item_id.clone(), snap("Review")))
+            .map(|r| (r.item_id.to_string(), snap("Review")))
             .collect();
         let (own, done) = (HashSet::new(), HashSet::new());
         let mut seen = BTreeSet::new();

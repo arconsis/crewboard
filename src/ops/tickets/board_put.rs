@@ -32,7 +32,7 @@ pub(super) fn put_on_board(
     repo: &str,
     adoption: Option<&Adoption>,
     out: &mut String,
-) -> CbResult<String> {
+) -> CbResult<crate::base::ItemId> {
     // spec/board#authority: putting a ticket on the board is "creating" it; the owner may reserve
     // it.
     crate::ctx::load_authority(&ac.ctx)?.check_create_ticket()?;
@@ -47,8 +47,10 @@ pub(super) fn put_on_board(
         Kind::Info,
         Re::None,
         &match adoption {
-            Some(a) => info_body_adopting(&id, ac.ctx.cfg.project_number, &a.url, &a.branch),
-            None => info_body(&id, ac.ctx.cfg.project_number),
+            Some(a) => {
+                info_body_adopting(id.as_str(), ac.ctx.cfg.project_number, &a.url, &a.branch)
+            }
+            None => info_body(id.as_str(), ac.ctx.cfg.project_number),
         },
         &now_ts(),
     )?;

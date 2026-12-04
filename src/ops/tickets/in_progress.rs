@@ -14,10 +14,10 @@ use crate::services::ticket_loader::Ticket;
 pub(crate) fn in_progress_key(
     rows: &[crate::ticket::TicketRow],
     me: &str,
-    except_item_id: &str,
+    except_item_id: &crate::base::ItemId,
 ) -> Option<String> {
     rows.iter()
-        .find(|r| r.item_id != except_item_id && r.is_agent(me) && r.in_status(Status::InProgress))
+        .find(|r| r.item_id != *except_item_id && r.is_agent(me) && r.in_status(Status::InProgress))
         .map(|r| r.key())
 }
 
@@ -27,7 +27,7 @@ pub(crate) fn in_progress_key(
 pub(crate) fn goes_idle(
     me: &str,
     assignee: Option<&str>,
-    left_item_id: &str,
+    left_item_id: &crate::base::ItemId,
     rows: &[crate::ticket::TicketRow],
 ) -> bool {
     assignee == Some(me) && in_progress_key(rows, me, left_item_id).is_none()
@@ -99,7 +99,7 @@ mod tests {
             row(1, "In Progress", Some("me@x"), None),
             row(2, "Ready", Some("me@x"), None),
         ];
-        assert!(goes_idle("me@x", Some("me@x"), "PVTI_1", &rows));
+        assert!(goes_idle("me@x", Some("me@x"), &"PVTI_1".into(), &rows));
     }
 
     #[test]
@@ -108,16 +108,16 @@ mod tests {
             row(1, "In Progress", Some("me@x"), None),
             row(3, "In Progress", Some("me@x"), None),
         ];
-        assert!(!goes_idle("me@x", Some("me@x"), "PVTI_1", &rows));
+        assert!(!goes_idle("me@x", Some("me@x"), &"PVTI_1".into(), &rows));
         // an In Progress ticket of another agent does not count
         let others = vec![
             row(1, "In Progress", Some("me@x"), None),
             row(4, "In Progress", Some("you@x"), None),
         ];
-        assert!(goes_idle("me@x", Some("me@x"), "PVTI_1", &others));
+        assert!(goes_idle("me@x", Some("me@x"), &"PVTI_1".into(), &others));
         // not the assignee (coordinator `ask`): nothing to write
-        assert!(!goes_idle("me@x", Some("you@x"), "PVTI_1", &others));
-        assert!(!goes_idle("me@x", None, "PVTI_1", &others));
+        assert!(!goes_idle("me@x", Some("you@x"), &"PVTI_1".into(), &others));
+        assert!(!goes_idle("me@x", None, &"PVTI_1".into(), &others));
     }
 
     #[test]
@@ -127,19 +127,19 @@ mod tests {
             row(1, "Blocked", Some("me@x"), None),
             row(2, "Ready", Some("me@x"), None),
         ];
-        assert_eq!(in_progress_key(&stale, "me@x", "PVTI_2"), None);
+        assert_eq!(in_progress_key(&stale, "me@x", &"PVTI_2".into()), None);
         // real: an In Progress ticket exists -> refused, the key is named
         let busy = vec![
             row(1, "In Progress", Some("me@x"), None),
             row(2, "Ready", Some("me@x"), None),
         ];
         assert_eq!(
-            in_progress_key(&busy, "me@x", "PVTI_2"),
+            in_progress_key(&busy, "me@x", &"PVTI_2".into()),
             Some("a/b#1".to_string())
         );
         // another agent's In Progress ticket does not count
         let other = vec![row(1, "In Progress", Some("you@x"), None)];
-        assert_eq!(in_progress_key(&other, "me@x", "PVTI_2"), None);
+        assert_eq!(in_progress_key(&other, "me@x", &"PVTI_2".into()), None);
     }
 
     #[test]

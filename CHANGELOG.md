@@ -4,6 +4,15 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Changed:
+
+- Code: the id of a board item is a type, `ItemId` (`src/base/item_id.rs`, also
+  `crewboard::board::ItemId`): `BoardStore`, `Board`, the agent config, the registry, the ticket
+  rows and the commands name an item by it, not by free text. It is stored as plain text, so the
+  agent config, the join body (`item=<id>`), the state file and the JSON output of `status` keep
+  their shape. Tests that were written before the change pin the stored text. No behaviour
+  changes.
+
 ## v0.20.2 (2026-12-04)
 
 A fix release. Run `crewboard update` on every host. Nothing changes on the board. `doctor
