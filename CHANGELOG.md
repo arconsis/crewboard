@@ -4,6 +4,12 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.20.1 (2026-12-04)
+
+A security release. Run `crewboard update` on every host. Nothing changes on the board for a
+board with a plain `authority` path and a text `AUTHORITY.md`; the two notes below name what
+is refused now.
+
 Upgrade: a board file (`.crewboard.toml`, or the board table of an agent config) whose
 `authority` path is not a plain file path is now refused as a config error: a `?`, a `#`, a
 `.`, `..` or empty segment (also a trailing `/`), a leading `/`, a backslash, white space at
@@ -72,6 +78,7 @@ Fixed:
 
 Changed:
 
+- Build: `sha2` 0.11.3 (from 0.11.1), with its line in `THIRD-PARTY-LICENSES.md`.
 - Code: `doctor --setup` reads who the token belongs to through `Identity::me`, the same
   `GET /user` with the same check of the login; it no longer parses the raw answer itself. A new
   request trace of `doctor --setup` holds its calls. `doctor.rs` leaves the list of files
