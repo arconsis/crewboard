@@ -49,3 +49,14 @@ facts 1 to 3 only, and it uses a comment id as a name, not as an order. The modu
 (`rules/`, `domain/`, `ticket/`, `events.rs`, `registry.rs`) are pure. The modules that call GitHub
 are named in the [architecture](architecture.md#layers). What GitHub does in detail, and what
 crewboard does about it, is in the [GitHub API notes](github-api-notes.md).
+
+In the code, five traits in `src/backend/` name the calls behind these facts, and `src/github/`
+implements them: `Record` the facts 1 to 6 (the threads and their comments), `Identity` the
+fact 7 (accounts and their ids), `Hosting` the facts 8 to 10 (the default branch, its rule, the
+pull requests and the merge), `Checks` the fact 11, and `BoardStore` the fact 12. The facts 5
+and 9 are read in two places: the editors of a comment through `Record`, their ids compared in
+`src/comments.rs`; the rule of the default branch through `Hosting`, and through `Checks` where it decides
+which checks are required. A second implementation of the traits, the memory backend, exists
+only for the unit tests of crewboard, and tests run the same cases on it and on the GitHub
+adapter. It checks this mapping; it is no second host, and this page still promises no other
+host. The [architecture](architecture.md) has the traits and what still calls GitHub directly.

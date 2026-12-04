@@ -48,6 +48,11 @@ Changed:
   in `wake/`). A new test keeps `domain`, `events`, `registry`, `rules` and `ticket` free of the
   backend and of the commands. `src/board.rs` names no `github` item now: `init` imports
   `default_color` and `graphql_root` from `src/github/board.rs`. No behaviour changes.
+- Docs: the design pages describe the backend seam as it is: `docs/design/architecture.md` has the
+  five traits and their adapter files, the memory backend and its contract tests, the guards of
+  `tests/layering.rs` with what still names GitHub, and the stage "`Ctx` over `&dyn` backends"
+  (about 130 call sites) as a follow-up that has not started. `docs/design/backend-contract.md`
+  maps the twelve server facts to the traits; crewboard still works with GitHub only.
 
 ## v0.20.2 (2026-12-04)
 
