@@ -13,6 +13,12 @@
 pub struct Login<'a>(&'a str);
 
 impl<'a> Login<'a> {
+    /// The e-mail that the host accepts as the author of a commit of this account, with its
+    /// numeric user id: `<id>+<login>@users.noreply.github.com`. A pure format, no request.
+    pub fn noreply_email(self, id: &str) -> String {
+        format!("{id}+{}@users.noreply.github.com", self.0)
+    }
+
     /// The login with this text.
     pub fn of(text: &'a str) -> Login<'a> {
         Login(text)
@@ -45,6 +51,14 @@ impl Eq for Login<'_> {}
 #[cfg(test)]
 mod tests {
     use super::Login;
+
+    #[test]
+    fn the_noreply_email_has_the_id_first() {
+        assert_eq!(
+            Login::of("crew-bot").noreply_email("4242"),
+            "4242+crew-bot@users.noreply.github.com"
+        );
+    }
 
     #[test]
     fn two_logins_are_equal_without_ascii_letter_case_and_only_then() {

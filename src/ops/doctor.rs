@@ -21,7 +21,6 @@ use crate::builtin_workflows;
 use crate::config::ConfigDir;
 use crate::error::{CbError, CbResult};
 use crate::fsutil::find_on_path;
-use crate::github::api::users;
 use crate::rules::fields::Field;
 use std::path::{Path, PathBuf};
 
@@ -1148,7 +1147,7 @@ fn check_git_identity(
         ),
         (Some(crew), Some(c)) => match c.account(crew).ok().and_then(|u| u.id) {
             Some(id) => {
-                let email = users::noreply_email(crew, &id.to_string());
+                let email = crate::base::Login::of(crew).noreply_email(&id.to_string());
                 let found = read_git_identity(work_dir);
                 rep.push(
                     "git identity",
