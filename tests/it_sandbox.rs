@@ -29,7 +29,7 @@ use crewboard::feed;
 use crewboard::github::Client;
 use crewboard::ops::selftest::ensure_selftest_issue;
 use crewboard::ops::status::missing_from_listing;
-use crewboard::ops::{AgentCtx, Ctx, Global, new_client};
+use crewboard::ops::{AgentCtx, Backend, Ctx, Global, new_client};
 use crewboard::protocol::names::{AgentName, Kind, Re, Timestamp, To};
 use crewboard::protocol::signature::{Outgoing, sign_message};
 use crewboard::rules::fields::{Field, WriteCtx};
@@ -1011,7 +1011,7 @@ fn agent(who: &str) -> AgentCtx {
 
 fn owner_ctx() -> Ctx {
     let cfg = BoardConfig::parse(board()).unwrap();
-    Ctx::load(new_client().unwrap(), cfg, ConfigDir(dir("owner"))).unwrap()
+    Ctx::load(Backend::agent().unwrap(), cfg, ConfigDir(dir("owner"))).unwrap()
 }
 
 /// Removes comments and items at the end of a test, also when it panics.

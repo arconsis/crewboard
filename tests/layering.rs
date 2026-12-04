@@ -1484,3 +1484,171 @@ fn only_init_rule_calls_the_creation_of_the_branch_rule() {
         "the files of src/ that name the creation of the branch rule"
     );
 }
+
+/// The marks of `marks` that the production code of `src` holds. A comment line does not count,
+/// and neither does the inline test module.
+fn marks_in<'a>(src: &str, marks: &[&'a str]) -> Vec<&'a str> {
+    let text: String = production(src)
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    marks.iter().copied().filter(|m| text.contains(m)).collect()
+}
+
+/// The files of `src/` outside `src/github/` whose production code names one of `marks`, as
+/// paths from the repo root.
+fn files_naming(marks: &[&str]) -> Vec<String> {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src" && !test_only(&f.path))
+        .filter(|f| f.module.first().is_none_or(|m| m != "github"))
+        .filter(|f| !marks_in(&fs::read_to_string(&f.path).unwrap(), marks).is_empty())
+        .map(|f| {
+            f.path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// The calls that turn a token into a client: the order of an agent command, the order of an
+/// owner command, and a client from a token in hand.
+const TOKEN_TO_CLIENT_MARKS: &[&str] = &["resolve_token(", "resolve_owner_token(", "Client::new("];
+
+/// The files outside `src/github/` that make a client from a token, each with its reason.
+/// `src/ctx/backend.rs` makes the client of every context ([`Backend`]: the agent order or the
+/// owner order); the others check a token that the command was given and build no context.
+const TOKEN_TO_CLIENT: &[(&str, &str)] = &[
+    (
+        "src/ctx/backend.rs",
+        "the agent order and the owner order of a token: the only client of a context",
+    ),
+    (
+        "src/ops/agent/add/plan.rs",
+        "reads the board file with the token of the --env-file of `agent add`; builds no context",
+    ),
+    (
+        "src/ops/crew_token/mod.rs",
+        "checks the login and the scopes of a token that `crew-token` was given; builds no context",
+    ),
+];
+
+/// A new place that turns a token into a client fails this test, so it is looked at: a client
+/// from `GH_TOKEN` / `GITHUB_TOKEN` in an owner command would act with a token of an agent.
+#[test]
+fn the_token_of_a_client_has_a_fixed_set_of_sources() {
+    assert!(
+        TOKEN_TO_CLIENT.windows(2).all(|w| w[0].0 < w[1].0),
+        "TOKEN_TO_CLIENT must be sorted and unique"
+    );
+    for (path, why) in TOKEN_TO_CLIENT {
+        assert!(!why.trim().is_empty(), "{path} has no reason");
+    }
+    let named: Vec<&str> = TOKEN_TO_CLIENT.iter().map(|(p, _)| *p).collect();
+    assert_eq!(
+        files_naming(TOKEN_TO_CLIENT_MARKS),
+        named,
+        "the files of src/ (outside src/github/) that turn a token into a client"
+    );
+}
+
+/// How often the production code of each file of `src/` (outside `src/github/`) names one of
+/// `marks`; a file without one is left out. A count per file, not a set of files: a call that
+/// moves from one order of a token to the other changes two counts.
+fn calls_per_file(marks: &[&str]) -> Vec<(String, usize)> {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    files_naming(marks)
+        .into_iter()
+        .map(|p| {
+            let text = production(&fs::read_to_string(base.join(&p)).unwrap())
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let n = marks.iter().map(|m| text.matches(m).count()).sum();
+            (p, n)
+        })
+        .collect()
+}
+
+fn owned(pins: &[(&str, usize)]) -> Vec<(String, usize)> {
+    pins.iter().map(|(p, n)| (p.to_string(), *n)).collect()
+}
+
+/// The calls that make the client of an owner command: `--env-file`, else the own `gh` login,
+/// never `GH_TOKEN` / `GITHUB_TOKEN`.
+const OWNER_CLIENT_MARKS: &[&str] = &["Backend::owner(", "new_owner_client("];
+
+/// The calls that make the client of an agent command: the env file, else `GH_TOKEN` /
+/// `GITHUB_TOKEN`, else `gh auth token`.
+const AGENT_CLIENT_MARKS: &[&str] = &["Backend::agent(", "new_client("];
+
+/// The owner commands make the owner client, at a fixed number of places per file. An agent
+/// command that took the owner client would act with the owner's `gh` login in a plain dir; an
+/// owner command that took the agent client would act with `GH_TOKEN`. Either change fails this
+/// test or the next one, so it is looked at. A definition counts as a place
+/// (`src/ctx/mod.rs`).
+#[test]
+fn only_the_owner_commands_make_an_owner_client() {
+    assert_eq!(
+        calls_per_file(OWNER_CLIENT_MARKS),
+        owned(&[
+            ("src/ctx/mod.rs", 2),
+            ("src/ops/approve.rs", 1),
+            ("src/ops/audit.rs", 1),
+            ("src/ops/force_stop.rs", 1),
+            ("src/ops/init.rs", 1),
+            ("src/ops/lifecycle.rs", 1),
+            ("src/ops/maintainer.rs", 3),
+            ("src/ops/owner_move.rs", 1),
+            ("src/ops/profile.rs", 1),
+        ]),
+        "the places in src/ (outside src/github/) that make the client of an owner command"
+    );
+}
+
+/// The places that make the client of an agent command, per file. See
+/// [`only_the_owner_commands_make_an_owner_client`].
+#[test]
+fn the_agent_client_is_made_at_a_fixed_set_of_places() {
+    assert_eq!(
+        calls_per_file(AGENT_CLIENT_MARKS),
+        owned(&[
+            ("src/ctx/mod.rs", 3),
+            ("src/ops/agent/add/setup.rs", 1),
+            ("src/ops/agents.rs", 1),
+            ("src/ops/doctor.rs", 2),
+            ("src/ops/force_stop.rs", 1),
+            ("src/ops/join.rs", 1),
+            ("src/ops/mod.rs", 1),
+            ("src/ops/profile.rs", 1),
+            ("src/ops/readiness.rs", 1),
+            ("src/ops/repo_migration.rs", 1),
+            ("src/ops/status.rs", 1),
+        ]),
+        "the places in src/ (outside src/github/) that make the client of an agent command"
+    );
+}
+
+#[test]
+fn the_client_guards_see_each_planted_mark_and_skip_comments_and_tests() {
+    let all: Vec<&str> = TOKEN_TO_CLIENT_MARKS
+        .iter()
+        .chain(OWNER_CLIENT_MARKS)
+        .chain(AGENT_CLIENT_MARKS)
+        .copied()
+        .collect();
+    for mark in &all {
+        let planted = format!("fn f() {{\n    let c = {mark}x);\n}}\n");
+        assert_eq!(marks_in(&planted, &all), vec![*mark], "{mark}");
+    }
+    assert!(marks_in("// Client::new(t)\nfn f() {}\n", TOKEN_TO_CLIENT_MARKS).is_empty());
+    let in_tests = "fn f() {}\n#[cfg(test)]\nmod tests {\n    fn g() { Backend::owner(); }\n}\n";
+    assert!(marks_in(in_tests, OWNER_CLIENT_MARKS).is_empty());
+}

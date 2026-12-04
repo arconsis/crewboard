@@ -13,7 +13,7 @@
 //! `doctor --setup` checks the setup of one agent, as that agent: token, push access, plain
 //! `gh`, git identity, runtime, board, AUTHORITY.md and approval. It reads, it never writes.
 
-use super::{Global, new_client, resolve_board_config};
+use super::{Backend, Global, new_client, resolve_board_config};
 use crate::backend::identity::Identity;
 use crate::base::ids;
 use crate::board::Board;
@@ -1023,17 +1023,17 @@ fn check_token(
     rep: &mut SetupReport,
     cd: &ConfigDir,
     agent: &crate::config::AgentConfig,
-) -> Option<(crate::github::Client, String)> {
+) -> Option<(Backend, String)> {
     let cfg = &agent.board;
     let dir = cd.0.display().to_string();
     let token_fix = format!(
         "run the check with the agent's environment: crewboard agent exec --agent-dir {dir} -- crewboard doctor --setup"
     );
-    let token = new_client().and_then(|c| -> CbResult<_> {
-        let login = c.me()?;
+    let token = Backend::agent().and_then(|b| -> CbResult<_> {
+        let login = b.client().me()?;
         // the id of the same `GET /user` answer, cached on the client: no second request
-        let id = c.my_id()?;
-        Ok((c, login, id))
+        let id = b.client().my_id()?;
+        Ok((b, login, id))
     });
     match token {
         Ok((c, login, id)) => match super::judge_agent_token(&login, id, cfg) {
@@ -1054,7 +1054,7 @@ fn check_token(
                 let trial = cfg.insecure_one_account;
                 rep.push(
                     "token scopes",
-                    judge_scopes_in(c.token_scopes().as_deref(), trial),
+                    judge_scopes_in(c.client().token_scopes().as_deref(), trial),
                 );
                 Some((c, login))
             }
@@ -1190,19 +1190,19 @@ fn check_runtime(rep: &mut SetupReport, runtime: &str) {
 /// The checks that read the board: the board, AUTHORITY.md, the registry and the toolchain.
 fn check_board_side(
     rep: &mut SetupReport,
-    client: Option<crate::github::Client>,
+    backend: Option<Backend>,
     cd: &ConfigDir,
     agent: &crate::config::AgentConfig,
     account: Option<&str>,
 ) {
     let cfg = &agent.board;
-    let Some(client) = client else {
+    let Some(backend) = backend else {
         for c in ["board", "AUTHORITY.md", "registry"] {
             rep.push(c, CheckVerdict::Skip("needs a working token".into()));
         }
         return;
     };
-    let ctx = match super::Ctx::load(client, cfg.clone(), cd.clone()) {
+    let ctx = match super::Ctx::load(backend, cfg.clone(), cd.clone()) {
         Ok(ctx) => {
             rep.push(
                 "board",
@@ -1361,20 +1361,14 @@ pub fn setup(g: &Global, work_dir: &Path, extra: &ExtraChecks) -> (String, CbRes
     }
     let token = check_token(&mut rep, &cd, &agent);
     let account = token.as_ref().map(|(_, l)| l.clone());
-    let client = token.map(|(c, _)| c);
-    check_push_access(&mut rep, client.as_ref(), account.as_deref(), cfg);
+    let backend = token.map(|(b, _)| b);
+    let client = backend.as_ref().map(Backend::client);
+    check_push_access(&mut rep, client, account.as_deref(), cfg);
     let shim = check_gh_shim(&mut rep, &cd, cfg, account.as_deref());
-    check_git_identity(
-        &mut rep,
-        client.as_ref(),
-        account.as_deref(),
-        cfg,
-        work_dir,
-        &shim,
-    );
+    check_git_identity(&mut rep, client, account.as_deref(), cfg, work_dir, &shim);
     check_runtime(&mut rep, &agent.runtime);
     let initiative = agent.board.initiative.clone();
-    check_board_side(&mut rep, client, &cd, &agent, account.as_deref());
+    check_board_side(&mut rep, backend, &cd, &agent, account.as_deref());
     for (check, v) in extra(Some((&cd.0, &initiative))) {
         rep.push(check, v);
     }

@@ -3,7 +3,7 @@
 //! the cheaper tier.
 
 use super::profile::caps_of;
-use super::{AgentCtx, Ctx, Global, load_world, new_client, resolve_board_config};
+use super::{AgentCtx, Backend, Ctx, Global, load_world, resolve_board_config};
 use crate::capabilities::{Caps, is_met, parse_requirement, tier_rank};
 use crate::clock::now_epoch;
 use crate::error::{CbError, CbResult};
@@ -202,7 +202,7 @@ pub fn run(g: &Global, can: &[String], json_out: bool) -> CbResult<String> {
         Err(_) => {
             let cfg = resolve_board_config(g)?;
             (
-                Ctx::load(new_client()?, cfg, g.dir()?)?,
+                Ctx::load(Backend::agent()?, cfg, g.dir()?)?,
                 StateCache::default(),
                 vec![],
             )

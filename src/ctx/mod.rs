@@ -6,17 +6,17 @@
 //! import it, and it imports none of them.
 
 mod authority_file;
+mod backend;
 mod registry_view;
 mod token;
 
-use crate::agent_env::{AgentEnv, OwnerSource};
 use crate::backend::hosting::Hosting;
 use crate::board::{Board, FieldValue, ItemRef};
 use crate::comments::Comment;
 use crate::config::{AgentConfig, BoardConfig, ConfigDir, load_key};
 use crate::error::{CbError, CbResult};
 use crate::feed;
-use crate::github::{Client, GhError, optional, resolve_owner_token, resolve_token};
+use crate::github::{Client, GhError, optional};
 use crate::items::ItemSnapshot;
 use crate::protocol::names::AgentName;
 use crate::registry::{Registry, Trust, build_trust, resolve};
@@ -29,6 +29,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 pub use authority_file::{authority_text, load_authority, load_authority_quiet};
+pub use backend::{Backend, TokenRole};
 pub use registry_view::{
     agent_liveness, agent_since, is_coordinator, registry_late_msgs, registry_msgs,
 };
@@ -178,6 +179,8 @@ pub struct Ctx {
     /// The context of an agent command ([`AgentCtx::load`]): [`load_world`] refuses the token of
     /// any login of the maintainer group (`agent-uses-owner-token`).
     pub(crate) agent: bool,
+    /// The order that gave the token of `client` ([`Backend::role`]). It records the source only.
+    token_role: TokenRole,
     /// The text of AUTHORITY.md (default branch of the main repo) that the context read when it
     /// loaded: `None` outer = not read (read failed, or forgotten); `Some(None)` = no such file.
     /// [`authority_text`] hands it out, so a command reads the file once.
@@ -219,52 +222,22 @@ fn test_heartbeat_interval() -> Option<String> {
     crate::agent_env::var(TEST_HEARTBEAT_ENV)
 }
 
+/// The client of an agent command without a context ([`Backend::agent`]).
 pub fn new_client() -> CbResult<Client> {
-    // a env file that did not load stops every command that talks to GitHub
-    if let Some(e) = crate::agent_env::failure() {
-        return Err(e.clone());
-    }
-    // an agent dir without agent.env must not fall back to the login of gh (the owner)
-    if let Some(r) = crate::agent_env::check_token_source() {
-        return Err(CbError::Refused(r));
-    }
-    let file_token = crate::agent_env::current().and_then(AgentEnv::token);
-    Ok(Client::new(resolve_token(file_token)?)?)
+    Backend::agent().map(Backend::into_client)
 }
 
-/// The client of an owner command (spec/identity#author-and-signature): the token of
-/// `--env-file`, else the owner's own `gh auth token`; `GH_TOKEN` and `GITHUB_TOKEN` are ignored,
-/// and one note on stderr names a token variable that was set. In an agent dir without
-/// `--env-file` the order of an agent command stays ([`new_client`]): there the login of `gh` is
-/// the owner's, and an agent must not reach it through crewboard. The caller checks the login
-/// against the maintainer group ([`require_maintainer`]).
+/// The client of an owner command without a context ([`Backend::owner`]). The caller checks the
+/// login against the maintainer group ([`require_maintainer`]).
 pub fn new_owner_client() -> CbResult<Client> {
-    if let Some(e) = crate::agent_env::failure() {
-        return Err(e.clone());
-    }
-    let file_token = crate::agent_env::current().and_then(AgentEnv::explicit_token);
-    match crate::agent_env::owner_source() {
-        OwnerSource::AgentDir => new_client(),
-        OwnerSource::GhLogin => {
-            note_ignored_token_vars();
-            Ok(Client::new(resolve_owner_token(file_token)?)?)
-        }
-        OwnerSource::EnvFile => Ok(Client::new(resolve_owner_token(file_token)?)?),
-    }
-}
-
-/// The note of [`new_owner_client`], once per process (`approve a b` builds two clients).
-fn note_ignored_token_vars() {
-    static NOTED: std::sync::Once = std::sync::Once::new();
-    NOTED.call_once(|| {
-        if let Some(n) = crate::agent_env::owner_note(&crate::agent_env::caller_token_vars()) {
-            eprintln!("{n}");
-        }
-    });
+    Backend::owner().map(Backend::into_client)
 }
 
 impl Ctx {
-    pub fn load(client: Client, cfg: BoardConfig, cd: ConfigDir) -> CbResult<Ctx> {
+    /// The context of a command over `backend`: only [`Backend::agent`] and [`Backend::owner`]
+    /// make one, so the client of every context comes from one of the two orders of a token.
+    pub fn load(backend: Backend, cfg: BoardConfig, cd: ConfigDir) -> CbResult<Ctx> {
+        let (client, token_role) = backend.into_parts();
         let hb_interval = crate::late::liveness::resolve_interval(
             cfg.heartbeat_interval.as_deref(),
             test_heartbeat_interval().as_deref(),
@@ -277,11 +250,17 @@ impl Ctx {
             authority: std::sync::Mutex::new(kept),
             agent: false,
             client,
+            token_role,
             cfg,
             board,
             cd,
             hb_interval,
         })
+    }
+
+    /// The order that gave the token of this context (`TokenRole`).
+    pub fn token_role(&self) -> TokenRole {
+        self.token_role
     }
 
     pub fn main_repo(&self) -> &str {
@@ -385,9 +364,9 @@ impl AgentCtx {
         let agent = cd.load_agent_auto(g.initiative.as_deref())?;
         let name = agent.agent_name()?;
         let key = load_key(&cd.key_path(&name))?;
-        let client = new_client()?;
-        require_agent(&client, &agent.board)?;
-        let mut ctx = Ctx::load(client, agent.board.clone(), cd)?;
+        let backend = Backend::agent()?;
+        require_agent(backend.client(), &agent.board)?;
+        let mut ctx = Ctx::load(backend, agent.board.clone(), cd)?;
         // the check above knows the root owner only; the registry read of `load_world` knows the
         // whole group and checks the token again
         ctx.agent = true;

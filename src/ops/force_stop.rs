@@ -17,7 +17,7 @@
 use super::lifecycle::{open_tickets, rows_of};
 use super::registry_post::state_event_key;
 use super::tickets::{load_world_cached, me_of, reassign_derived, tag_earlier_work};
-use super::{AgentCtx, Global, World, new_client, resolve_board_config};
+use super::{AgentCtx, Backend, Global, World, resolve_board_config};
 use crate::base::ids;
 use crate::board::{FieldValue, ItemRef};
 use crate::clock::now_ts;
@@ -122,7 +122,7 @@ pub fn run(g: &Global, agent: &str) -> CbResult<String> {
     let cfg = resolve_board_config(g)?;
     let action = "may stop another agent by force";
     if is_owner_run(&cd) {
-        let ctx = Ctx::load(super::new_owner_client()?, cfg, cd)?;
+        let ctx = Ctx::load(Backend::owner()?, cfg, cd)?;
         let world = crate::ctx::load_world(&ctx, &[], &mut crate::state::StateCache::default())?;
         super::require_maintainer(&ctx, action)?;
         return owner_stop(&ctx, &world, &name);
@@ -133,7 +133,7 @@ pub fn run(g: &Global, agent: &str) -> CbResult<String> {
     // One read, one decision: the registry read of this context knows the group
     // (spec/security-details#maintainers). The token of the root owner or of a maintainer takes
     // the owner path; any other token is the coordinator's.
-    let ctx = Ctx::load(new_client()?, cfg, cd)?;
+    let ctx = Ctx::load(Backend::agent()?, cfg, cd)?;
     let world = crate::ctx::load_world(&ctx, &[], &mut crate::state::StateCache::default())?;
     if super::require_maintainer(&ctx, action).is_ok() {
         return owner_stop(&ctx, &world, &name);

@@ -464,8 +464,8 @@ pub fn apply_owner_commands(
 pub fn run_owner(g: &Global, verb: Verb, agent: &str) -> CbResult<String> {
     let name = crate::protocol::names::AgentName::parse(agent)?;
     let cfg = resolve_board_config(g)?;
-    let client = super::new_owner_client()?;
-    let ctx = super::Ctx::load(client, cfg, g.dir()?)?;
+    let backend = super::Backend::owner()?;
+    let ctx = super::Ctx::load(backend, cfg, g.dir()?)?;
     let world = super::load_world(&ctx, &[], &mut crate::state::StateCache::default())?;
     super::require_maintainer(&ctx, "may command another agent")?;
     let entry = world.reg.agents.get(name.as_str()).ok_or_else(|| {
