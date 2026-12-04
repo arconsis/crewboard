@@ -3,7 +3,7 @@
 use super::{Listed, repo_path};
 pub use crate::backend::hosting::{Order, Pull, PullFile, PullSummary};
 use crate::github::paging::{MAX_PAGES, paged};
-use crate::github::{Client, GhError, Rest};
+use crate::github::{BackendError, Client, Rest};
 use serde_json::Value;
 
 impl Pull {
@@ -31,7 +31,7 @@ impl Pull {
 
 /// One PR of `repo`. A PR that is not there is the HTTP 404 of the client: wrap the call in
 /// [`crate::github::optional`] for `None`.
-pub fn get(client: &Client, repo: &str, number: u64) -> Result<Pull, GhError> {
+pub fn get(client: &Client, repo: &str, number: u64) -> Result<Pull, BackendError> {
     let r = client.get(&format!("{}/pulls/{number}", repo_path(repo)?))?;
     Ok(Pull::from_json(&r.body))
 }
@@ -49,7 +49,7 @@ impl PullSummary {
     }
 }
 
-fn open_path(repo: &str, order: Order) -> Result<String, GhError> {
+fn open_path(repo: &str, order: Order) -> Result<String, BackendError> {
     let sort = match order {
         Order::Created => "",
         Order::Updated => "&sort=updated&direction=desc",
@@ -62,7 +62,11 @@ fn open_path(repo: &str, order: Order) -> Result<String, GhError> {
 
 /// Every open PR of `repo`, all pages. A list cut at `MAX_PAGES` is an error. An entry without
 /// the fields of [`PullSummary`] is left out.
-pub fn list_open(client: &Client, repo: &str, order: Order) -> Result<Vec<PullSummary>, GhError> {
+pub fn list_open(
+    client: &Client,
+    repo: &str,
+    order: Order,
+) -> Result<Vec<PullSummary>, BackendError> {
     let what = format!("open PRs of {repo}");
     let pages = paged(client, &open_path(repo, order)?, MAX_PAGES)?.complete(&what)?;
     Ok(pages
@@ -84,7 +88,7 @@ pub struct OpenPrPages {
 
 impl OpenPrPages {
     /// The first page of the open PRs of `repo`.
-    pub fn first(client: &Client, repo: &str, order: Order) -> Result<OpenPrPages, GhError> {
+    pub fn first(client: &Client, repo: &str, order: Order) -> Result<OpenPrPages, BackendError> {
         let mut p = OpenPrPages {
             prs: Vec::new(),
             next: None,
@@ -99,11 +103,11 @@ impl OpenPrPages {
         self.pages
     }
 
-    fn add(&mut self, page: Rest, repo: &str) -> Result<(), GhError> {
+    fn add(&mut self, page: Rest, repo: &str) -> Result<(), BackendError> {
         let list = page
             .body
             .as_array()
-            .ok_or_else(|| GhError::Shape(format!("open PRs of {repo} is not an array")))?;
+            .ok_or_else(|| BackendError::Shape(format!("open PRs of {repo} is not an array")))?;
         self.prs
             .extend(list.iter().filter_map(PullSummary::from_json));
         self.next = page.link_next;
@@ -118,7 +122,7 @@ impl OpenPrPages {
         client: &Client,
         repo: &str,
         hit: impl Fn(&PullSummary) -> bool,
-    ) -> Result<Option<PullSummary>, GhError> {
+    ) -> Result<Option<PullSummary>, BackendError> {
         let mut from = 0;
         loop {
             if let Some(p) = self.prs[from..].iter().find(|p| hit(p)) {
@@ -129,7 +133,7 @@ impl OpenPrPages {
                 return Ok(None);
             };
             if self.pages >= MAX_PAGES {
-                return Err(GhError::PageLimit(format!(
+                return Err(BackendError::PageLimit(format!(
                     "open PRs of {repo} have more than {} pages",
                     self.pages
                 )));
@@ -145,7 +149,7 @@ pub fn find_open(
     repo: &str,
     order: Order,
     hit: impl Fn(&PullSummary) -> bool,
-) -> Result<Option<PullSummary>, GhError> {
+) -> Result<Option<PullSummary>, BackendError> {
     OpenPrPages::first(client, repo, order)?.find(client, repo, hit)
 }
 
@@ -156,7 +160,7 @@ pub fn files(
     repo: &str,
     number: u64,
     max_pages: usize,
-) -> Result<Listed<PullFile>, GhError> {
+) -> Result<Listed<PullFile>, BackendError> {
     let path = format!("{}/pulls/{number}/files?per_page=100", repo_path(repo)?);
     let pages = paged(client, &path, max_pages)?;
     let items = pages

@@ -14,7 +14,7 @@
 
 use crate::base::ci::{CheckRun, CombinedStatus, Run, Shaped, StatusItem};
 use crate::base::ids;
-use crate::base::{GhError, Refusal};
+use crate::base::{BackendError, Refusal};
 use crate::rules::evidence::{CiFacts, CiSources};
 
 /// Events whose workflow runs count as CI (spec/ci#which-ci-runs-count). A run of any other event
@@ -154,8 +154,8 @@ pub fn check_named_run(run: &Run, want_id: u64, sha: &str) -> Result<(), Refusal
     Ok(())
 }
 
-fn shape(m: impl Into<String>) -> GhError {
-    GhError::Shape(m.into())
+fn shape(m: impl Into<String>) -> BackendError {
+    BackendError::Shape(m.into())
 }
 
 /// The run is `completed` with exactly this conclusion.
@@ -273,7 +273,7 @@ pub fn evaluate_sources(
     b: &CiBodies<'_>,
     unreadable: &[(&str, String)],
     required: Option<&[String]>,
-) -> Result<CiFacts, GhError> {
+) -> Result<CiFacts, BackendError> {
     let mut sources = seen_sources(b, unreadable);
     if sources.seen.is_empty() {
         return Ok(CiFacts::NotQueried(not_queried_reason(unreadable)));
@@ -392,7 +392,7 @@ fn own(head: &Option<String>, sha: &str) -> bool {
 impl<'a> Candidates<'a> {
     /// A run of the commit counts only if its `head_sha` is `sha`; a named run is judged once,
     /// also when the listing has it.
-    fn select(b: &'a CiBodies<'_>, sha: &str) -> Result<Candidates<'a>, GhError> {
+    fn select(b: &'a CiBodies<'_>, sha: &str) -> Result<Candidates<'a>, BackendError> {
         let all_runs: Vec<&Run> = match b.runs {
             Some(Ok(list)) => list.iter().filter(|r| own(&r.head_sha, sha)).collect(),
             Some(Err(why)) => return Err(shape(why.as_str())),
@@ -455,7 +455,7 @@ struct Statuses {
 }
 
 impl Statuses {
-    fn read(b: &CiBodies<'_>, sha: &str) -> Result<Statuses, GhError> {
+    fn read(b: &CiBodies<'_>, sha: &str) -> Result<Statuses, BackendError> {
         let Some((combined, listing)) = b.statuses else {
             return Ok(Statuses {
                 latest: Vec::new(),
@@ -631,7 +631,7 @@ fn judge_required(left: &Remaining<'_>, unreadable: &[String], reasons: &mut Vec
 }
 
 /// The page that shows the green CI: the latest run, else a check run, else a status.
-fn green_url(repo: &str, sha: &str, left: &Remaining<'_>) -> Result<String, GhError> {
+fn green_url(repo: &str, sha: &str, left: &Remaining<'_>) -> Result<String, BackendError> {
     let latest_run = left
         .judged
         .iter()

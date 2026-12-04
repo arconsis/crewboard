@@ -8,7 +8,7 @@
 //! answer in another way; the caller rules of `Record` then still see every caller of its writes.
 
 use super::api::{issues, users};
-use super::{Client, GhError, is_already_exists, optional};
+use super::{BackendError, Client, is_already_exists, optional};
 use crate::backend::board::OwnerKind;
 use crate::rules::text::url_encode;
 use base64::Engine;
@@ -19,12 +19,12 @@ use super::api::issues::IssueSummary;
 use super::api::users::User;
 
 /// `repos/<owner>/<name>` for `owner/name`; another shape is an error, and no request is sent.
-fn repo_path(repo: &str) -> Result<String, GhError> {
+fn repo_path(repo: &str) -> Result<String, BackendError> {
     match repo.split_once('/') {
         Some((o, n)) if !o.is_empty() && !n.is_empty() && !n.contains('/') => {
             Ok(format!("repos/{o}/{n}"))
         }
-        _ => Err(GhError::Shape(format!("'{repo}' is not owner/repo"))),
+        _ => Err(BackendError::Shape(format!("'{repo}' is not owner/repo"))),
     }
 }
 
@@ -49,7 +49,7 @@ fn repo_facts(body: &Value) -> RepoFacts {
 }
 
 /// The facts of `repo`.
-pub(crate) fn repo(client: &Client, repo: &str) -> Result<RepoFacts, GhError> {
+pub(crate) fn repo(client: &Client, repo: &str) -> Result<RepoFacts, BackendError> {
     Ok(repo_facts(&client.get(&repo_path(repo)?)?.body))
 }
 
@@ -67,7 +67,7 @@ pub(crate) fn make_label(
     name: &str,
     color: &str,
     description: &str,
-) -> Result<Made, GhError> {
+) -> Result<Made, BackendError> {
     match client.post(
         &format!("{}/labels", repo_path(repo)?),
         &json!({"name": name, "color": color, "description": description}),
@@ -79,7 +79,11 @@ pub(crate) fn make_label(
 }
 
 /// Issue `number` of `repo`.
-pub(crate) fn issue(client: &Client, repo: &str, number: u64) -> Result<IssueSummary, GhError> {
+pub(crate) fn issue(
+    client: &Client,
+    repo: &str,
+    number: u64,
+) -> Result<IssueSummary, BackendError> {
     issues::get(client, repo, number)
 }
 
@@ -91,7 +95,7 @@ pub(crate) fn new_issue(
     title: &str,
     body: &str,
     labels: &[&str],
-) -> Result<(u64, String), GhError> {
+) -> Result<(u64, String), BackendError> {
     let r = client.post(
         &format!("{}/issues", repo_path(repo)?),
         &json!({"title": title, "body": body, "labels": labels}),
@@ -107,7 +111,7 @@ pub(crate) fn new_issue(
 }
 
 /// Lock the conversation of issue `number`, so that only collaborators can comment.
-pub(crate) fn lock_issue(client: &Client, repo: &str, number: u64) -> Result<(), GhError> {
+pub(crate) fn lock_issue(client: &Client, repo: &str, number: u64) -> Result<(), BackendError> {
     client.send(
         "PUT",
         &format!("{}/issues/{number}/lock", repo_path(repo)?),
@@ -117,7 +121,11 @@ pub(crate) fn lock_issue(client: &Client, repo: &str, number: u64) -> Result<(),
 }
 
 /// The numbers of the pinned issues of the repo `owner`/`name`.
-pub(crate) fn pinned_issues(client: &Client, owner: &str, name: &str) -> Result<Vec<u64>, GhError> {
+pub(crate) fn pinned_issues(
+    client: &Client,
+    owner: &str,
+    name: &str,
+) -> Result<Vec<u64>, BackendError> {
     let pinned = client.graphql(
         "query($o:String!,$n:String!){repository(owner:$o,name:$n){pinnedIssues(first:5){nodes{issue{number}}}}}",
         json!({"o": owner, "n": name}),
@@ -125,14 +133,14 @@ pub(crate) fn pinned_issues(client: &Client, owner: &str, name: &str) -> Result<
     Ok(pinned
         .pointer("/repository/pinnedIssues/nodes")
         .and_then(Value::as_array)
-        .ok_or_else(|| GhError::Shape("no pinnedIssues".into()))?
+        .ok_or_else(|| BackendError::Shape("no pinnedIssues".into()))?
         .iter()
         .filter_map(|p| p.pointer("/issue/number").and_then(Value::as_u64))
         .collect())
 }
 
 /// Pin the issue with the node id `node_id`.
-pub(crate) fn pin_issue(client: &Client, node_id: &str) -> Result<(), GhError> {
+pub(crate) fn pin_issue(client: &Client, node_id: &str) -> Result<(), BackendError> {
     client.graphql(
         "mutation($i:ID!){pinIssue(input:{issueId:$i}){issue{number}}}",
         json!({"i": node_id}),
@@ -141,13 +149,13 @@ pub(crate) fn pin_issue(client: &Client, node_id: &str) -> Result<(), GhError> {
 }
 
 /// The account `login`; `None`: there is no such account.
-pub(crate) fn account(client: &Client, login: &str) -> Result<Option<User>, GhError> {
+pub(crate) fn account(client: &Client, login: &str) -> Result<Option<User>, BackendError> {
     optional(users::get(client, login))
 }
 
 /// The permission of `login` on `repo` (`write`, `admin`, ...); `none` when the answer names
 /// no permission.
-pub(crate) fn permission(client: &Client, repo: &str, login: &str) -> Result<String, GhError> {
+pub(crate) fn permission(client: &Client, repo: &str, login: &str) -> Result<String, BackendError> {
     let p = client.get(&format!(
         "{}/collaborators/{login}/permission",
         repo_path(repo)?
@@ -176,7 +184,7 @@ pub(crate) fn project_fields(
     kind: &OwnerKind,
     owner: &str,
     number: u64,
-) -> Result<Vec<Value>, GhError> {
+) -> Result<Vec<Value>, BackendError> {
     super::projects::rest_fields(client, &owner_base(kind, owner), number)
 }
 
@@ -187,14 +195,18 @@ pub(crate) fn create_project_view(
     owner: &str,
     number: u64,
     body: &Value,
-) -> Result<(), GhError> {
+) -> Result<(), BackendError> {
     super::projects::create_view(client, &owner_base(kind, owner), number, body)?;
     Ok(())
 }
 
 /// The commit at the head of `branch`. A repo without a commit answers with HTTP 409 or 404.
 /// The branch name is encoded (a `/` stays): the default branch is a name from the server.
-pub(crate) fn branch_head(client: &Client, repo: &str, branch: &str) -> Result<String, GhError> {
+pub(crate) fn branch_head(
+    client: &Client,
+    repo: &str,
+    branch: &str,
+) -> Result<String, BackendError> {
     let head = client.get(&format!(
         "{}/git/ref/heads/{}",
         repo_path(repo)?,
@@ -204,12 +216,16 @@ pub(crate) fn branch_head(client: &Client, repo: &str, branch: &str) -> Result<S
         .body
         .pointer("/object/sha")
         .and_then(Value::as_str)
-        .ok_or_else(|| GhError::Shape("default branch ref has no sha".into()))?
+        .ok_or_else(|| BackendError::Shape("default branch ref has no sha".into()))?
         .to_string())
 }
 
 /// Is there a branch `branch`? The branch name is encoded (a `/` stays).
-pub(crate) fn branch_exists(client: &Client, repo: &str, branch: &str) -> Result<bool, GhError> {
+pub(crate) fn branch_exists(
+    client: &Client,
+    repo: &str,
+    branch: &str,
+) -> Result<bool, BackendError> {
     Ok(optional(client.get(&format!(
         "{}/git/ref/heads/{}",
         repo_path(repo)?,
@@ -224,7 +240,7 @@ pub(crate) fn create_branch(
     repo: &str,
     branch: &str,
     sha: &str,
-) -> Result<(), GhError> {
+) -> Result<(), BackendError> {
     client.post(
         &format!("{}/git/refs", repo_path(repo)?),
         &json!({"ref": format!("refs/heads/{branch}"), "sha": sha}),
@@ -256,7 +272,7 @@ fn file_body(w: &FileWrite<'_>) -> Value {
 }
 
 /// Write one file on a branch of `repo`, as one commit.
-pub(crate) fn put_file(client: &Client, repo: &str, w: &FileWrite<'_>) -> Result<(), GhError> {
+pub(crate) fn put_file(client: &Client, repo: &str, w: &FileWrite<'_>) -> Result<(), BackendError> {
     client.send(
         "PUT",
         &format!("{}/contents/{}", repo_path(repo)?, w.path),
@@ -271,7 +287,7 @@ pub(crate) fn open_pull_url(
     repo: &str,
     head_owner: &str,
     branch: &str,
-) -> Result<Option<String>, GhError> {
+) -> Result<Option<String>, BackendError> {
     let open = client.get(&format!(
         "{}/pulls?state=open&head={head_owner}:{branch}",
         repo_path(repo)?
@@ -293,7 +309,7 @@ pub(crate) fn create_pull(
     head: &str,
     base: &str,
     body: &str,
-) -> Result<String, GhError> {
+) -> Result<String, BackendError> {
     let pr = client.post(
         &format!("{}/pulls", repo_path(repo)?),
         &json!({"title": title, "head": head, "base": base, "body": body}),
@@ -355,7 +371,10 @@ mod tests {
     fn a_repo_name_of_another_shape_builds_no_path() {
         assert_eq!(repo_path("o/r").unwrap(), "repos/o/r");
         for bad in ["o", "/r", "o/", "o/r/x", "../orgs/x"] {
-            assert!(matches!(repo_path(bad), Err(GhError::Shape(_))), "{bad}");
+            assert!(
+                matches!(repo_path(bad), Err(BackendError::Shape(_))),
+                "{bad}"
+            );
         }
     }
 

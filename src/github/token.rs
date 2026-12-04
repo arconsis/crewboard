@@ -3,14 +3,14 @@
 //! `gh auth token`. The caller passes the token of the env file in force as a value; nothing
 //! here reads the loaded env. The client in `github/mod.rs` keeps the result.
 
-use super::{GhError, Token};
+use super::{BackendError, Token};
 use std::process::Command;
 
 /// `file_token` (the token of the env file of the agent), else the token from the environment,
 /// else from `gh auth token` (spec/overview#build-and-distribution). The caller
 /// (`ctx::backend`, `Backend::agent`) stops first when the env file did not load, so that no variable and no
 /// `gh` takes its place, and when an agent dir has no token (`agent_env::check_token_source`).
-pub fn resolve_token(file_token: Option<&str>) -> Result<Token, GhError> {
+pub fn resolve_token(file_token: Option<&str>) -> Result<Token, BackendError> {
     if let Some(t) = file_token {
         return Ok(Token::new(t));
     }
@@ -25,10 +25,12 @@ pub fn resolve_token(file_token: Option<&str>) -> Result<Token, GhError> {
     let out = Command::new("gh")
         .args(["auth", "token"])
         .output()
-        .map_err(|e| GhError::Auth(format!("no GH_TOKEN/GITHUB_TOKEN and cannot run `gh`: {e}")))?;
+        .map_err(|e| {
+            BackendError::Auth(format!("no GH_TOKEN/GITHUB_TOKEN and cannot run `gh`: {e}"))
+        })?;
     let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !out.status.success() || t.is_empty() {
-        return Err(GhError::Auth(
+        return Err(BackendError::Auth(
             "no GH_TOKEN/GITHUB_TOKEN and `gh auth token` gave no token".into(),
         ));
     }
@@ -46,7 +48,7 @@ pub const TEST_GH_AUTH_TOKEN_ENV: &str = "CREWBOARD_TEST_GH_AUTH_TOKEN";
 /// `env_file_token` (the token of `--env-file`), else the owner's own `gh auth token`.
 /// `GH_TOKEN` and `GITHUB_TOKEN` are ignored. The caller (`ctx::backend`, `Backend::owner`) stops first
 /// when the env file did not load, keeps the agent order in an agent dir and prints the note.
-pub fn resolve_owner_token(env_file_token: Option<&str>) -> Result<Token, GhError> {
+pub fn resolve_owner_token(env_file_token: Option<&str>) -> Result<Token, BackendError> {
     if let Some(t) = env_file_token {
         return Ok(Token::new(t));
     }
@@ -55,7 +57,7 @@ pub fn resolve_owner_token(env_file_token: Option<&str>) -> Result<Token, GhErro
 
 /// `gh auth token` without the four token variables of the caller: `gh` prints the token of a
 /// variable when one is set, and an owner command wants the login of `gh` itself.
-fn own_gh_token() -> Result<String, GhError> {
+fn own_gh_token() -> Result<String, BackendError> {
     if let Some(t) = test_gh_token() {
         return Ok(t);
     }
@@ -65,7 +67,7 @@ fn own_gh_token() -> Result<String, GhError> {
         cmd.env_remove(v);
     }
     let no_login = |why: String| {
-        GhError::Auth(format!(
+        BackendError::Auth(format!(
             "this is an owner command: it runs with your own gh login, and {why}. Log in with `gh auth login`, or pass --env-file with a token of the owner"
         ))
     };

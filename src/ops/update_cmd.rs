@@ -15,11 +15,12 @@
 //!
 //! No backup of the old version is kept: the way back is `--release <old tag>`.
 
+use crate::base::BackendError;
 use crate::base::ids;
 use crate::base::ignore::{best_effort_cleanup, best_effort_output, child_may_have_ended};
 use crate::base::install_path::{DPKG_INFO, PackageManager, dpkg_lists, package_manager};
 use crate::error::{CbError, CbResult};
-use crate::github::{GhError, test_api_base};
+use crate::github::test_api_base;
 use crate::skill_embed::sha256_hex;
 use reqwest::blocking::Client as Http;
 use reqwest::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
@@ -331,7 +332,7 @@ impl Api {
             // asset URL of the API redirects to the download host); the limit is pinned here
             .redirect(reqwest::redirect::Policy::limited(5))
             .build()
-            .map_err(|e| GhError::Network(e.to_string()))?;
+            .map_err(|e| BackendError::Network(e.to_string()))?;
         Ok(Api {
             http,
             base,
@@ -343,7 +344,7 @@ impl Api {
     /// One GET. `what` names the thing for the 404 text. The token goes only to the API base.
     fn get(&self, url: &str, accept: &str, what: &str) -> CbResult<reqwest::blocking::Response> {
         if !url.starts_with(&format!("{}/", self.base)) {
-            return Err(GhError::Shape(format!(
+            return Err(BackendError::Shape(format!(
                 "refused to fetch {what}: its URL is not under {}/, and no request was sent",
                 self.base
             ))
@@ -360,7 +361,7 @@ impl Api {
         }
         let resp = r
             .send()
-            .map_err(|e| GhError::Network(e.without_url().to_string()))?;
+            .map_err(|e| BackendError::Network(e.without_url().to_string()))?;
         let status = resp.status().as_u16();
         if status < 400 {
             return Ok(resp);
@@ -377,12 +378,12 @@ impl Api {
                     "{what} does not exist or is not readable. If the repo is a private fork or mirror, put a token with read access in GH_TOKEN (for example `GH_TOKEN=$(gh auth token) crewboard update`)"
                 ),
             )),
-            401 => Err(GhError::Auth(format!(
+            401 => Err(BackendError::Auth(format!(
                 "{message}; check GH_TOKEN (it needs read access to {})",
                 self.repo
             ))
             .into()),
-            _ => Err(GhError::Http {
+            _ => Err(BackendError::Http {
                 status,
                 message,
                 accepted_permissions: None,
@@ -407,9 +408,9 @@ impl Api {
         let text = self
             .get(&url, "application/vnd.github+json", &what)?
             .text()
-            .map_err(|e| GhError::Network(format!("reading the release: {e}")))?;
+            .map_err(|e| BackendError::Network(format!("reading the release: {e}")))?;
         serde_json::from_str(&text)
-            .map_err(|e| GhError::Shape(format!("the release is not JSON: {e}")).into())
+            .map_err(|e| BackendError::Shape(format!("the release is not JSON: {e}")).into())
     }
 
     /// The API URL of the asset `name` of `release`.
@@ -442,7 +443,7 @@ impl Api {
         let mut buf = Vec::new();
         resp.take(max + 1)
             .read_to_end(&mut buf)
-            .map_err(|e| GhError::Network(format!("reading {name}: {e}")))?;
+            .map_err(|e| BackendError::Network(format!("reading {name}: {e}")))?;
         if buf.len() as u64 > max {
             return Err(CbError::refused(
                 ids::UPDATE_RELEASE,

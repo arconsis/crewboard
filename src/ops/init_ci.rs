@@ -8,8 +8,9 @@
 
 use crate::backend::hosting::Hosting;
 use crate::backend::identity::Identity;
+use crate::backend::optional;
 use crate::error::{CbError, CbResult};
-use crate::github::{Client, optional};
+use crate::github::Client;
 
 /// The path of the file in the repo.
 pub const CI_PATH: &str = ".github/workflows/ci.yml";

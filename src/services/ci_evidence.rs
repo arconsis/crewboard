@@ -213,7 +213,7 @@ fn fetch_ci_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::GhError;
+    use crate::base::BackendError;
     use crate::domain::ci::evaluate::{CiRuns, named_in_ci_runs};
     use crate::github::Rest;
     use crate::github::checks::OverGet;
@@ -239,7 +239,7 @@ mod tests {
 
     /// The facts of `repo` at `SHA` (base `main`), without named runs.
     fn facts_of(
-        get: &dyn Fn(&str) -> Result<Rest, GhError>,
+        get: &dyn Fn(&str) -> Result<Rest, BackendError>,
         repo: &str,
         declared: bool,
     ) -> CbResult<CiFacts> {
@@ -255,7 +255,7 @@ mod tests {
 
     /// The facts of `o/r` at `SHA` with the runs of `--run`.
     fn facts_named(
-        get: &dyn Fn(&str) -> Result<Rest, GhError>,
+        get: &dyn Fn(&str) -> Result<Rest, BackendError>,
         named: &[NamedRun],
     ) -> CbResult<CiFacts> {
         let q = CiQuery {
@@ -270,7 +270,7 @@ mod tests {
 
     /// The facts of `o/r` at `SHA` and the findings, for the runs of the evidence and of `--run`.
     fn fetch_runs(
-        get: &dyn Fn(&str) -> Result<Rest, GhError>,
+        get: &dyn Fn(&str) -> Result<Rest, BackendError>,
         runs: &CiRuns,
     ) -> CbResult<(CiFacts, Vec<Refusal>)> {
         let q = CiQuery {
@@ -292,8 +292,8 @@ mod tests {
         }
     }
 
-    fn http(status: u16, message: &str, perms: Option<&str>) -> GhError {
-        GhError::Http {
+    fn http(status: u16, message: &str, perms: Option<&str>) -> BackendError {
+        BackendError::Http {
             status,
             message: message.into(),
             accepted_permissions: perms.map(str::to_string),
@@ -302,8 +302,8 @@ mod tests {
 
     /// check-runs answers `check_runs_answer`; workflow runs are empty; statuses and the
     /// branch protection answer 403 (the token of the sandbox: no statuses, no admin).
-    fn fetch(check_runs_answer: Result<Rest, GhError>, declared: bool) -> CbResult<CiFacts> {
-        let get = |p: &str| -> Result<Rest, GhError> {
+    fn fetch(check_runs_answer: Result<Rest, BackendError>, declared: bool) -> CbResult<CiFacts> {
+        let get = |p: &str| -> Result<Rest, BackendError> {
             if p.contains("/actions/runs") {
                 Ok(rest(fx("runs-empty.json")))
             } else if p.contains("/check-runs") {
@@ -322,10 +322,13 @@ mod tests {
     }
 
     /// Every source answers from `answers` by path part; a part that is not there is 403.
-    fn fetch_with(answers: &[(&str, Result<Rest, GhError>)], declared: bool) -> CbResult<CiFacts> {
-        let get = |p: &str| -> Result<Rest, GhError> {
+    fn fetch_with(
+        answers: &[(&str, Result<Rest, BackendError>)],
+        declared: bool,
+    ) -> CbResult<CiFacts> {
+        let get = |p: &str| -> Result<Rest, BackendError> {
             // `/statuses` contains `/status`: look for the longer part first.
-            let mut keyed: Vec<&(&str, Result<Rest, GhError>)> = answers.iter().collect();
+            let mut keyed: Vec<&(&str, Result<Rest, BackendError>)> = answers.iter().collect();
             keyed.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
             for (k, r) in keyed {
                 if p.contains(k) {
@@ -422,7 +425,7 @@ mod tests {
 
     #[test]
     fn a_403_on_workflow_runs_alone_is_named_in_the_sources_not_an_error() {
-        let get = |p: &str| -> Result<Rest, GhError> {
+        let get = |p: &str| -> Result<Rest, BackendError> {
             if p.contains("/actions/runs") {
                 Err(http(403, "no", Some("actions=read")))
             } else if p.contains("/status") {
@@ -446,7 +449,7 @@ mod tests {
                 http(500, "boom", None),
                 http(502, "bad gateway", None),
                 http(403, "rate limited; retry after 90 s", None),
-                GhError::Network("timeout".into()),
+                BackendError::Network("timeout".into()),
             ] {
                 assert!(fetch(Err(e.clone()), declared).is_err(), "{e:?} {declared}");
                 // also on the statuses source
@@ -476,8 +479,8 @@ mod tests {
     // ---- every page of a source ----
 
     /// Runs of `SHA` in two pages: page 1 green, page 2 `second`. The other sources are empty.
-    fn two_pages(second: &'static str) -> impl Fn(&str) -> Result<Rest, GhError> {
-        move |p: &str| -> Result<Rest, GhError> {
+    fn two_pages(second: &'static str) -> impl Fn(&str) -> Result<Rest, BackendError> {
+        move |p: &str| -> Result<Rest, BackendError> {
             if p.contains("/actions/runs") && p.ends_with("&page=2") {
                 Ok(rest(fx(second)))
             } else if p.contains("/actions/runs") {
@@ -514,7 +517,7 @@ mod tests {
     #[test]
     fn a_source_longer_than_the_page_bound_is_unreadable_never_green() {
         let pages = std::cell::Cell::new(0);
-        let get = |p: &str| -> Result<Rest, GhError> {
+        let get = |p: &str| -> Result<Rest, BackendError> {
             if p.contains("/actions/runs") {
                 pages.set(pages.get() + 1);
                 let mut r = rest(fx("runs-success.json"));
@@ -545,7 +548,7 @@ mod tests {
     #[test]
     fn fetch_reads_all_three_sources_and_judges_workflow_runs_and_statuses_together() {
         let (c, l) = stat("success");
-        let get = |p: &str| -> Result<Rest, GhError> {
+        let get = |p: &str| -> Result<Rest, BackendError> {
             if p.contains("/actions/runs") {
                 Ok(rest(fx("runs-success.json")))
             } else if p.contains("/check-runs") {
@@ -567,7 +570,7 @@ mod tests {
         }
         // control: a failing status in the same wiring is refused
         let (cf, lf) = stat("failure");
-        let get2 = |p: &str| -> Result<Rest, GhError> {
+        let get2 = |p: &str| -> Result<Rest, BackendError> {
             if p.ends_with("/statuses?per_page=100") {
                 Ok(rest(lf.clone()))
             } else if p.ends_with("/status") {
@@ -613,7 +616,7 @@ mod tests {
             id: 5,
         }];
         let get_with = |sha: &'static str| {
-            move |p: &str| -> Result<Rest, GhError> {
+            move |p: &str| -> Result<Rest, BackendError> {
                 if p.ends_with("/actions/runs/5") {
                     Ok(rest(run(5, "workflow_dispatch", "success", sha)))
                 } else if p.contains("/actions/runs") {
@@ -648,8 +651,8 @@ mod tests {
 
     /// A fake GitHub: no listed run and no check run for `SHA`, statuses unreadable; the runs of
     /// `named` answer `GET actions/runs/{id}`, every other id 404.
-    fn get_named(named: Vec<Value>) -> impl Fn(&str) -> Result<Rest, GhError> {
-        move |p: &str| -> Result<Rest, GhError> {
+    fn get_named(named: Vec<Value>) -> impl Fn(&str) -> Result<Rest, BackendError> {
+        move |p: &str| -> Result<Rest, BackendError> {
             if let Some(id) = p.split("/actions/runs/").nth(1) {
                 return named
                     .iter()

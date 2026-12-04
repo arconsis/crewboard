@@ -3,7 +3,7 @@
 //! for a label are here.
 
 use super::api::issues;
-use super::{Client, GhError, is_already_exists, optional};
+use super::{BackendError, Client, is_already_exists, optional};
 use crate::backend::record::{
     CloseReason, CommentsRead, EditHistory, IssueInfo, IssueState, IssueSummary, PostedComment,
     Record, ReferringPulls,
@@ -11,8 +11,8 @@ use crate::backend::record::{
 use serde_json::{Value, json};
 
 /// The issue of one answer of the server.
-pub(crate) fn parse_issue(v: &Value) -> Result<IssueInfo, GhError> {
-    let shape = |m: &str| GhError::Shape(format!("issue: {m}"));
+pub(crate) fn parse_issue(v: &Value) -> Result<IssueInfo, BackendError> {
+    let shape = |m: &str| BackendError::Shape(format!("issue: {m}"));
     Ok(IssueInfo {
         node_id: v
             .get("node_id")
@@ -108,7 +108,7 @@ fn timeline_prs(timeline: &[Value]) -> Vec<(String, u64)> {
 }
 
 impl Record for Client {
-    fn issue(&self, repo: &str, number: u64) -> Result<IssueInfo, GhError> {
+    fn issue(&self, repo: &str, number: u64) -> Result<IssueInfo, BackendError> {
         let r = self.get(&format!("repos/{repo}/issues/{number}"))?;
         parse_issue(&r.body)
     }
@@ -119,7 +119,7 @@ impl Record for Client {
         title: &str,
         body: &str,
         labels: &[&str],
-    ) -> Result<IssueInfo, GhError> {
+    ) -> Result<IssueInfo, BackendError> {
         let r = self.post(
             &format!("repos/{repo}/issues"),
             &json!({"title": title, "body": body, "labels": labels}),
@@ -127,7 +127,7 @@ impl Record for Client {
         parse_issue(&r.body)
     }
 
-    fn set_issue_body(&self, repo: &str, number: u64, body: &str) -> Result<(), GhError> {
+    fn set_issue_body(&self, repo: &str, number: u64, body: &str) -> Result<(), BackendError> {
         self.send(
             "PATCH",
             &format!("repos/{repo}/issues/{number}"),
@@ -136,7 +136,7 @@ impl Record for Client {
         Ok(())
     }
 
-    fn reopen_issue(&self, repo: &str, number: u64) -> Result<(), GhError> {
+    fn reopen_issue(&self, repo: &str, number: u64) -> Result<(), BackendError> {
         self.send(
             "PATCH",
             &format!("repos/{repo}/issues/{number}"),
@@ -145,7 +145,12 @@ impl Record for Client {
         Ok(())
     }
 
-    fn close_issue(&self, repo: &str, number: u64, reason: CloseReason) -> Result<(), GhError> {
+    fn close_issue(
+        &self,
+        repo: &str,
+        number: u64,
+        reason: CloseReason,
+    ) -> Result<(), BackendError> {
         self.send(
             "PATCH",
             &format!("repos/{repo}/issues/{number}"),
@@ -154,7 +159,7 @@ impl Record for Client {
         Ok(())
     }
 
-    fn pulls_referring(&self, repo: &str, number: u64) -> Result<ReferringPulls, GhError> {
+    fn pulls_referring(&self, repo: &str, number: u64) -> Result<ReferringPulls, BackendError> {
         let tl = issues::timeline(self, repo, number)?;
         Ok(ReferringPulls {
             pulls: timeline_prs(&tl.items),
@@ -167,7 +172,7 @@ impl Record for Client {
         repo: &str,
         label: &str,
         state: IssueState,
-    ) -> Result<Vec<IssueSummary>, GhError> {
+    ) -> Result<Vec<IssueSummary>, BackendError> {
         issues::list_labelled(self, repo, label, state)
     }
 
@@ -176,7 +181,7 @@ impl Record for Client {
         repo: &str,
         label: &str,
         n: usize,
-    ) -> Result<Vec<IssueSummary>, GhError> {
+    ) -> Result<Vec<IssueSummary>, BackendError> {
         issues::newest_closed(self, repo, label, n)
     }
 
@@ -191,7 +196,7 @@ impl Record for Client {
         name: &str,
         color: &str,
         description: &str,
-    ) -> Result<(), GhError> {
+    ) -> Result<(), BackendError> {
         match self.post(
             &format!("repos/{repo}/labels"),
             &json!({"name": name, "color": color, "description": description}),
@@ -202,7 +207,7 @@ impl Record for Client {
         }
     }
 
-    fn add_label(&self, repo: &str, number: u64, name: &str) -> Result<(), GhError> {
+    fn add_label(&self, repo: &str, number: u64, name: &str) -> Result<(), BackendError> {
         self.post(
             &format!("repos/{repo}/issues/{number}/labels"),
             &json!({"labels": [name]}),
@@ -210,7 +215,7 @@ impl Record for Client {
         .map(|_| ())
     }
 
-    fn remove_label(&self, repo: &str, number: u64, name: &str) -> Result<(), GhError> {
+    fn remove_label(&self, repo: &str, number: u64, name: &str) -> Result<(), BackendError> {
         // a 404 says the label is not on the issue: that is the wanted state
         optional(self.send(
             "DELETE",
@@ -225,7 +230,7 @@ impl Record for Client {
         repo: &str,
         number: u64,
         tag: Option<&str>,
-    ) -> Result<CommentsRead, GhError> {
+    ) -> Result<CommentsRead, BackendError> {
         super::comments::issue_comments(self, repo, number, tag)
     }
 
@@ -234,23 +239,28 @@ impl Record for Client {
         repo: &str,
         since_epoch: i64,
         tag: Option<&str>,
-    ) -> Result<CommentsRead, GhError> {
+    ) -> Result<CommentsRead, BackendError> {
         super::comments::comments_since(self, repo, since_epoch, tag)
     }
 
-    fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, GhError> {
+    fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, BackendError> {
         super::comments::comment_edits(self, node_ids)
     }
 
-    fn post_comment(&self, repo: &str, number: u64, body: &str) -> Result<PostedComment, GhError> {
+    fn post_comment(
+        &self,
+        repo: &str,
+        number: u64,
+        body: &str,
+    ) -> Result<PostedComment, BackendError> {
         super::comments::post_comment(self, repo, number, body)
     }
 
-    fn edit_comment(&self, repo: &str, id: u64, body: &str) -> Result<(), GhError> {
+    fn edit_comment(&self, repo: &str, id: u64, body: &str) -> Result<(), BackendError> {
         super::comments::edit_comment(self, repo, id, body)
     }
 
-    fn delete_comment(&self, repo: &str, id: u64) -> Result<(), GhError> {
+    fn delete_comment(&self, repo: &str, id: u64) -> Result<(), BackendError> {
         super::comments::delete_comment(self, repo, id)
     }
 }

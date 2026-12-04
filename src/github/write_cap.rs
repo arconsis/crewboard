@@ -29,7 +29,7 @@
 //! Like the scope of a wake child, the cap is a guardrail against a model that loops, not a
 //! boundary: a model with a full shell can clear the variable.
 
-use super::GhError;
+use super::BackendError;
 use crate::base::Refusal;
 use crate::base::ids;
 use std::cell::Cell;
@@ -251,8 +251,8 @@ impl WriteCap {
     }
 
     /// The refusal for a count file that cannot be read or written.
-    fn cannot(file: &Path, e: &std::io::Error) -> GhError {
-        GhError::Refused(Refusal::new(
+    fn cannot(file: &Path, e: &std::io::Error) -> BackendError {
+        BackendError::Refused(Refusal::new(
             ids::WAKE_WRITE_CAP,
             format!(
                 "the write count of this wake cannot be kept in {}: {e}. Nothing was written",
@@ -264,7 +264,7 @@ impl WriteCap {
     /// Check the command before its first write: refused at the cap, unless the command is the
     /// escape of the wake (its marker line goes into the count file). After a pass the rest of
     /// the command is admitted. Counts nothing.
-    pub fn admit(&self) -> Result<(), GhError> {
+    pub fn admit(&self) -> Result<(), BackendError> {
         if is_uncounted() || self.admitted.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -272,7 +272,7 @@ impl WriteCap {
         match &self.source {
             Source::Broken(why) => {
                 if !escape {
-                    return Err(GhError::Refused(broken_refusal(why)));
+                    return Err(BackendError::Refused(broken_refusal(why)));
                 }
             }
             Source::File(f) => {
@@ -287,7 +287,7 @@ impl WriteCap {
                         .map_err(|e| WriteCap::cannot(f, &e))?;
                     }
                     Check::Refuse => {
-                        return Err(GhError::Refused(refusal(count, self.cap, used)));
+                        return Err(BackendError::Refused(refusal(count, self.cap, used)));
                     }
                 }
             }
@@ -298,7 +298,7 @@ impl WriteCap {
 
     /// Check and count one write before it is sent. `what` names it for the count file. A
     /// bookkeeping write ([`uncounted`]) is neither checked nor counted.
-    pub(super) fn before_write(&self, what: &str) -> Result<(), GhError> {
+    pub(super) fn before_write(&self, what: &str) -> Result<(), BackendError> {
         if is_uncounted() {
             return Ok(());
         }
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(read_count(&f).unwrap(), (3, false));
         // the next command is refused before its first write
         let next = WriteCap::new(f.clone(), 2);
-        let Err(GhError::Refused(r)) = next.before_write("POST d") else {
+        let Err(BackendError::Refused(r)) = next.before_write("POST d") else {
             panic!("the write at the cap is refused");
         };
         assert_eq!(r.rule, "wake-write-cap");
@@ -403,7 +403,7 @@ mod tests {
         // a second escape command in the same wake is refused
         let again = WriteCap::new(f.clone(), 2);
         again.open_escape();
-        let Err(GhError::Refused(r)) = again.before_write("POST f") else {
+        let Err(BackendError::Refused(r)) = again.before_write("POST f") else {
             panic!("the second escape is refused");
         };
         assert!(r.message.contains("used already"), "{}", r.message);
@@ -439,7 +439,7 @@ mod tests {
     #[test]
     fn a_broken_count_refuses_every_write_but_the_escape() {
         let cap = WriteCap::broken("permission denied".into(), 40);
-        let Err(GhError::Refused(r)) = cap.before_write("POST a") else {
+        let Err(BackendError::Refused(r)) = cap.before_write("POST a") else {
             panic!("a broken count refuses");
         };
         assert!(r.message.contains("permission denied"), "{}", r.message);

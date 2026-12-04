@@ -3,7 +3,7 @@
 //! `start` and `doctor` ask once. It never fails: a read that fails is `unknown`.
 
 use crate::backend::hosting::Hosting;
-use crate::base::GhError;
+use crate::base::BackendError;
 use crate::domain::branch_guard::{Guard, ReadError, judge, judge_rules};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
@@ -16,9 +16,9 @@ fn cache() -> &'static Cache {
     C.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-fn to_read_error(e: GhError) -> ReadError {
+fn to_read_error(e: BackendError) -> ReadError {
     match e {
-        GhError::Http {
+        BackendError::Http {
             status, message, ..
         } => (status, message),
         other => (0, other.to_string()),

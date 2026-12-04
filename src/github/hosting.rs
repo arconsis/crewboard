@@ -5,7 +5,7 @@
 
 use super::api::{contents, pulls};
 use super::paging::paged_once;
-use super::{Client, GhError};
+use super::{BackendError, Client};
 use crate::backend::hosting::{
     BranchDelete, BranchMatch, CommitInfo, Hosting, Listed, OpenPullPages, Order, Pull, PullFile,
     PullSummary, RepoFile,
@@ -93,7 +93,10 @@ impl OpenPullPages for PagesOf<'_> {
         self.pages.pages()
     }
 
-    fn find(&mut self, hit: &dyn Fn(&PullSummary) -> bool) -> Result<Option<PullSummary>, GhError> {
+    fn find(
+        &mut self,
+        hit: &dyn Fn(&PullSummary) -> bool,
+    ) -> Result<Option<PullSummary>, BackendError> {
         self.pages.find(self.client, &self.repo, hit)
     }
 }
@@ -101,9 +104,9 @@ impl OpenPullPages for PagesOf<'_> {
 /// The path of a trust file as it goes into the request: refused unless it is a plain file path
 /// (`base::trust_path`), then each segment percent-encoded. A plain name such as `AUTHORITY.md`
 /// or `docs/AUTHORITY.md` is unchanged.
-fn trust_file_path(path: &str) -> Result<String, GhError> {
+fn trust_file_path(path: &str) -> Result<String, BackendError> {
     if let Some(why) = crate::base::trust_path::trust_path_problem(path) {
-        return Err(GhError::Shape(format!(
+        return Err(BackendError::Shape(format!(
             "the trust file path {path:?} {why}; no request was sent"
         )));
     }
@@ -111,11 +114,11 @@ fn trust_file_path(path: &str) -> Result<String, GhError> {
 }
 
 impl Hosting for Client {
-    fn pull(&self, repo: &str, number: u64) -> Result<Pull, GhError> {
+    fn pull(&self, repo: &str, number: u64) -> Result<Pull, BackendError> {
         pulls::get(self, repo, number)
     }
 
-    fn open_pulls(&self, repo: &str, order: Order) -> Result<Vec<PullSummary>, GhError> {
+    fn open_pulls(&self, repo: &str, order: Order) -> Result<Vec<PullSummary>, BackendError> {
         pulls::list_open(self, repo, order)
     }
 
@@ -124,7 +127,7 @@ impl Hosting for Client {
         repo: &str,
         order: Order,
         hit: &dyn Fn(&PullSummary) -> bool,
-    ) -> Result<Option<PullSummary>, GhError> {
+    ) -> Result<Option<PullSummary>, BackendError> {
         pulls::find_open(self, repo, order, hit)
     }
 
@@ -132,7 +135,7 @@ impl Hosting for Client {
         &'a self,
         repo: &str,
         order: Order,
-    ) -> Result<Box<dyn OpenPullPages + 'a>, GhError> {
+    ) -> Result<Box<dyn OpenPullPages + 'a>, BackendError> {
         Ok(Box::new(PagesOf {
             client: self,
             repo: repo.to_string(),
@@ -145,7 +148,7 @@ impl Hosting for Client {
         repo: &str,
         number: u64,
         max_pages: usize,
-    ) -> Result<Listed<PullFile>, GhError> {
+    ) -> Result<Listed<PullFile>, BackendError> {
         pulls::files(self, repo, number, max_pages)
     }
 
@@ -155,7 +158,7 @@ impl Hosting for Client {
         number: u64,
         sha: &str,
         method: &str,
-    ) -> Result<Option<String>, GhError> {
+    ) -> Result<Option<String>, BackendError> {
         let (path, body) = merge_request(repo, number, sha, method);
         let merged = self.send("PUT", &path, Some(&body))?.body;
         Ok(merged
@@ -164,7 +167,7 @@ impl Hosting for Client {
             .map(str::to_string))
     }
 
-    fn delete_branch(&self, repo: &str, branch: &str) -> Result<BranchDelete, GhError> {
+    fn delete_branch(&self, repo: &str, branch: &str) -> Result<BranchDelete, BackendError> {
         let Some(path) = branch_ref_path(repo, branch) else {
             return Ok(BranchDelete::NotSent(
                 "its name has an empty segment or a dot segment, so no request was sent"
@@ -175,7 +178,12 @@ impl Hosting for Client {
             .map(|_| BranchDelete::Deleted)
     }
 
-    fn commits_behind(&self, repo: &str, base: &str, head: &str) -> Result<Option<u64>, GhError> {
+    fn commits_behind(
+        &self,
+        repo: &str,
+        base: &str,
+        head: &str,
+    ) -> Result<Option<u64>, BackendError> {
         // `per_page=1` keeps the answer small: only `behind_by` is read.
         let r = self.get(&format!(
             "repos/{repo}/compare/{}...{}?per_page=1",
@@ -185,12 +193,12 @@ impl Hosting for Client {
         Ok(r.body.get("behind_by").and_then(Value::as_u64))
     }
 
-    fn first_branch_starting(&self, repo: &str, start: &str) -> Result<BranchMatch, GhError> {
+    fn first_branch_starting(&self, repo: &str, start: &str) -> Result<BranchMatch, BackendError> {
         let r = self.get(&format!("repos/{repo}/git/matching-refs/heads/{start}"))?;
         Ok(first_branch(&r.body))
     }
 
-    fn default_branch_of(&self, repo: &str) -> Result<Option<String>, GhError> {
+    fn default_branch_of(&self, repo: &str) -> Result<Option<String>, BackendError> {
         Ok(self
             .get(&format!("repos/{repo}"))?
             .body
@@ -199,7 +207,12 @@ impl Hosting for Client {
             .map(str::to_string))
     }
 
-    fn compare_files(&self, repo: &str, base: &str, head: &str) -> Result<Vec<PullFile>, GhError> {
+    fn compare_files(
+        &self,
+        repo: &str,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<PullFile>, BackendError> {
         // The branch is named as `heads/<base>`: a short name could mean a tag of the same
         // name. GitHub gives the files of the whole comparison with the first page and has no
         // further page of files.
@@ -214,7 +227,7 @@ impl Hosting for Client {
             .get("files")
             .and_then(Value::as_array)
             .ok_or_else(|| {
-                GhError::Shape(format!(
+                BackendError::Shape(format!(
                     "the comparison {base}...{head} of {repo} has no file list"
                 ))
             })?;
@@ -223,7 +236,7 @@ impl Hosting for Client {
             let s = |k: &str| f.get(k).and_then(Value::as_str).map(str::to_string);
             // a file without a name is a shape that proves nothing: no silent skip
             let filename = s("filename").ok_or_else(|| {
-                GhError::Shape(format!(
+                BackendError::Shape(format!(
                     "a file of the comparison {base}...{head} of {repo} has no name"
                 ))
             })?;
@@ -240,15 +253,15 @@ impl Hosting for Client {
         repo: &str,
         path: &str,
         git_ref: Option<&str>,
-    ) -> Result<RepoFile, GhError> {
+    ) -> Result<RepoFile, BackendError> {
         contents::file(self, repo, path, git_ref)
     }
 
-    fn default_branch_file(&self, repo: &str, path: &str) -> Result<RepoFile, GhError> {
+    fn default_branch_file(&self, repo: &str, path: &str) -> Result<RepoFile, BackendError> {
         contents::file(self, repo, &trust_file_path(path)?, None)
     }
 
-    fn branch_info(&self, repo: &str, branch: &str) -> Result<Value, GhError> {
+    fn branch_info(&self, repo: &str, branch: &str) -> Result<Value, BackendError> {
         Ok(self
             .get(&format!(
                 "repos/{repo}/branches/{}",
@@ -257,7 +270,7 @@ impl Hosting for Client {
             .body)
     }
 
-    fn branch_rule_list(&self, repo: &str, branch: &str) -> Result<Value, GhError> {
+    fn branch_rule_list(&self, repo: &str, branch: &str) -> Result<Value, BackendError> {
         Ok(self
             .get(&format!(
                 "repos/{repo}/rules/branches/{}",
@@ -266,7 +279,7 @@ impl Hosting for Client {
             .body)
     }
 
-    fn dir_names(&self, repo: &str, dir: &str, git_ref: &str) -> Result<Vec<String>, GhError> {
+    fn dir_names(&self, repo: &str, dir: &str, git_ref: &str) -> Result<Vec<String>, BackendError> {
         contents::dir_names(self, repo, dir, git_ref)
     }
 
@@ -307,7 +320,7 @@ impl Hosting for Client {
         &self,
         repo: &str,
         name: &str,
-    ) -> Result<(), GhError> {
+    ) -> Result<(), BackendError> {
         self.post(&format!("repos/{repo}/rulesets"), &ruleset_body(name))?;
         Ok(())
     }
@@ -317,7 +330,7 @@ impl Hosting for Client {
         repo: &str,
         since: &str,
         max_pages: usize,
-    ) -> Result<Listed<CommitInfo>, GhError> {
+    ) -> Result<Listed<CommitInfo>, BackendError> {
         let path = format!("repos/{repo}/commits?since={since}&per_page=100");
         let list = paged_once(self, &path, max_pages)?;
         if list.truncated {
@@ -332,7 +345,7 @@ impl Hosting for Client {
                 c.pointer(at)
                     .and_then(Value::as_str)
                     .map(str::to_string)
-                    .ok_or_else(|| GhError::Shape(format!("a commit of {repo} has no `{at}`")))
+                    .ok_or_else(|| BackendError::Shape(format!("a commit of {repo} has no `{at}`")))
             };
             items.push(CommitInfo {
                 sha: text("/sha")?,
@@ -379,7 +392,7 @@ mod tests {
             "",
         ] {
             assert!(
-                matches!(trust_file_path(bad), Err(GhError::Shape(_))),
+                matches!(trust_file_path(bad), Err(BackendError::Shape(_))),
                 "{bad:?}"
             );
         }

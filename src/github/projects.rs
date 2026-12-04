@@ -4,7 +4,7 @@
 
 use super::Client;
 use super::paging::{MAX_PAGES, paged};
-use crate::base::GhError;
+use crate::base::BackendError;
 use serde_json::{Value, json};
 
 /// The number of the project titled `title` under `login`. `root` is the GraphQL root of the
@@ -14,7 +14,7 @@ pub(crate) fn find_project_number(
     root: &str,
     login: &str,
     title: &str,
-) -> Result<Option<u64>, GhError> {
+) -> Result<Option<u64>, BackendError> {
     let found = client.graphql(
         &format!("query($l:String!,$q:String!){{{root}(login:$l){{projectsV2(first:30,query:$q){{nodes{{number title}}}}}}}}"),
         json!({"l": login, "q": title}),
@@ -34,18 +34,21 @@ pub(crate) fn create_project(
     client: &Client,
     owner_node_id: &str,
     title: &str,
-) -> Result<u64, GhError> {
+) -> Result<u64, BackendError> {
     let d = client.graphql(
         "mutation($o:ID!,$t:String!){createProjectV2(input:{ownerId:$o,title:$t}){projectV2{number}}}",
         json!({"o": owner_node_id, "t": title}),
     )?;
     d.pointer("/createProjectV2/projectV2/number")
         .and_then(Value::as_u64)
-        .ok_or_else(|| GhError::Shape("createProjectV2 returned no number".into()))
+        .ok_or_else(|| BackendError::Shape("createProjectV2 returned no number".into()))
 }
 
 /// The names (`nameWithOwner`, lower case) of the repositories that the project is linked to.
-pub(crate) fn linked_repo_names(client: &Client, project_id: &str) -> Result<Vec<String>, GhError> {
+pub(crate) fn linked_repo_names(
+    client: &Client,
+    project_id: &str,
+) -> Result<Vec<String>, BackendError> {
     let linked = client.graphql(
         "query($p:ID!){node(id:$p){... on ProjectV2{repositories(first:50){nodes{nameWithOwner}}}}}",
         json!({"p": project_id}),
@@ -53,7 +56,7 @@ pub(crate) fn linked_repo_names(client: &Client, project_id: &str) -> Result<Vec
     Ok(linked
         .pointer("/node/repositories/nodes")
         .and_then(Value::as_array)
-        .ok_or_else(|| GhError::Shape("project has no repositories".into()))?
+        .ok_or_else(|| BackendError::Shape("project has no repositories".into()))?
         .iter()
         .filter_map(|n| {
             n.get("nameWithOwner")
@@ -68,7 +71,7 @@ pub(crate) fn link_repo(
     client: &Client,
     project_id: &str,
     repo_node_id: &str,
-) -> Result<(), GhError> {
+) -> Result<(), BackendError> {
     client.graphql(
         "mutation($p:ID!,$r:ID!){linkProjectV2ToRepository(input:{projectId:$p,repositoryId:$r}){repository{nameWithOwner}}}",
         json!({"p": project_id, "r": repo_node_id}),
@@ -82,7 +85,7 @@ pub(crate) fn grant_writer(
     client: &Client,
     project_id: &str,
     user_node_id: &str,
-) -> Result<(), GhError> {
+) -> Result<(), BackendError> {
     let d = client.graphql(
         "mutation($p:ID!,$u:ID!){updateProjectV2Collaborators(input:{projectId:$p,collaborators:[{userId:$u,role:WRITER}]}){collaborators{totalCount}}}",
         json!({"p": project_id, "u": user_node_id}),
@@ -90,7 +93,7 @@ pub(crate) fn grant_writer(
     if d.pointer("/updateProjectV2Collaborators/collaborators")
         .is_none()
     {
-        return Err(GhError::Shape(
+        return Err(BackendError::Shape(
             "updateProjectV2Collaborators returned no collaborators".into(),
         ));
     }
@@ -98,7 +101,7 @@ pub(crate) fn grant_writer(
 }
 
 /// The number of items on the project.
-pub(crate) fn items_total(client: &Client, project_id: &str) -> Result<u64, GhError> {
+pub(crate) fn items_total(client: &Client, project_id: &str) -> Result<u64, BackendError> {
     Ok(client
         .graphql(
             "query($p:ID!){node(id:$p){... on ProjectV2{items(first:1){totalCount}}}}",
@@ -115,7 +118,7 @@ pub(crate) fn create_select_field(
     project_id: &str,
     name: &str,
     options: &[Value],
-) -> Result<(), GhError> {
+) -> Result<(), BackendError> {
     client.graphql(
         "mutation($p:ID!,$n:String!,$o:[ProjectV2SingleSelectFieldOptionInput!]!){createProjectV2Field(input:{projectId:$p,dataType:SINGLE_SELECT,name:$n,singleSelectOptions:$o}){projectV2Field{... on ProjectV2SingleSelectField{id}}}}",
         json!({"p": project_id, "n": name, "o": options}),
@@ -127,7 +130,7 @@ pub(crate) fn create_text_field(
     client: &Client,
     project_id: &str,
     name: &str,
-) -> Result<(), GhError> {
+) -> Result<(), BackendError> {
     client.graphql(
         "mutation($p:ID!,$n:String!){createProjectV2Field(input:{projectId:$p,dataType:TEXT,name:$n}){projectV2Field{... on ProjectV2Field{id}}}}",
         json!({"p": project_id, "n": name}),
@@ -139,7 +142,7 @@ pub(crate) fn create_number_field(
     client: &Client,
     project_id: &str,
     name: &str,
-) -> Result<(), GhError> {
+) -> Result<(), BackendError> {
     client.graphql(
         "mutation($p:ID!,$n:String!){createProjectV2Field(input:{projectId:$p,dataType:NUMBER,name:$n}){projectV2Field{... on ProjectV2Field{id}}}}",
         json!({"p": project_id, "n": name}),
@@ -148,7 +151,7 @@ pub(crate) fn create_number_field(
 }
 
 /// The names of the views of the project.
-pub(crate) fn view_names(client: &Client, project_id: &str) -> Result<Vec<String>, GhError> {
+pub(crate) fn view_names(client: &Client, project_id: &str) -> Result<Vec<String>, BackendError> {
     let existing = client.graphql(
         "query($p:ID!){node(id:$p){... on ProjectV2{views(first:50){nodes{name}}}}}",
         json!({"p": project_id}),
@@ -156,7 +159,7 @@ pub(crate) fn view_names(client: &Client, project_id: &str) -> Result<Vec<String
     Ok(existing
         .pointer("/node/views/nodes")
         .and_then(Value::as_array)
-        .ok_or_else(|| GhError::Shape("project has no views".into()))?
+        .ok_or_else(|| BackendError::Shape("project has no views".into()))?
         .iter()
         .filter_map(|v| v.get("name").and_then(Value::as_str).map(str::to_string))
         .collect())
@@ -164,7 +167,11 @@ pub(crate) fn view_names(client: &Client, project_id: &str) -> Result<Vec<String
 
 /// The fields of the project as the REST API lists them (they carry the numeric ids that the
 /// views need), every page. `base` is the REST path of the owner (see `setup::owner_base`).
-pub(crate) fn rest_fields(client: &Client, base: &str, number: u64) -> Result<Vec<Value>, GhError> {
+pub(crate) fn rest_fields(
+    client: &Client,
+    base: &str,
+    number: u64,
+) -> Result<Vec<Value>, BackendError> {
     let what = "project fields";
     let path = format!("{base}/projectsV2/{number}/fields?per_page=100");
     let pages = paged(client, &path, MAX_PAGES)?.complete(what)?;
@@ -177,7 +184,7 @@ pub(crate) fn create_view(
     base: &str,
     number: u64,
     body: &Value,
-) -> Result<(), GhError> {
+) -> Result<(), BackendError> {
     client.post(&format!("{base}/projectsV2/{number}/views"), body)?;
     Ok(())
 }

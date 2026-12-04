@@ -34,6 +34,11 @@ Changed:
   (a method it does not model fails with "is not modelled"), and one list of cases runs on it and
   on the GitHub adapter. A layering test keeps GitHub the only production implementation of each
   trait. No behaviour changes.
+- Code: the old type name `GhError` is gone; the code names the error of the backend
+  `BackendError` (`src/base.rs`), as the error texts already did. `optional` is imported from
+  `backend`, and the page bound `MAX_PAGES` of a list read is in `base`. No behaviour changes
+  for the CLI. For code that uses the library target (the crate is not published): the path
+  `crewboard::github::GhError` is removed, and the error type has no public path now.
 
 ## v0.20.2 (2026-12-04)
 

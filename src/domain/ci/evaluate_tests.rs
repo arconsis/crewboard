@@ -22,7 +22,7 @@ fn evaluate_sources(
     b: &CiBodies<'_>,
     unreadable: &[(&str, String)],
     required: Option<&[String]>,
-) -> Result<CiFacts, GhError> {
+) -> Result<CiFacts, BackendError> {
     let runs = b.runs.map(parse_runs);
     let checks = b.checks.map(parse_check_runs);
     let statuses = b
@@ -44,7 +44,7 @@ fn evaluate_sources(
     )
 }
 
-fn required_contexts(body: &Value) -> Result<Vec<String>, GhError> {
+fn required_contexts(body: &Value) -> Result<Vec<String>, BackendError> {
     parse_required(body)
 }
 
@@ -60,7 +60,7 @@ fn evaluate_ci(
     runs_body: &Value,
     checks_body: &Value,
     required: Option<&[String]>,
-) -> Result<CiFacts, GhError> {
+) -> Result<CiFacts, BackendError> {
     evaluate_sources(
         "o/r",
         sha,

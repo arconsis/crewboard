@@ -2,11 +2,11 @@
 //! names a repo path that another open ticket in work names too. It never refuses, signs
 //! nothing and changes no exit code. The pure part is [`crate::domain::overlap`].
 
+use crate::base::BackendError;
 use crate::board::IssueBody;
 use crate::ctx::AgentCtx;
 use crate::domain::overlap::{self, Other};
 use crate::error::{CbError, CbResult};
-use crate::github::GhError;
 use crate::rules::status::Status;
 use crate::services::ticket_index::unresolvable_ids;
 use crate::ticket::TicketRow;
@@ -51,7 +51,7 @@ pub(super) fn names_paths(body: &str) -> bool {
 fn read_bodies(ac: &AgentCtx, ids: &[crate::base::ItemId]) -> CbResult<Vec<Option<IssueBody>>> {
     let (board, client) = (&ac.ctx.board, ac.ctx.client());
     match board.read_issue_bodies(client, ids) {
-        Err(CbError::Network(GhError::GraphQl(m))) if !unresolvable_ids(&m).is_empty() => {
+        Err(CbError::Network(BackendError::GraphQl(m))) if !unresolvable_ids(&m).is_empty() => {
             let gone = unresolvable_ids(&m);
             let kept: Vec<crate::base::ItemId> = ids
                 .iter()

@@ -3,7 +3,7 @@
 
 use super::{Listed, repo_path};
 use crate::github::paging::{MAX_PAGES, Paged, paged};
-use crate::github::{Client, GhError};
+use crate::github::{BackendError, Client};
 use serde_json::Value;
 
 pub use crate::backend::record::{IssueState as State, IssueSummary};
@@ -30,7 +30,7 @@ fn query(state: State) -> &'static str {
 }
 
 /// The issues of the pages, without pull requests and entries without a number.
-fn summaries(pages: &Paged, what: &str) -> Result<Vec<IssueSummary>, GhError> {
+fn summaries(pages: &Paged, what: &str) -> Result<Vec<IssueSummary>, BackendError> {
     Ok(pages
         .items(what)?
         .into_iter()
@@ -40,10 +40,10 @@ fn summaries(pages: &Paged, what: &str) -> Result<Vec<IssueSummary>, GhError> {
 }
 
 /// Issue `number` of `repo`.
-pub fn get(client: &Client, repo: &str, number: u64) -> Result<IssueSummary, GhError> {
+pub fn get(client: &Client, repo: &str, number: u64) -> Result<IssueSummary, BackendError> {
     let r = client.get(&format!("{}/issues/{number}", repo_path(repo)?))?;
     summary_of(&r.body)
-        .ok_or_else(|| GhError::Shape(format!("issue {repo}#{number} has no number")))
+        .ok_or_else(|| BackendError::Shape(format!("issue {repo}#{number} has no number")))
 }
 
 /// Every issue of `repo` with `label` in `state`, all pages. A list cut at `MAX_PAGES` is an
@@ -53,7 +53,7 @@ pub fn list_labelled(
     repo: &str,
     label: &str,
     state: State,
-) -> Result<Vec<IssueSummary>, GhError> {
+) -> Result<Vec<IssueSummary>, BackendError> {
     let path = format!(
         "{}/issues?labels={label}&state={}&per_page=100",
         repo_path(repo)?,
@@ -70,7 +70,7 @@ pub fn newest_closed(
     repo: &str,
     label: &str,
     n: usize,
-) -> Result<Vec<IssueSummary>, GhError> {
+) -> Result<Vec<IssueSummary>, BackendError> {
     let path = format!(
         "{}/issues?labels={label}&state=closed&sort=updated&direction=desc&per_page={n}",
         repo_path(repo)?
@@ -82,7 +82,7 @@ pub fn newest_closed(
 
 /// An open issue of `repo` with `label`: the first of one page of 10, on purpose, as any
 /// one of them will do.
-pub fn any_open(client: &Client, repo: &str, label: &str) -> Result<Option<u64>, GhError> {
+pub fn any_open(client: &Client, repo: &str, label: &str) -> Result<Option<u64>, BackendError> {
     let path = format!(
         "{}/issues?labels={label}&state=open&per_page=10",
         repo_path(repo)?
@@ -94,7 +94,7 @@ pub fn any_open(client: &Client, repo: &str, label: &str) -> Result<Option<u64>,
 
 /// The events of the timeline of `issue`, oldest first, at most `MAX_PAGES` pages. GitHub adds
 /// new events at the end, so a cut list (`truncated`) lacks the newest ones.
-pub fn timeline(client: &Client, repo: &str, issue: u64) -> Result<Listed<Value>, GhError> {
+pub fn timeline(client: &Client, repo: &str, issue: u64) -> Result<Listed<Value>, BackendError> {
     let path = format!("{}/issues/{issue}/timeline?per_page=100", repo_path(repo)?);
     let pages = paged(client, &path, MAX_PAGES)?;
     Ok(Listed {

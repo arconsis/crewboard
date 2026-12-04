@@ -38,13 +38,13 @@
 use super::audit::parse_since;
 use super::{Ctx, Global, load_world};
 use crate::backend::hosting::Hosting;
+use crate::base::BackendError;
+use crate::base::MAX_PAGES;
 use crate::base::TicketRef;
 use crate::clock::{format_ts, now_epoch, parse_ts};
 use crate::comments::Comment;
 use crate::error::{CbError, CbResult};
 use crate::feed;
-use crate::github::GhError;
-use crate::github::paging::MAX_PAGES;
 use crate::registry::{CREW_PREFIX, Trust};
 use crate::retro::suggest::{Input as SuggestInput, Num, Suggestion, suggestions};
 use crate::retro::{
@@ -78,7 +78,7 @@ fn open(g: &Global) -> CbResult<Ctx> {
 /// because the fix is another command line (`--since`, or a later one), not a retry. Any other
 /// error stays as it is.
 fn too_many_comments(e: CbError, repo: &str, since: Option<i64>) -> CbError {
-    let CbError::Network(GhError::PageLimit(_)) = e else {
+    let CbError::Network(BackendError::PageLimit(_)) = e else {
         return e;
     };
     let limit = MAX_PAGES * 100;
@@ -178,11 +178,11 @@ fn repo_names(ctx: &Ctx) -> RepoNames {
 }
 
 /// The short cause of a failed read, for the report.
-fn fault_of(e: &GhError) -> ReadFault {
+fn fault_of(e: &BackendError) -> ReadFault {
     ReadFault::Failed(match e {
-        GhError::Http { status, .. } => format!("HTTP {status}"),
-        GhError::Auth(_) => "HTTP 401".to_string(),
-        GhError::Network(_) => "no connection".to_string(),
+        BackendError::Http { status, .. } => format!("HTTP {status}"),
+        BackendError::Auth(_) => "HTTP 401".to_string(),
+        BackendError::Network(_) => "no connection".to_string(),
         _ => "bad answer".to_string(),
     })
 }
@@ -2129,20 +2129,20 @@ mod tests {
 
     #[test]
     fn the_cause_of_a_failed_read_is_short() {
-        let http = |status| GhError::Http {
+        let http = |status| BackendError::Http {
             status,
             message: "long text".into(),
             accepted_permissions: None,
         };
-        let cause = |e: GhError| match fault_of(&e) {
+        let cause = |e: BackendError| match fault_of(&e) {
             ReadFault::Failed(c) => c,
             ReadFault::Cut => unreachable!(),
         };
         assert_eq!(cause(http(404)), "HTTP 404");
         assert_eq!(cause(http(429)), "HTTP 429");
-        assert_eq!(cause(GhError::Auth("x".into())), "HTTP 401");
-        assert_eq!(cause(GhError::Network("x".into())), "no connection");
-        assert_eq!(cause(GhError::Shape("x".into())), "bad answer");
+        assert_eq!(cause(BackendError::Auth("x".into())), "HTTP 401");
+        assert_eq!(cause(BackendError::Network("x".into())), "no connection");
+        assert_eq!(cause(BackendError::Shape("x".into())), "bad answer");
     }
 
     #[test]
@@ -2249,7 +2249,7 @@ mod tests {
 
     #[test]
     fn a_comment_list_over_the_page_limit_is_a_usage_error_that_names_since() {
-        let limit = || CbError::Network(GhError::PageLimit("comments of a/b".into()));
+        let limit = || CbError::Network(BackendError::PageLimit("comments of a/b".into()));
         let e = too_many_comments(limit(), "a/b", None);
         assert_eq!(e.exit(), crate::exit::Exit::Usage);
         let text = e.to_string();
@@ -2266,7 +2266,11 @@ mod tests {
             "{text}"
         );
         // any other error keeps its kind and its exit code
-        let e = too_many_comments(CbError::Network(GhError::Shape("x".into())), "a/b", None);
+        let e = too_many_comments(
+            CbError::Network(BackendError::Shape("x".into())),
+            "a/b",
+            None,
+        );
         assert_eq!(e.exit(), crate::exit::Exit::Network);
         let e = too_many_comments(CbError::config("x"), "a/b", None);
         assert_eq!(e.exit(), crate::exit::Exit::Config);

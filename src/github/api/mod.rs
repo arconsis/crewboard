@@ -12,17 +12,17 @@ pub mod issues;
 pub mod pulls;
 pub mod users;
 
-use crate::github::GhError;
+use crate::base::BackendError;
 
 pub use crate::backend::hosting::Listed;
 
 /// `repos/<owner>/<name>` for `owner/name`.
-fn repo_path(repo: &str) -> Result<String, GhError> {
+fn repo_path(repo: &str) -> Result<String, BackendError> {
     match repo.split_once('/') {
         Some((o, n)) if !o.is_empty() && !n.is_empty() && !n.contains('/') => {
             Ok(format!("repos/{o}/{n}"))
         }
-        _ => Err(GhError::Shape(format!("'{repo}' is not owner/repo"))),
+        _ => Err(BackendError::Shape(format!("'{repo}' is not owner/repo"))),
     }
 }
 
@@ -34,7 +34,10 @@ mod tests {
     fn repo_path_takes_owner_and_name_only() {
         assert_eq!(repo_path("o/r").unwrap(), "repos/o/r");
         for bad in ["o", "/r", "o/", "o/r/x"] {
-            assert!(matches!(repo_path(bad), Err(GhError::Shape(_))), "{bad}");
+            assert!(
+                matches!(repo_path(bad), Err(BackendError::Shape(_))),
+                "{bad}"
+            );
         }
     }
 }

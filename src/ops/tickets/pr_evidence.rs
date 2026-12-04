@@ -2,7 +2,7 @@
 
 use crate::backend::hosting::Hosting;
 use crate::backend::optional;
-use crate::base::GhError;
+use crate::base::BackendError;
 use crate::base::ids;
 use crate::error::{CbError, CbResult};
 use crate::ops::AgentCtx;
@@ -103,7 +103,7 @@ pub(super) fn fetch_pr_based(
         ));
     };
     let need = |v: Option<String>, p: &str| {
-        v.ok_or_else(|| GhError::Shape(format!("PR answer has no {p}")))
+        v.ok_or_else(|| BackendError::Shape(format!("PR answer has no {p}")))
     };
     let base = PrBase {
         branch: need(pr.base_ref, "/base/ref")?,
@@ -130,7 +130,7 @@ pub(super) fn fetch_pr_based(
 pub(super) fn fetch_pr_files(ac: &AgentCtx, repo: &str, number: u64) -> CbResult<Vec<String>> {
     let f = fetch_pr_files_upto(ac, repo, number, MAX_FILES + 1)?;
     if f.over(MAX_FILES) {
-        return Err(GhError::Shape(format!(
+        return Err(BackendError::Shape(format!(
             "{repo}#{number} has more than {MAX_FILES} files: the list is cut, so crewboard cannot prove what the PR holds"
         ))
         .into());
@@ -188,14 +188,14 @@ pub(super) fn files_hidden_by_base(
     pr: &PrFacts,
     base: &PrBase,
     sha: &str,
-) -> Result<Option<PrFileList>, GhError> {
+) -> Result<Option<PrFileList>, BackendError> {
     let default = match &base.default {
         Some(d) => d.clone(),
         None => ac
             .ctx
             .client()
             .default_branch_of(&pr.repo)?
-            .ok_or_else(|| GhError::Shape(format!("{} names no default branch", pr.repo)))?,
+            .ok_or_else(|| BackendError::Shape(format!("{} names no default branch", pr.repo)))?,
     };
     if base.branch == default {
         return Ok(None);
@@ -230,7 +230,7 @@ fn compare_files(
     repo: &str,
     base: &str,
     head: &str,
-) -> Result<PrFileList, GhError> {
+) -> Result<PrFileList, BackendError> {
     let mut list = PrFileList::default();
     for f in client.compare_files(repo, base, head)? {
         list.names.push(f.filename);

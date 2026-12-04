@@ -3,7 +3,7 @@
 //! files, of a branch and of the branch rules.
 
 use super::paging::MAX_PAGES;
-use super::{Client, GhError, Rest, optional};
+use super::{BackendError, Client, Rest, optional};
 use crate::backend::checks::{
     CheckRun, Checks, CombinedStatus, RulesRead, Run, Shaped, SourceRead, StatusItem,
 };
@@ -11,7 +11,7 @@ use serde_json::Value;
 
 /// [`Checks`] over any GET function: the client of a command, or the recorded answers of a
 /// test.
-pub struct OverGet<'a>(pub &'a dyn Fn(&str) -> Result<Rest, GhError>);
+pub struct OverGet<'a>(pub &'a dyn Fn(&str) -> Result<Rest, BackendError>);
 
 /// One read of a CI source before its answer is parsed: the answer with the items of every
 /// page, or the reason that the source cannot be read.
@@ -126,9 +126,9 @@ pub(crate) fn parse_statuses(body: &Value) -> Shaped<Vec<StatusItem>> {
 
 /// The contexts that the branch protection requires, from the answer of
 /// `GET /repos/{r}/branches/{b}/protection/required_status_checks`.
-pub(crate) fn parse_required(body: &Value) -> Result<Vec<String>, GhError> {
+pub(crate) fn parse_required(body: &Value) -> Result<Vec<String>, BackendError> {
     if body.get("contexts").is_none() && body.get("checks").is_none() {
-        return Err(GhError::Shape(
+        return Err(BackendError::Shape(
             "required_status_checks answer has neither `contexts` nor `checks`".into(),
         ));
     }
@@ -158,10 +158,10 @@ fn unreadable_why(status: u16, message: &str, perms: Option<&str>) -> String {
 /// answer ([`list_mut`]). A list longer than `MAX_PAGES` pages is unreadable: a part of the CI
 /// is never judged as the whole.
 fn read_source(
-    get: &dyn Fn(&str) -> Result<Rest, GhError>,
+    get: &dyn Fn(&str) -> Result<Rest, BackendError>,
     path: &str,
     declared: bool,
-) -> Result<RawRead, GhError> {
+) -> Result<RawRead, BackendError> {
     let first = match get(path) {
         Ok(r) => r,
         Err(e) => return refused(e, declared),
@@ -207,9 +207,9 @@ fn list_of(mut body: Value) -> Option<Vec<Value>> {
 
 /// A failed read of a CI source: a 403 (not a rate limit), and a 404 of a declared source, make
 /// the source unreadable; any other error stops the judgement.
-fn refused(e: GhError, declared: bool) -> Result<RawRead, GhError> {
+fn refused(e: BackendError, declared: bool) -> Result<RawRead, BackendError> {
     match e {
-        GhError::Http {
+        BackendError::Http {
             status,
             message,
             accepted_permissions,
@@ -240,11 +240,11 @@ const NO_CONTENT_HINT: &str = " (a directory, a submodule, a symlink that is not
 /// [`MAX_WORKFLOWS`] workflow files or a listing entry without a path is an error too, instead
 /// of being skipped.
 fn read_workflows_with(
-    get: &dyn Fn(&str) -> Result<Rest, GhError>,
+    get: &dyn Fn(&str) -> Result<Rest, BackendError>,
     repo: &str,
     git_ref: Option<&str>,
     strict: bool,
-) -> Result<Vec<(String, String)>, GhError> {
+) -> Result<Vec<(String, String)>, BackendError> {
     let at = git_ref
         .map(|r| format!("?ref={}", crate::rules::text::url_encode(r, false)))
         .unwrap_or_default();
@@ -253,7 +253,9 @@ fn read_workflows_with(
     };
     let list = r.body;
     let Some(arr) = list.as_array() else {
-        return Err(GhError::Shape("workflow directory is not an array".into()));
+        return Err(BackendError::Shape(
+            "workflow directory is not an array".into(),
+        ));
     };
     let yml: Vec<&Value> = arr
         .iter()
@@ -263,7 +265,7 @@ fn read_workflows_with(
         })
         .collect();
     if strict && yml.len() > MAX_WORKFLOWS {
-        return Err(GhError::Shape(format!(
+        return Err(BackendError::Shape(format!(
             "{} workflow files; crewboard reads at most {MAX_WORKFLOWS}",
             yml.len()
         )));
@@ -274,7 +276,7 @@ fn read_workflows_with(
         let path = f.get("path").and_then(Value::as_str).unwrap_or("");
         if path.is_empty() {
             if strict {
-                return Err(GhError::Shape(format!("workflow {name} has no path")));
+                return Err(BackendError::Shape(format!("workflow {name} has no path")));
             }
             // without a path the read would name the root of the repo, which has no text
             continue;
@@ -291,7 +293,7 @@ fn read_workflows_with(
             } else {
                 ""
             };
-            GhError::Shape(format!("workflow {name} {why}{hint}"))
+            BackendError::Shape(format!("workflow {name} {why}{hint}"))
         })?;
         out.push((name.to_string(), text));
     }
@@ -304,7 +306,7 @@ impl Checks for OverGet<'_> {
         repo: &str,
         sha: &str,
         declared: bool,
-    ) -> Result<SourceRead<Shaped<Vec<Run>>>, GhError> {
+    ) -> Result<SourceRead<Shaped<Vec<Run>>>, BackendError> {
         let path = format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100");
         Ok(read_source(self.0, &path, declared)?.map(parse_runs))
     }
@@ -314,7 +316,7 @@ impl Checks for OverGet<'_> {
         repo: &str,
         sha: &str,
         declared: bool,
-    ) -> Result<SourceRead<Shaped<Vec<CheckRun>>>, GhError> {
+    ) -> Result<SourceRead<Shaped<Vec<CheckRun>>>, BackendError> {
         let path = format!("repos/{repo}/commits/{sha}/check-runs?per_page=100");
         Ok(read_source(self.0, &path, declared)?.map(parse_check_runs))
     }
@@ -324,7 +326,7 @@ impl Checks for OverGet<'_> {
         repo: &str,
         sha: &str,
         declared: bool,
-    ) -> Result<SourceRead<CombinedStatus>, GhError> {
+    ) -> Result<SourceRead<CombinedStatus>, BackendError> {
         let path = format!("repos/{repo}/commits/{sha}/status");
         Ok(read_source(self.0, &path, declared)?.map(parse_combined))
     }
@@ -334,24 +336,24 @@ impl Checks for OverGet<'_> {
         repo: &str,
         sha: &str,
         declared: bool,
-    ) -> Result<SourceRead<Shaped<Vec<StatusItem>>>, GhError> {
+    ) -> Result<SourceRead<Shaped<Vec<StatusItem>>>, BackendError> {
         let path = format!("repos/{repo}/commits/{sha}/statuses?per_page=100");
         Ok(read_source(self.0, &path, declared)?.map(parse_statuses))
     }
 
-    fn run(&self, repo: &str, id: u64) -> Result<Option<Run>, GhError> {
+    fn run(&self, repo: &str, id: u64) -> Result<Option<Run>, BackendError> {
         let path = format!("repos/{repo}/actions/runs/{id}");
         Ok(optional((self.0)(&path))?.map(|r| parse_run(&r.body)))
     }
 
     // Branch protection: 404 (not protected) and 403 (token cannot read it) both mean
     // "no list of required contexts".
-    fn required(&self, repo: &str, base: &str) -> Result<Option<Vec<String>>, GhError> {
+    fn required(&self, repo: &str, base: &str) -> Result<Option<Vec<String>>, BackendError> {
         match (self.0)(&format!(
             "repos/{repo}/branches/{base}/protection/required_status_checks"
         )) {
             Ok(r) => parse_required(&r.body).map(Some),
-            Err(GhError::Http {
+            Err(BackendError::Http {
                 status: 403 | 404, ..
             }) => Ok(None),
             Err(e) => Err(e),
@@ -363,22 +365,22 @@ impl Checks for OverGet<'_> {
         repo: &str,
         at: Option<&str>,
         strict: bool,
-    ) -> Result<Vec<(String, String)>, GhError> {
+    ) -> Result<Vec<(String, String)>, BackendError> {
         read_workflows_with(self.0, repo, at, strict)
     }
 
-    fn branch(&self, repo: &str, branch: &str) -> Result<Value, GhError> {
+    fn branch(&self, repo: &str, branch: &str) -> Result<Value, BackendError> {
         let branch = crate::rules::text::url_encode(branch, true);
         Ok((self.0)(&format!("repos/{repo}/branches/{branch}"))?.body)
     }
 
-    fn branch_rules(&self, repo: &str, branch: &str) -> Result<RulesRead, GhError> {
+    fn branch_rules(&self, repo: &str, branch: &str) -> Result<RulesRead, BackendError> {
         let branch = crate::rules::text::url_encode(branch, true);
         match (self.0)(&format!(
             "repos/{repo}/rules/branches/{branch}?per_page=100"
         )) {
             Ok(r) => Ok(RulesRead::Body(r.body)),
-            Err(GhError::Http {
+            Err(BackendError::Http {
                 status, message, ..
             }) => Ok(RulesRead::Refused { status, message }),
             Err(e) => Err(e),
@@ -408,7 +410,7 @@ impl Checks for Client {
         repo: &str,
         sha: &str,
         declared: bool,
-    ) -> Result<SourceRead<Shaped<Vec<Run>>>, GhError> {
+    ) -> Result<SourceRead<Shaped<Vec<Run>>>, BackendError> {
         OverGet(&|p| self.get(p)).runs(repo, sha, declared)
     }
 
@@ -417,7 +419,7 @@ impl Checks for Client {
         repo: &str,
         sha: &str,
         declared: bool,
-    ) -> Result<SourceRead<Shaped<Vec<CheckRun>>>, GhError> {
+    ) -> Result<SourceRead<Shaped<Vec<CheckRun>>>, BackendError> {
         OverGet(&|p| self.get(p)).check_runs(repo, sha, declared)
     }
 
@@ -426,7 +428,7 @@ impl Checks for Client {
         repo: &str,
         sha: &str,
         declared: bool,
-    ) -> Result<SourceRead<CombinedStatus>, GhError> {
+    ) -> Result<SourceRead<CombinedStatus>, BackendError> {
         OverGet(&|p| self.get(p)).combined_status(repo, sha, declared)
     }
 
@@ -435,15 +437,15 @@ impl Checks for Client {
         repo: &str,
         sha: &str,
         declared: bool,
-    ) -> Result<SourceRead<Shaped<Vec<StatusItem>>>, GhError> {
+    ) -> Result<SourceRead<Shaped<Vec<StatusItem>>>, BackendError> {
         OverGet(&|p| self.get(p)).statuses(repo, sha, declared)
     }
 
-    fn run(&self, repo: &str, id: u64) -> Result<Option<Run>, GhError> {
+    fn run(&self, repo: &str, id: u64) -> Result<Option<Run>, BackendError> {
         OverGet(&|p| self.get(p)).run(repo, id)
     }
 
-    fn required(&self, repo: &str, base: &str) -> Result<Option<Vec<String>>, GhError> {
+    fn required(&self, repo: &str, base: &str) -> Result<Option<Vec<String>>, BackendError> {
         OverGet(&|p| self.get(p)).required(repo, base)
     }
 
@@ -452,15 +454,15 @@ impl Checks for Client {
         repo: &str,
         at: Option<&str>,
         strict: bool,
-    ) -> Result<Vec<(String, String)>, GhError> {
+    ) -> Result<Vec<(String, String)>, BackendError> {
         OverGet(&|p| self.get(p)).definitions(repo, at, strict)
     }
 
-    fn branch(&self, repo: &str, branch: &str) -> Result<Value, GhError> {
+    fn branch(&self, repo: &str, branch: &str) -> Result<Value, BackendError> {
         OverGet(&|p| self.get(p)).branch(repo, branch)
     }
 
-    fn branch_rules(&self, repo: &str, branch: &str) -> Result<RulesRead, GhError> {
+    fn branch_rules(&self, repo: &str, branch: &str) -> Result<RulesRead, BackendError> {
         OverGet(&|p| self.get(p)).branch_rules(repo, branch)
     }
 
@@ -480,7 +482,7 @@ impl Checks for Client {
 struct Metered<'a>(Box<Get<'a>>);
 
 /// A GET function: the path, and the answer.
-type Get<'a> = dyn Fn(&str) -> Result<Rest, GhError> + 'a;
+type Get<'a> = dyn Fn(&str) -> Result<Rest, BackendError> + 'a;
 
 impl Checks for Metered<'_> {
     fn runs(
@@ -488,7 +490,7 @@ impl Checks for Metered<'_> {
         repo: &str,
         sha: &str,
         declared: bool,
-    ) -> Result<SourceRead<Shaped<Vec<Run>>>, GhError> {
+    ) -> Result<SourceRead<Shaped<Vec<Run>>>, BackendError> {
         OverGet(&*self.0).runs(repo, sha, declared)
     }
 
@@ -497,7 +499,7 @@ impl Checks for Metered<'_> {
         repo: &str,
         sha: &str,
         declared: bool,
-    ) -> Result<SourceRead<Shaped<Vec<CheckRun>>>, GhError> {
+    ) -> Result<SourceRead<Shaped<Vec<CheckRun>>>, BackendError> {
         OverGet(&*self.0).check_runs(repo, sha, declared)
     }
 
@@ -506,7 +508,7 @@ impl Checks for Metered<'_> {
         repo: &str,
         sha: &str,
         declared: bool,
-    ) -> Result<SourceRead<CombinedStatus>, GhError> {
+    ) -> Result<SourceRead<CombinedStatus>, BackendError> {
         OverGet(&*self.0).combined_status(repo, sha, declared)
     }
 
@@ -515,15 +517,15 @@ impl Checks for Metered<'_> {
         repo: &str,
         sha: &str,
         declared: bool,
-    ) -> Result<SourceRead<Shaped<Vec<StatusItem>>>, GhError> {
+    ) -> Result<SourceRead<Shaped<Vec<StatusItem>>>, BackendError> {
         OverGet(&*self.0).statuses(repo, sha, declared)
     }
 
-    fn run(&self, repo: &str, id: u64) -> Result<Option<Run>, GhError> {
+    fn run(&self, repo: &str, id: u64) -> Result<Option<Run>, BackendError> {
         OverGet(&*self.0).run(repo, id)
     }
 
-    fn required(&self, repo: &str, base: &str) -> Result<Option<Vec<String>>, GhError> {
+    fn required(&self, repo: &str, base: &str) -> Result<Option<Vec<String>>, BackendError> {
         OverGet(&*self.0).required(repo, base)
     }
 
@@ -532,15 +534,15 @@ impl Checks for Metered<'_> {
         repo: &str,
         at: Option<&str>,
         strict: bool,
-    ) -> Result<Vec<(String, String)>, GhError> {
+    ) -> Result<Vec<(String, String)>, BackendError> {
         OverGet(&*self.0).definitions(repo, at, strict)
     }
 
-    fn branch(&self, repo: &str, branch: &str) -> Result<Value, GhError> {
+    fn branch(&self, repo: &str, branch: &str) -> Result<Value, BackendError> {
         OverGet(&*self.0).branch(repo, branch)
     }
 
-    fn branch_rules(&self, repo: &str, branch: &str) -> Result<RulesRead, GhError> {
+    fn branch_rules(&self, repo: &str, branch: &str) -> Result<RulesRead, BackendError> {
         OverGet(&*self.0).branch_rules(repo, branch)
     }
 
@@ -565,7 +567,7 @@ mod tests {
     /// The paths that the reads of `f` ask for; every answer is an empty object.
     fn paths(f: impl Fn(&OverGet)) -> Vec<String> {
         let log: RefCell<Vec<String>> = RefCell::new(Vec::new());
-        let get = |p: &str| -> Result<Rest, GhError> {
+        let get = |p: &str| -> Result<Rest, BackendError> {
             log.borrow_mut().push(p.to_string());
             Ok(Rest {
                 etag: None,
@@ -580,7 +582,7 @@ mod tests {
     #[test]
     fn a_workflow_file_name_cannot_cut_the_request_or_name_another_ref() {
         let log: RefCell<Vec<String>> = RefCell::new(Vec::new());
-        let get = |p: &str| -> Result<Rest, GhError> {
+        let get = |p: &str| -> Result<Rest, BackendError> {
             log.borrow_mut().push(p.to_string());
             let body = if p.contains("/workflows?") {
                 json!([{"name": "ci.yml#.yml", "path": ".github/workflows/ci.yml#.yml"}])
@@ -633,8 +635,8 @@ mod tests {
     }
 
     /// `definitions` over a listing of one workflow file `x.yml` whose read answers `file`.
-    fn read_one(file: Value, strict: bool) -> Result<Vec<(String, String)>, GhError> {
-        let get = |p: &str| -> Result<Rest, GhError> {
+    fn read_one(file: Value, strict: bool) -> Result<Vec<(String, String)>, BackendError> {
+        let get = |p: &str| -> Result<Rest, BackendError> {
             let body = if p == "repos/o/r/contents/.github/workflows?ref=abc" {
                 json!([{"name": "x.yml", "path": ".github/workflows/x.yml", "type": "file"}])
             } else {
@@ -706,10 +708,10 @@ mod tests {
     #[test]
     fn a_missing_workflow_directory_is_no_workflow_and_an_entry_without_a_path_is_skipped() {
         let log: RefCell<Vec<String>> = RefCell::new(Vec::new());
-        let get = |p: &str| -> Result<Rest, GhError> {
+        let get = |p: &str| -> Result<Rest, BackendError> {
             log.borrow_mut().push(p.to_string());
             if p == "repos/m/r/contents/.github/workflows" {
-                return Err(GhError::Http {
+                return Err(BackendError::Http {
                     status: 404,
                     message: "Not Found".into(),
                     accepted_permissions: None,

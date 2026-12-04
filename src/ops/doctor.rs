@@ -480,7 +480,7 @@ pub fn judge_scopes_in(header: Option<&str>, trial: bool) -> CheckVerdict {
 pub fn judge_push(
     repo: &str,
     crew: &str,
-    got: &Result<Option<bool>, crate::github::GhError>,
+    got: &Result<Option<bool>, crate::base::BackendError>,
 ) -> CheckVerdict {
     let collab = format!(
         "the owner adds {crew} to {repo} with the Write role (Settings, Collaborators) and {crew} accepts the invitation"
@@ -1276,7 +1276,7 @@ fn check_board_side(
         None => rep.warnings.push(NO_OWNER_ID.to_string()),
         Some(pinned) => {
             // a 404 is "no account has the login"; any other error is no verdict on the login
-            let read = crate::github::optional(ctx.client().account(&ctx.cfg.owner_login))
+            let read = crate::backend::optional(ctx.client().account(&ctx.cfg.owner_login))
                 .map(|user| user.and_then(|u| u.id))
                 .map_err(CbError::from);
             rep.push(
@@ -1687,7 +1687,7 @@ mod tests {
         let yes = Ok(Some(true));
         let no = Ok(Some(false));
         let none = Ok(None);
-        let hidden = Err(crate::github::GhError::Http {
+        let hidden = Err(crate::base::BackendError::Http {
             status: 404,
             message: "Not Found".into(),
             accepted_permissions: None,
