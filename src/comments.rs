@@ -258,9 +258,6 @@ pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A cached comment as the state file holds it, with every field and an edit history, and
-    /// one of an older binary without the optional fields. Both read back and write out
-    /// byte-equal: the shape of the cache on disk does not change.
     #[test]
     fn the_edit_facts_name_the_author_another_editor_or_unknown() {
         let mut c = comment(1, "owner-login", "x");
@@ -308,6 +305,11 @@ pub(crate) mod tests {
             ),
             EditFacts::Edited(Editors::Other("crew-bot".into()))
         );
+        // an editor with that text as its login but with a user id is another account
+        assert_eq!(
+            with(&c, Some(7), vec![Editor::new(UNKNOWN_EDITOR, Some(9))]),
+            EditFacts::Edited(Editors::Other(UNKNOWN_EDITOR.into()))
+        );
         // the old rule text: the login, or (unknown)
         assert_eq!(unknown.untrusted_editor().as_deref(), Some(UNKNOWN_EDITOR));
         assert_eq!(
@@ -317,6 +319,9 @@ pub(crate) mod tests {
         assert_eq!(EditFacts::NotEdited.untrusted_editor(), None);
     }
 
+    /// A cached comment as the state file holds it, with every field and an edit history, and
+    /// one of an older binary without the optional fields. Both read back and write out
+    /// byte-equal: the shape of the cache on disk does not change.
     #[test]
     fn a_cached_comment_keeps_its_shape_on_disk() {
         let full = r#"{"id":99,"repo":"example-org/app","issue":2,"author":"owner-login","author_id":501,"created":"2026-10-15T14:00:00Z","updated":"2026-10-15T14:05:00Z","created_epoch":1760536800,"updated_epoch":1760537100,"body":"hello","url":"https://github.com/example-org/app/issues/2#issuecomment-99","node_id":"IC_99","edits":{"author_id":501,"editors":[{"login":"owner-login","id":501},{"login":"(unknown)"}]}}"#;
