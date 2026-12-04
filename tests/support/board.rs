@@ -769,6 +769,12 @@ impl FakeBoard {
         self.agent_with(name, Role::Dev, false, OWNER, now_epoch())
     }
 
+    /// [`FakeBoard::agent`] as if `now` were the time now: the join is at `now` - 1 h and the
+    /// approval 1 s later.
+    pub fn agent_at(&self, name: &str, role: Role, now: i64) -> Agent {
+        self.agent_with(name, role, true, OWNER, now)
+    }
+
     /// [`FakeBoard::joined_as`] as if `now` were the time now: the join is at `now` - 1 h. Two
     /// helpers that read the clock one after the other may get the same second or seconds
     /// apart; a test whose output depends on the order of the joins of two agents pins it.
