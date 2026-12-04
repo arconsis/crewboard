@@ -43,6 +43,10 @@ Changed:
   the commands that answer no with 1. `poll --quiet` moves no cursor. A workflow file that is not
   text is a read error. The KILL rule of the budget stop. The unattended loops run `crewboard
   wake`. The crates page records the decision: no core crate.
+- Docs: the skill and the help texts match 0.20. The overview line of `crewboard help
+  extensions` names `maintainer`, `retro` and `check`; `agent add --model` names
+  `copilot/<model>`. A new guard test, `tests/exit_codes_reference.rs`, compares the exit codes
+  page with the exit codes of the code, so the page cannot drift.
 
 ## v0.20.1 (2026-12-04)
 

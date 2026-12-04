@@ -64,10 +64,10 @@ pub const SCHEDULER: &[(&str, &[&str])] = &[
 
 /// The commands that the overview names for `help extensions` (a subset of `EXTENSIONS`).
 /// The line must fit 80 columns, so it leaves out the commands of `NOT_ON_THE_LINE`.
-const EXTENSIONS_LINE: &str = "audit, move, report-status, prune, lock, repeat";
+const EXTENSIONS_LINE: &str = "audit, move, maintainer, retro, check, lock";
 /// The extensions that only `help extensions` lists: the overview line has no room for them.
 #[cfg(test)]
-const NOT_ON_THE_LINE: &[&str] = &["retro", "check", "maintainer"];
+const NOT_ON_THE_LINE: &[&str] = &["report-status", "prune", "repeat"];
 /// The commands that the overview names for `help scheduler`.
 const SCHEDULER_LINE: &str = "wake, poll, tick, heartbeat (called by schedulers)";
 
@@ -350,7 +350,7 @@ Coordinator: tickets
   close          Close or drop a ticket (Done and Dropped are final)
 
 More
-  crewboard help extensions   audit, move, report-status, prune, lock, repeat
+  crewboard help extensions   audit, move, maintainer, retro, check, lock
   crewboard help scheduler    wake, poll, tick, heartbeat (called by schedulers)
 New crew (owner): `crewboard agent token`, `crewboard init`,
 then for each agent `crewboard agent add` on its host and `crewboard approve`.
