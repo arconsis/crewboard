@@ -21,6 +21,14 @@ Fixed:
   as the agent commands, by login and then by user id (`judge_agent_token`). The id comes from
   the same `GET /user` answer, so there is no new request.
 
+Changed:
+
+- Code: `doctor --repo-move` reads its ticket issues (the open ones and a page of the newest
+  closed ones) through `Record::issues_labelled` and `Record::newest_closed_issues`, the same
+  two requests. A new request trace of `doctor --repo-move` holds its calls. `repo_migration.rs`
+  leaves the list of files outside `src/github/` that name a GitHub call (5 to 4). No behaviour
+  changes.
+
 ## v0.20.1 (2026-12-04)
 
 A security release. Run `crewboard update` on every host. Nothing changes on the board for a

@@ -14,12 +14,12 @@
 //! earlier message of the issue.
 
 use super::resolve_board_config;
+use crate::backend::record::{IssueState, IssueSummary, Record};
 use crate::comments::Comment;
 use crate::config::BoardConfig;
 use crate::ctx::{Global, fetch_authority_text, new_client};
 use crate::error::CbResult;
 use crate::feed;
-use crate::github::api::issues::{self, State};
 use crate::github::{Client, GhError};
 use crate::protocol::former::{FormerRepo, under_name, verify_with_former};
 use crate::protocol::header::Message;
@@ -360,10 +360,10 @@ pub fn render(
 
 /// The numbers of the ticket issues of one repo: all open ones, and the newest closed ones.
 fn ticket_issues(client: &Client, repo: &str) -> Result<(Vec<u64>, Vec<u64>), GhError> {
-    let numbers = |list: Vec<issues::IssueSummary>| list.into_iter().map(|i| i.number).collect();
-    let open = issues::list_labelled(client, repo, WORK_LABEL, State::Open)?;
+    let numbers = |list: Vec<IssueSummary>| list.into_iter().map(|i| i.number).collect();
+    let open = client.issues_labelled(repo, WORK_LABEL, IssueState::Open)?;
     // The closed list is a sample: one page, newest change first.
-    let closed = issues::newest_closed(client, repo, WORK_LABEL, CLOSED_SAMPLE)?;
+    let closed = client.newest_closed_issues(repo, WORK_LABEL, CLOSED_SAMPLE)?;
     Ok((numbers(open), numbers(closed)))
 }
 
