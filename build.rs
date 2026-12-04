@@ -3,6 +3,15 @@
 //! It walks `skill/` and writes `$OUT_DIR/skill_files.rs`, a table
 //! `pub static FILES: &[(&str, &[u8], bool)]` of (path relative to `skill/`, file bytes, executable).
 //! `src/skill_embed.rs` includes it. Left out: dot files and directories. A file is executable when its mode says so (Unix).
+//!
+//! The table names each file by `concat!(env!("CARGO_MANIFEST_DIR"), "/skill/<path>")`, not by
+//! an absolute path. Two checkouts (git worktrees) that share one `CARGO_TARGET_DIR` share the
+//! output directory of this script, because the hash of a path package does not hold its path,
+//! and cargo does not run the script again for another checkout (it does not track
+//! `CARGO_MANIFEST_DIR`). With an absolute path, a compile in one checkout then embedded the
+//! skill of the other, or failed when that checkout was removed. Now each compile reads the
+//! files of its own checkout. The list of files and the executable bits still come from the
+//! last run of this script.
 
 #![allow(clippy::expect_used, reason = "a build script fails by panic")]
 
@@ -55,10 +64,14 @@ fn main() {
     files.sort();
     let mut table = String::from("pub static FILES: &[(&str, &[u8], bool)] = &[\n");
     for (rel, path) in &files {
-        let abs = path.to_string_lossy();
         let exec = is_executable(path);
+        let file = format!("/skill/{rel}");
         // writing to a String cannot fail
-        writeln!(table, "    ({rel:?}, include_bytes!({abs:?}), {exec}),").ok();
+        writeln!(
+            table,
+            "    ({rel:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), {file:?})), {exec}),"
+        )
+        .ok();
     }
     table.push_str("];\n");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("skill_files.rs");
