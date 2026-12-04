@@ -229,18 +229,24 @@ fn refused(e: GhError, declared: bool) -> Result<RawRead, GhError> {
 /// At most this many workflow files are read.
 const MAX_WORKFLOWS: usize = 40;
 
+/// The reason of the decoder for an answer without text, and what it means for a workflow.
+const NO_CONTENT: &str = "has no content";
+const NO_CONTENT_HINT: &str =
+    " (a directory, a submodule, or a file over the 1 MB limit of the contents API)";
+
 /// Read the workflow files of a repo through the contents API over any GET function, at
 /// `git_ref` (a SHA; `None`: the default branch). A repo without `.github/workflows` gives an
-/// empty list. With `strict`, more than [`MAX_WORKFLOWS`] workflow files, a listing entry
-/// without a path, or a file whose content is not base64 text is an error instead of being
-/// skipped or read as empty.
+/// empty list. A listed file that cannot be read as text (a directory, a file over the 1 MB
+/// limit of the contents API, text that is not base64 or not UTF-8) is an error in both modes,
+/// with its reason: it is never judged as an empty file. With `strict`, more than
+/// [`MAX_WORKFLOWS`] workflow files or a listing entry without a path is an error too, instead
+/// of being skipped.
 fn read_workflows_with(
     get: &dyn Fn(&str) -> Result<Rest, GhError>,
     repo: &str,
     git_ref: Option<&str>,
     strict: bool,
 ) -> Result<Vec<(String, String)>, GhError> {
-    use base64::Engine;
     let at = git_ref
         .map(|r| format!("?ref={}", crate::rules::text::url_encode(r, false)))
         .unwrap_or_default();
@@ -268,28 +274,27 @@ fn read_workflows_with(
     for f in yml.into_iter().take(MAX_WORKFLOWS) {
         let name = f.get("name").and_then(Value::as_str).unwrap_or("");
         let path = f.get("path").and_then(Value::as_str).unwrap_or("");
-        if strict && path.is_empty() {
-            return Err(GhError::Shape(format!("workflow {name} has no path")));
+        if path.is_empty() {
+            if strict {
+                return Err(GhError::Shape(format!("workflow {name} has no path")));
+            }
+            // without a path the read would name the root of the repo, which has no text
+            continue;
         }
         // the path is a name from the server: encoded, so a `?` or a `#` in a file name cannot
         // name another ref or cut the request
         let path = crate::rules::text::url_encode(path, true);
         let r = get(&format!("repos/{repo}/contents/{path}{at}"))?;
-        let b64 = r.body.get("content").and_then(Value::as_str).unwrap_or("");
-        let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
-        let text = base64::engine::general_purpose::STANDARD
-            .decode(clean)
-            .ok()
-            .and_then(|b| String::from_utf8(b).ok());
-        let text = match text {
-            Some(t) => t,
-            None if strict => {
-                return Err(GhError::Shape(format!(
-                    "the content of workflow {name} is not base64 text"
-                )));
-            }
-            None => String::new(),
-        };
+        // the one decoder of repo files: a file without text is an error with its reason in
+        // both modes, so the judges never read it as an empty file
+        let text = super::api::contents::decode_contents(&r.body).map_err(|why| {
+            let hint = if why == NO_CONTENT {
+                NO_CONTENT_HINT
+            } else {
+                ""
+            };
+            GhError::Shape(format!("workflow {name} {why}{hint}"))
+        })?;
         out.push((name.to_string(), text));
     }
     Ok(out)
@@ -627,5 +632,107 @@ mod tests {
             let _ = c.definitions("o/r", None, false);
         });
         assert_eq!(got, vec!["repos/o/r/contents/.github/workflows"]);
+    }
+
+    /// `definitions` over a listing of one workflow file `x.yml` whose read answers `file`.
+    fn read_one(file: Value, strict: bool) -> Result<Vec<(String, String)>, GhError> {
+        let get = |p: &str| -> Result<Rest, GhError> {
+            let body = if p == "repos/o/r/contents/.github/workflows?ref=abc" {
+                json!([{"name": "x.yml", "path": ".github/workflows/x.yml", "type": "file"}])
+            } else {
+                assert_eq!(p, "repos/o/r/contents/.github/workflows/x.yml?ref=abc");
+                file.clone()
+            };
+            Ok(Rest {
+                etag: None,
+                link_next: None,
+                body,
+            })
+        };
+        OverGet(&get).definitions("o/r", Some("abc"), strict)
+    }
+
+    #[test]
+    fn a_workflow_file_without_text_is_an_error_with_its_reason_in_both_modes() {
+        let none = "workflow x.yml has no content (a directory, a submodule, or a file over the 1 MB limit of the contents API)";
+        let cases = [
+            // a directory named x.yml: the answer is its listing
+            (json!([{"name": "a.yml"}]), none),
+            // a file over 1 MB: GitHub sends no content
+            (
+                json!({"encoding": "none", "content": "", "size": 2_000_000}),
+                none,
+            ),
+            // a submodule: no content at all
+            (json!({"type": "submodule", "sha": "abc"}), none),
+            // not base64
+            (
+                json!({"encoding": "base64", "content": "***"}),
+                "workflow x.yml is not base64: ",
+            ),
+            // not UTF-8: the bytes ff fe
+            (
+                json!({"encoding": "base64", "content": "//4="}),
+                "workflow x.yml is not UTF-8: ",
+            ),
+        ];
+        for (file, want) in cases {
+            for strict in [true, false] {
+                let e = read_one(file.clone(), strict).unwrap_err().to_string();
+                let want = format!("unexpected GitHub answer: {want}");
+                assert!(e.starts_with(&want), "{file} strict={strict}: {e}");
+            }
+        }
+        // control: a text file, and an empty one, are read in both modes
+        for strict in [true, false] {
+            assert_eq!(
+                read_one(
+                    json!({"encoding": "base64", "content": "b246IHB1c2gK\n"}),
+                    strict
+                )
+                .unwrap(),
+                vec![("x.yml".to_string(), "on: push\n".to_string())]
+            );
+            assert_eq!(
+                read_one(json!({"encoding": "base64", "content": ""}), strict).unwrap(),
+                vec![("x.yml".to_string(), String::new())]
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_workflow_directory_is_no_workflow_and_an_entry_without_a_path_is_skipped() {
+        let log: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        let get = |p: &str| -> Result<Rest, GhError> {
+            log.borrow_mut().push(p.to_string());
+            if p == "repos/m/r/contents/.github/workflows" {
+                return Err(GhError::Http {
+                    status: 404,
+                    message: "Not Found".into(),
+                    accepted_permissions: None,
+                });
+            }
+            Ok(Rest {
+                etag: None,
+                link_next: None,
+                body: json!([{"name": "x.yml"}]),
+            })
+        };
+        for strict in [true, false] {
+            assert_eq!(
+                OverGet(&get).definitions("m/r", None, strict).unwrap(),
+                vec![]
+            );
+        }
+        // not strict: the entry without a path is left out, with no read of the repo root
+        log.borrow_mut().clear();
+        assert_eq!(
+            OverGet(&get).definitions("o/r", None, false).unwrap(),
+            vec![]
+        );
+        assert_eq!(*log.borrow(), vec!["repos/o/r/contents/.github/workflows"]);
+        // strict: it is an error
+        let e = OverGet(&get).definitions("o/r", None, true).unwrap_err();
+        assert!(e.to_string().ends_with("workflow x.yml has no path"), "{e}");
     }
 }

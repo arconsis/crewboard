@@ -213,4 +213,58 @@ mod tests {
             .is_ok()
         );
     }
+
+    /// A workflow file over 1 MB next to one that covers crew branches: the judge refuses and
+    /// the check warns, both with the reason, never with the file read as empty.
+    #[test]
+    fn a_workflow_file_without_text_refuses_the_judge_and_warns_with_its_reason() {
+        use base64::Engine;
+        let get = |p: &str| -> Result<Rest, GhError> {
+            let path = p.split('?').next().unwrap_or("");
+            let body = match path {
+                "repos/o/r/contents/.github/workflows" => serde_json::json!([
+                    {"name": "big.yml", "path": ".github/workflows/big.yml", "type": "file"},
+                    {"name": "ci.yml", "path": ".github/workflows/ci.yml", "type": "file"}
+                ]),
+                "repos/o/r/contents/.github/workflows/big.yml" => {
+                    serde_json::json!({"encoding": "none", "content": "", "size": 2_000_000})
+                }
+                "repos/o/r/contents/.github/workflows/ci.yml" => serde_json::json!({
+                    "content": base64::engine::general_purpose::STANDARD.encode(CREW_PUSH)
+                }),
+                "repos/o/r" => serde_json::json!({"default_branch": "main"}),
+                "repos/o/r/branches/main" => serde_json::json!({"protected": false}),
+                "repos/o/r/rules/branches/main" => serde_json::json!([]),
+                _ => panic!("unexpected read {p}"),
+            };
+            Ok(Rest {
+                etag: None,
+                link_next: None,
+                body,
+            })
+        };
+        let why = "workflow big.yml has no content (a directory, a submodule, or a file over the 1 MB limit of the contents API)";
+        let r = judge_no_run(
+            &OverGet(&get),
+            "o/r",
+            "abc",
+            "crew/a/1-x",
+            "main",
+            &["docs/a.md".to_string()],
+            &[],
+        );
+        assert_eq!(
+            r,
+            Err(format!(
+                "the workflows of o/r cannot be read (unexpected GitHub answer: {why})"
+            ))
+        );
+        let w = check_repos(&OverGet(&get), &["o/r".to_string()], "crew/");
+        assert_eq!(
+            w,
+            format!(
+                "warning: cannot read the workflows of o/r (unexpected GitHub answer: {why}); check by hand that CI runs for crew/** and pull_request\n"
+            )
+        );
+    }
 }
