@@ -1,7 +1,7 @@
 //! `audit` (owner, spec/cli#commands): reads every comment of the initiative's repos and lists what
 //! the signed comments show. See [`crate::audit`] for what counts.
 
-use super::{Ctx, Global, World, load_world, new_owner_client, resolve_board_config};
+use super::{Backend, Ctx, Global, World, load_world, resolve_board_config};
 use crate::audit::{
     BoardAgent, BoardTicket, BoardView, FindingKind, Report, audit, reported_events,
 };
@@ -42,10 +42,10 @@ pub fn parse_since(s: &str, now: i64) -> CbResult<i64> {
 
 pub fn run(g: &Global, json_out: bool, since: Option<&str>) -> CbResult<String> {
     let cfg = resolve_board_config(g)?;
-    let client = new_owner_client()?;
+    let backend = Backend::owner()?;
     let now = now_epoch();
     let since = since.map(|s| parse_since(s, now)).transpose()?;
-    let ctx = Ctx::load(client, cfg, g.dir()?)?;
+    let ctx = Ctx::load(backend, cfg, g.dir()?)?;
     let world = load_world(&ctx, &[], &mut crate::state::StateCache::default())?;
     super::require_maintainer(&ctx, "may run the audit")?;
     let mut comments = Vec::new();

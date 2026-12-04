@@ -8,7 +8,7 @@ use std::process::Command;
 
 /// `file_token` (the token of the env file of the agent), else the token from the environment,
 /// else from `gh auth token` (spec/overview#build-and-distribution). The caller
-/// (`ctx::new_client`) stops first when the env file did not load, so that no variable and no
+/// (`ctx::backend`, `Backend::agent`) stops first when the env file did not load, so that no variable and no
 /// `gh` takes its place, and when an agent dir has no token (`agent_env::check_token_source`).
 pub fn resolve_token(file_token: Option<&str>) -> Result<Token, GhError> {
     if let Some(t) = file_token {
@@ -44,7 +44,7 @@ pub const TEST_GH_AUTH_TOKEN_ENV: &str = "CREWBOARD_TEST_GH_AUTH_TOKEN";
 
 /// The token of an owner command outside an agent dir (spec/identity#author-and-signature):
 /// `env_file_token` (the token of `--env-file`), else the owner's own `gh auth token`.
-/// `GH_TOKEN` and `GITHUB_TOKEN` are ignored. The caller (`ctx::new_owner_client`) stops first
+/// `GH_TOKEN` and `GITHUB_TOKEN` are ignored. The caller (`ctx::backend`, `Backend::owner`) stops first
 /// when the env file did not load, keeps the agent order in an agent dir and prints the note.
 pub fn resolve_owner_token(env_file_token: Option<&str>) -> Result<Token, GhError> {
     if let Some(t) = env_file_token {

@@ -9,7 +9,7 @@
 //! token of the root owner may run `add` and `remove` (`maintainer-needs-root-owner`). `list`
 //! only reads.
 
-use super::{Ctx, Global, load_world, new_owner_client, require_root_owner, resolve_board_config};
+use super::{Backend, Ctx, Global, load_world, require_root_owner, resolve_board_config};
 use crate::backend::identity::Identity;
 use crate::base::ids;
 use crate::clock::format_ts;
@@ -61,9 +61,9 @@ fn refused(rule: crate::base::ids::RuleId, m: String) -> CbError {
 /// `maintainer add <login>`: read the user id, check the login, post the add comment.
 pub fn add(g: &Global, login: &str) -> CbResult<String> {
     let cfg = resolve_board_config(g)?;
-    let client = new_owner_client()?;
-    require_root_owner(&client, &cfg, "adds a maintainer")?;
-    let ctx = Ctx::load(client, cfg, g.dir()?)?;
+    let backend = Backend::owner()?;
+    require_root_owner(backend.client(), &cfg, "adds a maintainer")?;
+    let ctx = Ctx::load(backend, cfg, g.dir()?)?;
     let world = load_world(&ctx, &[], &mut StateCache::default())?;
     if let Some(why) = refuse_login(&ctx.cfg, &world.reg, login) {
         return Err(refused(ids::MAINTAINER_LOGIN_REFUSED, why));
@@ -117,9 +117,9 @@ pub fn add(g: &Global, login: &str) -> CbResult<String> {
 /// `maintainer remove <login>`: post the remove comment for the open stretch of the login.
 pub fn remove(g: &Global, login: &str) -> CbResult<String> {
     let cfg = resolve_board_config(g)?;
-    let client = new_owner_client()?;
-    require_root_owner(&client, &cfg, "removes a maintainer")?;
-    let ctx = Ctx::load(client, cfg, g.dir()?)?;
+    let backend = Backend::owner()?;
+    require_root_owner(backend.client(), &cfg, "removes a maintainer")?;
+    let ctx = Ctx::load(backend, cfg, g.dir()?)?;
     load_world(&ctx, &[], &mut StateCache::default())?;
     let group = ctx.cfg.maintainers();
     let Some(m) = group
@@ -173,7 +173,7 @@ pub fn remove(g: &Global, login: &str) -> CbResult<String> {
 /// `maintainer list`: the root owner, the maintainers now and the removed ones.
 pub fn list(g: &Global) -> CbResult<String> {
     let cfg = resolve_board_config(g)?;
-    let ctx = Ctx::load(new_owner_client()?, cfg, g.dir()?)?;
+    let ctx = Ctx::load(Backend::owner()?, cfg, g.dir()?)?;
     load_world(&ctx, &[], &mut StateCache::default())?;
     let group = ctx.cfg.maintainers();
     let now = crate::clock::now_epoch();

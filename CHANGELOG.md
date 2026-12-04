@@ -15,6 +15,12 @@ Changed:
   agent config, the join body (`item=<id>`), the state file and the JSON output of `status` keep
   their shape. Tests that were written before the change pin the stored text. No behaviour
   changes.
+- Code: a context loads only from a `Backend` (`src/ctx/backend.rs`): the client of a command
+  and the order its token came from. Only `Backend::agent` (env file, else `GH_TOKEN` /
+  `GITHUB_TOKEN`, else `gh auth token`) and `Backend::owner` (`--env-file`, else the own `gh`
+  login) make one, so no context holds a client from another source. Layering tests fix the
+  places that turn a token into a client and, per file, the calls of each order. No behaviour
+  changes.
 
 ## v0.20.2 (2026-12-04)
 

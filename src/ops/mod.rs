@@ -60,7 +60,7 @@ use crate::error::{CbError, CbResult};
 
 // The contexts live in `crate::ctx` (below the commands); the commands keep the short paths.
 pub use crate::ctx::{
-    AgentCtx, Ctx, Global, IdentityMode, World, judge_agent, judge_agent_account,
+    AgentCtx, Backend, Ctx, Global, IdentityMode, World, judge_agent, judge_agent_account,
     judge_agent_token, judge_owner, load_world, new_client, new_owner_client, require_agent,
     require_maintainer, require_root_owner,
 };
@@ -71,7 +71,7 @@ pub use crate::ctx::{
 pub(crate) fn open_reader(g: &Global) -> CbResult<Ctx> {
     match AgentCtx::load(g) {
         Ok(ac) => Ok(ac.ctx),
-        Err(_) => Ctx::load(new_client()?, resolve_board_config(g)?, g.dir()?),
+        Err(_) => Ctx::load(Backend::agent()?, resolve_board_config(g)?, g.dir()?),
     }
 }
 

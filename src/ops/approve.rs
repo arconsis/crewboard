@@ -7,7 +7,7 @@
 //! GitHub login that wrote the join (`login=`). A join of the owner's account is refused on a
 //! board with a crew login (agents may not act as the owner).
 
-use super::{Ctx, Global, World, load_world, new_owner_client, resolve_board_config};
+use super::{Backend, Ctx, Global, World, load_world, resolve_board_config};
 use crate::backend::identity::Identity;
 use crate::base::ids;
 use crate::board::{FieldValue, ItemRef, OptionInfo};
@@ -229,8 +229,7 @@ fn crew_of(world: &World) -> Vec<CrewMember> {
 pub fn run(g: &Global, name: &str, role: Role) -> CbResult<Approval> {
     let name = AgentName::parse(name)?;
     let cfg = resolve_board_config(g)?;
-    let client = new_owner_client()?;
-    let mut ctx = Ctx::load(client, cfg, g.dir()?)?;
+    let mut ctx = Ctx::load(Backend::owner()?, cfg, g.dir()?)?;
     let world = load_world(&ctx, &[], &mut StateCache::default())?;
     // the group of this registry read decides (spec/security-details#maintainers)
     super::require_maintainer(&ctx, "may approve")?;

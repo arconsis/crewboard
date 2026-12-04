@@ -1,7 +1,7 @@
 //! `join` (spec/board#lifecycle, spec/board#item-ids-are-the-source-of-truth): create the key, the
 //! agent item and the signed join request.
 
-use super::{Ctx, Global, World, load_world, new_client, say};
+use super::{Backend, Ctx, Global, World, load_world, say};
 use crate::backend::hosting::Hosting;
 use crate::backend::identity::Identity;
 use crate::base::ids;
@@ -200,14 +200,14 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
     let name = AgentName::parse(a.name)?;
     let runtime = a.runtime.label(a.model);
     let cd = g.dir()?;
-    let client = new_client()?;
-    let (cfg, board_sha) = board_config_of(g, &client, a.repo)?;
+    let backend = Backend::agent()?;
+    let (cfg, board_sha) = board_config_of(g, backend.client(), a.repo)?;
     let existing = cd.load_agent(&cfg.initiative).ok();
     // the consent of an existing config, or the flag of this run. Only the board key makes a
     // trial; a crew board (with or without crew_login) ignores the consent.
     let consent = existing.as_ref().is_some_and(|e| e.insecure_one_account)
         || (g.insecure_one_account && cfg.insecure_one_account);
-    super::require_agent(&client, &cfg)?;
+    super::require_agent(backend.client(), &cfg)?;
     check_one_agent_per_config(&cd, &cfg, &name)?;
     let (key, key_created) = load_or_create_key(&cd.key_path(&name))?;
     let key_line = public_line(&key, &name)?;
@@ -217,7 +217,7 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
     let host = a
         .host
         .map_or_else(|| name.host().to_string(), str::to_string);
-    let ctx = Ctx::load(client, cfg.clone(), cd.clone())?;
+    let ctx = Ctx::load(backend, cfg.clone(), cd.clone())?;
     let mut cache = StateCache::default();
     let world = load_world(
         &ctx,

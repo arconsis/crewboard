@@ -9,7 +9,7 @@
 
 use super::say::{require_approved, send_signed};
 use super::tickets::load_world_cached;
-use super::{AgentCtx, Ctx, Global, World, load_world, new_client, resolve_board_config};
+use super::{AgentCtx, Backend, Ctx, Global, World, load_world, resolve_board_config};
 use crate::base::ids;
 use crate::board::FieldValue;
 use crate::board::ItemRef;
@@ -353,9 +353,9 @@ pub fn set_own(ac: &AgentCtx, change: &Change) -> CbResult<String> {
 pub fn set_agent(g: &Global, agent: &str, change: &Change) -> CbResult<String> {
     let name = AgentName::parse(agent)?;
     let cfg = resolve_board_config(g)?;
-    let client = super::new_owner_client()?;
+    let backend = Backend::owner()?;
     let who = judge_target(Actor::Owner, name.as_str(), None)?;
-    let ctx = Ctx::load(client, cfg, g.dir()?)?;
+    let ctx = Ctx::load(backend, cfg, g.dir()?)?;
     let world = load_world(&ctx, &[], &mut crate::state::StateCache::default())?;
     super::require_maintainer(&ctx, "may set the profile of another agent")?;
     let entry = world.reg.agents.get(name.as_str()).ok_or_else(|| {
@@ -432,7 +432,7 @@ pub fn show(g: &Global, agent: Option<&str>, json_out: bool) -> CbResult<String>
         Err(_) => {
             let cfg = resolve_board_config(g)?;
             (
-                Ctx::load(new_client()?, cfg, g.dir()?)?,
+                Ctx::load(Backend::agent()?, cfg, g.dir()?)?,
                 crate::state::StateCache::default(),
                 None,
                 vec![],
