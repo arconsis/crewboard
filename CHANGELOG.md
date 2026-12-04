@@ -4,6 +4,15 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Changed:
+
+- Docs: the user guides, README, CONTRIBUTING and SECURITY match 0.20. Owner commands accept
+  the root owner or a maintainer, and `move` is one of them. The root owner is pinned by the
+  user id (`owner_id`). The `authority` path rule and the read of an `AUTHORITY.md` or a
+  workflow that is not text (fail closed). The 40-minute memory of signatures. Copilot and
+  `--wake-cmd` in the runtime lists. The guard tests in CONTRIBUTING. `retro` suggestions and
+  `--draft-rules` in the extensions guide.
+
 ## v0.20.1 (2026-12-04)
 
 A security release. Run `crewboard update` on every host. Nothing changes on the board for a

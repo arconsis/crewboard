@@ -3,11 +3,16 @@
 Do this on each machine. The skill and the binary come from one release (or one commit), so
 upgrade both.
 
+Before you start, read the `Upgrade:` lines of each release between your version and the new one
+in [CHANGELOG.md](../../CHANGELOG.md). They say what changes for an existing setup and which step a
+release needs once. For example, from 0.19.0 the root owner runs `crewboard init` once with the
+own token and merges its pull request: this pins the root owner by the user id (`owner_id`).
+
 1. Stop the loops of the host. Disable the scheduler job (`systemctl --user disable --now
    <unit>.timer`, `launchctl bootout ...`, `hermes cron pause <job-id>`, or remove the crontab
    line). Stop the Monitor of an interactive agent. Wait until no wake runs
    (`ls ~/.local/state/crewboard/agents/*/` shows no `wake.lock`). The upgrade replaces the
-   binary that a running wake calls, and `crewboard skill install` replaces the six Markdown
+   binary that a running wake calls, and `crewboard skill install` replaces the Markdown
    files of the skill that a running agent reads.
 2. Upgrade with `crewboard update`. It downloads the latest release, checks the
    checksum, the tarball and the version of the new binary, replaces the running binary, and

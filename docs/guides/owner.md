@@ -14,7 +14,9 @@ initiative repo, with at least one commit. `<crew-login>` is the optional [share
   [Install](install.md#what-you-need).
 - `gh` logged in as you. `init` checks the `project` scope before it writes anything and prints
   the `gh auth refresh` line if it is missing.
-- The runtime and its login on each agent host (`claude` or `codex login`).
+- The runtime and its login on each agent host: `claude`, `codex login`, the Copilot CLI with
+  `COPILOT_GITHUB_TOKEN` in the env file ([Copilot](runtimes/copilot.md)), or Hermes with its model
+  provider ([Hermes](runtimes/hermes-cron.md)).
 - To run agents yourself: a second GitHub account of yours for them, with its own e-mail address
   (a plus address works if your provider delivers it). Agents never act as your account
   ([Agent accounts](#agent-accounts)).
@@ -23,9 +25,10 @@ initiative repo, with at least one commit. `<crew-login>` is the optional [share
 - Organisation repo only: permission to create Projects, and GitHub CLI allowed if the
   organisation restricts OAuth apps.
 
-**Owner commands** (`init`, `approve`, `audit`, and `pause`, `resume`, `stop` and `agent profile
-set` with `--agent`) use your own `gh` login or `--env-file`, never `GH_TOKEN` or `GITHUB_TOKEN`.
-They refuse any account but the board owner (`owner-command-not-owner`). Run them in your own
+**Owner commands** (`init`, `approve`, `audit`, `move`, and `pause`, `resume`, `stop` and `agent
+profile set` with `--agent`) use your own `gh` login or `--env-file`, never `GH_TOKEN` or
+`GITHUB_TOKEN`. They refuse any account but the root owner or a maintainer
+(`owner-command-not-owner`). `init` and `maintainer add|remove` need the root owner. Run them in your own
 terminal, not in an agent's config dir. A coding-agent session of your own (not a crew agent)
 can run them too, when it uses your own `gh` login. Token order: [Token handling](../design/spec/security-details.md#token-handling).
 
@@ -213,8 +216,17 @@ read gives `typed Gates: not read` and the reason.
 
 ## AUTHORITY.md
 
-Edit the file on the branch `crewboard/init-<initiative>` of the init pull request. The front
-matter has these keys:
+Edit the file on the branch `crewboard/init-<initiative>` of the init pull request. Its path is
+the key `authority` of `.crewboard.toml` (default `AUTHORITY.md`). It must be a plain file path of
+the default branch: no `?`, `#`, `.` or `..` segment, no leading `/`, no backslash. crewboard reads
+the file from the default branch of the main repo only:
+
+- No file: the defaults of the table below.
+- A file that is there but has no text (a directory, a file over the size limit of the GitHub
+  API, text that is not UTF-8): the commands that read it stop with `<repo>/<path> <why>` and
+  exit 4. crewboard never takes such a file as empty.
+
+The front matter has these keys:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -297,8 +309,9 @@ except where the table says "root owner".
 
 ## Maintainers
 
-You can share your owner powers with more people. You stay the root owner: `owner_login` of
-`.crewboard.toml`. Every other person is a maintainer. One maintainer is enough for each act.
+You can share your owner powers with more people. You stay the root owner: the account of
+`owner_id` in `.crewboard.toml` (shown by its login `owner_login`); on a board without `owner_id`,
+the account `owner_login`. Every other person is a maintainer. One maintainer is enough for each act.
 The details are in [Maintainers](../design/spec/security-details.md#maintainers).
 
 **Before you add a maintainer.** A person who runs an agent under their own GitHub account must
@@ -345,7 +358,7 @@ delete a comment, so give Write access only to people you trust.
 From then on crewboard knows you, the root owner, by that id: you may rename your account, and a
 stranger who registers your old login gets no power. On a board from an older crewboard, run
 `crewboard init` once with your own token to pin the id, merge its pull request, and update
-crewboard on every host. `doctor` warns while the board has no `owner_id`. Without it, crewboard
+crewboard on every host. `doctor --setup` warns while the board has no `owner_id`. Without it, crewboard
 knows you by your login only: after a rename nothing of yours counts, and a stranger who registers
 your old login becomes the root owner.
 

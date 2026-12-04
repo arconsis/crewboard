@@ -53,7 +53,8 @@ step 6, by default.
   `crewboard doctor` shows the `gh` and `git` versions it found and whether the skill is installed.
 - `gh` logged in as you (`gh auth login`). `init` and `approve` need the `project` scope; they
   print the exact `gh auth refresh` line if it is missing.
-- On each agent host, a runtime (Claude Code or Codex) that you logged in once.
+- On each agent host, a runtime (Claude Code, Codex, Hermes or the Copilot CLI) that you logged in
+  once.
 - `tmux`, or any terminal that stays open, for the coordinator session.
 - A test repo with at least one commit and a CI workflow that runs a test. If the repo has no
   workflow, `init --with-ci` adds one. A six-line recipe for a test repo is in the

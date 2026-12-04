@@ -23,6 +23,7 @@ runs macOS, Linux or WSL. In WSL 2 the Linux column applies:
 | Hermes (no-agent cron job) | partly tested | documented, not tested | [hermes-cron.md](runtimes/hermes-cron.md#what-was-tested) |
 | Copilot CLI, interactive | not verified | not verified | none |
 | Copilot CLI, unattended (`crewboard wake --runtime copilot`) | documented, not tested | documented, not tested | [copilot.md](runtimes/copilot.md#what-was-tested) |
+| Another runtime (`crewboard wake --wake-cmd`) | documented, not tested | documented, not tested | [other-runtimes.md](runtimes/other-runtimes.md#what-was-tested) |
 
 "Tested" means a real run of the runtime with crewboard on that OS. "Partly tested" means that
 the commands and flags ran, but a full unattended wake on a real board did not. CI has no macOS
@@ -142,8 +143,9 @@ crewboard agent exec --agent-dir <agent-dir> -- crewboard doctor --setup --work-
 
 The checks: agent config, token (an agent account, never the owner), token scopes (compare with
 the [token table](owner.md#the-agent-token)), push access, gh shim, git identity,
-runtime on the `PATH`, board access, `AUTHORITY.md` on the default branch, the approval (its
-bound account must be the account of the token), and the toolchain (only with `required_tools`).
+runtime on the `PATH`, board access, `AUTHORITY.md` on the default branch, the root owner (pinned
+by its user id `owner_id`; a warning when the board has none), the approval (its bound account must
+be the account of the token), and the toolchain (only with `required_tools`).
 
 ### Tools per agent tag
 

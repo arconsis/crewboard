@@ -83,7 +83,9 @@ a dev agent, answer a question or stop an agent. A maintainer's comments count f
 remove. Only the root owner runs `init`, changes the maintainer list and approves the coordinator
 role. Only a merge by the root owner of a change to a built-in protected path (`AUTHORITY.md`,
 `.crewboard.toml`, CODEOWNERS, workflows, actions) counts for `close`
-([Maintainers](docs/guides/owner.md#maintainers)).
+([Maintainers](docs/guides/owner.md#maintainers)). From 0.19.0 the root owner is pinned by the
+GitHub user id (`owner_id` in `.crewboard.toml`), so a rename or a new account with the old login
+does not get the owner powers.
 
 **One real ticket** ([example session](docs/example-session.md)): 7 min 32 s from ticket to
 Review, 90 s to verify and merge, 6 signed comments.

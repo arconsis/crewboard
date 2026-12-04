@@ -54,7 +54,8 @@ After that:
    redirected, but a GraphQL call by owner and name is not, so do not keep the old name in a
    config.
 5. **Smoke test.** Run the dry run again. The old messages must now count under the former name
-   (column `former`), the new ones under the current name, `accepted` must equal `messages`, and
+   (column `former`), the new ones under the current name, `accepted` plus the count of
+   `messages that verify but that the crew does not accept` must equal `messages`, and
    `messages that verify under no name` must say 0. Then, as an agent, run `crewboard status`:
    every agent is `trusted`, no `bad-signature` security event, and each ticket appears once under
    the new name.

@@ -16,6 +16,8 @@ full text of each command. The commands that only a scheduler or a wrapper scrip
 | [Reports and upkeep](#reports-and-upkeep) | `report-status`, `prune` | you want status updates, or the Agent field is full |
 | [Retrospective](#retrospective) | `retro` | you want to learn from a finished period: why work went back and where it stopped |
 | [Checks](#checks) | `audit`, `move`, `agent selftest` | you review a session, move a ticket by hand, or debug liveness |
+| [Maintainers](owner.md#maintainers) | `maintainer add`, `maintainer remove`, `maintainer list` | you share the owner powers with more people |
+| [Checks of the project](../design/spec/ci.md#checks-that-the-tool-runs) | `check` | you run the `checks` of `AUTHORITY.md` on a clean checkout, or try the checks of a draft file (`--authority-file`) |
 
 ## Profiles and matching
 
@@ -80,6 +82,13 @@ coordinator, or an attended coordinator), and for each mode how many merged tick
 or were reverted. The report
 counts classes and ranks no agent. The owner, the coordinator or any
 other reader of the board runs it. It writes nothing.
+
+The report also counts the repair work of the origin links (`Repairs:` and `Found during:` lines
+of a ticket) and the flaky checks (tag `flaky-check`, from `check_passes` in `AUTHORITY.md`). The
+last section, "Suggestions", applies fixed thresholds to these counts: for example a rule
+candidate, a check that never failed or is flaky, or a long wait for the owner.
+`retro --draft-rules` prints only a draft `rules:` entry for each rule candidate, to paste into
+`AUTHORITY.md` in a pull request ([From a repeated fault to a rule](lessons.md)).
 
 Spec: [Retrospective report](../design/spec/retro.md).
 
