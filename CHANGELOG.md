@@ -60,6 +60,10 @@ Fixed:
 
 Changed:
 
+- Code: `doctor --setup` reads who the token belongs to through `Identity::me`, the same
+  `GET /user` with the same check of the login; it no longer parses the raw answer itself. A new
+  request trace of `doctor --setup` holds its calls. `doctor.rs` leaves the list of files
+  outside `src/github/` that name a GitHub call (6 to 5). No behaviour changes.
 - Code: the e-mail format of an account for commits (`<id>+<login>@users.noreply.github.com`)
   is `base::Login::noreply_email`, a pure function next to the compare of logins; it was in the
   GitHub API module. `agent add`, the gh shim and `doctor --setup` call it there. The ratchet

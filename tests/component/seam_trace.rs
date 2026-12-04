@@ -903,7 +903,7 @@ fn the_calls_of_doctor_readiness() {
     no_unhandled(&fake);
 }
 
-/// `doctor --setup` of a ready agent with its own account: it reads who the token belongs to
+/// `doctor --setup` of a ready agent on the shared agent account: it reads who the token belongs to
 /// (and the scopes from that answer), the push access, the board, AUTHORITY.md and the registry.
 /// The `gh` shim and git are local programs; the fakes are shell scripts, so the test runs on unix.
 #[cfg(unix)]
@@ -981,6 +981,12 @@ fn the_calls_of_doctor_setup() {
                 ],
             );
             assert_eq!(o.code, 0, "{}", o.all());
+            assert!(
+                o.stdout
+                    .contains("acts as fake-crew, the shared agent account"),
+                "{}",
+                o.all()
+            );
         },
     );
     no_unhandled(&fake);

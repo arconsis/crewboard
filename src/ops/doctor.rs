@@ -1028,8 +1028,7 @@ fn check_token(
         "run the check with the agent's environment: crewboard agent exec --agent-dir {dir} -- crewboard doctor --setup"
     );
     let token = new_client().and_then(|c| -> CbResult<_> {
-        let r = c.get("user")?;
-        let login = crate::github::parse_viewer_login(&r.body)?;
+        let login = c.me()?;
         Ok((c, login))
     });
     match token {

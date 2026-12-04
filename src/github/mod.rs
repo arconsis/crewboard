@@ -56,7 +56,7 @@ pub use crate::base::GhError;
 
 /// The `login` of a `GET /user` answer. A missing or empty login is a shape error: a check
 /// that cannot read the login must fail, never pass.
-pub fn parse_viewer_login(body: &Value) -> Result<String, GhError> {
+fn parse_viewer_login(body: &Value) -> Result<String, GhError> {
     match body.get("login").and_then(Value::as_str) {
         Some(l) if !l.is_empty() => Ok(l.to_string()),
         _ => Err(GhError::Shape("GET /user has no login".into())),
