@@ -730,7 +730,9 @@ fn owner_paths(seed: &[&str]) -> (Vec<String>, Vec<String>) {
             now - 1000 + i as i64,
         );
     }
-    let z = fake.joined_as("hermes@fake-z", "dev-z");
+    // z joins 10 s after the approvals of codex@fake-c and hermes@fake-b at any host speed, so
+    // its session window never covers them (a window starts at the first signed message)
+    let z = fake.joined_as_at("hermes@fake-z", "dev-z", now + 10);
     let from = fake.requests().len();
     let fp = fingerprint(z.key.public_key());
     let ts_re =
