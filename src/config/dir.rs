@@ -263,6 +263,30 @@ registry_issue = 2
         assert!(cd.load_agent("demo").unwrap().insecure_one_account);
     }
 
+    /// The item id of an agent is a plain string in the stored config, as every earlier version
+    /// wrote it, and a file of an earlier version reads back with it.
+    #[test]
+    fn the_item_id_is_a_plain_string_in_the_stored_agent_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let cd = ConfigDir(dir.path().to_path_buf());
+        let a = AgentConfig {
+            name: "claude@t1".into(),
+            runtime: "claude-code".into(),
+            host: "t1".into(),
+            item_id: "PVTI_x".into(),
+            board: BoardConfig::parse(GOOD).unwrap(),
+            tools: None,
+            board_sha: None,
+            loop_cfg: None,
+            wake: None,
+            insecure_one_account: false,
+        };
+        cd.save_agent(&a).unwrap();
+        let text = std::fs::read_to_string(cd.agent_config_path("demo")).unwrap();
+        assert!(text.lines().any(|l| l == "item_id = \"PVTI_x\""), "{text}");
+        assert_eq!(cd.load_agent("demo").unwrap(), a);
+    }
+
     #[test]
     fn agent_config_round_trip_and_auto_pick() {
         let dir = tempfile::tempdir().unwrap();
