@@ -350,6 +350,84 @@ mod tests {
         );
     }
 
+    /// A loopback server for the comment list of an issue: a request with `If-None-Match: "e1"`
+    /// gets a 304, any other one the list of one comment with the ETag `"e1"`. It records the
+    /// `If-None-Match` header of each request (`None`: not sent).
+    fn etag_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        std::thread::spawn(move || {
+            for conn in l.incoming() {
+                let Ok(mut c) = conn else { continue };
+                let mut buf = [0u8; 8192];
+                let n = c.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let tag = req.lines().find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("if-none-match")
+                        .then(|| v.trim().to_string())
+                });
+                let hit = tag.as_deref() == Some("\"e1\"");
+                seen2.lock().unwrap().push(tag);
+                let answer = if hit {
+                    "HTTP/1.1 304 Not Modified\r\netag: \"e1\"\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string()
+                } else {
+                    let body = json!([json_comment()]).to_string();
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\netag: \"e1\"\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                let _ = c.write_all(answer.as_bytes());
+            }
+        });
+        (port, seen)
+    }
+
+    #[test]
+    fn the_tag_of_an_earlier_read_is_sent_and_a_304_is_unchanged() {
+        let (port, seen) = etag_server();
+        let c = Client::with_base(
+            super::super::Token::new("secret-token-xyz"),
+            format!("http://127.0.0.1:{port}"),
+        )
+        .unwrap();
+        // without a tag: the list and its tag
+        match issue_comments(&c, "o/r", 2, None).unwrap() {
+            CommentsRead::Changed { comments, tag } => {
+                assert_eq!(comments.len(), 1);
+                assert_eq!(tag.as_deref(), Some("\"e1\""));
+            }
+            CommentsRead::Unchanged => panic!("no tag was sent"),
+        }
+        // with the tag: the header is sent and the 304 is "unchanged"
+        assert_eq!(
+            issue_comments(&c, "o/r", 2, Some("\"e1\"")).unwrap(),
+            CommentsRead::Unchanged
+        );
+        // the feed of the repo too; another tag reads the list
+        assert_eq!(
+            comments_since(&c, "o/r", 0, Some("\"e1\"")).unwrap(),
+            CommentsRead::Unchanged
+        );
+        assert!(matches!(
+            comments_since(&c, "o/r", 0, Some("\"old\"")).unwrap(),
+            CommentsRead::Changed { .. }
+        ));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                None,
+                Some("\"e1\"".to_string()),
+                Some("\"e1\"".to_string()),
+                Some("\"old\"".to_string())
+            ]
+        );
+    }
+
     #[test]
     fn the_history_of_a_node_names_each_editor_and_whether_it_is_complete() {
         let full = json!({

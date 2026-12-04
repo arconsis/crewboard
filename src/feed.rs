@@ -15,6 +15,46 @@ use crate::github::{
 };
 use crate::state::CachedComments;
 
+/// The comment reads of the backend that the feed makes. Every [`Record`] has them; a test gives
+/// a fake of these three reads only.
+trait CommentReads {
+    fn issue_comments(
+        &self,
+        repo: &str,
+        number: u64,
+        tag: Option<&str>,
+    ) -> Result<CommentsRead, GhError>;
+    fn comments_since(
+        &self,
+        repo: &str,
+        since_epoch: i64,
+        tag: Option<&str>,
+    ) -> Result<CommentsRead, GhError>;
+    fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, GhError>;
+}
+
+impl<R: Record> CommentReads for R {
+    fn issue_comments(
+        &self,
+        repo: &str,
+        number: u64,
+        tag: Option<&str>,
+    ) -> Result<CommentsRead, GhError> {
+        Record::issue_comments(self, repo, number, tag)
+    }
+    fn comments_since(
+        &self,
+        repo: &str,
+        since_epoch: i64,
+        tag: Option<&str>,
+    ) -> Result<CommentsRead, GhError> {
+        Record::comments_since(self, repo, since_epoch, tag)
+    }
+    fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, GhError> {
+        Record::comment_edits(self, node_ids)
+    }
+}
+
 /// The author of a comment whose account is deleted: unknown, never trusted.
 const UNKNOWN_AUTHOR: &str = "(unknown)";
 
@@ -72,7 +112,7 @@ pub fn resolve_owner_edits(
 }
 
 fn resolve_edits_in(
-    record: &dyn Record,
+    record: &dyn CommentReads,
     comments: &mut [Comment],
     maintainers: &crate::base::Named,
 ) -> CbResult<()> {
@@ -81,6 +121,9 @@ fn resolve_edits_in(
         .filter(|c| c.needs_editor_read(maintainers))
         .map(|c| c.node_id.clone())
         .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
     for h in record.comment_edits(&ids)? {
         let edits = edits_of(&h);
         for c in comments.iter_mut().filter(|c| c.node_id == h.node_id) {
@@ -112,7 +155,7 @@ pub fn feed_since(
 }
 
 fn feed_since_in(
-    record: &dyn Record,
+    record: &dyn CommentReads,
     repo: &str,
     since_epoch: i64,
     etag: Option<&str>,
@@ -144,7 +187,7 @@ pub fn feed_since_unresolved(
 }
 
 fn unresolved_in(
-    record: &dyn Record,
+    record: &dyn CommentReads,
     repo: &str,
     since_epoch: i64,
     etag: Option<&str>,
@@ -184,7 +227,7 @@ pub fn issue_comments(
 }
 
 fn issue_comments_in(
-    record: &dyn Record,
+    record: &dyn CommentReads,
     repo: &str,
     issue: u64,
     cache: Option<&CachedComments>,
@@ -459,7 +502,7 @@ mod tests {
     }
 
     /// A backend that answers the comment reads from memory: `Unchanged` for the tag `"x"`,
-    /// else the list `fresh`. It counts the reads and the tags it got; every other call panics.
+    /// else the list `fresh`. It counts the reads and the tags it got.
     struct FakeRecord {
         fresh: Vec<crate::backend::record::CommentData>,
         reads: std::cell::RefCell<Vec<Option<String>>>,
@@ -491,68 +534,7 @@ mod tests {
         }
     }
 
-    impl Record for FakeRecord {
-        fn issue(&self, _: &str, _: u64) -> Result<crate::backend::record::IssueInfo, GhError> {
-            unimplemented!()
-        }
-        fn create_issue(
-            &self,
-            _: &str,
-            _: &str,
-            _: &str,
-            _: &[&str],
-        ) -> Result<crate::backend::record::IssueInfo, GhError> {
-            unimplemented!()
-        }
-        fn set_issue_body(&self, _: &str, _: u64, _: &str) -> Result<(), GhError> {
-            unimplemented!()
-        }
-        fn reopen_issue(&self, _: &str, _: u64) -> Result<(), GhError> {
-            unimplemented!()
-        }
-        fn close_issue(
-            &self,
-            _: &str,
-            _: u64,
-            _: crate::backend::record::CloseReason,
-        ) -> Result<(), GhError> {
-            unimplemented!()
-        }
-        fn pulls_referring(
-            &self,
-            _: &str,
-            _: u64,
-        ) -> Result<crate::backend::record::ReferringPulls, GhError> {
-            unimplemented!()
-        }
-        fn issues_labelled(
-            &self,
-            _: &str,
-            _: &str,
-            _: crate::backend::record::IssueState,
-        ) -> Result<Vec<crate::backend::record::IssueSummary>, GhError> {
-            unimplemented!()
-        }
-        fn newest_closed_issues(
-            &self,
-            _: &str,
-            _: &str,
-            _: usize,
-        ) -> Result<Vec<crate::backend::record::IssueSummary>, GhError> {
-            unimplemented!()
-        }
-        fn label_exists(&self, _: &str, _: &str) -> bool {
-            unimplemented!()
-        }
-        fn create_label(&self, _: &str, _: &str, _: &str, _: &str) -> Result<(), GhError> {
-            unimplemented!()
-        }
-        fn add_label(&self, _: &str, _: u64, _: &str) -> Result<(), GhError> {
-            unimplemented!()
-        }
-        fn remove_label(&self, _: &str, _: u64, _: &str) -> Result<(), GhError> {
-            unimplemented!()
-        }
+    impl CommentReads for FakeRecord {
         fn issue_comments(
             &self,
             _: &str,
@@ -573,15 +555,6 @@ mod tests {
             self.edit_reads.set(self.edit_reads.get() + 1);
             Ok(Vec::new())
         }
-        fn post_comment(&self, _: &str, _: u64, _: &str) -> Result<PostedComment, GhError> {
-            unimplemented!()
-        }
-        fn edit_comment(&self, _: &str, _: u64, _: &str) -> Result<(), GhError> {
-            unimplemented!()
-        }
-        fn delete_comment(&self, _: &str, _: u64) -> Result<(), GhError> {
-            unimplemented!()
-        }
     }
 
     #[test]
@@ -594,7 +567,11 @@ mod tests {
         assert_eq!(got, cache.comments);
         assert_eq!(tag.as_deref(), Some("\"x\""));
         assert_eq!(*r.reads.borrow(), vec![Some("\"x\"".to_string())]);
-        assert_eq!(r.edit_reads.get(), 1, "one call, with no id: no request");
+        assert_eq!(
+            r.edit_reads.get(),
+            0,
+            "no edited maintainer comment: no read of the edits"
+        );
         // a full first page: the tag is not sent, the list is read again
         let r = FakeRecord::new();
         let (got, tag) = issue_comments_in(&r, "o/r", 2, Some(&cached(100)), &none).unwrap();
