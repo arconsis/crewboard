@@ -12,6 +12,11 @@ of the agent's own account or of the shared agent account.
 
 Fixed:
 
+- `doctor --setup` in a dir that is not a git checkout told the user to clone the repo into that
+  dir. The usual cause is a run from another dir, so the fix now says: run the check in the
+  checkout of the agent or name it with `--work-dir`, and clone only if the agent has no
+  checkout yet.
+
 - Security: `doctor --setup` checked the token of an agent by its login only, while every agent
   command also checks its user id. Examples: the token of a root owner or of a maintainer that
   renamed the account (the pinned `owner_id`, or the id of a maintainer in the registry issue).
