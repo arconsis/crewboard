@@ -189,7 +189,8 @@ belongs to in `feed.rs` and `selftest`, and the account read of `init --crew-log
 `src/github/setup.rs`).
 Every other read and every write still calls GitHub directly.
 `tests/layering.rs` lists the files outside `src/github/` that name a GitHub call; the list may
-only get shorter.
+only get shorter. A file that calls GitHub for another purpose is a named exception there, with
+its reason: `update_cmd.rs` has its own client for the release download of crewboard.
 
 - `src/github/mod.rs`: the client for GraphQL and REST.
   - A GraphQL answer with HTTP 200 and an `errors` array is a failure.

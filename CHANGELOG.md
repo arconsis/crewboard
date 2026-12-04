@@ -31,6 +31,11 @@ Fixed:
 
 Changed:
 
+- Tests: `update_cmd.rs` is a named exception of the layering test (`NOT_A_CREW_BACKEND`, with
+  its reason): it has its own client for the release download of crewboard, not the backend of
+  a crew, so it stays where it is. A second test fails when an exception has no reason or names
+  no GitHub call any more. The list of files outside `src/github/` that still name a GitHub call
+  went from 4 to 3. No behaviour changes.
 - Docs: the user guides, README, CONTRIBUTING and SECURITY match 0.20. Owner commands accept
   the root owner or a maintainer, and `move` is one of them. The root owner is pinned by the
   user id (`owner_id`). The `authority` path rule and the read of an `AUTHORITY.md` or a

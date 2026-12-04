@@ -1070,12 +1070,14 @@ fn github_call_marks(src: &str) -> Vec<&'static str> {
 /// repo root. The work on the backend seam (`docs/design/backend-contract.md`) moves these
 /// calls into `src/github/`. This list may only get shorter: a file that is not on it must not
 /// name a GitHub call, and a file that stopped must leave the list.
-const STILL_NAMES_GITHUB: &[&str] = &[
-    "src/board.rs",
-    "src/feed.rs",
-    "src/ops/selftest.rs",
+const STILL_NAMES_GITHUB: &[&str] = &["src/board.rs", "src/feed.rs", "src/ops/selftest.rs"];
+
+/// The files outside `src/github/` that call GitHub for another purpose than the backend of a
+/// crew, each with its reason. They stay where they are and are not on `STILL_NAMES_GITHUB`.
+const NOT_A_CREW_BACKEND: &[(&str, &str)] = &[(
     "src/ops/update_cmd.rs",
-];
+    "its own client for the release download of crewboard, not the backend of a crew",
+)];
 
 fn files_that_name_github() -> BTreeSet<String> {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1091,7 +1093,29 @@ fn files_that_name_github() -> BTreeSet<String> {
                 .to_string_lossy()
                 .replace('\\', "/")
         })
+        .filter(|p| !NOT_A_CREW_BACKEND.iter().any(|(e, _)| e == p))
         .collect()
+}
+
+#[test]
+fn each_named_exception_still_calls_github_and_has_a_reason() {
+    assert!(
+        NOT_A_CREW_BACKEND.windows(2).all(|w| w[0].0 < w[1].0),
+        "NOT_A_CREW_BACKEND must be sorted and unique"
+    );
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (path, why) in NOT_A_CREW_BACKEND {
+        assert!(!why.trim().is_empty(), "{path} has no reason");
+        assert!(
+            !STILL_NAMES_GITHUB.contains(path),
+            "{path} is a named exception and on STILL_NAMES_GITHUB"
+        );
+        let text = fs::read_to_string(base.join(path)).unwrap();
+        assert!(
+            !github_call_marks(&text).is_empty(),
+            "{path} names no GitHub call any more. Remove it from NOT_A_CREW_BACKEND"
+        );
+    }
 }
 
 #[test]
