@@ -314,7 +314,7 @@ fn find_merged_pr(
     for round in 0..2 {
         if round == 1 {
             // 2. the cross-references on the issue timeline
-            candidates = match ac.ctx.client.pulls_referring(&t.repo, t.issue) {
+            candidates = match ac.ctx.client().pulls_referring(&t.repo, t.issue) {
                 Ok(tl) => {
                     if tl.truncated {
                         why.push(format!(
@@ -662,7 +662,7 @@ fn finish_close(ac: &AgentCtx, t: &Ticket, end: &End<'_>) -> CbResult<String> {
     if let Some(reason) = end.end_issue.close_reason() {
         // The owner route (GitHub did not close the issue, because the PR has no closing
         // keyword), or a drop. A rerun after a failed post finds the issue closed and skips this.
-        ac.ctx.client.close_issue(&t.repo, t.issue, reason)?;
+        ac.ctx.client().close_issue(&t.repo, t.issue, reason)?;
     }
     let p = post(ac, t, to, Kind::Info, Re::None, end.note)?;
     super::set_select_status(ac, &t.item_id, end.to)?;

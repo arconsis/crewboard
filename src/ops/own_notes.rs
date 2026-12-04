@@ -521,7 +521,7 @@ pub(super) fn cycle_duty(
         .collect();
     for (t, board) in todo {
         let read = feed::issue_comments(
-            &ac.ctx.client,
+            ac.ctx.client(),
             &t.repo,
             t.issue,
             None,

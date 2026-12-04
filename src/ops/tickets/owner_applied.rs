@@ -144,7 +144,7 @@ fn read_text(
     path: &str,
     git_ref: &str,
 ) -> CbResult<Result<String, String>> {
-    let Some(f) = optional(ac.ctx.client.repo_file(
+    let Some(f) = optional(ac.ctx.client().repo_file(
         repo,
         &url_encode(path, true),
         Some(&url_encode(git_ref, false)),

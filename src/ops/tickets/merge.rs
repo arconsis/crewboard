@@ -608,7 +608,7 @@ fn read_merge(ac: &AgentCtx, l: &MergeLoad, pre: &MergePre) -> CbResult<MergeRea
             evidence: &pre.named.evidence,
             ignore: &pre.auth.ci_ignore,
         };
-        let (ci, run_findings) = fetch_ci(&ac.ctx.client, &q)?;
+        let (ci, run_findings) = fetch_ci(ac.ctx.client(), &q)?;
         if let Some(r) = run_findings.into_iter().next() {
             return Err(r.into());
         }
@@ -829,7 +829,7 @@ fn plan_mergeable(
         MERGEABLE_READS,
         || clock.sleep(MERGEABLE_WAIT),
         || -> CbResult<String> {
-            let r = ac.ctx.client.pull(&pr.repo, pr.number)?;
+            let r = ac.ctx.client().pull(&pr.repo, pr.number)?;
             Ok(r.mergeable_state.unwrap_or_default())
         },
     )?;
@@ -873,7 +873,11 @@ fn plan_merge(
     if let Some(action) = plan_mergeable(ac, l, &pre, &read, clock)? {
         return Ok(action);
     }
-    let head_repo = ac.ctx.client.pull(&read.pr.repo, read.pr.number)?.head_repo;
+    let head_repo = ac
+        .ctx
+        .client()
+        .pull(&read.pr.repo, read.pr.number)?
+        .head_repo;
     Ok(MergeAction::Merge(Box::new(merge_steps(&StepFacts {
         auth: &pre.auth,
         ticket_key: t.key(),
@@ -931,7 +935,7 @@ fn act_merge(
 fn put_merge(ac: &AgentCtx, s: &MergeSteps) -> CbResult<String> {
     let merged = match ac
         .ctx
-        .client
+        .client()
         .merge_pull(&s.pr_repo, s.pr_number, &s.sha, s.method)
     {
         Ok(commit) => commit,
@@ -955,7 +959,7 @@ fn put_merge(ac: &AgentCtx, s: &MergeSteps) -> CbResult<String> {
 /// The line of the answer about the branch, after the delete call if there is one.
 fn act_branch(ac: &AgentCtx, s: &MergeSteps) -> String {
     match &s.branch {
-        BranchStep::Delete(branch) => match ac.ctx.client.delete_branch(&s.pr_repo, branch) {
+        BranchStep::Delete(branch) => match ac.ctx.client().delete_branch(&s.pr_repo, branch) {
             Ok(BranchDelete::Deleted) => format!("branch {} deleted\n", s.head_ref),
             Ok(BranchDelete::NotSent(why)) => {
                 format!("warning: branch {} not deleted: {why}\n", s.head_ref)

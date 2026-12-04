@@ -281,7 +281,7 @@ fn read_done_ci(ac: &AgentCtx, l: &DoneLoad, pre: &DonePre, p: &DonePr) -> CbRes
             ignore: &pre.auth.ci_ignore,
             ..CiQuery::default()
         };
-        fetch_ci(&ac.ctx.client, &q).map(|(facts, _)| facts)?
+        fetch_ci(ac.ctx.client(), &q).map(|(facts, _)| facts)?
     } else {
         CiFacts::NoCi(vec![])
     };
@@ -307,7 +307,7 @@ fn read_done_ci(ac: &AgentCtx, l: &DoneLoad, pre: &DonePre, p: &DonePr) -> CbRes
     super::pr_evidence::check_same_pr(pr, &p.base, &pr.head_sha, &base_after.branch)?;
     // A warning only, never a refusal: an unreadable compare is skipped.
     let behind = in_initiative
-        .then(|| behind_by(&ac.ctx.client, &pr.repo, &p.base, &pr.head_sha))
+        .then(|| behind_by(ac.ctx.client(), &pr.repo, &p.base, &pr.head_sha))
         .flatten();
     Ok(DoneCi {
         ci,

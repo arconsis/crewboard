@@ -252,9 +252,8 @@ pub(super) fn write_order(
     order: i64,
     who: &WriteCtx,
 ) -> CbResult<()> {
-    ac.ctx
-        .board
-        .ensure_number_field(&ac.ctx.client, Field::Order)?;
+    let (board, client) = ac.ctx.board_and_client();
+    board.ensure_number_field(client, Field::Order)?;
     write_work(ac, item_id, Field::Order, FieldValue::Number(order), who)
 }
 

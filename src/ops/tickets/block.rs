@@ -220,7 +220,7 @@ pub fn ask(ac: &AgentCtx, issue_arg: &str, question: &str, anyway: bool) -> CbRe
     // ticket moves to Blocked; any other keeps its status. The cap ends in a question, not in
     // silence.
     if is_assignee {
-        ac.ctx.client.open_write_cap_escape();
+        ac.ctx.client().open_write_cap_escape();
     }
     let body = crate::unread::with_override(question.trim(), unread_line.as_deref());
     if moves_to.is_some() {

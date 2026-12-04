@@ -91,9 +91,9 @@ fn target<'a>(
 /// Write `State left` and `Doing left` on the item of the agent. `who` is the owner or the
 /// coordinator; the stopped agent cannot write its own item any more.
 fn mark_left(ctx: &Ctx, item_id: &crate::base::ItemId, who: Actor) -> CbResult<()> {
-    ctx.board.write_state(&ctx.client, item_id, State::Left)?;
+    ctx.board.write_state(ctx.client(), item_id, State::Left)?;
     ctx.board.write(
-        &ctx.client,
+        ctx.client(),
         ItemRef::agent(item_id),
         Field::Doing,
         FieldValue::Text("left"),
@@ -165,7 +165,7 @@ fn owner_stop(ctx: &Ctx, world: &crate::ctx::World, name: &AgentName) -> CbResul
     } else {
         let text = format!("/crew stop {name}");
         let (id, url) =
-            feed::post_comment(&ctx.client, ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
+            feed::post_comment(ctx.client(), ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
         format!(
             "owner command posted: {text} (comment {id}, {url}): the registry log records the stop\n"
         )

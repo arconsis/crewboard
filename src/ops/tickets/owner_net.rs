@@ -238,7 +238,7 @@ pub fn reopen(ac: &AgentCtx, world: &World, f: &Finding) -> CbResult<Reopened> {
     // Every write is skipped when it is in place: a write changes the board item, and the item
     // is judged again when it changes.
     if !t.info.open {
-        ac.ctx.client.reopen_issue(&t.repo, t.issue)?;
+        ac.ctx.client().reopen_issue(&t.repo, t.issue)?;
     }
     let label = if t
         .info

@@ -29,7 +29,7 @@ pub fn run(ac: &mut AgentCtx) -> CbResult<String> {
         ));
     }
     // The options as GitHub has them now.
-    let fresh = ac.ctx.board.read_options(&ac.ctx.client, Field::Agent)?;
+    let fresh = ac.ctx.board.read_options(ac.ctx.client(), Field::Agent)?;
     ac.ctx.board.cache_options(Field::Agent, fresh.clone());
     let options: Vec<OptionEntry> = fresh
         .iter()
@@ -98,9 +98,8 @@ pub fn run(ac: &mut AgentCtx) -> CbResult<String> {
         desired = merge_options(&current, &OptionChange::Remove { id: r.id.clone() })?;
     }
     let removing: Vec<String> = plan.remove.iter().map(|r| r.id.clone()).collect();
-    ac.ctx
-        .board
-        .write_options_removing(&ac.ctx.client, Field::Agent, &desired, &removing)?;
+    let (board, client) = ac.ctx.board_and_client();
+    board.write_options_removing(client, Field::Agent, &desired, &removing)?;
     for r in &plan.remove {
         out.push_str(&format!("removed option: {} (id {})\n", r.name, r.id));
     }

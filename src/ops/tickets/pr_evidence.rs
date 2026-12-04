@@ -96,7 +96,7 @@ pub(super) fn fetch_pr_based(
     repo: &str,
     number: u64,
 ) -> CbResult<(PrFacts, PrBase)> {
-    let Some(pr) = optional(ac.ctx.client.pull(repo, number))? else {
+    let Some(pr) = optional(ac.ctx.client().pull(repo, number))? else {
         return Err(CbError::refused(
             ids::EVIDENCE_PR_MISSING,
             format!("PR {repo}#{number} does not exist"),
@@ -148,7 +148,7 @@ pub(super) fn fetch_pr_files_upto(
 ) -> CbResult<PrFileList> {
     let listed = ac
         .ctx
-        .client
+        .client()
         .pull_files(repo, number, max.div_ceil(100).max(1))?;
     Ok(PrFileList {
         previous: listed
@@ -193,14 +193,14 @@ pub(super) fn files_hidden_by_base(
         Some(d) => d.clone(),
         None => ac
             .ctx
-            .client
+            .client()
             .default_branch_of(&pr.repo)?
             .ok_or_else(|| GhError::Shape(format!("{} names no default branch", pr.repo)))?,
     };
     if base.branch == default {
         return Ok(None);
     }
-    compare_files(&ac.ctx.client, &pr.repo, &default, sha).map(Some)
+    compare_files(ac.ctx.client(), &pr.repo, &default, sha).map(Some)
 }
 
 /// The refusal for a comparison with the default branch that may be cut: GitHub lists at most
@@ -376,7 +376,7 @@ pub(crate) fn judge_no_run_for(
         }
     };
     Ok(Some(crate::services::ci_triggers::judge_no_run(
-        &ac.ctx.client,
+        ac.ctx.client(),
         &pr.repo,
         sha,
         &pr.head_ref,

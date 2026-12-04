@@ -108,7 +108,7 @@ fn load_day(ac: &AgentCtx, world: &World, now: i64, cache: &mut StateCache) -> C
         });
         let etag = seen.as_ref().and_then(|s| s.etag.as_deref());
         let since = day_read_since(start);
-        let count = match crate::feed::feed_since_unresolved(&ac.ctx.client, repo, since, etag)? {
+        let count = match crate::feed::feed_since_unresolved(ac.ctx.client(), repo, since, etag)? {
             None => seen_count,
             Some(feed) => {
                 let memory = crate::protocol::replay::Seen::with_firsts(cache.signatures.firsts());
@@ -187,7 +187,7 @@ pub(crate) fn load_day_report(
     let mut report = crate::unattended::DayReport::default();
     for repo in &cfg.repos {
         let since = day_read_since(start);
-        let Some(feed) = crate::feed::feed_since_unresolved(&ac.ctx.client, repo, since, None)?
+        let Some(feed) = crate::feed::feed_since_unresolved(ac.ctx.client(), repo, since, None)?
         else {
             continue;
         };

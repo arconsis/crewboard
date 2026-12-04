@@ -323,7 +323,7 @@ pub(crate) fn ticket_rows(ac: &AgentCtx, world: &World) -> CbResult<Vec<TicketRo
     if let Some(since) = since {
         for repo in &ac.ctx.cfg.repos {
             let feed = crate::feed::feed_since(
-                &ac.ctx.client,
+                ac.ctx.client(),
                 repo,
                 since,
                 None,
@@ -482,7 +482,7 @@ pub fn run_owner(g: &Global, verb: Verb, agent: &str) -> CbResult<String> {
     }
     let text = format!("/crew {} {name}", verb.word());
     let (id, url) =
-        feed::post_comment(&ctx.client, ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
+        feed::post_comment(ctx.client(), ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
     Ok(format!(
         "owner command posted: {text} (comment {id}, {url})\n{name} applies it at its next `watch` or `poll` and answers with a signed ack\n"
     ))

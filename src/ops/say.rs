@@ -211,7 +211,7 @@ pub fn send_signed(
         },
         body,
     )?;
-    let (id, url) = feed::post_comment(&ac.ctx.client, repo, issue, &msg.to_comment())?;
+    let (id, url) = feed::post_comment(ac.ctx.client(), repo, issue, &msg.to_comment())?;
     // The one place that every signed post passes: a note of the coordinator on a ticket is
     // remembered here, so that its deletion is seen (spec/security-details#deleted-notes).
     super::own_notes::record(ac, &TicketRef::new(repo, issue), kind, body, id);
@@ -262,7 +262,7 @@ pub fn run(ac: &AgentCtx, a: SayArgs<'_>) -> CbResult<String> {
     // spec/events#unread-messages-on-a-ticket: refuse while a message for the sender is unread on
     // this ticket.
     let (comments, _) = feed::issue_comments(
-        &ac.ctx.client,
+        ac.ctx.client(),
         &tref.repo,
         tref.issue,
         None,

@@ -175,13 +175,13 @@ fn write_agent_fields(
         check_field_write(Item::Agent, f, &w)?;
     }
     let at = ItemRef::agent(item_id);
-    let put = |field, value| ctx.board.write(&ctx.client, at, field, value, &w);
-    let current = ctx.board.read_item(&ctx.client, item_id)?;
+    let put = |field, value| ctx.board.write(ctx.client(), at, field, value, &w);
+    let current = ctx.board.read_item(ctx.client(), item_id)?;
     if !approved {
         put(Field::Kind, FieldValue::Option("Agent"))?;
         if current.get(Field::State).is_none() {
             ctx.board
-                .write_state(&ctx.client, item_id, State::Requested)?;
+                .write_state(ctx.client(), item_id, State::Requested)?;
         }
         put(Field::Key, FieldValue::Text(key_line))?;
     }
@@ -229,7 +229,7 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
     )?;
     // the registry read knows the maintainer group: a join with the token of any login that the
     // root owner ever added is refused like one with the owner's (spec/security-details#maintainers)
-    super::require_agent(&ctx.client, &ctx.cfg)?;
+    super::require_agent(ctx.client(), &ctx.cfg)?;
     check_name_free(&world, &name, &key)?;
     let registered = world.reg.agents.get(name.as_str());
     let approved = registered.is_some_and(|e| e.approved());
@@ -238,7 +238,7 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
     let item_id = match &existing {
         Some(e) => e.item_id.clone(),
         None => ctx.board.add_draft(
-            &ctx.client,
+            ctx.client(),
             &format!("agent: {name}"),
             &format!("crewboard agent item of {name}"),
         )?,
@@ -261,7 +261,7 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
     // 2b. the facts of this host (spec/profiles#facts): never typed, detected here and at every
     // start
     let facts_out = {
-        let item = ctx.board.read_item(&ctx.client, &item_id).ok();
+        let item = ctx.board.read_item(ctx.client(), &item_id).ok();
         super::profile::write_facts(
             &ctx,
             name.as_str(),

@@ -186,7 +186,7 @@ pub(super) fn status_log_duty(
         // read or not, the note check of this cycle does not read it again
         out.read.insert(row.key());
         let read = feed::issue_comments(
-            &ac.ctx.client,
+            ac.ctx.client(),
             &row.repo,
             row.issue,
             None,

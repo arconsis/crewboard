@@ -95,18 +95,18 @@ pub fn run(g: &Global, issue: &str, status: &str, why: Option<&str>) -> CbResult
     let log = fold_ticket(&t.msgs);
     let p = plan(&key, from, to, &log.status, log.agent.as_deref(), t.agent())?;
     let text = move_text(to, why);
-    let (id, url) = feed::post_comment(&ctx.client, &tref.repo, tref.issue, &text)?;
+    let (id, url) = feed::post_comment(ctx.client(), &tref.repo, tref.issue, &text)?;
     let mut out = format!(
         "owner command posted: /crew move {} (comment {id}, {url})\n",
         to.name()
     );
     if !t.info.open {
-        ctx.client.reopen_issue(&tref.repo, tref.issue)?;
+        ctx.client().reopen_issue(&tref.repo, tref.issue)?;
         out.push_str(&format!("{key}: issue reopened\n"));
     }
     if let Some(a) = &p.set_agent {
         ctx.board.write(
-            &ctx.client,
+            ctx.client(),
             ItemRef::work(&t.item_id),
             Field::Agent,
             FieldValue::Option(a),
@@ -117,7 +117,7 @@ pub fn run(g: &Global, issue: &str, status: &str, why: Option<&str>) -> CbResult
     if p.write_status {
         // a failed write leaves the move in the log and the board behind it: `status` shows the
         // mismatch, and the same command again writes the field (only the comment repeats)
-        ctx.board.write_status(&ctx.client, &t.item_id, to)?;
+        ctx.board.write_status(ctx.client(), &t.item_id, to)?;
         out.push_str(&format!(
             "{key}: Status {} -> {}\n",
             raw.unwrap_or("empty"),

@@ -52,7 +52,7 @@ pub fn run(g: &Global, json_out: bool, since: Option<&str>) -> CbResult<String> 
     for repo in &ctx.cfg.repos {
         comments.extend(
             feed::feed_since(
-                &ctx.client,
+                ctx.client(),
                 repo,
                 0,
                 None,

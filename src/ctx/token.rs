@@ -180,8 +180,8 @@ pub fn judge_maintainer(
 /// and the user id come from the token (cached per client).
 pub fn require_maintainer(ctx: &super::Ctx, action: &str) -> CbResult<()> {
     judge_maintainer(
-        &ctx.client.me()?,
-        ctx.client.my_id()?,
+        &ctx.client().me()?,
+        ctx.client().my_id()?,
         &ctx.cfg.maintainers(),
         crate::clock::now_epoch(),
         crate::agent_env::owner_source(),

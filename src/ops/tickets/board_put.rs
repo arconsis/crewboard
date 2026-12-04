@@ -36,7 +36,10 @@ pub(super) fn put_on_board(
     // spec/board#authority: putting a ticket on the board is "creating" it; the owner may reserve
     // it.
     crate::ctx::load_authority(&ac.ctx)?.check_create_ticket()?;
-    let id = ac.ctx.board.add_issue_item(&ac.ctx.client, &info.node_id)?;
+    let id = ac
+        .ctx
+        .board
+        .add_issue_item(ac.ctx.client(), &info.node_id)?;
     // spec/board#item-ids-are-the-source-of-truth: the signed info comment records the id before
     // anything else is written.
     let posted = send_signed(

@@ -103,7 +103,7 @@ pub fn run(ac: &AgentCtx) -> CbResult<(SelftestResult, String)> {
         .unwrap_or_default()
         .to_string();
     let account_id = entry.and_then(crate::registry::AgentEntry::login_id);
-    super::judge_agent_account(&ac.ctx.client.viewer_login()?, &me, &account)?;
+    super::judge_agent_account(&ac.ctx.client().viewer_login()?, &me, &account)?;
     let gh_note = crate::agent_gh::check(
         &ac.ctx.cfg,
         &account,
@@ -111,7 +111,7 @@ pub fn run(ac: &AgentCtx) -> CbResult<(SelftestResult, String)> {
         &crate::agent_gh::ShellGh::from_env(),
     )?;
     let repo = ac.ctx.main_repo().to_string();
-    let issue = ensure_selftest_issue(&ac.ctx.client, &repo, &ac.ctx.cfg.initiative)?;
+    let issue = ensure_selftest_issue(ac.ctx.client(), &repo, &ac.ctx.cfg.initiative)?;
     // The cursor starts before the posts, so the cycle sees them whatever the clock skew.
     let cursor = Cursor::at(now_epoch() - 30);
     let (ping_id, forged_id) = post_probes(ac, &repo, issue)?;
@@ -121,7 +121,7 @@ pub fn run(ac: &AgentCtx) -> CbResult<(SelftestResult, String)> {
     // The forgery goes first: while it exists, the ping must still prove it
     // (spec/messages#selftest).
     for id in [forged_id, ping_id] {
-        if let Err(e) = feed::delete_comment(&ac.ctx.client, &repo, id) {
+        if let Err(e) = feed::delete_comment(ac.ctx.client(), &repo, id) {
             cleanup.push_str(&format!(" cleanup of comment {id} failed: {e};"));
         }
     }
@@ -159,7 +159,8 @@ fn post_probes(ac: &AgentCtx, repo: &str, issue: u64) -> CbResult<(u64, u64)> {
         },
         &format!("selftest forged message (wrong key) selftest={nonce}"),
     )?;
-    let (forged_id, _) = feed::post_comment(&ac.ctx.client, repo, issue, &forged_msg.to_comment())?;
+    let (forged_id, _) =
+        feed::post_comment(ac.ctx.client(), repo, issue, &forged_msg.to_comment())?;
     Ok((ping.id, forged_id))
 }
 
@@ -255,7 +256,7 @@ fn with_warnings(ac: &AgentCtx, line: String, gh_note: &str) -> String {
         .unwrap_or_default()
         .branch_prefix();
     let ci_warn =
-        crate::services::ci_triggers::check_repos(&ac.ctx.client, &ac.ctx.cfg.repos, &prefix);
+        crate::services::ci_triggers::check_repos(ac.ctx.client(), &ac.ctx.cfg.repos, &prefix);
     let line = if ci_warn.is_empty() {
         line
     } else {
@@ -263,7 +264,7 @@ fn with_warnings(ac: &AgentCtx, line: String, gh_note: &str) -> String {
     };
     // Built-in project workflows that write Status behind crewboard
     // (spec/board#built-in-project-workflows). `init` and `doctor --board` run this too.
-    let wf_warn = crate::builtin_workflows::check(&ac.ctx.client, &ac.ctx.board);
+    let wf_warn = crate::builtin_workflows::check(ac.ctx.client(), &ac.ctx.board);
     let line = if wf_warn.is_empty() {
         line
     } else {

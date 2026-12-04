@@ -80,7 +80,7 @@ fn read_feeds(ac: &AgentCtx, cursor: &Cursor, cache: &mut StateCache) -> CbResul
         let key = format!("feed:{repo}:{since}");
         let etag = cache.poll.etags.get(&key).cloned();
         let feed = feed::feed_since(
-            &ac.ctx.client,
+            ac.ctx.client(),
             repo,
             since,
             etag.as_deref(),
@@ -365,7 +365,7 @@ fn mark_automation(
         }) {
             continue;
         }
-        match automation_changed_status(&ac.ctx.client, &e.repo, e.issue) {
+        match automation_changed_status(ac.ctx.client(), &e.repo, e.issue) {
             Ok(Some(true)) => e.body = format!("{} {AUTOMATION_MARK}", e.body),
             Ok(_) => {}
             Err(err) => eprintln!(

@@ -697,12 +697,12 @@ fn retire_leftovers(owner: &Path) -> Result<(), String> {
                 .is_some_and(|(_, r)| r.starts_with(|c: char| c.is_ascii_digit()))
         };
         if made_by_a_run && is_finished_now(a, now, &ours) {
-            feed::post_comment(&ctx.client, &REPO, 2, &format!("/crew reject {name}"))
+            feed::post_comment(ctx.client(), &REPO, 2, &format!("/crew reject {name}"))
                 .map_err(|e| e.to_string())?;
             if let Some(item) = a["item_id"].as_str() {
                 let _ = ctx
                     .board
-                    .write_state(&ctx.client, &ItemId::from(item), State::Left);
+                    .write_state(ctx.client(), &ItemId::from(item), State::Left);
             }
         }
     }
@@ -783,12 +783,12 @@ fn retire_names(names: &[String], still_ours: &dyn Fn() -> bool) -> Result<(), S
             if !still_ours() {
                 return Ok(());
             }
-            feed::post_comment(&ctx.client, &REPO, 2, &format!("/crew reject {name}"))
+            feed::post_comment(ctx.client(), &REPO, 2, &format!("/crew reject {name}"))
                 .map_err(|e| e.to_string())?;
             if let Some(item) = a["item_id"].as_str() {
                 let _ = ctx
                     .board
-                    .write_state(&ctx.client, &ItemId::from(item), State::Left);
+                    .write_state(ctx.client(), &ItemId::from(item), State::Left);
             }
         }
     }
@@ -1117,7 +1117,7 @@ fn post_signed(
 }
 
 fn test_issue(ac: &AgentCtx) -> u64 {
-    ensure_selftest_issue(&ac.ctx.client, &REPO, "sandbox").unwrap()
+    ensure_selftest_issue(ac.ctx.client(), &REPO, "sandbox").unwrap()
 }
 
 /// `poll --json` for B. Returns the parsed object and the exit code.
@@ -1271,12 +1271,12 @@ fn it_new_item_is_readable_by_id_whether_or_not_the_listing_shows_it() {
     let mut c = Cleanup::new();
     let id = ctx
         .board
-        .add_draft(&ctx.client, "it-by-id", "integration test item")
+        .add_draft(ctx.client(), "it-by-id", "integration test item")
         .unwrap();
     c.items.push((ctx.board.project_id.clone(), id.to_string()));
     ctx.board
         .write(
-            &ctx.client,
+            ctx.client(),
             ItemRef::agent(&id),
             Field::Doing,
             FieldValue::Text("read me by id"),
@@ -1284,11 +1284,11 @@ fn it_new_item_is_readable_by_id_whether_or_not_the_listing_shows_it() {
         )
         .unwrap();
     // by id: immediately and always
-    let it = ctx.board.read_item(&ctx.client, &id).unwrap();
+    let it = ctx.board.read_item(ctx.client(), &id).unwrap();
     assert_eq!(it.get(Field::Doing), Some("read me by id"));
     assert_eq!(it.project_number, Some(sandbox().project));
     // the listing may or may not have it; crewboard must not depend on it
-    let listed = ctx.board.list_item_ids(&ctx.client).unwrap();
+    let listed = ctx.board.list_item_ids(ctx.client()).unwrap();
     let missing = missing_from_listing(std::slice::from_ref(&id), &listed);
     assert_eq!(missing.is_empty(), listed.contains(&id));
     eprintln!(
@@ -1298,7 +1298,7 @@ fn it_new_item_is_readable_by_id_whether_or_not_the_listing_shows_it() {
     // an unknown id is None, not an error
     let r = ctx
         .board
-        .read_items(&ctx.client, &[ItemId::from("PVTI_doesnotexist")]);
+        .read_items(ctx.client(), &[ItemId::from("PVTI_doesnotexist")]);
     assert!(r.is_err() || r.unwrap()[0].is_none());
 }
 
@@ -1311,7 +1311,7 @@ fn it_adding_an_option_keeps_item_values_and_a_list_without_ids_is_refused() {
     let name = format!("it-scratch-{}", crewboard::clock::now_epoch());
     // a scratch single select, so that no real field is ever damaged
     let d = ctx
-        .client
+        .client()
         .graphql(
             "mutation($p:ID!,$n:String!){createProjectV2Field(input:{projectId:$p,dataType:SINGLE_SELECT,name:$n,singleSelectOptions:[{name:\"one\",color:BLUE,description:\"\"},{name:\"two\",color:GREEN,description:\"\"}]}){projectV2Field{... on ProjectV2SingleSelectField{id}}}}",
             json!({"p": ctx.board.project_id, "n": name}),
@@ -1325,17 +1325,18 @@ fn it_adding_an_option_keeps_item_values_and_a_list_without_ids_is_refused() {
     c.fields.push(field_id.clone());
     let item = ctx
         .board
-        .add_draft(&ctx.client, "it-option-survival", "x")
+        .add_draft(ctx.client(), "it-option-survival", "x")
         .unwrap();
     c.items
         .push((ctx.board.project_id.clone(), item.to_string()));
-    ctx.board.reload(&ctx.client).unwrap();
+    let (board, client) = ctx.board_and_client();
+    board.reload(client).unwrap();
     // the value of a scratch field: a raw write (the crew writer takes crew fields only)
     let two = ctx.board.fields[&name]
         .option_id("two")
         .unwrap()
         .to_string();
-    ctx.client
+    ctx.client()
         .graphql(
             "mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}",
             json!({"p": ctx.board.project_id, "i": item, "f": field_id, "o": two}),
@@ -1355,9 +1356,9 @@ fn it_adding_an_option_keeps_item_values_and_a_list_without_ids_is_refused() {
         },
     )
     .unwrap();
-    let after = ctx
-        .board
-        .write_options(&ctx.client, Scratch(&name), &merged)
+    let (board, client) = ctx.board_and_client();
+    let after = board
+        .write_options(client, Scratch(&name), &merged)
         .unwrap();
     assert_eq!(after.len(), 3);
     for b in &before {
@@ -1375,12 +1376,15 @@ fn it_adding_an_option_keeps_item_values_and_a_list_without_ids_is_refused() {
 
     // 2. a list that drops an earlier id is refused BEFORE any write
     let lossy: Vec<_> = merged.iter().filter(|d| d.name != "one").cloned().collect();
-    let e = ctx
-        .board
-        .write_options(&ctx.client, Scratch(&name), &lossy)
+    let (board, client) = ctx.board_and_client();
+    let e = board
+        .write_options(client, Scratch(&name), &lossy)
         .unwrap_err();
     assert!(e.to_string().contains("option-id-lost"), "{e}");
-    let still = ctx.board.read_options(&ctx.client, Scratch(&name)).unwrap();
+    let still = ctx
+        .board
+        .read_options(ctx.client(), Scratch(&name))
+        .unwrap();
     assert_eq!(
         still.len(),
         3,
@@ -1390,7 +1394,7 @@ fn it_adding_an_option_keeps_item_values_and_a_list_without_ids_is_refused() {
     // 3. control: the raw write without ids DOES clear the value, so the
     //    check above guards against something real
     let f = ctx.board.field(Scratch(&name)).unwrap().clone();
-    ctx.client
+    ctx.client()
         .graphql(
             "mutation($f:ID!){updateProjectV2Field(input:{fieldId:$f,singleSelectOptions:[{name:\"one\",color:BLUE,description:\"\"},{name:\"two\",color:GREEN,description:\"\"},{name:\"three\",color:GRAY,description:\"\"},{name:\"four\",color:GRAY,description:\"\"}]}){projectV2Field{... on ProjectV2SingleSelectField{id}}}}",
             json!({"f": f.id}),
@@ -1434,10 +1438,10 @@ fn setup_coordinator() {
                 ));
             }
             if a["role"] == "coordinator" && a["rejected"] == false && name != c_name() {
-                feed::post_comment(&ctx.client, &REPO, 2, &format!("/crew reject {name}"))
+                feed::post_comment(ctx.client(), &REPO, 2, &format!("/crew reject {name}"))
                     .map_err(|e| e.to_string())?;
                 if let Some(item) = a["item_id"].as_str() {
-                    let _ = ctx.board.write_state(&ctx.client, &ItemId::from(item), State::Left);
+                    let _ = ctx.board.write_state(ctx.client(), &ItemId::from(item), State::Left);
                 }
             }
         }
@@ -1522,7 +1526,7 @@ fn item_of(c: &mut Cleanup, o: &Out) -> String {
 fn field_of(item: &str, field: Field) -> Option<String> {
     let ctx = owner_ctx();
     ctx.board
-        .read_item(&ctx.client, &ItemId::from(item))
+        .read_item(ctx.client(), &ItemId::from(item))
         .unwrap()
         .get(field)
         .map(str::to_string)
@@ -1540,7 +1544,7 @@ impl FieldName for Scratch<'_> {
 /// The value of a scratch field on an item.
 fn scratch_value(ctx: &Ctx, item: &str, name: &str) -> Option<String> {
     ctx.board
-        .read_item(&ctx.client, &ItemId::from(item))
+        .read_item(ctx.client(), &ItemId::from(item))
         .unwrap()
         .fields
         .get(name)

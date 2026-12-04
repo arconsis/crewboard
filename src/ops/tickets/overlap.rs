@@ -49,7 +49,7 @@ pub(super) fn names_paths(body: &str) -> bool {
 /// item deleted after the rows were read) answers the whole read with an error: such ids are
 /// dropped, and the read is repeated once without them.
 fn read_bodies(ac: &AgentCtx, ids: &[crate::base::ItemId]) -> CbResult<Vec<Option<IssueBody>>> {
-    let (board, client) = (&ac.ctx.board, &ac.ctx.client);
+    let (board, client) = (&ac.ctx.board, ac.ctx.client());
     match board.read_issue_bodies(client, ids) {
         Err(CbError::Network(GhError::GraphQl(m))) if !unresolvable_ids(&m).is_empty() => {
             let gone = unresolvable_ids(&m);

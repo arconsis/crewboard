@@ -250,14 +250,14 @@ fn perform_split(ac: &mut AgentCtx, p: &SplitPlan) -> CbResult<String> {
 fn ensure_new_issue(ac: &AgentCtx, p: &SplitPlan, done: &mut Done) -> CbResult<IssueInfo> {
     Ok(match p.existing {
         Some(m) => {
-            let i = fetch_issue(&ac.ctx.client, &p.repo, m)?;
+            let i = fetch_issue(ac.ctx.client(), &p.repo, m)?;
             done.before.push("exists".into());
             i
         }
         None => {
             let i = ac
                 .ctx
-                .client
+                .client()
                 .create_issue(&p.repo, &p.title, &p.body, &[WORK_LABEL])?;
             done.now.push("created".into());
             i
@@ -276,7 +276,7 @@ fn link_old_body(ac: &AgentCtx, p: &SplitPlan, new_key: &str, done: &mut Done) -
         old_body.push('\n');
     }
     old_body.push_str(&format!("\n{}\n", split_line(new_key, &p.title)));
-    ac.ctx.client.set_issue_body(&p.repo, p.n, &old_body)?;
+    ac.ctx.client().set_issue_body(&p.repo, p.n, &old_body)?;
     done.now.push("linked".into());
     Ok(())
 }
@@ -293,7 +293,7 @@ fn queue_new_ticket(
     let status = ac
         .ctx
         .board
-        .read_item(&ac.ctx.client, item_id)?
+        .read_item(ac.ctx.client(), item_id)?
         .get(Field::Status)
         .and_then(Status::parse_board);
     let queued = if matches!(status, Some(Status::Backlog | Status::Ready) | None) {
@@ -360,7 +360,7 @@ fn find_split_issue(
 ) -> CbResult<Option<u64>> {
     let list = ac
         .ctx
-        .client
+        .client()
         .issues_labelled(repo, WORK_LABEL, IssueState::Open)?;
     let back = format!("Split from: {old_key}");
     Ok(list

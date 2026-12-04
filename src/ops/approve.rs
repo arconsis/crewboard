@@ -87,7 +87,7 @@ fn agent_facts(world: &World) -> BTreeMap<String, AgentFacts> {
 /// the `Agent` value of every listed item (one GraphQL read per 100 items) and plans the
 /// prune; with too few free options it refuses with `agent-field-full`.
 pub fn plan_agent_option(ctx: &mut Ctx, world: &World, name: &str) -> CbResult<AgentOptionPlan> {
-    let fresh: Vec<OptionInfo> = ctx.board.read_options(&ctx.client, Field::Agent)?;
+    let fresh: Vec<OptionInfo> = ctx.board.read_options(ctx.client(), Field::Agent)?;
     ctx.board.cache_options(Field::Agent, fresh);
     let current = ctx.board.field(Field::Agent)?.entries();
     let mut plan = AgentOptionPlan {
@@ -101,7 +101,7 @@ pub fn plan_agent_option(ctx: &mut Ctx, world: &World, name: &str) -> CbResult<A
         return Ok(plan);
     }
     let need = plan.current.len() + 1 - OPTION_LIMIT;
-    let values = ctx.board.list_select_values(&ctx.client, Field::Agent)?;
+    let values = ctx.board.list_select_values(ctx.client(), Field::Agent)?;
     let mut used_ids = BTreeSet::new();
     let mut used_names = BTreeSet::new();
     for v in &values {
@@ -156,11 +156,11 @@ pub fn apply_agent_option(ctx: &mut Ctx, plan: AgentOptionPlan) -> CbResult<Agen
     )?;
     desired.retain(|d| d.id.as_ref().is_none_or(|id| !removing.contains(id)));
     if removing.is_empty() {
-        ctx.board
-            .write_options(&ctx.client, Field::Agent, &desired)?;
+        let (board, client) = ctx.board_and_client();
+        board.write_options(client, Field::Agent, &desired)?;
     } else {
-        ctx.board
-            .write_options_removing(&ctx.client, Field::Agent, &desired, &removing)?;
+        let (board, client) = ctx.board_and_client();
+        board.write_options_removing(client, Field::Agent, &desired, &removing)?;
     }
     for (o, why) in &plan.prune {
         lines.push(format!(
@@ -234,7 +234,7 @@ pub fn run(g: &Global, name: &str, role: Role) -> CbResult<Approval> {
     // the group of this registry read decides (spec/security-details#maintainers)
     super::require_maintainer(&ctx, "may approve")?;
     if role == Role::Coordinator {
-        check_coordinator_approver(&ctx.client.me()?, ctx.client.my_id()?, &ctx.cfg)?;
+        check_coordinator_approver(&ctx.client().me()?, ctx.client().my_id()?, &ctx.cfg)?;
     }
     let entry = world.reg.agents.get(name.as_str()).ok_or_else(|| {
         CbError::refused(
@@ -330,7 +330,7 @@ pub fn run(g: &Global, name: &str, role: Role) -> CbResult<Approval> {
     let mut out = String::new();
     if already.is_none() {
         let (id, url) = feed::post_comment(
-            &ctx.client,
+            ctx.client(),
             ctx.main_repo(),
             ctx.cfg.registry_issue,
             &approve_text(&name, role, &fp, join.item_id.as_str(), &join.login),
@@ -359,7 +359,7 @@ pub fn run(g: &Global, name: &str, role: Role) -> CbResult<Approval> {
         ..WriteCtx::by(Actor::Owner)
     };
     ctx.board.write(
-        &ctx.client,
+        ctx.client(),
         ItemRef::agent(&join.item_id),
         Field::Role,
         FieldValue::Option(match role {
@@ -370,7 +370,7 @@ pub fn run(g: &Global, name: &str, role: Role) -> CbResult<Approval> {
     )?;
     if state == Some(State::Requested) || state.is_none() {
         ctx.board
-            .write_state(&ctx.client, &join.item_id, State::Approved)?;
+            .write_state(ctx.client(), &join.item_id, State::Approved)?;
     }
     out.push_str(&format!(
         "{name} approved as {}; key {fp} and account {} are frozen; State=approved\n",
