@@ -229,10 +229,8 @@ fn refused(e: GhError, declared: bool) -> Result<RawRead, GhError> {
 /// At most this many workflow files are read.
 const MAX_WORKFLOWS: usize = 40;
 
-/// The reason of the decoder for an answer without text, and what it means for a workflow.
-const NO_CONTENT: &str = "has no content";
-const NO_CONTENT_HINT: &str =
-    " (a directory, a submodule, or a file over the 1 MB limit of the contents API)";
+/// What the reason [`super::api::contents::NO_CONTENT`] of the decoder means for a workflow.
+const NO_CONTENT_HINT: &str = " (a directory, a submodule, a symlink that is not to a file, or a file over the 1 MB limit of the contents API)";
 
 /// Read the workflow files of a repo through the contents API over any GET function, at
 /// `git_ref` (a SHA; `None`: the default branch). A repo without `.github/workflows` gives an
@@ -288,7 +286,7 @@ fn read_workflows_with(
         // the one decoder of repo files: a file without text is an error with its reason in
         // both modes, so the judges never read it as an empty file
         let text = super::api::contents::decode_contents(&r.body).map_err(|why| {
-            let hint = if why == NO_CONTENT {
+            let hint = if why == super::api::contents::NO_CONTENT {
                 NO_CONTENT_HINT
             } else {
                 ""
@@ -654,7 +652,7 @@ mod tests {
 
     #[test]
     fn a_workflow_file_without_text_is_an_error_with_its_reason_in_both_modes() {
-        let none = "workflow x.yml has no content (a directory, a submodule, or a file over the 1 MB limit of the contents API)";
+        let none = "workflow x.yml has no content (a directory, a submodule, a symlink that is not to a file, or a file over the 1 MB limit of the contents API)";
         let cases = [
             // a directory named x.yml: the answer is its listing
             (json!([{"name": "a.yml"}]), none),
@@ -665,6 +663,11 @@ mod tests {
             ),
             // a submodule: no content at all
             (json!({"type": "submodule", "sha": "abc"}), none),
+            // a symlink that is not to a file: its target, no content
+            (json!({"type": "symlink", "target": "../x"}), none),
+            // a null content, and base64 without content
+            (json!({"encoding": "base64", "content": null}), none),
+            (json!({"encoding": "base64"}), none),
             // not base64
             (
                 json!({"encoding": "base64", "content": "***"}),

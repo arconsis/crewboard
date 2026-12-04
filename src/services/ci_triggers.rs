@@ -243,7 +243,7 @@ mod tests {
                 body,
             })
         };
-        let why = "workflow big.yml has no content (a directory, a submodule, or a file over the 1 MB limit of the contents API)";
+        let why = "workflow big.yml has no content (a directory, a submodule, a symlink that is not to a file, or a file over the 1 MB limit of the contents API)";
         let r = judge_no_run(
             &OverGet(&get),
             "o/r",

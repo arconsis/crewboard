@@ -82,7 +82,7 @@ pub trait Checks {
     /// The files of `repo` that define its checks, each with its name and its text, at the
     /// commit `at` (`None`: the default branch). A repo without such files gives an empty list.
     /// At most a fixed number of files is read. A file that cannot be fetched, or that cannot be
-    /// read as text (no content, not base64, not UTF-8), is always an error with its reason.
+    /// read as text, is always an error with its reason.
     /// With `strict`, more files than the limit or an entry without a path is an error too;
     /// without it, the files past the limit and such entries are left out.
     fn definitions(
