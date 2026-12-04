@@ -1258,6 +1258,49 @@ fn an_agent_without_a_readable_key_is_unknown_after_the_account_check() {
     assert!(matches!(why("acc-a"), Some(Why::WrongAccount { login }) if login == "acc-b"));
 }
 
+/// A signed message counts only unedited: an edit by its author, by another account or by an
+/// editor that is not known ([`crate::comments::Editors::Unknown`]) all refuse it.
+#[test]
+fn a_signed_message_counts_only_unedited_whoever_edited_it() {
+    use super::{Copies, Joins, Why, check};
+    use crate::comments::{Editor, Edits};
+    use crate::protocol::header::Message;
+    let key = generate_key().unwrap();
+    let cfg = crew_cfg(None);
+    let why = |c: &Comment| {
+        let m = Message::parse(&c.body).unwrap();
+        check(c, m, &cfg, &NoKey, Joins::InRegistry, Copies::ByReader)
+            .err()
+            .map(|r| r.why)
+    };
+    let fresh = msg(100, "acc-b", &key, "hermes@b").make();
+    let unknown = |e: Option<Edits>| {
+        let mut c = edited(fresh.clone());
+        c.author_id = Some(9);
+        c.edits = e;
+        c
+    };
+    for c in [
+        unknown(None),
+        unknown(Some(Edits {
+            author_id: Some(9),
+            editors: vec![Editor::unknown()],
+        })),
+        unknown(Some(Edits {
+            author_id: None,
+            editors: vec![Editor::new("acc-b", Some(9))],
+        })),
+        unknown(Some(Edits {
+            author_id: Some(9),
+            editors: vec![Editor::new("acc-b", Some(9))],
+        })),
+    ] {
+        assert!(matches!(why(&c), Some(Why::Edited)), "{:?}", c.edits);
+    }
+    // control: the same message unedited passes the edit rule and meets the next one
+    assert!(matches!(why(&fresh), Some(Why::UnknownSender)));
+}
+
 /// The replay of the registry log reads a `request` to the owner as a join and nothing else.
 /// That is right only while a left marker and a stopping notice are an `info`.
 #[test]

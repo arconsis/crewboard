@@ -2,13 +2,12 @@
 //!
 //! The plain comment type. `feed.rs` fills it from GitHub; `events.rs` and `registry.rs` read it.
 
-use crate::base::{GhError, TicketRef};
+use crate::base::TicketRef;
 use crate::clock::parse_ts;
 use crate::protocol::canonical::IssueRef;
 use crate::protocol::header::Message;
 use crate::protocol::replay::{Replay, check_window};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// The signed issue of a ticket. A repo without `/` gives an empty name, which no signature
 /// matches.
@@ -45,6 +44,40 @@ pub struct Comment {
     /// entry of an older binary (the key `editors`, logins only) has none, so it is read again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edits: Option<Edits>,
+}
+
+/// What a read knows about the edits of a comment ([`Comment::edit_facts`]). There is no
+/// default: each reader must handle every case, and an unknown editor is never the author.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditFacts {
+    /// The comment was never edited.
+    NotEdited,
+    /// The comment was edited, by these editors.
+    Edited(Editors),
+}
+
+/// Who edited a comment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Editors {
+    /// Every editor has the user id of the author.
+    OnlyAuthor,
+    /// An editor that is not the author: its login.
+    Other(String),
+    /// The editors are not known: not read, not named by the host, or without the ids that
+    /// prove the author. Counts as an edit by another account.
+    Unknown,
+}
+
+impl EditFacts {
+    /// `None` when the comment counts as the author's word: not edited, or edited by its author
+    /// only. Else the login of an editor that is not the author, or [`UNKNOWN_EDITOR`].
+    pub fn untrusted_editor(&self) -> Option<String> {
+        match self {
+            EditFacts::NotEdited | EditFacts::Edited(Editors::OnlyAuthor) => None,
+            EditFacts::Edited(Editors::Other(login)) => Some(login.clone()),
+            EditFacts::Edited(Editors::Unknown) => Some(UNKNOWN_EDITOR.to_string()),
+        }
+    }
 }
 
 /// The editor that stands for "GitHub did not name one" (deleted account, history cut off).
@@ -102,95 +135,44 @@ pub struct Edits {
 }
 
 impl Comment {
-    /// Build from one element of `GET /repos/{r}/issues/comments`. Every field that the
-    /// logic needs is checked; a missing one is a shape error, never a default.
-    pub fn from_json(v: &Value, repo: &str) -> Result<Self, GhError> {
-        let shape = |m: &str| GhError::Shape(format!("comment: {m}"));
-        let s = |k: &str| -> Result<String, GhError> {
-            v.get(k)
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .ok_or_else(|| shape(&format!("`{k}` missing")))
-        };
-        let id = v
-            .get("id")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| shape("`id` missing"))?;
-        let issue_url = s("issue_url")?;
-        let issue = issue_url
-            .rsplit('/')
-            .next()
-            .and_then(|n| n.parse::<u64>().ok())
-            .ok_or_else(|| shape("`issue_url` has no issue number"))?;
-        let created = s("created_at")?;
-        let updated = s("updated_at")?;
-        // A deleted user has `user: null`; the author is then unknown, never trusted.
-        let author = v
-            .pointer("/user/login")
-            .and_then(Value::as_str)
-            .unwrap_or("(unknown)")
-            .to_string();
-        Ok(Comment {
-            id,
-            repo: repo.to_string(),
-            issue,
-            author,
-            author_id: v.pointer("/user/id").and_then(Value::as_u64),
-            created_epoch: parse_ts(&created).ok_or_else(|| shape("bad created_at"))?,
-            updated_epoch: parse_ts(&updated).ok_or_else(|| shape("bad updated_at"))?,
-            created,
-            updated,
-            body: v
-                .get("body")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            url: v
-                .get("html_url")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            node_id: v
-                .get("node_id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            edits: None,
-        })
-    }
-
     /// A comment with `updated_at != created_at` was edited (spec/events#polling-and-rate-limits).
     pub fn edited(&self) -> bool {
         self.updated != self.created
     }
 
-    /// A comment of the root owner or of a maintainer is trusted when it was never edited, or
-    /// when its author made every edit (spec/security-details#edited-owner-comments). The rule
-    /// compares GitHub user ids, never logins: every editor must have the user id of the author.
-    /// The author id is the one of the read of the edits, and it must be the `author_id` of the
-    /// comment itself; a missing id on either side is no match (fail closed). `None`: trusted.
-    /// `Some(editor)`: the login of the first editor that is not the author, or
-    /// [`UNKNOWN_EDITOR`] when the edits were not read or the author has no id.
-    pub fn untrusted_owner_edit(&self) -> Option<String> {
+    /// What is known about the edits of this comment (spec/security-details#edited-owner-comments).
+    /// The rule compares user ids, never logins: every editor must have the user id of the
+    /// author. The author id is the one of the read of the edits, and it must be the `author_id`
+    /// of the comment itself; a missing id on either side is no match. Editors that were not
+    /// read, an empty list, an editor that the host did not name, or a missing id: the editors
+    /// are [`Editors::Unknown`] (fail closed).
+    pub fn edit_facts(&self) -> EditFacts {
         if !self.edited() {
-            return None;
+            return EditFacts::NotEdited;
         }
-        let unknown = || Some(UNKNOWN_EDITOR.to_string());
         let Some(edits) = &self.edits else {
-            return unknown();
+            return EditFacts::Edited(Editors::Unknown);
         };
         if edits.editors.is_empty() {
-            return unknown();
+            return EditFacts::Edited(Editors::Unknown);
         }
         let author = match (self.author_id, edits.author_id) {
             (Some(a), Some(b)) if a == b => a,
-            _ => return unknown(),
+            _ => return EditFacts::Edited(Editors::Unknown),
         };
-        edits
-            .editors
-            .iter()
-            .find(|e| e.id != Some(author))
-            .map(|e| e.login.clone())
+        EditFacts::Edited(match edits.editors.iter().find(|e| e.id != Some(author)) {
+            None => Editors::OnlyAuthor,
+            Some(e) if e.id.is_none() && e.login == UNKNOWN_EDITOR => Editors::Unknown,
+            Some(e) => Editors::Other(e.login.clone()),
+        })
+    }
+
+    /// A comment of the root owner or of a maintainer is trusted when it was never edited, or
+    /// when its author made every edit ([`Comment::edit_facts`]). `None`: trusted.
+    /// `Some(editor)`: the login of the first editor that is not the author, or
+    /// [`UNKNOWN_EDITOR`] when the editors are [`Editors::Unknown`].
+    pub fn untrusted_owner_edit(&self) -> Option<String> {
+        self.edit_facts().untrusted_editor()
     }
 
     /// Does the body start with the crew header? Such a comment is judged by its signature.
@@ -280,6 +262,62 @@ pub(crate) mod tests {
     /// one of an older binary without the optional fields. Both read back and write out
     /// byte-equal: the shape of the cache on disk does not change.
     #[test]
+    fn the_edit_facts_name_the_author_another_editor_or_unknown() {
+        let mut c = comment(1, "owner-login", "x");
+        c.author_id = Some(7);
+        assert_eq!(c.edit_facts(), EditFacts::NotEdited);
+        c.updated = "2026-10-15T14:09:00Z".into();
+        let with = |c: &Comment, author: Option<u64>, editors: Vec<Editor>| {
+            let mut c = c.clone();
+            c.edits = Some(Edits {
+                author_id: author,
+                editors,
+            });
+            c.edit_facts()
+        };
+        let unknown = EditFacts::Edited(Editors::Unknown);
+        // not read, nobody named, no id on either side, an editor the host did not name
+        assert_eq!(c.edit_facts(), unknown);
+        assert_eq!(with(&c, Some(7), vec![]), unknown);
+        assert_eq!(
+            with(&c, None, vec![Editor::new("owner-login", Some(7))]),
+            unknown
+        );
+        assert_eq!(
+            with(&c, Some(8), vec![Editor::new("owner-login", Some(7))]),
+            unknown
+        );
+        assert_eq!(
+            with(
+                &c,
+                Some(7),
+                vec![Editor::new("owner-login", Some(7)), Editor::unknown()]
+            ),
+            unknown
+        );
+        // the author only, and another account first
+        assert_eq!(
+            with(&c, Some(7), vec![Editor::new("owner-login", Some(7))]),
+            EditFacts::Edited(Editors::OnlyAuthor)
+        );
+        assert_eq!(
+            with(
+                &c,
+                Some(7),
+                vec![Editor::new("crew-bot", Some(9)), Editor::unknown()]
+            ),
+            EditFacts::Edited(Editors::Other("crew-bot".into()))
+        );
+        // the old rule text: the login, or (unknown)
+        assert_eq!(unknown.untrusted_editor().as_deref(), Some(UNKNOWN_EDITOR));
+        assert_eq!(
+            EditFacts::Edited(Editors::OnlyAuthor).untrusted_editor(),
+            None
+        );
+        assert_eq!(EditFacts::NotEdited.untrusted_editor(), None);
+    }
+
+    #[test]
     fn a_cached_comment_keeps_its_shape_on_disk() {
         let full = r#"{"id":99,"repo":"example-org/app","issue":2,"author":"owner-login","author_id":501,"created":"2026-10-15T14:00:00Z","updated":"2026-10-15T14:05:00Z","created_epoch":1760536800,"updated_epoch":1760537100,"body":"hello","url":"https://github.com/example-org/app/issues/2#issuecomment-99","node_id":"IC_99","edits":{"author_id":501,"editors":[{"login":"owner-login","id":501},{"login":"(unknown)"}]}}"#;
         let old = r#"{"id":7,"repo":"example-org/app","issue":2,"author":"dev-a","created":"2026-10-15T14:00:00Z","updated":"2026-10-15T14:00:00Z","created_epoch":1760536800,"updated_epoch":1760536800,"body":"b","url":""}"#;
@@ -321,51 +359,6 @@ pub(crate) mod tests {
         c.author_id = Some(777);
         assert!(!c.needs_editor_read(&named));
         assert!(!c.needs_editor_read(&crate::base::Named::logins_only(vec!["maint-a".into()])));
-    }
-
-    fn json_comment() -> Value {
-        json!({
-            "id": 99,
-            "issue_url": "https://api.github.com/repos/example-org/app/issues/2",
-            "html_url": "https://github.com/example-org/app/issues/2#issuecomment-99",
-            "user": {"login": "owner-login"},
-            "created_at": "2026-10-15T14:00:00Z",
-            "updated_at": "2026-10-15T14:00:00Z",
-            "body": "hello"
-        })
-    }
-
-    #[test]
-    fn parses_a_feed_element() {
-        let c = Comment::from_json(&json_comment(), "example-org/app").unwrap();
-        assert_eq!((c.id, c.issue), (99, 2));
-        assert_eq!(c.author, "owner-login");
-        assert!(!c.edited());
-        assert_eq!(c.issue_ref().to_string(), "example-org/app#2");
-        assert!(c.by("Owner-Login"));
-    }
-
-    #[test]
-    fn edited_is_updated_not_equal_created() {
-        let mut j = json_comment();
-        j["updated_at"] = json!("2026-10-15T14:09:00Z");
-        let c = Comment::from_json(&j, "a/b").unwrap();
-        assert!(c.edited());
-    }
-
-    #[test]
-    fn a_deleted_user_becomes_an_unknown_author_and_missing_fields_are_errors() {
-        let mut j = json_comment();
-        j["user"] = Value::Null;
-        assert_eq!(Comment::from_json(&j, "a/b").unwrap().author, "(unknown)");
-        for k in ["id", "issue_url", "created_at", "updated_at"] {
-            let mut j = json_comment();
-            j.as_object_mut().unwrap().remove(k);
-            assert!(Comment::from_json(&j, "a/b").is_err(), "{k}");
-        }
-        let mut j = json_comment();
-        j["issue_url"] = json!("https://api.github.com/x/issues/abc");
-        assert!(Comment::from_json(&j, "a/b").is_err());
     }
 
     #[test]
@@ -470,38 +463,6 @@ pub(crate) mod tests {
         // control: with no list the main repo refuses it too
         c.repo = "moved-org/moved-repo".into();
         assert!(c.verify(&msg, key.public_key(), &[]).is_err());
-    }
-
-    #[test]
-    fn the_issue_number_comes_from_the_issue_url_never_from_the_html_url() {
-        use crate::protocol::canonical::IssueRef;
-        use crate::protocol::names::{AgentName, Kind, Re, Timestamp, To};
-        use crate::protocol::signature::{Outgoing, generate_key, sign_message};
-        let key = generate_key().unwrap();
-        let sign_for = |n: u64| {
-            sign_message(
-                &key,
-                &IssueRef::new("Acme", "Widgets", n),
-                Outgoing {
-                    from: AgentName::parse("claude@host-a").unwrap(),
-                    to: To::Owner,
-                    kind: Kind::Info,
-                    re: Re::None,
-                    ts: Timestamp::parse("2026-10-15T14:00:00Z").unwrap(),
-                },
-                "hi",
-            )
-            .unwrap()
-        };
-        // `issue_url` says 2, the `html_url` says 9
-        let mut j = json_comment();
-        j["issue_url"] = json!("https://api.github.com/repos/acme/widgets/issues/2");
-        j["html_url"] = json!("https://github.com/Acme/Widgets/issues/9#issuecomment-1");
-        let c = Comment::from_json(&j, "acme/widgets").unwrap();
-        assert_eq!(c.issue, 2);
-        assert_eq!(c.reported_repo(), Some("Acme/Widgets"));
-        assert!(c.verify(&sign_for(2), key.public_key(), &[]).is_ok());
-        assert!(c.verify(&sign_for(9), key.public_key(), &[]).is_err());
     }
 
     #[test]

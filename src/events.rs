@@ -635,7 +635,7 @@ fn classify_owner(c: &Comment, env: &FilterEnv<'_>, in_registry: bool) -> Classi
     // An owner comment is the owner's word only if nobody else edited it
     // (spec/security-details#edited-owner-comments).
     // A maintainer comment counts only when its own author made every edit (spec/security-details#maintainers).
-    if let Some(editor) = c.untrusted_owner_edit() {
+    if let Some(editor) = c.edit_facts().untrusted_editor() {
         return security(
             c,
             Reason::Edited,

@@ -1,8 +1,8 @@
 //! The record: the threads that hold the signed messages (facts 1 to 7 of
 //! `docs/design/backend-contract.md`). This step has the issue itself: read one, create one,
 //! write its body, open it again, close it, the lists by label, the labels of an issue, and the
-//! pull requests that refer to it. The comments
-//! of an issue are not behind this trait yet.
+//! pull requests that refer to it, and the comments: the comments of one issue, the comment feed
+//! of a repo, the edit history of comments, and post, edit and delete of a comment.
 
 use crate::base::BackendError;
 
@@ -53,6 +53,71 @@ pub struct ReferringPulls {
     pub pulls: Vec<(String, u64)>,
     /// The history of the issue was too long to read whole: the newest references are missing.
     pub truncated: bool,
+}
+
+/// One comment of an issue as the host stores it. The two times are the text of the host and
+/// their Unix seconds; a read checks that both parse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentData {
+    pub id: u64,
+    pub issue: u64,
+    /// The login of the author; `None` for a deleted account.
+    pub author: Option<String>,
+    /// The user id of the author; `None` for a deleted account.
+    pub author_id: Option<u64>,
+    pub created: String,
+    pub updated: String,
+    pub created_epoch: i64,
+    pub updated_epoch: i64,
+    pub body: String,
+    /// The web address of the comment; empty when the host gives none.
+    pub url: String,
+    /// The id of the comment for the read of its edits; empty when the host gives none.
+    pub node_id: String,
+}
+
+/// A read of a comment list with the tag (ETag) of an earlier read. `Unchanged`: the list is as
+/// it was at that tag, and the read cost no request budget.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommentsRead {
+    Unchanged,
+    /// The whole list, in the order of the host, and the tag of this read.
+    Changed {
+        comments: Vec<CommentData>,
+        tag: Option<String>,
+    },
+}
+
+/// One account that edited a comment, as the host names it. `login` is `None` when the host
+/// named no account (a deleted account); `id` is `None` when it named no user id (a bot).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditorData {
+    pub login: Option<String>,
+    pub id: Option<u64>,
+}
+
+/// The edit history of one comment ([`Record::comment_edits`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditHistory {
+    /// The id of the comment (`CommentData::node_id`).
+    pub node_id: String,
+    /// The user id of the author as this read names it.
+    pub author_id: Option<u64>,
+    /// The last editor, then the editor of each recorded edit.
+    pub editors: Vec<EditorData>,
+    /// `false` when the history is longer than the read or the host did not give it: an edit by
+    /// an account that is not listed is possible.
+    pub complete: bool,
+}
+
+/// A comment that a post created.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostedComment {
+    pub id: u64,
+    /// The web address; empty when the host gives none.
+    pub url: String,
+    /// The creation time as the text of the host, when it gives one.
+    pub created: Option<String>,
 }
 
 /// The reads and the writes of an issue.
@@ -123,4 +188,41 @@ pub trait Record {
     /// Take the label `name` off issue `number`. A label that is not on the issue is no
     /// error: that is the wanted state.
     fn remove_label(&self, repo: &str, number: u64, name: &str) -> Result<(), BackendError>;
+
+    /// All comments of issue `number` of `repo`, oldest first. With `tag`, `Unchanged` when the
+    /// list did not change since the read that gave the tag. A list that is too long to read
+    /// whole is an error.
+    fn issue_comments(
+        &self,
+        repo: &str,
+        number: u64,
+        tag: Option<&str>,
+    ) -> Result<CommentsRead, BackendError>;
+
+    /// The comments of every issue of `repo` that changed at or after `since_epoch`, newest
+    /// change first. With `tag`, `Unchanged` as for [`Record::issue_comments`].
+    fn comments_since(
+        &self,
+        repo: &str,
+        since_epoch: i64,
+        tag: Option<&str>,
+    ) -> Result<CommentsRead, BackendError>;
+
+    /// The edit history of each comment of `node_ids`, in the order of the host. A comment that
+    /// the host does not return is left out. A failed read is an error.
+    fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, BackendError>;
+
+    /// Post a comment with `body` on issue `number` of `repo`. One request: no retry here.
+    fn post_comment(
+        &self,
+        repo: &str,
+        number: u64,
+        body: &str,
+    ) -> Result<PostedComment, BackendError>;
+
+    /// Replace the body of comment `id` of `repo`.
+    fn edit_comment(&self, repo: &str, id: u64, body: &str) -> Result<(), BackendError>;
+
+    /// Delete comment `id` of `repo`.
+    fn delete_comment(&self, repo: &str, id: u64) -> Result<(), BackendError>;
 }

@@ -15,6 +15,7 @@
 pub(crate) mod api;
 pub(crate) mod board;
 pub(crate) mod checks;
+pub(crate) mod comments;
 pub(crate) mod hosting;
 pub(crate) mod identity;
 pub(crate) mod paging;
