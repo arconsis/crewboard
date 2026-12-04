@@ -235,6 +235,7 @@ const TRACES: &[&str] = &[
     "close-owner-merge",
     "close-why",
     "doctor-readiness",
+    "doctor-setup",
     "done",
     "done-paths-ignored",
     "headless-merge-ci",
@@ -896,6 +897,89 @@ fn the_calls_of_doctor_readiness() {
         &[],
         || {
             let o = fake.run(dir.path(), &["doctor", "--readiness"]);
+            assert_eq!(o.code, 0, "{}", o.all());
+        },
+    );
+    no_unhandled(&fake);
+}
+
+/// `doctor --setup` of a ready agent with its own account: it reads who the token belongs to
+/// (and the scopes from that answer), the push access, the board, AUTHORITY.md and the registry.
+/// The `gh` shim and git are local programs; the fakes are shell scripts, so the test runs on unix.
+#[cfg(unix)]
+#[test]
+fn the_calls_of_doctor_setup() {
+    use std::os::unix::fs::PermissionsExt;
+    fn exe(path: &std::path::Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        let o = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", dir)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git {args:?}: {o:?}");
+    }
+    let crew = "fake-crew";
+    let fake = FakeBoard::new();
+    fake.set_viewer(crew);
+    fake.set_scopes("project, repo");
+    fake.set_file(REPO, "AUTHORITY.md", AUTHORITY);
+    let agent = fake.agent_as("claude@host-b", crewboard::rules::Role::Dev, crew);
+    let cd = crewboard::config::ConfigDir(agent.dir.clone());
+    let mut cfg = cd.load_agent(INITIATIVE).unwrap();
+    cfg.board.crew_login = Some(crew.into());
+    cfg.board.insecure_one_account = false;
+    cfg.runtime = "claude-code/test-model".into();
+    cd.save_agent(&cfg).unwrap();
+    std::fs::set_permissions(&agent.dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let env = agent.dir.join("agent.env");
+    let _ = std::fs::remove_file(&env);
+    std::fs::write(&env, "GH_TOKEN=ghp_faketoken\n").unwrap();
+    std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let shim = agent.dir.join("bin").join("gh");
+    exe(&shim, &format!("#!/bin/sh\necho {crew}\n"));
+    let work = tempfile::tempdir().unwrap();
+    git(work.path(), &["init", "-q"]);
+    git(work.path(), &["config", "user.name", crew]);
+    git(
+        work.path(),
+        &[
+            "config",
+            "user.email",
+            "2+fake-crew@users.noreply.github.com",
+        ],
+    );
+    let helper = format!("!{} auth git-credential", shim.display());
+    git(work.path(), &["config", "credential.helper", &helper]);
+    let home = tempfile::tempdir().unwrap();
+    exe(
+        &home.path().join(".local/bin/claude"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    let path = format!("{}:/usr/bin:/bin", agent.dir.join("bin").display());
+    let home = home.path().display().to_string();
+    traced(
+        || fake.requests(),
+        "doctor-setup",
+        &[],
+        || {
+            let o = fake.run_env(
+                &agent.dir,
+                work.path(),
+                &["doctor", "--setup"],
+                &[
+                    ("HOME", &home),
+                    ("PATH", &path),
+                    ("GIT_CONFIG_NOSYSTEM", "1"),
+                ],
+            );
             assert_eq!(o.code, 0, "{}", o.all());
         },
     );
