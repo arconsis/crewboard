@@ -763,7 +763,9 @@ pub fn judge_git(
     let Some(id) = id else {
         return fail(
             format!("{wd} is not a git checkout"),
-            format!("git clone https://github.com/{repo} {wd}, then run this check again"),
+            format!(
+                "run this check in the checkout of the agent, or name it with --work-dir <checkout>; if the agent has no checkout yet: git clone https://github.com/{repo} <checkout>"
+            ),
         );
     };
     let mut wrong = Vec::new();
@@ -1831,9 +1833,21 @@ mod tests {
                 "{fix}"
             );
         }
-        assert!(is_fail(&judge_git(
-            wd, None, "crew-bot", email, shim, "o/r"
-        )));
+        // no checkout: the fix first names the usual cause (another dir), then the clone
+        let CheckVerdict::Fail { fix, .. } = judge_git(wd, None, "crew-bot", email, shim, "o/r")
+        else {
+            panic!("a dir that is no checkout must fail");
+        };
+        assert!(
+            fix.starts_with(
+                "run this check in the checkout of the agent, or name it with --work-dir"
+            ),
+            "{fix}"
+        );
+        assert!(
+            fix.ends_with("git clone https://github.com/o/r <checkout>"),
+            "{fix}"
+        );
     }
 
     #[test]
