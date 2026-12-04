@@ -4,6 +4,12 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.20.2 (2026-12-04)
+
+A fix release. Run `crewboard update` on every host. Nothing changes on the board. `doctor
+--setup` now checks the agent token by login and by user id, as every agent command does; the
+note below names the case that fails now. The docs, the skill and the help texts match 0.20.
+
 Upgrade: the check `token` or `maintainer token` of `doctor --setup` can now fail (exit 2,
 `setup-incomplete`) for an agent dir that passed before. This is so for the token of a renamed
 root owner or maintainer. It is also so for a token without a user id on a board with a pinned
@@ -16,7 +22,6 @@ Fixed:
   dir. The usual cause is a run from another dir, so the fix now says: run the check in the
   checkout of the agent or name it with `--work-dir`, and clone only if the agent has no
   checkout yet.
-
 - Security: `doctor --setup` checked the token of an agent by its login only, while every agent
   command also checks its user id. Examples: the token of a root owner or of a maintainer that
   renamed the account (the pinned `owner_id`, or the id of a maintainer in the registry issue).
