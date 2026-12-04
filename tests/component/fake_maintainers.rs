@@ -716,10 +716,16 @@ fn close_counts_a_maintainer_merge_but_not_one_that_renames_a_trust_root_path() 
 /// the root owner first. Times, URLs of the fake and join keys are cut, as is the line of the
 /// group.
 fn owner_paths(seed: &[&str]) -> (Vec<String>, Vec<String>) {
-    let (fake, c, b) = crew();
+    // The audit text depends on the order of the registry comments of the agents: a session
+    // window starts at the first signed message of an agent. So the agents get fixed times,
+    // not the clock at each helper call. The join of hermes@fake-b is before the approval of
+    // codex@fake-c, and the join of hermes@fake-z is after both approvals, at any host speed.
+    let fake = FakeBoard::new();
+    let now = now_epoch();
+    let c = fake.agent_at("codex@fake-c", Role::Coordinator, now);
+    let b = fake.agent_at("hermes@fake-b", Role::Dev, now);
     let dir = fake.owner_dir();
     let d = dir.path();
-    let now = now_epoch();
     for (i, text) in seed.iter().enumerate() {
         fake.set_user_id("maint-q", 901);
         fake.comment_at(
@@ -730,8 +736,6 @@ fn owner_paths(seed: &[&str]) -> (Vec<String>, Vec<String>) {
             now - 1000 + i as i64,
         );
     }
-    // z joins 10 s after the approvals of codex@fake-c and hermes@fake-b at any host speed, so
-    // its session window never covers them (a window starts at the first signed message)
     let z = fake.joined_as_at("hermes@fake-z", "dev-z", now + 10);
     let from = fake.requests().len();
     let fp = fingerprint(z.key.public_key());
