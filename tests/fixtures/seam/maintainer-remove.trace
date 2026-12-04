@@ -1,0 +1,7 @@
+GET /user
+GET /users/fake-owner
+POST /graphql query organization doc=2858863472a25949 vars=[l,n]
+GET /repos/fake-owner/fake-repo/contents/AUTHORITY.md
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
+POST /repos/fake-owner/fake-repo/issues/1/comments body=[body]
+PATCH /repos/fake-owner/fake-repo/issues/comments/N body=[body]
