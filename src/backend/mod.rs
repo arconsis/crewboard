@@ -6,8 +6,15 @@
 
 pub mod board;
 pub mod checks;
+#[cfg(test)]
+mod contract_tests;
 pub mod hosting;
 pub mod identity;
+/// The memory backend: only in the unit tests of the crate, never in a release build.
+#[cfg(test)]
+pub(crate) mod memory;
+#[cfg(test)]
+mod memory_tests;
 pub mod record;
 
 use crate::base::BackendError;
