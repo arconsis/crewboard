@@ -1156,6 +1156,8 @@ fn only_the_board_calls_the_board_writes_of_the_backend() {
     ];
     let allowed = [
         "src/backend/board.rs",
+        // the memory backend implements the writes for the unit tests; it calls none of them
+        "src/backend/memory.rs",
         "src/board.rs",
         "src/github/board.rs",
     ];
@@ -1197,6 +1199,7 @@ fn only_the_board_calls_the_board_writes_of_the_backend() {
         deleters,
         [
             "src/backend/board.rs",
+            "src/backend/memory.rs",
             "src/builtin_workflows.rs",
             "src/github/board.rs"
         ],
@@ -1224,6 +1227,7 @@ fn only_the_board_calls_the_board_writes_of_the_backend() {
         posters,
         [
             "src/backend/board.rs",
+            "src/backend/memory.rs",
             "src/github/board.rs",
             "src/ops/report_status.rs"
         ],
@@ -1271,6 +1275,7 @@ fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
     assert_eq!(
         callers,
         [
+            "src/backend/memory.rs",
             "src/backend/record.rs",
             "src/github/record.rs",
             "src/ops/owner_move.rs",
@@ -1303,6 +1308,7 @@ fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
     assert_eq!(
         closers,
         [
+            "src/backend/memory.rs",
             "src/backend/record.rs",
             "src/github/record.rs",
             "src/ops/tickets/owner_merge.rs",
@@ -1331,6 +1337,7 @@ fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
     assert_eq!(
         labellers,
         [
+            "src/backend/memory.rs",
             "src/backend/record.rs",
             "src/github/record.rs",
             "src/labels.rs",
@@ -1691,5 +1698,78 @@ fn the_uses_of_the_concrete_client_of_a_context_only_go_down() {
     assert_eq!(
         n, CONCRETE_CLIENT_USES,
         "fewer uses of ctx.client() than before: lower CONCRETE_CLIENT_USES to {n}"
+    );
+}
+
+/// The modules of `src/backend/mod.rs` that only the unit tests may compile: the memory backend
+/// and its tests (plan section 8, rule 6: never in a release build).
+const TEST_ONLY_BACKEND_MODS: &[&str] = &["contract_tests", "memory", "memory_tests"];
+
+/// The modules of `names` that `text` declares without `#[cfg(test)]` on the line before, and
+/// the ones it does not declare at all.
+fn ungated_mods(text: &str, names: &[&str]) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    names
+        .iter()
+        .filter(|name| {
+            let decl = |l: &&str| {
+                l.strip_suffix(&format!("mod {name};"))
+                    .is_some_and(|vis| vis.is_empty() || vis.ends_with(' '))
+            };
+            let at: Vec<usize> = (0..lines.len()).filter(|&i| decl(&lines[i])).collect();
+            at.is_empty() || at.iter().any(|&i| i == 0 || lines[i - 1] != "#[cfg(test)]")
+        })
+        .map(|n| n.to_string())
+        .collect()
+}
+
+#[test]
+fn the_memory_backend_is_compiled_only_for_the_unit_tests() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = fs::read_to_string(base.join("src/backend/mod.rs")).unwrap();
+    assert_eq!(
+        ungated_mods(&text, TEST_ONLY_BACKEND_MODS),
+        Vec::<String>::new(),
+        "each of these modules of src/backend/mod.rs must be declared right under #[cfg(test)]"
+    );
+    // no production code outside the memory backend names it
+    assert_eq!(
+        files_naming(&["backend::memory", "MemoryBackend"]),
+        ["src/backend/memory.rs"],
+        "the production code of src/ that names the memory backend"
+    );
+}
+
+#[test]
+fn the_test_only_check_sees_a_planted_module_without_its_gate() {
+    let gated = "#[cfg(test)]\npub(crate) mod memory;\n";
+    assert!(ungated_mods(gated, &["memory"]).is_empty());
+    for planted in [
+        "pub(crate) mod memory;\n",
+        "#[cfg(test)]\n/// doc\npub(crate) mod memory;\n",
+        "#[cfg(feature = \"x\")]\nmod memory;\n",
+        "#[cfg(test)]\nmod memory;\nmod memory;\n",
+        "",
+    ] {
+        assert_eq!(
+            ungated_mods(planted, &["memory"]),
+            ["memory"],
+            "{planted:?}"
+        );
+    }
+    // another module with the same end of name is not the module
+    assert_eq!(
+        ungated_mods("#[cfg(test)]\nmod memory;\nmod in_memory;\n", &["memory"]),
+        Vec::<String>::new()
+    );
+    let in_tests =
+        "fn f() {}\n#[cfg(test)]\nmod tests {\n    use crate::backend::memory::MemoryBackend;\n}\n";
+    assert!(marks_in(in_tests, &["MemoryBackend"]).is_empty());
+    assert_eq!(
+        marks_in(
+            "use crate::backend::memory::MemoryBackend;\n",
+            &["MemoryBackend"]
+        ),
+        ["MemoryBackend"]
     );
 }

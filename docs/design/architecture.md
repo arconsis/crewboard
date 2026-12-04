@@ -191,6 +191,13 @@ the write access of the token to a repo, and the request budget. The compare of 
 user ids stays with the callers and in `base`. Not behind it yet: the read of who the token
 belongs to in `selftest`, and the account read of `init --crew-login` (through
 `src/github/setup.rs`).
+A second implementation of `BoardStore` and `Record` is the memory backend
+(`src/backend/memory.rs`). Only the unit tests of the crate compile it (`#[cfg(test)]`; a release
+build never has it, and `tests/layering.rs` checks the gate). It holds issues, comments and one
+board in maps, logs each call, and lets a test edit or delete a comment as another account or
+fail the next call. `src/backend/contract_tests.rs` runs one list of comment cases on it and on
+the GitHub adapter (on a loopback server), so the two cannot drift. It sits beside the HTTP fake
+of `tests/support`, which stays the proof of the adapter and of the binary.
 Every other read and every write still calls GitHub directly.
 `tests/layering.rs` lists the files outside `src/github/` that name a GitHub call; the list may
 only get shorter. A file that calls GitHub for another purpose is a named exception there, with

@@ -24,6 +24,10 @@ Changed:
 - Code: the client of a context is private (`Ctx::client()`); no code can replace the client
   of a loaded context. A layering test counts the uses of the concrete client outside `src/ctx/`
   and `src/github/`, and the count may only go down. No behaviour changes.
+- Tests: a memory backend (`src/backend/memory.rs`) implements `BoardStore` and `Record` for the
+  unit tests only; a release build does not have it. One list of comment cases runs on it and on
+  the GitHub adapter, so the two cannot drift. The first tests on it check the rules of `Board`
+  (a refused write sends nothing) and the edit checks of the feed. No behaviour changes.
 
 ## v0.20.2 (2026-12-04)
 

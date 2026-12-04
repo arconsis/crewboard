@@ -761,4 +761,113 @@ mod tests {
             );
         }
     }
+
+    /// The feed on the memory backend (`backend::memory`): a correct host, with comments that
+    /// accounts edit and delete behind the back of the crew.
+    mod on_memory {
+        use super::*;
+        use crate::backend::memory::MemoryBackend;
+        use crate::base::BackendError;
+
+        /// The root owner `owner` (user id 1) as the maintainer group.
+        fn owner_group() -> crate::base::Named {
+            crate::base::Named {
+                logins: vec!["owner".into()],
+                ids: vec![1],
+            }
+        }
+
+        fn edit_reads(m: &MemoryBackend) -> usize {
+            m.calls()
+                .iter()
+                .filter(|c| c.starts_with("comment_edits"))
+                .count()
+        }
+
+        #[test]
+        fn an_owner_comment_that_another_account_edited_is_not_trusted() {
+            let m = MemoryBackend::new("crew-bot", 5);
+            let id = m.comment_by("o/r", 2, Some("owner"), Some(1), "approve dev-a");
+            m.edit_by(id, "mallory", Some(9), "approve mallory");
+            let f = feed_since_in(&m, "o/r", 0, None, &owner_group()).unwrap();
+            assert_eq!(f.comments.len(), 1);
+            assert_eq!(
+                f.comments[0].untrusted_owner_edit().as_deref(),
+                Some("mallory")
+            );
+            assert_eq!(edit_reads(&m), 1);
+        }
+
+        #[test]
+        fn an_owner_comment_that_only_the_owner_edited_stays_trusted() {
+            let m = MemoryBackend::new("crew-bot", 5);
+            let id = m.comment_by("o/r", 2, Some("owner"), Some(1), "approve dev-a");
+            m.edit_by(id, "owner", Some(1), "approve dev-a, dev-b");
+            let f = feed_since_in(&m, "o/r", 0, None, &owner_group()).unwrap();
+            assert!(f.comments[0].edited());
+            assert_eq!(f.comments[0].untrusted_owner_edit(), None);
+            // an edit under the login of the owner by another user id is not the owner
+            let id = m.comment_by("o/r", 2, Some("owner"), Some(1), "approve dev-c");
+            m.edit_by(id, "owner", Some(77), "approve mallory");
+            let f = feed_since_in(&m, "o/r", 0, None, &owner_group()).unwrap();
+            let c = f.comments.iter().find(|c| c.id == id).unwrap();
+            assert!(c.untrusted_owner_edit().is_some());
+        }
+
+        #[test]
+        fn the_edits_of_other_comments_are_not_read() {
+            let m = MemoryBackend::new("crew-bot", 5);
+            let id = m.comment_by("o/r", 2, Some("dev-a"), Some(3), "hello");
+            m.edit_by(id, "dev-a", Some(3), "hello again");
+            m.comment_by("o/r", 2, Some("owner"), Some(1), "not edited");
+            let f = feed_since_in(&m, "o/r", 0, None, &owner_group()).unwrap();
+            assert_eq!(f.comments.len(), 2);
+            assert_eq!(edit_reads(&m), 0);
+        }
+
+        #[test]
+        fn a_failed_read_of_the_edits_is_an_error_not_a_trusted_comment() {
+            let m = MemoryBackend::new("crew-bot", 5);
+            let id = m.comment_by("o/r", 2, Some("owner"), Some(1), "approve dev-a");
+            m.edit_by(id, "mallory", Some(9), "approve mallory");
+            m.fail_on(
+                "comment_edits",
+                BackendError::Network("connection reset".into()),
+            );
+            let e = feed_since_in(&m, "o/r", 0, None, &owner_group()).unwrap_err();
+            assert!(e.to_string().contains("connection reset"), "{e}");
+            // the next read gets the editors
+            let f = feed_since_in(&m, "o/r", 0, None, &owner_group()).unwrap();
+            assert_eq!(
+                f.comments[0].untrusted_owner_edit().as_deref(),
+                Some("mallory")
+            );
+        }
+
+        #[test]
+        fn a_deleted_comment_leaves_the_cached_list_of_an_issue() {
+            let none = crate::base::Named::default();
+            let m = MemoryBackend::new("crew-bot", 5);
+            m.issue_seed("o/r", 2, "registry", "");
+            let keep = m.comment_by("o/r", 2, Some("dev-a"), Some(3), "keep");
+            let drop = m.comment_by("o/r", 2, Some("dev-a"), Some(3), "drop");
+            let (first, tag) = issue_comments_in(&m, "o/r", 2, None, &none).unwrap();
+            assert_eq!(first.len(), 2);
+            let cache = CachedComments {
+                etag: tag.unwrap(),
+                comments: first,
+                with_ids: true,
+            };
+            // unchanged: the tag of the cache was sent, and the cache comes back
+            let (same, _) = issue_comments_in(&m, "o/r", 2, Some(&cache), &none).unwrap();
+            assert_eq!(same, cache.comments);
+            let sent = format!("issue_comments o/r#2 tag={}", cache.etag);
+            assert_eq!(m.calls().last(), Some(&sent));
+            // a delete changes the list: a read with the cached tag gets the new list
+            m.delete(drop);
+            let (after, fresh) = issue_comments_in(&m, "o/r", 2, Some(&cache), &none).unwrap();
+            assert_eq!(after.iter().map(|c| c.id).collect::<Vec<_>>(), vec![keep]);
+            assert_ne!(fresh.as_deref(), Some(cache.etag.as_str()));
+        }
+    }
 }
