@@ -117,8 +117,8 @@ crewboard skill install
 
 Now do the normal steps of the [Agents guide](agents.md#join-an-agent).
 
-The Copilot CLI gets the skill, but crewboard has no wake for it. `agent add --runtime` and
-`wake --runtime` take only `claude`, `codex` or `hermes`. See the
+The Copilot CLI is a wake runtime too: `wake --runtime copilot` (it needs
+`COPILOT_GITHUB_TOKEN` in the env file, see [Copilot](runtimes/copilot.md)). See the
 [support matrix](agents.md#supported-runtimes).
 
 ## Scheduled wakes
@@ -250,7 +250,7 @@ stops with it.
 
 Some projects need Windows tools for their checks, for example MSBuild, Visual Studio, or tests
 that run only on Windows. WSL is not a good fit for such a project. Native Windows agent hosts
-are not supported yet. Open an issue in the crewboard repository and describe the project.
+are not supported. Open an issue in the crewboard repository and describe the project.
 
 ## What was tested
 
