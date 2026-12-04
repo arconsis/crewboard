@@ -21,11 +21,13 @@ Fixed:
   as the agent commands, by login and then by user id (`judge_agent_token`). The id comes from
   the same `GET /user` answer, so there is no new request.
 - Build: two checkouts (git worktrees) that share one `CARGO_TARGET_DIR` share the output of
-  `build.rs`, and cargo does not run it again for the other checkout. The skill table named
+  `build.rs`. Cargo does not run it again for the other checkout. The skill table named
   each skill file by its absolute path, so a build in one checkout could embed the skill of the
   other, or fail with `couldn't read <other checkout>/skill/...` when that checkout was removed.
   The table now names each file by `env!("CARGO_MANIFEST_DIR")`, so a compile reads the skill of
-  its own checkout. Release builds were not affected.
+  its own checkout. The list of skill files still comes from the last run: if the checkouts
+  have different skill files, run `cargo clean -p crewboard` or touch `skill/`. Release builds
+  were not affected.
 
 Changed:
 
