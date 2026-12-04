@@ -1073,7 +1073,6 @@ fn github_call_marks(src: &str) -> Vec<&'static str> {
 const STILL_NAMES_GITHUB: &[&str] = &[
     "src/board.rs",
     "src/feed.rs",
-    "src/ops/repo_migration.rs",
     "src/ops/selftest.rs",
     "src/ops/update_cmd.rs",
 ];

@@ -35,6 +35,11 @@ Changed:
   the commands that answer no with 1. `poll --quiet` moves no cursor. A workflow file that is not
   text is a read error. The KILL rule of the budget stop. The unattended loops run `crewboard
   wake`. The crates page records the decision: no core crate.
+- Code: `doctor --repo-move` reads its ticket issues (the open ones and a page of the newest
+  closed ones) through `Record::issues_labelled` and `Record::newest_closed_issues`, the same
+  two requests. A new request trace of `doctor --repo-move` holds its calls. `repo_migration.rs`
+  leaves the list of files outside `src/github/` that name a GitHub call (5 to 4). No behaviour
+  changes.
 
 ## v0.20.1 (2026-12-04)
 
