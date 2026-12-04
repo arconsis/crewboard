@@ -4,6 +4,17 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.21.0 (2026-12-04)
+
+A refactor release: one backend seam inside the binary. Nothing changes on the board, in the
+CLI or in the files on disk; run `crewboard update` on every host. Every call to GitHub now goes
+through five backend traits, and only `Backend::agent` and `Backend::owner` make the client of a
+command, so an owner command cannot take `GH_TOKEN` or `GITHUB_TOKEN`. A memory backend and
+contract tests check the traits; guards in `tests/layering.rs` keep the rest from growing. On a
+real board, `audit`, `doctor --repo-move` and `doctor --readiness` gave byte-identical output to
+0.20.2. For code that uses the library target (the crate is not published): `GhError` is gone;
+use `BackendError`.
+
 Changed:
 
 - Code: `Board` (`src/board.rs`) takes the store of the board (`&dyn BoardStore`) in each read
