@@ -56,7 +56,6 @@ const ALLOWED: &[(&str, &str)] = &[
     ("board", "backend"),
     ("board", "base"),
     ("board", "error"),
-    ("board", "github"),
     ("board", "items"),
     ("board", "rules"),
     ("builtin_workflows", "backend"),
@@ -403,13 +402,33 @@ fn test_only(file: &Path) -> bool {
     })
 }
 
-/// The production part of a source file: cut at the first inline test module.
+/// The production part of a source file: cut at the first inline test module (`#[cfg(test)]`
+/// on the line before `mod name {`). Another item under `#[cfg(test)]` (an `impl` block, a
+/// function) does not cut: the production code after it stays in view.
 fn production(src: &str) -> String {
     let lines: Vec<&str> = src.lines().collect();
+    let test_mod = |l: &str| {
+        let l = l.trim_start();
+        let l = l
+            .strip_prefix("pub(crate) ")
+            .or_else(|| l.strip_prefix("pub "))
+            .unwrap_or(l);
+        l.starts_with("mod ") && l.trim_end().ends_with('{')
+    };
     let cut = (0..lines.len().saturating_sub(1))
-        .find(|&i| lines[i] == "#[cfg(test)]" && lines[i + 1].trim_end().ends_with('{'))
+        .find(|&i| lines[i] == "#[cfg(test)]" && test_mod(lines[i + 1]))
         .unwrap_or(lines.len());
     lines[..cut].join("\n")
+}
+
+#[test]
+fn only_an_inline_test_module_ends_the_production_part() {
+    let src = "fn a() {}\n#[cfg(test)]\nimpl X {\n    fn t() {}\n}\nfn b() {}\n#[cfg(test)]\nmod tests {\n    fn c() {}\n}\n";
+    let p = production(src);
+    assert!(p.contains("fn b()"), "{p}");
+    assert!(!p.contains("fn c()"), "{p}");
+    let p = production("fn a() {}\n#[cfg(test)]\npub(crate) mod testkit {\n}\n");
+    assert_eq!(p, "fn a() {}");
 }
 
 /// The top-level modules that a piece of production code names with `crate::`: in `use`
@@ -1864,4 +1883,467 @@ fn the_implementation_check_sees_a_planted_impl() {
     ] {
         assert!(!id.is_match(other), "{other}");
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The end state of the backend seam (docs/design/architecture.md, "The backend seam"). Rules 1
+// and 4 cannot be plain refusals yet: every command still holds the concrete GitHub client
+// (`Ctx::client`). They are named lists instead, and each list fails in both directions: a new
+// entry fails, and an entry that is not true any more fails too, so a list can only shrink.
+// They are text matches on the files that NAME a GitHub type or item: about 130 uses of
+// `ctx.client()` reach the concrete client without naming it (the ratchet
+// `CONCRETE_CLIENT_USES` counts them), and an alias (`use crate::github as gh`) or a nested
+// group (`github::{a::{b}, Client}`) is not seen. None of these forms is in the code today.
+
+/// The production code of the file at `path` (no inline test module, no comment line), and its
+/// path from the repo root.
+fn production_code(path: &Path) -> (String, String) {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text: String = production(&fs::read_to_string(path).unwrap())
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let rel = path
+        .strip_prefix(base)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    (rel, text)
+}
+
+/// The production files of `src/` outside `src/github/`, with their code.
+fn production_files_outside_github() -> Vec<(String, String)> {
+    source_files()
+        .iter()
+        .filter(|f| f.tree.dir == "src" && !test_only(&f.path))
+        .filter(|f| f.module.first().is_none_or(|m| m != "github"))
+        .map(|f| production_code(&f.path))
+        .collect()
+}
+
+/// Rule 1: the concrete GitHub types, each with the pattern that finds it in code.
+const CONCRETE_GITHUB_TYPES: &[(&str, &str)] = &[
+    ("Client", r"github::Client\b|github::\{[^}]*\bClient\b"),
+    ("Rest", r"github::Rest\b|github::\{[^}]*\bRest\b"),
+    ("paging", r"github::paging\b|github::\{[^}]*\bpaging\b"),
+    ("reqwest", r"\breqwest\b"),
+];
+
+/// The concrete GitHub types that `code` names.
+fn concrete_github_types(code: &str) -> BTreeSet<&'static str> {
+    CONCRETE_GITHUB_TYPES
+        .iter()
+        .filter(|(_, re)| Regex::new(re).unwrap().is_match(code))
+        .map(|(name, _)| *name)
+        .collect()
+}
+
+/// Rule 1, the files that name a concrete GitHub type for good, each with its reason.
+const PERMANENT_GITHUB_TYPES: &[(&str, &str)] = &[
+    (
+        "src/ctx/backend.rs",
+        "makes the client of a context from the agent or the owner order of a token",
+    ),
+    (
+        "src/ops/agent/add/plan.rs",
+        "reads the board file with the token of the --env-file of `agent add`",
+    ),
+    (
+        "src/ops/crew_token/mod.rs",
+        "checks the login and the scopes of a token that `crew-token` was given",
+    ),
+    (
+        "src/ops/init.rs",
+        "setup: makes the board, labels and repo files",
+    ),
+    (
+        "src/ops/init_ci.rs",
+        "setup: plans the generated CI workflow",
+    ),
+    (
+        "src/ops/init_rule.rs",
+        "setup: makes the rule of the default branch",
+    ),
+    (
+        "src/ops/update_cmd.rs",
+        "downloads a release of crewboard; not the backend of a crew",
+    ),
+];
+
+/// Rule 1, the files that name a concrete GitHub type until the stage "`Ctx` over `&dyn`
+/// backends" gives every command the traits instead of the client. The list may only shrink.
+const WAITS_FOR_THE_CTX_STAGE: &[&str] = &[
+    "src/builtin_workflows.rs",
+    "src/ctx/mod.rs",
+    "src/feed.rs",
+    "src/labels.rs",
+    "src/ops/doctor.rs",
+    "src/ops/join.rs",
+    "src/ops/readiness.rs",
+    "src/ops/repo_migration.rs",
+    "src/ops/selftest.rs",
+    "src/ops/tickets/pr_evidence.rs",
+    "src/services/mod.rs",
+    "src/services/ticket_loader.rs",
+];
+
+/// What is wrong with the lists of rule 1 for the files `found` (file, the types it names).
+fn rule1_problems(
+    found: &BTreeMap<String, BTreeSet<&'static str>>,
+    permanent: &[(&str, &str)],
+    waits: &[&str],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for (file, why) in permanent {
+        if why.trim().is_empty() {
+            out.push(format!("{file}: PERMANENT_GITHUB_TYPES needs a reason"));
+        }
+        if waits.contains(file) {
+            out.push(format!(
+                "{file} is on PERMANENT_GITHUB_TYPES and on WAITS_FOR_THE_CTX_STAGE: keep one"
+            ));
+        }
+    }
+    let listed = |f: &str| permanent.iter().any(|(p, _)| *p == f) || waits.contains(&f);
+    for (file, types) in found {
+        if !listed(file) {
+            let names: Vec<&str> = types.iter().copied().collect();
+            out.push(format!(
+                "{file} names the concrete GitHub type {}: take a trait of src/backend/ (BoardStore, Record, Hosting, Checks, Identity) instead; only a file that must build a client goes on PERMANENT_GITHUB_TYPES, with its reason",
+                names.join(", ")
+            ));
+        }
+    }
+    for file in permanent.iter().map(|(f, _)| *f) {
+        if !found.contains_key(file) {
+            out.push(format!(
+                "{file} names no concrete GitHub type any more: remove it from PERMANENT_GITHUB_TYPES"
+            ));
+        }
+    }
+    for file in waits {
+        if !found.contains_key(*file) {
+            out.push(format!(
+                "{file} names no concrete GitHub type any more: remove it from WAITS_FOR_THE_CTX_STAGE"
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn rule1_only_the_named_files_name_a_concrete_github_type() {
+    assert!(
+        PERMANENT_GITHUB_TYPES.windows(2).all(|w| w[0].0 < w[1].0),
+        "PERMANENT_GITHUB_TYPES must be sorted and unique"
+    );
+    assert!(
+        WAITS_FOR_THE_CTX_STAGE.windows(2).all(|w| w[0] < w[1]),
+        "WAITS_FOR_THE_CTX_STAGE must be sorted and unique"
+    );
+    let found: BTreeMap<String, BTreeSet<&'static str>> = production_files_outside_github()
+        .into_iter()
+        .map(|(f, code)| (f, concrete_github_types(&code)))
+        .filter(|(_, t)| !t.is_empty())
+        .collect();
+    let problems = rule1_problems(&found, PERMANENT_GITHUB_TYPES, WAITS_FOR_THE_CTX_STAGE);
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+#[test]
+fn rule1_sees_each_planted_type_and_fails_in_both_directions() {
+    for (planted, want) in [
+        ("use crate::github::Client;", "Client"),
+        (
+            "use crate::github::{\n    Token,\n    Client,\n};",
+            "Client",
+        ),
+        ("fn f(r: crate::github::Rest) {}", "Rest"),
+        ("use crate::github::paging::MAX_PAGES;", "paging"),
+        ("let c = reqwest::blocking::Client::new();", "reqwest"),
+    ] {
+        assert_eq!(
+            concrete_github_types(planted),
+            BTreeSet::from([want]),
+            "{planted}"
+        );
+    }
+    assert!(concrete_github_types("use crate::github::ClientError;").is_empty());
+    // a new file, a stale permanent entry, a stale shrinking entry, and a file on both lists
+    let found = BTreeMap::from([
+        ("src/ops/new.rs".to_string(), BTreeSet::from(["Client"])),
+        ("src/feed.rs".to_string(), BTreeSet::from(["Client"])),
+    ]);
+    let got = rule1_problems(
+        &found,
+        &[("src/ops/gone.rs", "a reason"), ("src/feed.rs", "x")],
+        &["src/feed.rs", "src/labels.rs"],
+    );
+    assert_eq!(
+        got,
+        [
+            "src/feed.rs is on PERMANENT_GITHUB_TYPES and on WAITS_FOR_THE_CTX_STAGE: keep one",
+            "src/ops/new.rs names the concrete GitHub type Client: take a trait of src/backend/ (BoardStore, Record, Hosting, Checks, Identity) instead; only a file that must build a client goes on PERMANENT_GITHUB_TYPES, with its reason",
+            "src/ops/gone.rs names no concrete GitHub type any more: remove it from PERMANENT_GITHUB_TYPES",
+            "src/labels.rs names no concrete GitHub type any more: remove it from WAITS_FOR_THE_CTX_STAGE",
+        ]
+    );
+}
+
+/// The `github::` items that `code` names: `github::X`, and each item of `github::{X, Y}`.
+fn github_items(code: &str) -> BTreeSet<String> {
+    let re = Regex::new(r"github::(\{[^}]*\}|\w+)").unwrap();
+    let mut out = BTreeSet::new();
+    for c in re.captures_iter(code) {
+        let m = &c[1];
+        match m.strip_prefix('{').and_then(|g| g.strip_suffix('}')) {
+            Some(group) => out.extend(
+                group
+                    .split(',')
+                    .map(|i| i.trim().split("::").next().unwrap_or("").trim().to_string())
+                    .filter(|i| !i.is_empty()),
+            ),
+            None => {
+                out.insert(m.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Is `file` in the command layer of rule 4 (`ops/`, `services/`, `ctx/`, `wake/`, `board.rs`)?
+fn in_command_layer(file: &str) -> bool {
+    ["src/ops/", "src/services/", "src/ctx/", "src/wake/"]
+        .iter()
+        .any(|d| file.starts_with(d))
+        || file == "src/board.rs"
+}
+
+/// Rule 4: each file of the command layer that names an item of `github`, the exact items, and
+/// why. `src/wake/` has none. A file or an item that is not here fails, and so does an entry
+/// that is not true any more: the map may only shrink.
+const COMMAND_LAYER_GITHUB_ITEMS: &[(&str, &[&str], &str)] = &[
+    (
+        "src/ctx/backend.rs",
+        &["Client", "Token", "resolve_owner_token", "resolve_token"],
+        "makes the client of a context (rule 1, permanent)",
+    ),
+    (
+        "src/ctx/mod.rs",
+        &["Client", "write_cap"],
+        "the context holds the client until the Ctx stage; the write cap of a wake",
+    ),
+    (
+        "src/ops/agent/add/plan.rs",
+        &["Client", "Token"],
+        "checks a given token (rule 1, permanent)",
+    ),
+    (
+        "src/ops/crew_token/mod.rs",
+        &["Client", "Token"],
+        "checks a given token (rule 1, permanent)",
+    ),
+    ("src/ops/doctor.rs", &["Client"], "waits for the Ctx stage"),
+    (
+        "src/ops/init.rs",
+        &["Client", "board", "projects", "setup"],
+        "setup (rule 2): the board, its fields and views, labels and repo files",
+    ),
+    ("src/ops/init_ci.rs", &["Client"], "setup (rule 2)"),
+    ("src/ops/init_rule.rs", &["Client"], "setup (rule 2)"),
+    ("src/ops/join.rs", &["Client"], "waits for the Ctx stage"),
+    (
+        "src/ops/readiness.rs",
+        &["Client"],
+        "waits for the Ctx stage",
+    ),
+    (
+        "src/ops/repo_migration.rs",
+        &["Client"],
+        "waits for the Ctx stage",
+    ),
+    (
+        "src/ops/selftest.rs",
+        &["Client", "api", "is_already_exists"],
+        "waits for the owner (STILL_NAMES_GITHUB)",
+    ),
+    (
+        "src/ops/tickets/pr_evidence.rs",
+        &["Client"],
+        "waits for the Ctx stage",
+    ),
+    (
+        "src/ops/update_cmd.rs",
+        &["test_api_base"],
+        "the release download reads the test base of the API (rule 1, permanent)",
+    ),
+    (
+        "src/ops/watch.rs",
+        &["write_cap"],
+        "the write cap of a wake, a fact of the client",
+    ),
+    (
+        "src/services/mod.rs",
+        &["Client"],
+        "waits for the Ctx stage",
+    ),
+    (
+        "src/services/ticket_loader.rs",
+        &["Client", "record"],
+        "waits for the Ctx stage",
+    ),
+];
+
+/// What is wrong with the map of rule 4 for the files `found` (file, the items it names).
+fn rule4_problems(
+    found: &BTreeMap<String, BTreeSet<String>>,
+    map: &[(&str, &[&str], &str)],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for (file, items, why) in map {
+        if why.trim().is_empty() {
+            out.push(format!("{file}: COMMAND_LAYER_GITHUB_ITEMS needs a reason"));
+        }
+        let have = found.get(*file).cloned().unwrap_or_default();
+        for item in *items {
+            if !have.contains(*item) {
+                out.push(format!(
+                    "{file} names github::{item} no more: remove {item} from its line in COMMAND_LAYER_GITHUB_ITEMS"
+                ));
+            }
+        }
+        for item in &have {
+            if !items.contains(&item.as_str()) {
+                out.push(format!(
+                    "{file} names github::{item}, which its line in COMMAND_LAYER_GITHUB_ITEMS does not list: take a trait of src/backend/ instead; a new GitHub call belongs in src/github/ behind a trait"
+                ));
+            }
+        }
+    }
+    for (file, items) in found {
+        if !map.iter().any(|(f, _, _)| f == file) {
+            let names: Vec<&str> = items.iter().map(String::as_str).collect();
+            out.push(format!(
+                "{file} names github::{{{}}} and is not in COMMAND_LAYER_GITHUB_ITEMS: the command layer reaches GitHub through a trait of src/backend/ only",
+                names.join(", ")
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn rule4_the_command_layer_names_only_the_listed_github_items() {
+    assert!(
+        COMMAND_LAYER_GITHUB_ITEMS
+            .windows(2)
+            .all(|w| w[0].0 < w[1].0),
+        "COMMAND_LAYER_GITHUB_ITEMS must be sorted and unique"
+    );
+    assert!(
+        COMMAND_LAYER_GITHUB_ITEMS
+            .iter()
+            .all(|(f, _, _)| in_command_layer(f)),
+        "COMMAND_LAYER_GITHUB_ITEMS names a file outside the command layer"
+    );
+    let found: BTreeMap<String, BTreeSet<String>> = production_files_outside_github()
+        .into_iter()
+        .filter(|(f, _)| in_command_layer(f))
+        .map(|(f, code)| (f, github_items(&code)))
+        .filter(|(_, i)| !i.is_empty())
+        .collect();
+    assert!(
+        !found.keys().any(|f| f.starts_with("src/wake/")),
+        "src/wake/ names an item of github: {found:?}"
+    );
+    let problems = rule4_problems(&found, COMMAND_LAYER_GITHUB_ITEMS);
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+#[test]
+fn rule4_sees_each_planted_item_and_fails_in_both_directions() {
+    assert_eq!(
+        github_items(
+            "use crate::github::board::{default_color, graphql_root};\nfn f(c: &crate::github::Client) {}\nuse crate::github::{Token,\n    write_cap::WriteCap};"
+        ),
+        BTreeSet::from(["Client", "Token", "board", "write_cap"].map(String::from))
+    );
+    let found = BTreeMap::from([
+        (
+            "src/ops/doctor.rs".to_string(),
+            BTreeSet::from(["Client".to_string(), "Rest".to_string()]),
+        ),
+        (
+            "src/wake/new.rs".to_string(),
+            BTreeSet::from(["Client".to_string()]),
+        ),
+    ]);
+    let got = rule4_problems(
+        &found,
+        &[
+            ("src/ops/doctor.rs", &["Client", "optional"], "a reason"),
+            ("src/ops/join.rs", &["Client"], "a reason"),
+        ],
+    );
+    assert_eq!(
+        got,
+        [
+            "src/ops/doctor.rs names github::optional no more: remove optional from its line in COMMAND_LAYER_GITHUB_ITEMS",
+            "src/ops/doctor.rs names github::Rest, which its line in COMMAND_LAYER_GITHUB_ITEMS does not list: take a trait of src/backend/ instead; a new GitHub call belongs in src/github/ behind a trait",
+            "src/ops/join.rs names github::Client no more: remove Client from its line in COMMAND_LAYER_GITHUB_ITEMS",
+            "src/wake/new.rs names github::{Client} and is not in COMMAND_LAYER_GITHUB_ITEMS: the command layer reaches GitHub through a trait of src/backend/ only",
+        ]
+    );
+}
+
+/// Rule 5: the modules that judge (no input or output of their own), and the modules they must
+/// not import: the backend, the GitHub adapter and the command layer.
+const JUDGE_MODULES: &[&str] = &["domain", "events", "registry", "rules", "ticket"];
+const NOT_FOR_A_JUDGE: &[&str] = &[
+    "backend", "board", "cli", "ctx", "feed", "github", "ops", "services", "wake",
+];
+
+/// The module edges that break rule 5 (direct imports only: a judging module may import a data
+/// type through another module, for example `items`).
+fn rule5_problems(edges: &BTreeSet<(String, String)>) -> Vec<String> {
+    edges
+        .iter()
+        .filter(|(from, to)| {
+            JUDGE_MODULES.contains(&from.as_str()) && NOT_FOR_A_JUDGE.contains(&to.as_str())
+        })
+        .map(|(from, to)| {
+            format!(
+                "{from} imports {to}: {from} judges facts and does no input or output; let its caller read through {to} and pass the facts in"
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn rule5_the_judging_modules_import_no_backend_and_no_command() {
+    let e = edges();
+    for m in JUDGE_MODULES {
+        assert!(
+            e.iter().any(|(from, _)| from == m),
+            "the scan sees no import of {m}: the check would not fire"
+        );
+    }
+    let problems = rule5_problems(&e);
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+#[test]
+fn rule5_sees_a_planted_edge() {
+    let planted = BTreeSet::from([
+        ("events".to_string(), "feed".to_string()),
+        ("events".to_string(), "base".to_string()),
+        ("ops".to_string(), "github".to_string()),
+    ]);
+    assert_eq!(
+        rule5_problems(&planted),
+        [
+            "events imports feed: events judges facts and does no input or output; let its caller read through feed and pass the facts in"
+        ]
+    );
 }

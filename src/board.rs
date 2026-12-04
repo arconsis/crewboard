@@ -35,7 +35,6 @@ use std::collections::BTreeMap;
 pub use crate::backend::board::{
     Draft, FieldInfo, IssueBody, ListedValue, OptionInfo, OwnerInfo, OwnerKind,
 };
-pub use crate::github::board::{default_color, graphql_root};
 
 /// A field by its name on the board. Crew code names a field with a [`Field`]; a test can name a
 /// scratch field of its own. There is no impl for `str`, so a misspelt field name does not
@@ -563,12 +562,6 @@ fn value_fits(field: Field, value: FieldValue<'_>) -> CbResult<()> {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
-
-    #[test]
-    fn the_graphql_roots_differ_for_org_and_user() {
-        assert_eq!(graphql_root(&OwnerKind::Org), "organization");
-        assert_eq!(graphql_root(&OwnerKind::User), "user");
-    }
 
     /// The board of one `projectV2` answer.
     fn board_of(p: &Value, owner: &str, kind: OwnerKind) -> CbResult<Board> {

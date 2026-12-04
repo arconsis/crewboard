@@ -654,6 +654,12 @@ mod tests {
     use super::*;
     use crate::base::fields::Field;
 
+    #[test]
+    fn the_graphql_roots_differ_for_org_and_user() {
+        assert_eq!(graphql_root(&OwnerKind::Org), "organization");
+        assert_eq!(graphql_root(&OwnerKind::User), "user");
+    }
+
     fn node() -> Value {
         json!({
             "id": "PVTI_x", "updatedAt": "2026-10-15T14:00:00Z", "type": "DRAFT_ISSUE",
