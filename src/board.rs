@@ -21,7 +21,6 @@ use crate::backend::board::{BoardSchema, BoardStore, CellValue, Missing, OptionI
 pub use crate::base::ItemId;
 use crate::base::ids;
 use crate::error::{CbError, CbResult};
-use crate::github::Client;
 use crate::items::ItemSnapshot;
 use crate::rules::fields::{Field, FieldType, Item, WriteCtx, check_field_write};
 use crate::rules::lifecycle::State;
@@ -110,8 +109,8 @@ pub struct Board {
 }
 
 /// Look up the owner of a project: organisation or user.
-pub fn owner_info(client: &Client, login: &str) -> CbResult<OwnerInfo> {
-    Ok(client.board_owner(login)?)
+pub fn owner_info(store: &dyn BoardStore, login: &str) -> CbResult<OwnerInfo> {
+    Ok(store.board_owner(login)?)
 }
 
 impl Board {
@@ -123,8 +122,8 @@ impl Board {
     }
 
     /// Load the project by owner login and number.
-    pub fn load(client: &Client, owner: &str, number: u64) -> CbResult<Board> {
-        let schema = client.board_schema(owner, number)?.ok_or_else(|| {
+    pub fn load(store: &dyn BoardStore, owner: &str, number: u64) -> CbResult<Board> {
+        let schema = store.board_schema(owner, number)?.ok_or_else(|| {
             CbError::config(format!(
                 "project {number} of {owner} not found or not visible"
             ))
@@ -146,8 +145,8 @@ impl Board {
     }
 
     /// Re-read the fields (after a schema write).
-    pub fn reload(&mut self, client: &Client) -> CbResult<()> {
-        let fresh = Board::load(client, &self.owner, self.number)?;
+    pub fn reload(&mut self, store: &dyn BoardStore) -> CbResult<()> {
+        let fresh = Board::load(store, &self.owner, self.number)?;
         self.fields = fresh.fields;
         Ok(())
     }
@@ -183,10 +182,10 @@ impl Board {
     /// Read items by id. The answer has one entry per id, `None` for an unknown id.
     pub fn read_items(
         &self,
-        client: &Client,
+        store: &dyn BoardStore,
         ids: &[ItemId],
     ) -> CbResult<Vec<Option<ItemSnapshot>>> {
-        Ok(client.board_items(ids, Missing::AsAnswered)?)
+        Ok(store.board_items(ids, Missing::AsAnswered)?)
     }
 
     /// The issue bodies of items, read by item id in one request for each 100 ids. The answer
@@ -194,25 +193,25 @@ impl Board {
     /// The path check of `assign` reads the bodies of the other tickets in work with it.
     pub fn read_issue_bodies(
         &self,
-        client: &Client,
+        store: &dyn BoardStore,
         ids: &[ItemId],
     ) -> CbResult<Vec<Option<IssueBody>>> {
-        Ok(client.board_issue_bodies(ids)?)
+        Ok(store.board_issue_bodies(ids)?)
     }
 
     /// Read items by id, with `None` for deleted items as well as null nodes.
     pub fn read_items_tolerant(
         &self,
-        client: &Client,
+        store: &dyn BoardStore,
         ids: &[ItemId],
     ) -> CbResult<Vec<Option<ItemSnapshot>>> {
-        Ok(client.board_items(ids, Missing::IsNone)?)
+        Ok(store.board_items(ids, Missing::IsNone)?)
     }
 
     /// Read one item by id; it must exist and belong to this project.
-    pub fn read_item(&self, client: &Client, id: &ItemId) -> CbResult<ItemSnapshot> {
+    pub fn read_item(&self, store: &dyn BoardStore, id: &ItemId) -> CbResult<ItemSnapshot> {
         let it = self
-            .read_items_tolerant(client, std::slice::from_ref(id))?
+            .read_items_tolerant(store, std::slice::from_ref(id))?
             .into_iter()
             .next()
             .flatten()
@@ -226,8 +225,8 @@ impl Board {
     }
 
     /// All item ids that the (eventually consistent) listing returns. Pages through all.
-    pub fn list_item_ids(&self, client: &Client) -> CbResult<Vec<ItemId>> {
-        Ok(client.board_item_ids(&self.project_id)?)
+    pub fn list_item_ids(&self, store: &dyn BoardStore) -> CbResult<Vec<ItemId>> {
+        Ok(store.board_item_ids(&self.project_id)?)
     }
 
     /// The value of one single-select field on every listed item. The option is `None` for an
@@ -236,28 +235,33 @@ impl Board {
     /// that must know every user of an option adds the items it knows by id.
     pub fn list_select_values(
         &self,
-        client: &Client,
+        store: &dyn BoardStore,
         field: impl FieldName,
     ) -> CbResult<Vec<ListedValue>> {
-        Ok(client.board_select_values(&self.project_id, field.board_name())?)
+        Ok(store.board_select_values(&self.project_id, field.board_name())?)
     }
 
     /// The draft issue behind an agent item: its id (`DI_...`, not the item id) and body.
     /// `None` if the item is not a draft issue.
-    pub fn read_draft(&self, client: &Client, item_id: &ItemId) -> CbResult<Option<Draft>> {
-        Ok(client.board_draft(item_id)?)
+    pub fn read_draft(&self, store: &dyn BoardStore, item_id: &ItemId) -> CbResult<Option<Draft>> {
+        Ok(store.board_draft(item_id)?)
     }
 
     /// Write the body of a draft issue (the agent item, spec/profiles#storage). Same size rule as a
     /// message body.
-    pub fn set_draft_body(&self, client: &Client, draft_id: &str, body: &str) -> CbResult<()> {
+    pub fn set_draft_body(
+        &self,
+        store: &dyn BoardStore,
+        draft_id: &str,
+        body: &str,
+    ) -> CbResult<()> {
         crate::rules::limits::check_body(body)?;
-        Ok(client.board_set_draft_body(draft_id, body)?)
+        Ok(store.board_set_draft_body(draft_id, body)?)
     }
 
     /// Create a draft item (an agent item). Returns its id.
-    pub fn add_draft(&self, client: &Client, title: &str, body: &str) -> CbResult<ItemId> {
-        Ok(client.board_add_draft(&self.project_id, title, body)?)
+    pub fn add_draft(&self, store: &dyn BoardStore, title: &str, body: &str) -> CbResult<ItemId> {
+        Ok(store.board_add_draft(&self.project_id, title, body)?)
     }
 
     /// THE write of a field value (spec/board#fields, "One writer per field"). The field-writer
@@ -266,80 +270,80 @@ impl Board {
     /// writers are [`Board::write_status`] and [`Board::write_state`].
     pub fn write(
         &self,
-        client: &Client,
+        store: &dyn BoardStore,
         at: ItemRef<'_>,
         field: Field,
         value: FieldValue<'_>,
         who: &WriteCtx,
     ) -> CbResult<()> {
         check_field_write(at.item, field, who)?;
-        self.put(client, at.id, field, value)
+        self.put(store, at.id, field, value)
     }
 
     /// The `Status` of a ticket. The Status flow (spec/tickets#status-flow-and-writers) is checked
     /// by the caller with the transition rules of [`crate::rules::status`].
-    pub fn write_status(&self, client: &Client, item_id: &ItemId, to: Status) -> CbResult<()> {
-        self.put(
-            client,
-            item_id,
-            Field::Status,
-            FieldValue::Option(to.name()),
-        )
+    pub fn write_status(
+        &self,
+        store: &dyn BoardStore,
+        item_id: &ItemId,
+        to: Status,
+    ) -> CbResult<()> {
+        self.put(store, item_id, Field::Status, FieldValue::Option(to.name()))
     }
 
     /// The `State` of an agent item. The lifecycle (spec/board#lifecycle) is checked by the
     /// caller with the transition rules of [`crate::rules::lifecycle`].
-    pub fn write_state(&self, client: &Client, item_id: &ItemId, to: State) -> CbResult<()> {
-        self.put(client, item_id, Field::State, FieldValue::Option(to.name()))
+    pub fn write_state(&self, store: &dyn BoardStore, item_id: &ItemId, to: State) -> CbResult<()> {
+        self.put(store, item_id, Field::State, FieldValue::Option(to.name()))
     }
 
     /// The request behind every field write. The value type must be the field type
     /// ([`value_fits`]): a wrong type is an error before any request, in every build.
     fn put(
         &self,
-        client: &Client,
+        store: &dyn BoardStore,
         item_id: &ItemId,
         field: Field,
         value: FieldValue<'_>,
     ) -> CbResult<()> {
         value_fits(field, value)?;
         match value {
-            FieldValue::Text(t) => self.set_text(client, item_id, field, t),
-            FieldValue::Option(o) => self.set_select(client, item_id, field, o),
-            FieldValue::Number(n) => self.set_number(client, item_id, field, n),
-            FieldValue::Clear => self.clear_field(client, item_id, field),
+            FieldValue::Text(t) => self.set_text(store, item_id, field, t),
+            FieldValue::Option(o) => self.set_select(store, item_id, field, o),
+            FieldValue::Number(n) => self.set_number(store, item_id, field, n),
+            FieldValue::Clear => self.clear_field(store, item_id, field),
         }
     }
 
     /// The text write. Refuses a value over 1024 bytes before any request.
     fn set_text(
         &self,
-        client: &Client,
+        store: &dyn BoardStore,
         item_id: &ItemId,
         field: Field,
         value: &str,
     ) -> CbResult<()> {
         check_text_field(value)?;
         let f = self.field(field)?;
-        Ok(client.board_write(&self.project_id, item_id, &f.id, CellValue::Text(value))?)
+        Ok(store.board_write(&self.project_id, item_id, &f.id, CellValue::Text(value))?)
     }
 
     /// Add an issue to the project. Idempotent: an issue that is on the board returns its
     /// existing item id. Returns the item id.
-    pub fn add_issue_item(&self, client: &Client, issue_node_id: &str) -> CbResult<ItemId> {
-        Ok(client.board_add_issue(&self.project_id, issue_node_id)?)
+    pub fn add_issue_item(&self, store: &dyn BoardStore, issue_node_id: &str) -> CbResult<ItemId> {
+        Ok(store.board_add_issue(&self.project_id, issue_node_id)?)
     }
 
     /// Clear a field value.
-    fn clear_field(&self, client: &Client, item_id: &ItemId, field: Field) -> CbResult<()> {
+    fn clear_field(&self, store: &dyn BoardStore, item_id: &ItemId, field: Field) -> CbResult<()> {
         let f = self.field(field)?;
-        Ok(client.board_write(&self.project_id, item_id, &f.id, CellValue::Clear)?)
+        Ok(store.board_write(&self.project_id, item_id, &f.id, CellValue::Clear)?)
     }
 
     /// Set a single-select value by option name. The option must exist.
     fn set_select(
         &self,
-        client: &Client,
+        store: &dyn BoardStore,
         item_id: &ItemId,
         field: Field,
         option: &str,
@@ -351,13 +355,13 @@ impl Board {
                 format!("field {field} has no option '{option}'"),
             )
         })?;
-        Ok(client.board_write(&self.project_id, item_id, &f.id, CellValue::OptionId(oid))?)
+        Ok(store.board_write(&self.project_id, item_id, &f.id, CellValue::OptionId(oid))?)
     }
 
     /// Set a number field. A number field has no options: nothing to keep or resend.
     fn set_number(
         &self,
-        client: &Client,
+        store: &dyn BoardStore,
         item_id: &ItemId,
         field: Field,
         value: i64,
@@ -372,18 +376,18 @@ impl Board {
                 ),
             ));
         }
-        Ok(client.board_write(&self.project_id, item_id, &f.id, CellValue::Number(value))?)
+        Ok(store.board_write(&self.project_id, item_id, &f.id, CellValue::Number(value))?)
     }
 
     /// Make sure a number field exists. A missing field is created; a field of another type is
     /// refused (`field-type-mismatch`). Returns true if the field was created. Used for the
     /// optional `Order` field.
-    pub fn ensure_number_field(&mut self, client: &Client, field: Field) -> CbResult<bool> {
+    pub fn ensure_number_field(&mut self, store: &dyn BoardStore, field: Field) -> CbResult<bool> {
         let name = field.name();
         match self.fields.get(name) {
             None => {
-                client.board_add_number_field(&self.project_id, name)?;
-                self.reload(client)?;
+                store.board_add_number_field(&self.project_id, name)?;
+                self.reload(store)?;
                 Ok(true)
             }
             Some(f) if f.data_type != "NUMBER" => Err(CbError::refused(
@@ -397,18 +401,22 @@ impl Board {
         }
     }
 
-    /// Read the options of one single-select field from GitHub (not from the cache).
+    /// Read the options of one single-select field from the store (not from the cache).
     pub fn read_options(
         &self,
-        client: &Client,
+        store: &dyn BoardStore,
         field: impl FieldName,
     ) -> CbResult<Vec<OptionInfo>> {
-        self.read_options_by_name(client, field.board_name())
+        self.read_options_by_name(store, field.board_name())
     }
 
     /// [`Board::read_options`] by the name on the board (inside the option writer).
-    fn read_options_by_name(&self, client: &Client, name: &str) -> CbResult<Vec<OptionInfo>> {
-        let fresh = Board::load(client, &self.owner, self.number)?;
+    fn read_options_by_name(
+        &self,
+        store: &dyn BoardStore,
+        name: &str,
+    ) -> CbResult<Vec<OptionInfo>> {
+        let fresh = Board::load(store, &self.owner, self.number)?;
         Ok(fresh.field_by_name(name)?.options.clone())
     }
 
@@ -417,11 +425,11 @@ impl Board {
     /// field back and refuses (exit 2, rule `option-id-lost`) if an earlier id is gone.
     pub fn write_options(
         &mut self,
-        client: &Client,
+        store: &dyn BoardStore,
         field: impl FieldName,
         desired: &[DesiredOption],
     ) -> CbResult<Vec<OptionInfo>> {
-        self.write_options_inner(client, field.board_name(), desired, &[], &[])
+        self.write_options_inner(store, field.board_name(), desired, &[], &[])
     }
 
     /// The same writer for `init`, which turns a pristine built-in name into ours: `renames`
@@ -429,31 +437,31 @@ impl Board {
     /// read-back accepts.
     pub fn write_options_renaming(
         &mut self,
-        client: &Client,
+        store: &dyn BoardStore,
         field: impl FieldName,
         desired: &[DesiredOption],
         renames: &[(&str, &str)],
     ) -> CbResult<Vec<OptionInfo>> {
-        self.write_options_inner(client, field.board_name(), desired, &[], renames)
+        self.write_options_inner(store, field.board_name(), desired, &[], renames)
     }
 
     /// The same writer for `prune`: the ids in `removing` are meant to be gone. Every other
     /// earlier id must be in `desired` before the write and must still be there after it.
     pub fn write_options_removing(
         &mut self,
-        client: &Client,
+        store: &dyn BoardStore,
         field: impl FieldName,
         desired: &[DesiredOption],
         removing: &[String],
     ) -> CbResult<Vec<OptionInfo>> {
-        self.write_options_inner(client, field.board_name(), desired, removing, &[])
+        self.write_options_inner(store, field.board_name(), desired, removing, &[])
     }
 
     /// The one write behind the three public writers. A kept id keeps its name unless
     /// `renames` plans the change.
     fn write_options_inner(
         &mut self,
-        client: &Client,
+        store: &dyn BoardStore,
         field: &str,
         desired: &[DesiredOption],
         removing: &[String],
@@ -466,7 +474,7 @@ impl Board {
         // round trip between the read and the write (spec/board#fields).
         let mut desired = desired.to_vec();
         for attempt in 0..2 {
-            let fresh = Board::load(client, &self.owner, self.number)?;
+            let fresh = Board::load(store, &self.owner, self.number)?;
             let f = fresh.field_by_name(field)?.clone();
             let before = f.entries();
             desired = rebase_on_fresh(&desired, &before, removing);
@@ -497,9 +505,9 @@ impl Board {
                     name: d.name.clone(),
                 })
                 .collect();
-            client.board_set_options(&f, &inputs)?;
+            store.board_set_options(&f, &inputs)?;
             // Read back from the server and check that every earlier id survived.
-            let after = self.read_options_by_name(client, field)?;
+            let after = self.read_options_by_name(store, field)?;
             let after_entries: Vec<OptionEntry> = after
                 .iter()
                 .map(|o| OptionEntry {

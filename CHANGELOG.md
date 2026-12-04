@@ -6,6 +6,9 @@ This file lists the changes of crewboard, one section for each release.
 
 Changed:
 
+- Code: `Board` (`src/board.rs`) takes the store of the board (`&dyn BoardStore`) in each read
+  and write, not the GitHub client; `board.rs` no longer names `github::Client`. No caller changed:
+  the client is a store. No behaviour changes.
 - Code: the id of a board item is a type, `ItemId` (`src/base/item_id.rs`, also
   `crewboard::board::ItemId`): `BoardStore`, `Board`, the agent config, the registry, the ticket
   rows and the commands name an item by it, not by free text. It is stored as plain text, so the
