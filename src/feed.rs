@@ -1,98 +1,78 @@
-//! Comment IO: the per-repo feed, one issue's comments, posting and deleting.
+//! Comment IO: the per-repo feed, one issue's comments, posting, editing and deleting.
 //!
-//! The layer between `github.rs` (HTTP) and the callers (`ops/say.rs`, `ops/watch.rs`).
-//! It reads with ETags and a cursor, and posts a comment once only.
+//! The layer between the backend ([`Record`]: the calls) and the callers (`ops/say.rs`,
+//! `ops/watch.rs`). It turns the comments of the backend into [`Comment`]s, reads with ETags
+//! and a cursor, reads who edited a comment of a maintainer, and posts a comment once only.
 
+use crate::backend::identity::Identity;
+use crate::backend::record::{CommentData, CommentsRead, EditHistory, PostedComment, Record};
 /// The persons whose edited comments a read checks (re-exported for the callers of the feed).
 pub use crate::base::Named;
 use crate::comments::{Comment, Editor, Edits};
 use crate::error::{CbError, CbResult};
-use crate::github::paging::{MAX_PAGES, paged_from};
 use crate::github::{
-    Client, Conditional, GhError, Rest, TRANSIENT_ATTEMPTS, is_transient, retry_transient,
-    with_attempts,
+    Client, GhError, TRANSIENT_ATTEMPTS, is_transient, retry_transient, with_attempts,
 };
 use crate::state::CachedComments;
-use serde_json::{Value, json};
 
-fn comments_of(rest: &Rest, repo: &str) -> CbResult<Vec<Comment>> {
-    let arr = rest.body.as_array().ok_or_else(|| {
-        GhError::Shape(format!(
-            "comments feed of {repo} is not a list ({})",
-            match &rest.body {
-                Value::Object(o) => format!(
-                    "object with keys {:?}",
-                    o.keys().take(5).collect::<Vec<_>>()
-                ),
-                other => other.to_string().chars().take(80).collect(),
-            }
-        ))
-    })?;
-    Ok(arr
+/// The author of a comment whose account is deleted: unknown, never trusted.
+const UNKNOWN_AUTHOR: &str = "(unknown)";
+
+/// The [`Comment`] in `repo` of one comment of the backend. The editors are not read yet.
+fn comment_of(d: CommentData, repo: &str) -> Comment {
+    Comment {
+        id: d.id,
+        repo: repo.to_string(),
+        issue: d.issue,
+        author: d.author.unwrap_or_else(|| UNKNOWN_AUTHOR.to_string()),
+        author_id: d.author_id,
+        created: d.created,
+        updated: d.updated,
+        created_epoch: d.created_epoch,
+        updated_epoch: d.updated_epoch,
+        body: d.body,
+        url: d.url,
+        node_id: d.node_id,
+        edits: None,
+    }
+}
+
+/// The edits of a comment from its edit history: the user id of the author, and every editor
+/// with its user id. An editor that the host did not name, and one more for a history that is
+/// not complete, is [`Editor::unknown`], so it never passes as the author.
+pub fn edits_of(h: &EditHistory) -> Edits {
+    let mut editors: Vec<Editor> = h
+        .editors
         .iter()
-        .map(|v| Comment::from_json(v, repo))
-        .collect::<Result<Vec<_>, _>>()?)
-}
-
-/// Read all pages starting at `first`. Later pages are read without the ETag.
-fn read_all(client: &Client, first: Rest, repo: &str) -> CbResult<(Vec<Comment>, Option<String>)> {
-    let etag = first.etag.clone();
-    let paged = paged_from(client, first, MAX_PAGES)?.complete(&format!("comments of {repo}"))?;
-    let mut out = Vec::new();
-    for page in &paged.pages {
-        out.extend(comments_of(page, repo)?);
-    }
-    Ok((out, etag))
-}
-
-/// GraphQL document that names the author and the editors of issue comments by node id, each
-/// with its GitHub user id (`databaseId` of a `User`; a bot or a deleted account has none).
-const EDITORS_QUERY: &str = "query($ids:[ID!]!){nodes(ids:$ids){... on IssueComment{id author{login ... on User{databaseId}} editor{login ... on User{databaseId}} userContentEdits(first:100){totalCount nodes{editor{login ... on User{databaseId}}}}}}}";
-
-/// Comments per editor query (the `nodes` limit of GraphQL).
-const EDITORS_BATCH: usize = 100;
-
-/// The edits of one `IssueComment` node of the editors query: the user id of the author, and
-/// the last editor plus the editor of every recorded edit, each with its user id. A missing
-/// editor (deleted account) or a history that is longer than the page counts as
-/// [`Editor::unknown`], so it never passes as the author.
-pub fn edits_of_node(node: &Value) -> Edits {
-    let editor = |v: &Value| match v.pointer("/editor/login").and_then(Value::as_str) {
-        Some(login) => Editor::new(
-            login,
-            v.pointer("/editor/databaseId").and_then(Value::as_u64),
-        ),
-        None => Editor::unknown(),
-    };
-    let mut out = Vec::new();
-    if !node["editor"].is_null() {
-        out.push(editor(node));
-    }
-    let edits = node.pointer("/userContentEdits");
-    let nodes = edits.and_then(|e| e.get("nodes")).and_then(Value::as_array);
-    let listed = nodes.map_or(&[][..], Vec::as_slice);
-    out.extend(listed.iter().map(editor));
-    let total = edits
-        .and_then(|e| e.get("totalCount"))
-        .and_then(Value::as_u64);
-    // a history that is longer than the page, or an answer without the history: fail closed
-    if nodes.is_none() || total.is_none_or(|t| t > listed.len() as u64) {
-        out.push(Editor::unknown());
+        .map(|e| match &e.login {
+            Some(login) => Editor::new(login, e.id),
+            None => Editor::unknown(),
+        })
+        .collect();
+    if !h.complete {
+        editors.push(Editor::unknown());
     }
     Edits {
-        author_id: node.pointer("/author/databaseId").and_then(Value::as_u64),
-        editors: out,
+        author_id: h.author_id,
+        editors,
     }
 }
 
 /// Read the editors of every edited comment of a maintainer (`maintainers`: every login of the
-/// group, `BoardConfig::maintainers`) that does not know them yet. One GraphQL
-/// call per 100 such comments; no call when there is none (the normal case). A comment that
-/// GitHub does not return stays unresolved, which the readers treat as untrusted. A failed
-/// call is an error: the caller keeps its cursor and reads again, so no owner message is lost
-/// to a transient failure.
+/// group, `BoardConfig::maintainers`) that does not know them yet. One read per 100 such
+/// comments; no read when there is none (the normal case). A comment that the backend does not
+/// return stays unresolved, which the readers treat as untrusted. A failed read is an error: the
+/// caller keeps its cursor and reads again, so no owner message is lost to a transient failure.
 pub fn resolve_owner_edits(
     client: &Client,
+    comments: &mut [Comment],
+    maintainers: &crate::base::Named,
+) -> CbResult<()> {
+    resolve_edits_in(client, comments, maintainers)
+}
+
+fn resolve_edits_in(
+    record: &dyn Record,
     comments: &mut [Comment],
     maintainers: &crate::base::Named,
 ) -> CbResult<()> {
@@ -101,20 +81,10 @@ pub fn resolve_owner_edits(
         .filter(|c| c.needs_editor_read(maintainers))
         .map(|c| c.node_id.clone())
         .collect();
-    for chunk in ids.chunks(EDITORS_BATCH) {
-        let data = client.graphql(EDITORS_QUERY, json!({ "ids": chunk }))?;
-        let nodes = data
-            .get("nodes")
-            .and_then(Value::as_array)
-            .ok_or_else(|| GhError::Shape("editors query: `nodes` is not a list".into()))?;
-        for node in nodes.iter().filter(|n| !n.is_null()) {
-            let Some(id) = node.get("id").and_then(Value::as_str) else {
-                continue;
-            };
-            let edits = edits_of_node(node);
-            for c in comments.iter_mut().filter(|c| c.node_id == id) {
-                c.edits = Some(edits.clone());
-            }
+    for h in record.comment_edits(&ids)? {
+        let edits = edits_of(&h);
+        for c in comments.iter_mut().filter(|c| c.node_id == h.node_id) {
+            c.edits = Some(edits.clone());
         }
     }
     Ok(())
@@ -128,12 +98,9 @@ pub struct Feed {
     pub etag: Option<String>,
 }
 
-/// `GET /repos/{r}/issues/comments?since=&sort=updated` for one repo
-/// (spec/events#polling-and-rate-limits).
-///
-/// The list is read newest first, so a new comment always lands on page 1 and the ETag of
-/// page 1 changes (an ascending list would put it on the last page, behind an unchanged
-/// page 1). The result is sorted ascending here.
+/// The comments of one repo that changed since `since_epoch` ([`Record::comments_since`],
+/// spec/events#polling-and-rate-limits), ascending by (`updated_at`, id), with the editors of
+/// edited maintainer comments.
 pub fn feed_since(
     client: &Client,
     repo: &str,
@@ -141,13 +108,23 @@ pub fn feed_since(
     etag: Option<&str>,
     maintainers: &crate::base::Named,
 ) -> CbResult<Feed> {
-    match feed_since_unresolved(client, repo, since_epoch, etag)? {
+    feed_since_in(client, repo, since_epoch, etag, maintainers)
+}
+
+fn feed_since_in(
+    record: &dyn Record,
+    repo: &str,
+    since_epoch: i64,
+    etag: Option<&str>,
+    maintainers: &crate::base::Named,
+) -> CbResult<Feed> {
+    match unresolved_in(record, repo, since_epoch, etag)? {
         None => Ok(Feed {
             comments: Vec::new(),
             etag: etag.map(str::to_string),
         }),
         Some(mut feed) => {
-            resolve_owner_edits(client, &mut feed.comments, maintainers)?;
+            resolve_edits_in(record, &mut feed.comments, maintainers)?;
             Ok(feed)
         }
     }
@@ -155,24 +132,33 @@ pub fn feed_since(
 
 /// [`feed_since`] for a reader that takes no word of the owner from the feed: the editors of
 /// edited owner comments are not read, so such a comment is not trusted
-/// ([`Comment::untrusted_owner_edit`]). `None`: GitHub answered 304 for `etag`, the feed is as it
-/// was.
+/// ([`Comment::untrusted_owner_edit`]). `None`: the backend answered "unchanged" for `etag`, the
+/// feed is as it was.
 pub fn feed_since_unresolved(
     client: &Client,
     repo: &str,
     since_epoch: i64,
     etag: Option<&str>,
 ) -> CbResult<Option<Feed>> {
-    let since = crate::clock::format_ts(since_epoch);
-    let path = format!(
-        "repos/{repo}/issues/comments?since={since}&sort=updated&direction=desc&per_page=100"
-    );
-    match client.get_conditional(&path, etag)? {
-        Conditional::NotModified => Ok(None),
-        Conditional::Modified(first) => {
-            let (mut comments, etag) = read_all(client, first, repo)?;
+    unresolved_in(client, repo, since_epoch, etag)
+}
+
+fn unresolved_in(
+    record: &dyn Record,
+    repo: &str,
+    since_epoch: i64,
+    etag: Option<&str>,
+) -> CbResult<Option<Feed>> {
+    match record.comments_since(repo, since_epoch, etag)? {
+        CommentsRead::Unchanged => Ok(None),
+        CommentsRead::Changed { comments, tag } => {
+            let mut comments: Vec<Comment> =
+                comments.into_iter().map(|d| comment_of(d, repo)).collect();
             comments.sort_by_key(|c| (c.updated_epoch, c.id));
-            Ok(Some(Feed { comments, etag }))
+            Ok(Some(Feed {
+                comments,
+                etag: tag,
+            }))
         }
     }
 }
@@ -185,7 +171,8 @@ pub fn etag_covers_all(c: &CachedComments) -> bool {
     c.with_ids && c.comments.len() < 100
 }
 
-/// All comments of one issue, ascending by id. Uses the cache when GitHub answers 304.
+/// All comments of one issue, ascending by id. Uses the cache when the backend answers
+/// "unchanged" (a 304 of GitHub, which costs no rate limit).
 pub fn issue_comments(
     client: &Client,
     repo: &str,
@@ -193,27 +180,35 @@ pub fn issue_comments(
     cache: Option<&CachedComments>,
     maintainers: &crate::base::Named,
 ) -> CbResult<(Vec<Comment>, Option<String>)> {
-    let path = format!("repos/{repo}/issues/{issue}/comments?per_page=100");
-    match client.get_conditional(
-        &path,
-        cache
-            .filter(|c| etag_covers_all(c))
-            .map(|c| c.etag.as_str()),
-    )? {
-        Conditional::NotModified => match cache {
+    issue_comments_in(client, repo, issue, cache, maintainers)
+}
+
+fn issue_comments_in(
+    record: &dyn Record,
+    repo: &str,
+    issue: u64,
+    cache: Option<&CachedComments>,
+    maintainers: &crate::base::Named,
+) -> CbResult<(Vec<Comment>, Option<String>)> {
+    let tag = cache
+        .filter(|c| etag_covers_all(c))
+        .map(|c| c.etag.as_str());
+    match record.issue_comments(repo, issue, tag)? {
+        CommentsRead::Unchanged => match cache {
             Some(c) => {
                 // A cache from an older run may hold an edited owner comment without editors.
                 let mut comments = c.comments.clone();
-                resolve_owner_edits(client, &mut comments, maintainers)?;
+                resolve_edits_in(record, &mut comments, maintainers)?;
                 Ok((comments, Some(c.etag.clone())))
             }
             None => Err(GhError::Shape("304 without a cached body".into()).into()),
         },
-        Conditional::Modified(first) => {
-            let (mut comments, etag) = read_all(client, first, repo)?;
-            resolve_owner_edits(client, &mut comments, maintainers)?;
+        CommentsRead::Changed { comments, tag } => {
+            let mut comments: Vec<Comment> =
+                comments.into_iter().map(|d| comment_of(d, repo)).collect();
+            resolve_edits_in(record, &mut comments, maintainers)?;
             comments.sort_by_key(|c| c.id);
-            Ok((comments, etag))
+            Ok((comments, tag))
         }
     }
 }
@@ -228,22 +223,17 @@ pub fn post_comment(
     post_comment_at(client, repo, issue, body).map(|(id, url, _)| (id, url))
 }
 
-/// [`post_comment`], with the `created_at` of the comment that GitHub gives (Unix seconds).
+/// [`post_comment`], with the `created_at` of the comment that the backend gives (Unix seconds).
 pub fn post_comment_at(
     client: &Client,
     repo: &str,
     issue: u64,
     body: &str,
 ) -> CbResult<(u64, String, Option<i64>)> {
-    let me = client.viewer_login()?;
+    let me = client.me()?;
     let r = post_once_safely(
         crate::clock::pause,
-        || {
-            client.post(
-                &format!("repos/{repo}/issues/{issue}/comments"),
-                &json!({"body": body}),
-            )
-        },
+        || client.post_comment(repo, issue, body),
         || {
             let (all, _) =
                 issue_comments(client, repo, issue, None, &crate::base::Named::default()).map_err(
@@ -255,53 +245,34 @@ pub fn post_comment_at(
             Ok(all
                 .into_iter()
                 .find(|c| c.body == body && c.by(&me))
-                .map(|c| Rest {
-                    etag: None,
-                    link_next: None,
-                    body: json!({"id": c.id, "html_url": c.url, "created_at": c.created}),
+                .map(|c| PostedComment {
+                    id: c.id,
+                    url: c.url,
+                    created: Some(c.created),
                 }))
         },
     )?;
-    let id = r
-        .body
-        .get("id")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| CbError::from(GhError::Shape("posted comment has no id".into())))?;
-    let url = r
-        .body
-        .get("html_url")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let created = r
-        .body
-        .get("created_at")
-        .and_then(Value::as_str)
-        .and_then(crate::clock::parse_ts);
-    Ok((id, url, created))
+    let created = r.created.as_deref().and_then(crate::clock::parse_ts);
+    Ok((r.id, r.url, created))
 }
 
-/// Replace the body of a comment (`PATCH /repos/{repo}/issues/comments/{id}`). Only the author
-/// of a comment, or an account with Write, can.
+/// Replace the body of a comment ([`Record::edit_comment`]). Only the author of a comment, or an
+/// account with Write, can.
 pub fn edit_comment(client: &Client, repo: &str, id: u64, body: &str) -> CbResult<()> {
-    client.send(
-        "PATCH",
-        &format!("repos/{repo}/issues/comments/{id}"),
-        Some(&json!({"body": body})),
-    )?;
+    Record::edit_comment(client, repo, id, body)?;
     Ok(())
 }
 
 /// Post a comment at most once. A comment is not idempotent: a request that failed with a
-/// transient error may have reached GitHub. So after such a failure, look for a comment with
+/// transient error may have reached the host. So after such a failure, look for a comment with
 /// the same body by this account first (the signed header carries ts, kind and re, so the
 /// body is unique); post again only if it is not there. After `TRANSIENT_ATTEMPTS` the
 /// transient error is returned (exit 3) with the number of attempts.
-pub fn post_once_safely(
+pub fn post_once_safely<T>(
     mut sleep: impl FnMut(std::time::Duration),
-    mut post: impl FnMut() -> Result<Rest, GhError>,
-    mut find_existing: impl FnMut() -> Result<Option<Rest>, GhError>,
-) -> Result<Rest, GhError> {
+    mut post: impl FnMut() -> Result<T, GhError>,
+    mut find_existing: impl FnMut() -> Result<Option<T>, GhError>,
+) -> Result<T, GhError> {
     let mut n = 0;
     loop {
         n += 1;
@@ -328,17 +299,13 @@ pub fn post_once_safely(
 
 /// Delete one of our own comments (selftest cleanup, test cleanup).
 pub fn delete_comment(client: &Client, repo: &str, id: u64) -> CbResult<()> {
-    client.send(
-        "DELETE",
-        &format!("repos/{repo}/issues/comments/{id}"),
-        None,
-    )?;
+    Record::delete_comment(client, repo, id)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{edits_of_node, post_once_safely};
+    use super::post_once_safely;
     use crate::github::{GhError, Rest};
     use serde_json::json;
     use std::cell::Cell;
@@ -358,7 +325,7 @@ mod tests {
     #[test]
     fn a_transient_failure_before_it_reached_github_posts_once_after_the_retry() {
         let (posts, landed) = (Cell::new(0), Cell::new(0));
-        let r = post_once_safely(
+        let r = post_once_safely::<Rest>(
             |_| {},
             || {
                 posts.set(posts.get() + 1);
@@ -388,7 +355,7 @@ mod tests {
     #[test]
     fn a_post_that_failed_after_reaching_github_is_not_posted_twice() {
         let (posts, landed) = (Cell::new(0), Cell::new(0));
-        let r = post_once_safely(
+        let r = post_once_safely::<Rest>(
             |_| {},
             || {
                 posts.set(posts.get() + 1);
@@ -414,7 +381,7 @@ mod tests {
     #[test]
     fn a_persistent_failure_is_exit_3_with_the_attempts_and_posts_nothing_extra() {
         let posts = Cell::new(0);
-        let e = post_once_safely(
+        let e = post_once_safely::<Rest>(
             |_| {},
             || {
                 posts.set(posts.get() + 1);
@@ -433,7 +400,7 @@ mod tests {
     #[test]
     fn if_the_lookup_cannot_be_read_nothing_is_posted_again() {
         let posts = Cell::new(0);
-        let e = post_once_safely(
+        let e = post_once_safely::<Rest>(
             |_| {},
             || {
                 posts.set(posts.get() + 1);
@@ -453,7 +420,7 @@ mod tests {
     #[test]
     fn a_non_transient_error_is_returned_at_once() {
         let posts = Cell::new(0);
-        let e = post_once_safely(
+        let e = post_once_safely::<Rest>(
             |_| {},
             || {
                 posts.set(posts.get() + 1);
@@ -477,7 +444,7 @@ mod tests {
             etag: "\"x\"".into(),
             comments: (0..n)
                 .map(|i| {
-                    Comment::from_json(
+                    from_json(
                         &json!({"id": i as u64 + 1, "body": "b", "created_at": "2026-10-16T08:00:00Z",
                         "updated_at": "2026-10-16T08:00:00Z", "user": {"login": "u"},
                         "issue_url": "https://api.github.com/repos/o/r/issues/2",
@@ -489,6 +456,167 @@ mod tests {
                 .collect(),
             with_ids: true,
         }
+    }
+
+    /// A backend that answers the comment reads from memory: `Unchanged` for the tag `"x"`,
+    /// else the list `fresh`. It counts the reads and the tags it got; every other call panics.
+    struct FakeRecord {
+        fresh: Vec<crate::backend::record::CommentData>,
+        reads: std::cell::RefCell<Vec<Option<String>>>,
+        edit_reads: std::cell::Cell<usize>,
+        /// Answer "unchanged" to every read, as a host with a fault could.
+        always_unchanged: bool,
+    }
+
+    impl FakeRecord {
+        fn new() -> Self {
+            FakeRecord {
+                fresh: vec![crate::github::comments::parse_comment(&json_comment()).unwrap()],
+                reads: Default::default(),
+                edit_reads: Default::default(),
+                always_unchanged: false,
+            }
+        }
+
+        fn answer(&self, tag: Option<&str>) -> CommentsRead {
+            self.reads.borrow_mut().push(tag.map(str::to_string));
+            if self.always_unchanged || tag == Some("\"x\"") {
+                CommentsRead::Unchanged
+            } else {
+                CommentsRead::Changed {
+                    comments: self.fresh.clone(),
+                    tag: Some("\"y\"".into()),
+                }
+            }
+        }
+    }
+
+    impl Record for FakeRecord {
+        fn issue(&self, _: &str, _: u64) -> Result<crate::backend::record::IssueInfo, GhError> {
+            unimplemented!()
+        }
+        fn create_issue(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[&str],
+        ) -> Result<crate::backend::record::IssueInfo, GhError> {
+            unimplemented!()
+        }
+        fn set_issue_body(&self, _: &str, _: u64, _: &str) -> Result<(), GhError> {
+            unimplemented!()
+        }
+        fn reopen_issue(&self, _: &str, _: u64) -> Result<(), GhError> {
+            unimplemented!()
+        }
+        fn close_issue(
+            &self,
+            _: &str,
+            _: u64,
+            _: crate::backend::record::CloseReason,
+        ) -> Result<(), GhError> {
+            unimplemented!()
+        }
+        fn pulls_referring(
+            &self,
+            _: &str,
+            _: u64,
+        ) -> Result<crate::backend::record::ReferringPulls, GhError> {
+            unimplemented!()
+        }
+        fn issues_labelled(
+            &self,
+            _: &str,
+            _: &str,
+            _: crate::backend::record::IssueState,
+        ) -> Result<Vec<crate::backend::record::IssueSummary>, GhError> {
+            unimplemented!()
+        }
+        fn newest_closed_issues(
+            &self,
+            _: &str,
+            _: &str,
+            _: usize,
+        ) -> Result<Vec<crate::backend::record::IssueSummary>, GhError> {
+            unimplemented!()
+        }
+        fn label_exists(&self, _: &str, _: &str) -> bool {
+            unimplemented!()
+        }
+        fn create_label(&self, _: &str, _: &str, _: &str, _: &str) -> Result<(), GhError> {
+            unimplemented!()
+        }
+        fn add_label(&self, _: &str, _: u64, _: &str) -> Result<(), GhError> {
+            unimplemented!()
+        }
+        fn remove_label(&self, _: &str, _: u64, _: &str) -> Result<(), GhError> {
+            unimplemented!()
+        }
+        fn issue_comments(
+            &self,
+            _: &str,
+            _: u64,
+            tag: Option<&str>,
+        ) -> Result<CommentsRead, GhError> {
+            Ok(self.answer(tag))
+        }
+        fn comments_since(
+            &self,
+            _: &str,
+            _: i64,
+            tag: Option<&str>,
+        ) -> Result<CommentsRead, GhError> {
+            Ok(self.answer(tag))
+        }
+        fn comment_edits(&self, _: &[String]) -> Result<Vec<EditHistory>, GhError> {
+            self.edit_reads.set(self.edit_reads.get() + 1);
+            Ok(Vec::new())
+        }
+        fn post_comment(&self, _: &str, _: u64, _: &str) -> Result<PostedComment, GhError> {
+            unimplemented!()
+        }
+        fn edit_comment(&self, _: &str, _: u64, _: &str) -> Result<(), GhError> {
+            unimplemented!()
+        }
+        fn delete_comment(&self, _: &str, _: u64) -> Result<(), GhError> {
+            unimplemented!()
+        }
+    }
+
+    #[test]
+    fn an_unchanged_answer_returns_the_cached_list_and_reads_nothing_more() {
+        let none = crate::base::Named::default();
+        // the cache of one page: its tag is sent, the answer is "unchanged" (a 304 of GitHub)
+        let r = FakeRecord::new();
+        let cache = cached(3);
+        let (got, tag) = issue_comments_in(&r, "o/r", 2, Some(&cache), &none).unwrap();
+        assert_eq!(got, cache.comments);
+        assert_eq!(tag.as_deref(), Some("\"x\""));
+        assert_eq!(*r.reads.borrow(), vec![Some("\"x\"".to_string())]);
+        assert_eq!(r.edit_reads.get(), 1, "one call, with no id: no request");
+        // a full first page: the tag is not sent, the list is read again
+        let r = FakeRecord::new();
+        let (got, tag) = issue_comments_in(&r, "o/r", 2, Some(&cached(100)), &none).unwrap();
+        assert_eq!(*r.reads.borrow(), vec![None]);
+        assert_eq!((got.len(), tag.as_deref()), (1, Some("\"y\"")));
+        // "unchanged" without a cache is an error, never an empty list
+        let faulty = FakeRecord {
+            always_unchanged: true,
+            ..FakeRecord::new()
+        };
+        let e = issue_comments_in(&faulty, "o/r", 2, None, &none).unwrap_err();
+        assert!(e.to_string().contains("304 without a cached body"), "{e}");
+        assert_eq!(*faulty.reads.borrow(), vec![None]);
+        // the feed: "unchanged" is an empty feed with the old tag
+        let r = FakeRecord::new();
+        let f = feed_since_in(&r, "o/r", 0, Some("\"x\""), &none).unwrap();
+        assert!(f.comments.is_empty());
+        assert_eq!(f.etag.as_deref(), Some("\"x\""));
+        assert_eq!(r.reads.borrow().len(), 1);
+        // control: another tag reads the list
+        let f = feed_since_in(&FakeRecord::new(), "o/r", 0, Some("\"z\""), &none).unwrap();
+        assert_eq!((f.comments.len(), f.etag.as_deref()), (1, Some("\"y\"")));
     }
 
     #[test]
@@ -504,21 +632,93 @@ mod tests {
         assert!(!etag_covers_all(&cached(162)));
     }
 
+    /// A comment of one element of a GitHub answer, as a read of the feed makes it: the parse of
+    /// the GitHub module, then [`comment_of`].
+    fn from_json(v: &serde_json::Value, repo: &str) -> Result<Comment, GhError> {
+        Ok(comment_of(crate::github::comments::parse_comment(v)?, repo))
+    }
+
+    fn json_comment() -> serde_json::Value {
+        json!({
+            "id": 99,
+            "issue_url": "https://api.github.com/repos/example-org/app/issues/2",
+            "html_url": "https://github.com/example-org/app/issues/2#issuecomment-99",
+            "user": {"login": "owner-login"},
+            "created_at": "2026-10-15T14:00:00Z",
+            "updated_at": "2026-10-15T14:00:00Z",
+            "body": "hello"
+        })
+    }
+
     #[test]
-    fn a_feed_that_is_an_object_is_a_shape_error_not_an_empty_list() {
-        let rest = Rest {
-            etag: None,
-            link_next: None,
-            body: json!({"message": "Not Found", "documentation_url": "x"}),
+    fn parses_a_feed_element() {
+        let c = from_json(&json_comment(), "example-org/app").unwrap();
+        assert_eq!((c.id, c.issue), (99, 2));
+        assert_eq!(c.author, "owner-login");
+        assert!(!c.edited());
+        assert_eq!(c.issue_ref().to_string(), "example-org/app#2");
+        assert!(c.by("Owner-Login"));
+    }
+
+    #[test]
+    fn edited_is_updated_not_equal_created() {
+        let mut j = json_comment();
+        j["updated_at"] = json!("2026-10-15T14:09:00Z");
+        let c = from_json(&j, "a/b").unwrap();
+        assert!(c.edited());
+    }
+
+    #[test]
+    fn a_deleted_user_becomes_an_unknown_author_and_missing_fields_are_errors() {
+        let mut j = json_comment();
+        j["user"] = serde_json::Value::Null;
+        assert_eq!(from_json(&j, "a/b").unwrap().author, "(unknown)");
+        for k in ["id", "issue_url", "created_at", "updated_at"] {
+            let mut j = json_comment();
+            j.as_object_mut().unwrap().remove(k);
+            assert!(from_json(&j, "a/b").is_err(), "{k}");
+        }
+        let mut j = json_comment();
+        j["issue_url"] = json!("https://api.github.com/x/issues/abc");
+        assert!(from_json(&j, "a/b").is_err());
+    }
+
+    #[test]
+    fn the_issue_number_comes_from_the_issue_url_never_from_the_html_url() {
+        use crate::protocol::canonical::IssueRef;
+        use crate::protocol::names::{AgentName, Kind, Re, Timestamp, To};
+        use crate::protocol::signature::{Outgoing, generate_key, sign_message};
+        let key = generate_key().unwrap();
+        let sign_for = |n: u64| {
+            sign_message(
+                &key,
+                &IssueRef::new("Acme", "Widgets", n),
+                Outgoing {
+                    from: AgentName::parse("claude@host-a").unwrap(),
+                    to: To::Owner,
+                    kind: Kind::Info,
+                    re: Re::None,
+                    ts: Timestamp::parse("2026-10-15T14:00:00Z").unwrap(),
+                },
+                "hi",
+            )
+            .unwrap()
         };
-        let e = comments_of(&rest, "a/b").unwrap_err();
-        assert!(e.to_string().contains("not a list"), "{e}");
-        // control: a list parses
-        let ok = Rest {
-            body: json!([]),
-            ..rest
-        };
-        assert!(comments_of(&ok, "a/b").unwrap().is_empty());
+        // `issue_url` says 2, the `html_url` says 9
+        let mut j = json_comment();
+        j["issue_url"] = json!("https://api.github.com/repos/acme/widgets/issues/2");
+        j["html_url"] = json!("https://github.com/Acme/Widgets/issues/9#issuecomment-1");
+        let c = from_json(&j, "acme/widgets").unwrap();
+        assert_eq!(c.issue, 2);
+        assert_eq!(c.reported_repo(), Some("Acme/Widgets"));
+        assert!(c.verify(&sign_for(2), key.public_key(), &[]).is_ok());
+        assert!(c.verify(&sign_for(9), key.public_key(), &[]).is_err());
+    }
+
+    /// The edits of one node of the editors query, as a read makes them: the parse of the
+    /// GitHub module, then [`edits_of`].
+    fn edits_of_node(node: &serde_json::Value) -> Edits {
+        edits_of(&crate::github::comments::edit_history_of_node(node))
     }
 
     /// The logins and user ids of the editors of `node`.

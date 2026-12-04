@@ -5,7 +5,8 @@
 use super::api::issues;
 use super::{Client, GhError, is_already_exists, optional};
 use crate::backend::record::{
-    CloseReason, IssueInfo, IssueState, IssueSummary, Record, ReferringPulls,
+    CloseReason, CommentsRead, EditHistory, IssueInfo, IssueState, IssueSummary, PostedComment,
+    Record, ReferringPulls,
 };
 use serde_json::{Value, json};
 
@@ -217,6 +218,40 @@ impl Record for Client {
             None,
         ))
         .map(|_| ())
+    }
+
+    fn issue_comments(
+        &self,
+        repo: &str,
+        number: u64,
+        tag: Option<&str>,
+    ) -> Result<CommentsRead, GhError> {
+        super::comments::issue_comments(self, repo, number, tag)
+    }
+
+    fn comments_since(
+        &self,
+        repo: &str,
+        since_epoch: i64,
+        tag: Option<&str>,
+    ) -> Result<CommentsRead, GhError> {
+        super::comments::comments_since(self, repo, since_epoch, tag)
+    }
+
+    fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, GhError> {
+        super::comments::comment_edits(self, node_ids)
+    }
+
+    fn post_comment(&self, repo: &str, number: u64, body: &str) -> Result<PostedComment, GhError> {
+        super::comments::post_comment(self, repo, number, body)
+    }
+
+    fn edit_comment(&self, repo: &str, id: u64, body: &str) -> Result<(), GhError> {
+        super::comments::edit_comment(self, repo, id, body)
+    }
+
+    fn delete_comment(&self, repo: &str, id: u64) -> Result<(), GhError> {
+        super::comments::delete_comment(self, repo, id)
     }
 }
 

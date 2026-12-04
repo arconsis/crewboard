@@ -179,13 +179,15 @@ caller is `src/builtin_workflows.rs`. A status update is posted from one file,
 The fourth is `Record` (`src/backend/record.rs`, implemented in `src/github/record.rs`). It has
 the calls for an issue that the ticket commands make: the read, the creation, the write of the
 body, the reopen, the close, the lists by label, the pull requests that refer to an issue, and
-the label calls of `src/labels.rs` and the issue lists of `doctor --repo-move`. Not behind it
-yet: the comments of an issue, and the issue and label calls of `init` and `selftest`.
+the label calls of `src/labels.rs`, the issue lists of `doctor --repo-move`, and the comments:
+the comments of one issue and the comment feed of a repo (both with an ETag), the edit history
+of comments, and post, edit and delete of a comment (`src/github/comments.rs`). Not behind it
+yet: the issue and label calls of `init` and `selftest`.
 The fifth is `Identity` (`src/backend/identity.rs`, implemented in `src/github/identity.rs`):
 who the token belongs to (login and user id), the scopes of the token, an account by its login,
 the write access of the token to a repo, and the request budget. The compare of logins and
-user ids stays with the callers and in `base`. Not behind it yet: the reads of who the token
-belongs to in `feed.rs` and `selftest`, and the account read of `init --crew-login` (through
+user ids stays with the callers and in `base`. Not behind it yet: the read of who the token
+belongs to in `selftest`, and the account read of `init --crew-login` (through
 `src/github/setup.rs`).
 Every other read and every write still calls GitHub directly.
 `tests/layering.rs` lists the files outside `src/github/` that name a GitHub call; the list may
@@ -208,8 +210,8 @@ its reason: `update_cmd.rs` has its own client for the release download of crewb
 - `src/github/setup.rs`: the raw calls that `init` makes for the repos: the facts of a repo, the labels, the registry issue with its lock and pin, the permission of the agent account, the two view calls with the REST root of the owner, and the branch, the files and the pull request of the first files. `ops/init.rs` checks each repo name and decides what to create; it formats no REST path and no GraphQL document. These calls are GitHub setup and are not behind a trait of `backend/`.
 - `src/board.rs`: the board with its rules: the schema, item reads by id (through `BoardStore`), field writes (every text write checks the size limit).
 - `src/items.rs`: the name `ItemSnapshot` for the commands. The type is in `src/backend/board.rs`, its parser in `src/github/board.rs`.
-- `src/feed.rs`: comment IO. The per-repo feed, one issue's comments, posting (`post_once_safely`) and deleting.
-- `src/comments.rs`: the comment type as read from the REST feed.
+- `src/feed.rs`: comment IO over `Record`. It makes a `Comment` of each comment of the backend, keeps the ETag cache of the comments of one issue, reads who edited a comment of a maintainer, and posts a comment once only (`post_once_safely`).
+- `src/comments.rs`: the comment type (the shape of the comment cache on disk) and the edit rule: `Comment::edit_facts` gives `EditFacts` (not edited, or edited by the author only, by another account, or by editors that are not known). Unknown editors count as another account.
 - `crates/host-lock/src/spawn.rs` (`spawn`): start a child process and retry on "Text file busy".
 
 ### Events, state and liveness

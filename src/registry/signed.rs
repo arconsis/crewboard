@@ -226,7 +226,8 @@ fn signer<'s, S: Senders>(
     senders: &'s S,
     joins: Joins,
 ) -> Result<Signer<S::Who<'s>>, Why<S::Who<'s>>> {
-    if c.edited() {
+    // a signed message counts only unedited, whoever edited it (also an unknown editor)
+    if c.edit_facts() != crate::comments::EditFacts::NotEdited {
         return Err(Why::Edited);
     }
     let former = cfg.former_for(&c.repo);

@@ -41,6 +41,16 @@ Fixed:
 
 Changed:
 
+- Code: the comment calls are behind the trait `Record`: the comments of one issue and the
+  comment feed of a repo (both with an ETag), the edit history of comments, and post, edit and
+  delete of a comment. The GitHub calls are in `src/github/comments.rs`; `feed.rs` keeps its
+  functions and its rules (the ETag cache, the read of who edited a maintainer comment, a post
+  at most once) and reads who the token belongs to through `Identity`. The edit rule of a
+  comment is a type, `EditFacts`: not edited, or edited by the author only, by another account,
+  or by editors that are not known, which count as another account. The comment cache on disk
+  keeps its shape. Two new request traces (the remove of a maintainer, which edits a comment,
+  and a poll that reads the editors of an owner comment). The list of files outside
+  `src/github/` that name a GitHub call went from 3 to 2. No behaviour changes.
 - Tests: `update_cmd.rs` is a named exception of the layering test (`NOT_A_CREW_BACKEND`, with
   its reason): it has its own client for the release download of crewboard, not the backend of
   a crew, so it stays where it is. A second test fails when an exception has no reason or names

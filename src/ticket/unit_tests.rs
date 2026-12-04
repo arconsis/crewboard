@@ -105,6 +105,55 @@ fn an_owner_comment_counts_unless_somebody_but_the_owner_edited_it() {
     assert_eq!(ids, vec![1, 2]);
 }
 
+/// An owner comment whose editors are not known ([`crate::comments::Editors::Unknown`]) is not
+/// the owner's word: an editor that the host did not name, an empty list, or a read of the
+/// edits that names another user id for the author.
+#[test]
+fn an_owner_comment_with_unknown_editors_does_not_count() {
+    use crate::comments::{Editor, Edits};
+    let w = w();
+    let edited = |id: u64, edits: Edits| {
+        let mut c = crate::comments::tests::comment(id, "owner-login", "go");
+        c.updated = "2026-10-15T14:09:00Z".into();
+        c.author_id = Some(1);
+        c.edits = Some(edits);
+        c
+    };
+    let cs = [
+        edited(
+            1,
+            Edits {
+                author_id: Some(1),
+                editors: vec![Editor::new("owner-login", Some(1))],
+            },
+        ),
+        edited(
+            2,
+            Edits {
+                author_id: Some(1),
+                editors: vec![Editor::new("owner-login", Some(1)), Editor::unknown()],
+            },
+        ),
+        edited(
+            3,
+            Edits {
+                author_id: Some(1),
+                editors: Vec::new(),
+            },
+        ),
+        edited(
+            4,
+            Edits {
+                author_id: Some(2),
+                editors: vec![Editor::new("owner-login", Some(1))],
+            },
+        ),
+    ];
+    let ids: Vec<u64> = msgs(&w, &cs).iter().map(|m| m.comment_id).collect();
+    // control: 1, edited by its author only, counts
+    assert_eq!(ids, vec![1]);
+}
+
 /// `c` as GitHub stamps it `secs` late: `created_at` and `updated_at` move, the signed `ts` stays.
 fn stamped_late(mut c: Comment, secs: i64) -> Comment {
     c.created_epoch += secs;

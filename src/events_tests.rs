@@ -102,6 +102,59 @@ fn an_unaddressed_owner_comment_in_my_ticket_reaches_me_and_only_there() {
     assert_eq!(classify(&other, &e), Classified::Skip(SkipReason::NotForMe));
 }
 
+/// An owner comment whose editors are not known ([`crate::comments::Editors::Unknown`]) is a
+/// security event, never the owner's word: editors not read, an editor that the host did not
+/// name, an empty list, or no user id for the author.
+#[test]
+fn an_owner_comment_with_unknown_editors_is_refused_as_edited() {
+    use crate::comments::{Editor, Edits};
+    let w = world();
+    let b = AgentName::parse("hermes@b").unwrap();
+    let mut c = comment(40, "owner-login", "please use the other crate");
+    c.author_id = Some(1);
+    let mine: std::collections::HashSet<TicketRef> = [TicketRef::new(c.repo.clone(), c.issue)]
+        .into_iter()
+        .collect();
+    let mut e = env(&w, &b, Some(Role::Dev));
+    e.my_tickets = &mine;
+    c.updated = "2026-10-15T14:30:00Z".into();
+    c.updated_epoch += 1800;
+    let with = |edits: Option<Edits>| {
+        let mut c = c.clone();
+        c.edits = edits;
+        c
+    };
+    for edits in [
+        None,
+        Some(Edits {
+            author_id: Some(1),
+            editors: vec![Editor::unknown()],
+        }),
+        Some(Edits {
+            author_id: Some(1),
+            editors: Vec::new(),
+        }),
+        Some(Edits {
+            author_id: None,
+            editors: vec![Editor::new("owner-login", Some(1))],
+        }),
+    ] {
+        let c = with(edits);
+        assert_eq!(
+            refused_with(classify(&c, &e)),
+            Reason::Edited,
+            "{:?}",
+            c.edits
+        );
+    }
+    // control: edited by its author only, the comment is delivered
+    let ok = with(Some(Edits {
+        author_id: Some(1),
+        editors: vec![Editor::new("owner-login", Some(1))],
+    }));
+    assert_eq!(delivered(classify(&ok, &e)).class, EventClass::Owner);
+}
+
 fn msg(id: u64, key: &PrivateKey, from: &str, to: &str, body: &str) -> Comment {
     signed(id, "owner-login", key, from, to, Kind::Report, body)
 }

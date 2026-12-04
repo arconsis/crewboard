@@ -96,7 +96,7 @@ pub fn verified_messages_from(
             // A maintainer comment (spec/security-details#maintainers) is the owner's word for the group. One
             // that anyone but its author edited is not (spec/security-details#edited-owner-comments);
             // `watch` reports it.
-            if c.untrusted_owner_edit().is_some() {
+            if c.edit_facts().untrusted_editor().is_some() {
                 continue;
             }
             out.push(VMsg {
