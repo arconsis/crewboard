@@ -18,7 +18,6 @@
 
 use crate::backend::board::{BoardSchema, BoardStore, CellValue, Missing, OptionInput};
 use crate::base::ids;
-use crate::config::split_repo;
 use crate::error::{CbError, CbResult};
 use crate::github::Client;
 use crate::items::ItemSnapshot;
@@ -106,17 +105,6 @@ pub struct Board {
     pub owner: String,
     pub owner_kind: OwnerKind,
     pub fields: BTreeMap<String, FieldInfo>,
-}
-
-/// The REST base path of the projects of an owner: `orgs/<login>` or `users/<login>`. Both
-/// the field list and the view creation take the LOGIN. GitHub's docs name the user form
-/// `POST /users/{user_id}/projectsV2/{n}/views`, but the numeric id answers 404 and the login
-/// works (verified live on 2026-10-16 against a user-owned project).
-pub fn rest_base(kind: &OwnerKind, login: &str) -> String {
-    match kind {
-        OwnerKind::Org => format!("orgs/{login}"),
-        OwnerKind::User => format!("users/{login}"),
-    }
 }
 
 /// Look up the owner of a project: organisation or user.
@@ -549,28 +537,13 @@ fn value_fits(field: Field, value: FieldValue<'_>) -> CbResult<()> {
     }
 }
 
-/// Split `owner/repo` and build REST paths used by several commands.
-pub fn repo_path(repo: &str) -> CbResult<String> {
-    let (o, r) = split_repo(repo)?;
-    Ok(format!("repos/{o}/{r}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{Value, json};
 
     #[test]
-    fn rest_paths_and_graphql_roots_differ_for_org_and_user() {
-        assert_eq!(
-            rest_base(&OwnerKind::Org, "example-org"),
-            "orgs/example-org"
-        );
-        // the user form takes the login, not the numeric id (see rest_base)
-        assert_eq!(
-            rest_base(&OwnerKind::User, "owner-login"),
-            "users/owner-login"
-        );
+    fn the_graphql_roots_differ_for_org_and_user() {
         assert_eq!(graphql_root(&OwnerKind::Org), "organization");
         assert_eq!(graphql_root(&OwnerKind::User), "user");
     }
@@ -632,11 +605,5 @@ mod tests {
         assert_eq!(e.exit(), crate::exit::Exit::Config);
         assert!(e.to_string().contains("init"));
         assert!(board_of(&json!({"id": "x"}), "o", OwnerKind::Org).is_err());
-    }
-
-    #[test]
-    fn repo_path_checks_the_shape() {
-        assert_eq!(repo_path("a/b").unwrap(), "repos/a/b");
-        assert!(repo_path("ab").is_err());
     }
 }

@@ -41,6 +41,11 @@ Fixed:
 
 Changed:
 
+- Code: `src/board.rs` no longer has `repo_path` and `rest_base`. No code called them: the
+  typed calls build their paths in `src/github/api/`, and `init` builds the REST root of a
+  project owner in `src/github/setup.rs`, which now has the note on the user form. `board.rs`
+  leaves the list of files outside `src/github/` that name a GitHub call (2 to 1; only
+  `selftest` is left). No behaviour changes.
 - Code: the comment calls are behind the trait `Record`: the comments of one issue and the
   comment feed of a repo (both with an ETag), the edit history of comments, and post, edit and
   delete of a comment. The GitHub calls are in `src/github/comments.rs`; `feed.rs` keeps its

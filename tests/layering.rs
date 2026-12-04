@@ -55,7 +55,6 @@ const ALLOWED: &[(&str, &str)] = &[
     ("backend", "base"),
     ("board", "backend"),
     ("board", "base"),
-    ("board", "config"),
     ("board", "error"),
     ("board", "github"),
     ("board", "items"),
@@ -1071,7 +1070,7 @@ fn github_call_marks(src: &str) -> Vec<&'static str> {
 /// repo root. The work on the backend seam (`docs/design/backend-contract.md`) moves these
 /// calls into `src/github/`. This list may only get shorter: a file that is not on it must not
 /// name a GitHub call, and a file that stopped must leave the list.
-const STILL_NAMES_GITHUB: &[&str] = &["src/board.rs", "src/ops/selftest.rs"];
+const STILL_NAMES_GITHUB: &[&str] = &["src/ops/selftest.rs"];
 
 /// The files outside `src/github/` that call GitHub for another purpose than the backend of a
 /// crew, each with its reason. They stay where they are and are not on `STILL_NAMES_GITHUB`.
