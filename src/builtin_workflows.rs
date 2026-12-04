@@ -18,7 +18,7 @@
 //! names who changed `Status`.
 
 use crate::backend::board::BoardStore;
-use crate::base::GhError;
+use crate::base::BackendError;
 use crate::board::Board;
 use crate::github::Client;
 
@@ -82,7 +82,7 @@ pub const AUTOMATION_LOGIN: &str = "github-project-automation";
 pub const AUTOMATION_MARK: &str = "(by GitHub automation)";
 
 /// Read the workflows of the board.
-pub fn read(client: &Client, board: &Board) -> Result<Vec<Workflow>, GhError> {
+pub fn read(client: &Client, board: &Board) -> Result<Vec<Workflow>, BackendError> {
     client.board_workflows(&board.owner, &board.owner_kind, board.number)
 }
 
@@ -106,7 +106,7 @@ pub fn to_delete(workflows: &[Workflow]) -> Vec<&Workflow> {
 }
 
 /// Delete one workflow. One way: the API cannot create it again.
-pub fn delete(client: &Client, workflow: &Workflow) -> Result<(), GhError> {
+pub fn delete(client: &Client, workflow: &Workflow) -> Result<(), BackendError> {
     client.board_delete_workflow(&workflow.id)
 }
 
@@ -117,7 +117,7 @@ pub fn delete_status_writers(
     client: &Client,
     board: &Board,
     mut on_deleted: impl FnMut(&str),
-) -> Result<Vec<Workflow>, GhError> {
+) -> Result<Vec<Workflow>, BackendError> {
     let all = read(client, board)?;
     for w in to_delete(&all) {
         delete(client, w)?;
@@ -188,7 +188,7 @@ pub fn automation_changed_status(
     client: &Client,
     repo: &str,
     issue: u64,
-) -> Result<Option<bool>, GhError> {
+) -> Result<Option<bool>, BackendError> {
     Ok(client
         .board_last_status_actor(repo, issue)?
         .map(|a| is_automation(&a)))

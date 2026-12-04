@@ -693,7 +693,7 @@ mod tests {
         );
         let cb: crate::error::CbError = e.into();
         assert_eq!(cb.exit() as i32, 2);
-        let net: crate::error::CbError = crate::github::GhError::Http {
+        let net: crate::error::CbError = crate::base::BackendError::Http {
             status: 500,
             message: "boom".into(),
             accepted_permissions: None,

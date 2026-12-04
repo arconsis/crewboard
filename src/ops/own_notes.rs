@@ -48,14 +48,14 @@
 //!   when its list fits again.
 
 use super::{AgentCtx, World};
+use crate::base::BackendError;
+use crate::base::MAX_PAGES;
 use crate::base::TicketRef;
 use crate::clock::{format_ts, now_epoch};
 use crate::comments::Comment;
 use crate::error::{CbError, CbResult};
 use crate::events::{Reason, SecurityEvent};
 use crate::feed;
-use crate::github::GhError;
-use crate::github::paging::MAX_PAGES;
 use crate::protocol::acts::{Act, parse};
 use crate::protocol::names::Kind;
 use crate::rules::fields::Field;
@@ -333,7 +333,7 @@ impl<'a> ReadResult<'a> {
     pub fn of(r: &'a CbResult<(Vec<Comment>, Option<String>)>) -> Self {
         match r {
             Ok((c, _)) => ReadResult::Complete(c),
-            Err(CbError::Network(GhError::PageLimit(_))) => ReadResult::TooLarge,
+            Err(CbError::Network(BackendError::PageLimit(_))) => ReadResult::TooLarge,
             Err(_) => ReadResult::Failed,
         }
     }
@@ -1218,10 +1218,10 @@ mod tests {
         assert_eq!(m.notes_recheck.get("o/r#7"), Some(&11));
         // the error kind decides: a page-limit error is TooLarge, any other is Failed
         let too: CbResult<(Vec<Comment>, Option<String>)> =
-            Err(GhError::PageLimit("comments of o/r have more than 50 pages".into()).into());
+            Err(BackendError::PageLimit("comments of o/r have more than 50 pages".into()).into());
         assert!(matches!(ReadResult::of(&too), ReadResult::TooLarge));
         let other: CbResult<(Vec<Comment>, Option<String>)> =
-            Err(GhError::Shape("x".into()).into());
+            Err(BackendError::Shape("x".into()).into());
         assert!(matches!(ReadResult::of(&other), ReadResult::Failed));
     }
 

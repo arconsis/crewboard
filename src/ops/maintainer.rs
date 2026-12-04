@@ -11,11 +11,11 @@
 
 use super::{Backend, Ctx, Global, load_world, require_root_owner, resolve_board_config};
 use crate::backend::identity::Identity;
+use crate::backend::optional;
 use crate::base::ids;
 use crate::clock::format_ts;
 use crate::error::{CbError, CbResult};
 use crate::feed;
-use crate::github::optional;
 use crate::owner_cmd::{maintainer_add_until_text, maintainer_text};
 use crate::state::StateCache;
 

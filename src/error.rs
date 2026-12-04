@@ -3,7 +3,7 @@
 //! Every layer returns it. `main.rs` prints it and turns it into the exit code (see `exit.rs`).
 
 use crate::base::ids::{self, RuleId};
-use crate::base::{GhError, Refusal};
+use crate::base::{BackendError, Refusal};
 use crate::exit::Exit;
 use crate::protocol::ProtocolError;
 use std::fmt;
@@ -13,7 +13,7 @@ pub enum CbError {
     /// A rule said no (exit 2).
     Refused(Refusal),
     /// GitHub or network (exit 3).
-    Network(GhError),
+    Network(BackendError),
     /// Configuration, key or credential problem (exit 4).
     Config(String),
     /// A bad command line that the argument parser does not catch: a bad issue argument, a bad
@@ -36,8 +36,10 @@ impl CbError {
 
     pub fn exit(&self) -> Exit {
         match self {
-            CbError::Refused(_) | CbError::Network(GhError::Refused(_)) => Exit::Refused,
-            CbError::Network(GhError::Auth(_) | GhError::InsufficientScopes { .. }) => Exit::Config,
+            CbError::Refused(_) | CbError::Network(BackendError::Refused(_)) => Exit::Refused,
+            CbError::Network(BackendError::Auth(_) | BackendError::InsufficientScopes { .. }) => {
+                Exit::Config
+            }
             CbError::Network(_) => Exit::Network,
             CbError::Config(_) => Exit::Config,
             CbError::Usage(_) => Exit::Usage,
@@ -64,11 +66,11 @@ impl From<Refusal> for CbError {
     }
 }
 
-impl From<GhError> for CbError {
-    fn from(e: GhError) -> Self {
+impl From<BackendError> for CbError {
+    fn from(e: BackendError) -> Self {
         match e {
             // a write that the client refused before it sent it is a refusal, not a network error
-            GhError::Refused(r) => CbError::Refused(r),
+            BackendError::Refused(r) => CbError::Refused(r),
             e => CbError::Network(e),
         }
     }
@@ -107,19 +109,19 @@ mod tests {
             Exit::Refused
         );
         assert_eq!(
-            CbError::Network(GhError::Network("x".into())).exit(),
+            CbError::Network(BackendError::Network("x".into())).exit(),
             Exit::Network
         );
         assert_eq!(
-            CbError::Network(GhError::GraphQl("x".into())).exit(),
+            CbError::Network(BackendError::GraphQl("x".into())).exit(),
             Exit::Network
         );
         assert_eq!(
-            CbError::Network(GhError::Auth("x".into())).exit(),
+            CbError::Network(BackendError::Auth("x".into())).exit(),
             Exit::Config
         );
         assert_eq!(
-            CbError::Network(GhError::InsufficientScopes {
+            CbError::Network(BackendError::InsufficientScopes {
                 needed: vec!["read:project".into()],
                 granted: vec![],
                 other: vec![],
@@ -133,7 +135,7 @@ mod tests {
         // None of the error paths may yield the "no events" code.
         for e in [
             CbError::refused(crate::base::ids::FIELD_WRONG_WRITER, "m"),
-            CbError::Network(GhError::Network("x".into())),
+            CbError::Network(BackendError::Network("x".into())),
             CbError::config("x"),
         ] {
             assert_ne!(e.exit(), Exit::NoEvents);

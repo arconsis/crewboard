@@ -1,7 +1,7 @@
 //! The board on GitHub (a Project v2): [`BoardStore`] for the client. The GraphQL documents, the
 //! parsers of their answers and the read of the workflows of the project are here.
 
-use super::{Client, GhError};
+use super::{BackendError, Client};
 use crate::backend::board::{
     BoardSchema, BoardStore, CellValue, Draft, FieldInfo, IssueBody, ItemId, ItemSnapshot,
     ListedValue, Missing, OptionInfo, OptionInput, OwnerInfo, OwnerKind, StatusUpdate, Workflow,
@@ -28,11 +28,11 @@ pub fn graphql_root(kind: &OwnerKind) -> &'static str {
     }
 }
 
-fn parse_fields(v: &Value) -> Result<BTreeMap<String, FieldInfo>, GhError> {
+fn parse_fields(v: &Value) -> Result<BTreeMap<String, FieldInfo>, BackendError> {
     let nodes = v
         .pointer("/fields/nodes")
         .and_then(Value::as_array)
-        .ok_or_else(|| GhError::Shape("project has no fields.nodes".into()))?;
+        .ok_or_else(|| BackendError::Shape("project has no fields.nodes".into()))?;
     let mut out = BTreeMap::new();
     for n in nodes {
         let (Some(id), Some(name)) = (
@@ -79,19 +79,19 @@ fn parse_fields(v: &Value) -> Result<BTreeMap<String, FieldInfo>, GhError> {
 }
 
 /// The board of one `projectV2` object of an answer.
-pub(crate) fn parse_schema(p: &Value, kind: OwnerKind) -> Result<BoardSchema, GhError> {
+pub(crate) fn parse_schema(p: &Value, kind: OwnerKind) -> Result<BoardSchema, BackendError> {
     let s = |k: &str| {
         p.get(k)
             .and_then(Value::as_str)
             .map(str::to_string)
-            .ok_or_else(|| GhError::Shape(format!("project `{k}` missing")))
+            .ok_or_else(|| BackendError::Shape(format!("project `{k}` missing")))
     };
     Ok(BoardSchema {
         project_id: s("id")?,
         number: p
             .get("number")
             .and_then(Value::as_u64)
-            .ok_or_else(|| GhError::Shape("project `number` missing".into()))?,
+            .ok_or_else(|| BackendError::Shape("project `number` missing".into()))?,
         title: s("title")?,
         url: s("url")?,
         public: p.get("public").and_then(Value::as_bool).unwrap_or(false),
@@ -119,11 +119,11 @@ fn number_text(n: f64) -> String {
 }
 
 /// Parse one element of a `nodes(ids:)` answer. `null` (unknown id) is `Ok(None)`.
-fn parse_item_node(v: &Value) -> Result<Option<ItemSnapshot>, GhError> {
+fn parse_item_node(v: &Value) -> Result<Option<ItemSnapshot>, BackendError> {
     if v.is_null() {
         return Ok(None);
     }
-    let shape = |m: &str| GhError::Shape(format!("item: {m}"));
+    let shape = |m: &str| BackendError::Shape(format!("item: {m}"));
     let s = |k: &str| {
         v.get(k)
             .and_then(Value::as_str)
@@ -164,7 +164,7 @@ fn parse_item_node(v: &Value) -> Result<Option<ItemSnapshot>, GhError> {
 }
 
 /// Items by id, in one request for each 100 ids.
-fn read_items(client: &Client, ids: &[ItemId]) -> Result<Vec<Option<ItemSnapshot>>, GhError> {
+fn read_items(client: &Client, ids: &[ItemId]) -> Result<Vec<Option<ItemSnapshot>>, BackendError> {
     let q =
         format!("query($ids:[ID!]!){{nodes(ids:$ids){{... on ProjectV2Item{{{ITEM_FRAGMENT}}}}}}}");
     let mut out = Vec::with_capacity(ids.len());
@@ -173,9 +173,9 @@ fn read_items(client: &Client, ids: &[ItemId]) -> Result<Vec<Option<ItemSnapshot
         let nodes = d
             .get("nodes")
             .and_then(Value::as_array)
-            .ok_or_else(|| GhError::Shape("nodes(ids:) did not return a list".into()))?;
+            .ok_or_else(|| BackendError::Shape("nodes(ids:) did not return a list".into()))?;
         if nodes.len() != chunk.len() {
-            return Err(GhError::Shape(format!(
+            return Err(BackendError::Shape(format!(
                 "nodes(ids:) returned {} entries for {} ids",
                 nodes.len(),
                 chunk.len()
@@ -198,9 +198,9 @@ fn read_items(client: &Client, ids: &[ItemId]) -> Result<Vec<Option<ItemSnapshot
 fn read_items_tolerant(
     client: &Client,
     ids: &[ItemId],
-) -> Result<Vec<Option<ItemSnapshot>>, GhError> {
+) -> Result<Vec<Option<ItemSnapshot>>, BackendError> {
     let read = read_items(client, ids);
-    let Err(GhError::GraphQl(message)) = &read else {
+    let Err(BackendError::GraphQl(message)) = &read else {
         return read;
     };
     const PREFIX: &str = "Could not resolve to a node with the global id of '";
@@ -239,7 +239,7 @@ fn each_item_page(
     query: &str,
     extra: Value,
     mut each: impl FnMut(&[Value]),
-) -> Result<(), GhError> {
+) -> Result<(), BackendError> {
     let mut after = Value::Null;
     for _ in 0..100 {
         let mut vars = json!({"p": project_id, "after": after});
@@ -249,12 +249,12 @@ fn each_item_page(
         let d = client.graphql(query, vars)?;
         let items = d
             .pointer("/node/items")
-            .ok_or_else(|| GhError::Shape("project has no items".into()))?;
+            .ok_or_else(|| BackendError::Shape("project has no items".into()))?;
         each(
             items
                 .get("nodes")
                 .and_then(Value::as_array)
-                .ok_or_else(|| GhError::Shape("items has no nodes".into()))?,
+                .ok_or_else(|| BackendError::Shape("items has no nodes".into()))?,
         );
         if items
             .pointer("/pageInfo/hasNextPage")
@@ -268,7 +268,7 @@ fn each_item_page(
             .cloned()
             .unwrap_or(Value::Null);
     }
-    Err(GhError::Shape(
+    Err(BackendError::Shape(
         "item listing has more than 10,000 items".into(),
     ))
 }
@@ -312,11 +312,11 @@ pub fn default_color(name: &str) -> &'static str {
 }
 
 /// The workflows in a `workflows(first:30){nodes{id number name enabled}}` answer.
-fn parse_workflows(v: &Value) -> Result<Vec<Workflow>, GhError> {
+fn parse_workflows(v: &Value) -> Result<Vec<Workflow>, BackendError> {
     let nodes = v
         .pointer("/workflows/nodes")
         .and_then(Value::as_array)
-        .ok_or_else(|| GhError::Shape("project has no workflows.nodes".into()))?;
+        .ok_or_else(|| BackendError::Shape("project has no workflows.nodes".into()))?;
     Ok(nodes
         .iter()
         .filter_map(|n| {
@@ -341,30 +341,32 @@ fn last_status_actor(timeline: &[Value]) -> Option<String> {
 }
 
 /// The id at `pointer` of the answer of a mutation, or a shape error that names `what`.
-fn id_at(d: &Value, pointer: &str, what: &str) -> Result<String, GhError> {
+fn id_at(d: &Value, pointer: &str, what: &str) -> Result<String, BackendError> {
     d.pointer(pointer)
         .and_then(Value::as_str)
         .map(str::to_string)
-        .ok_or_else(|| GhError::Shape(what.into()))
+        .ok_or_else(|| BackendError::Shape(what.into()))
 }
 
 impl BoardStore for Client {
-    fn board_owner(&self, login: &str) -> Result<OwnerInfo, GhError> {
+    fn board_owner(&self, login: &str) -> Result<OwnerInfo, BackendError> {
         let u = super::api::users::get(self, login)?;
         let kind = match u.kind.as_deref() {
             Some("Organization") => OwnerKind::Org,
             Some("User") => OwnerKind::User,
             other => {
-                return Err(GhError::Shape(format!("owner type {other:?} of {login}")));
+                return Err(BackendError::Shape(format!(
+                    "owner type {other:?} of {login}"
+                )));
             }
         };
         let node_id = u
             .node_id
-            .ok_or_else(|| GhError::Shape("owner has no node_id".into()))?;
+            .ok_or_else(|| BackendError::Shape("owner has no node_id".into()))?;
         Ok(OwnerInfo { kind, node_id })
     }
 
-    fn board_schema(&self, owner: &str, number: u64) -> Result<Option<BoardSchema>, GhError> {
+    fn board_schema(&self, owner: &str, number: u64) -> Result<Option<BoardSchema>, BackendError> {
         let kind = self.board_owner(owner)?.kind;
         let root = graphql_root(&kind);
         let q = format!(
@@ -384,14 +386,14 @@ impl BoardStore for Client {
         &self,
         ids: &[ItemId],
         missing: Missing,
-    ) -> Result<Vec<Option<ItemSnapshot>>, GhError> {
+    ) -> Result<Vec<Option<ItemSnapshot>>, BackendError> {
         match missing {
             Missing::AsAnswered => read_items(self, ids),
             Missing::IsNone => read_items_tolerant(self, ids),
         }
     }
 
-    fn board_issue_bodies(&self, ids: &[ItemId]) -> Result<Vec<Option<IssueBody>>, GhError> {
+    fn board_issue_bodies(&self, ids: &[ItemId]) -> Result<Vec<Option<IssueBody>>, BackendError> {
         const Q: &str = "query($ids:[ID!]!){nodes(ids:$ids){... on ProjectV2Item{id content{... on Issue{state body}}}}}";
         let mut out = Vec::with_capacity(ids.len());
         for chunk in ids.chunks(100) {
@@ -401,14 +403,14 @@ impl BoardStore for Client {
                 .and_then(Value::as_array)
                 .filter(|n| n.len() == chunk.len())
                 .ok_or_else(|| {
-                    GhError::Shape("nodes(ids:) did not return one entry per id".into())
+                    BackendError::Shape("nodes(ids:) did not return one entry per id".into())
                 })?;
             out.extend(nodes.iter().map(issue_body_of));
         }
         Ok(out)
     }
 
-    fn board_item_ids(&self, project_id: &str) -> Result<Vec<ItemId>, GhError> {
+    fn board_item_ids(&self, project_id: &str) -> Result<Vec<ItemId>, BackendError> {
         let q = "query($p:ID!,$after:String){node(id:$p){... on ProjectV2{items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id}}}}}";
         let mut ids = Vec::new();
         each_item_page(self, project_id, q, json!({}), |nodes| {
@@ -426,7 +428,7 @@ impl BoardStore for Client {
         &self,
         project_id: &str,
         field: &str,
-    ) -> Result<Vec<ListedValue>, GhError> {
+    ) -> Result<Vec<ListedValue>, BackendError> {
         let q = "query($p:ID!,$f:String!,$after:String){node(id:$p){... on ProjectV2{items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id v:fieldValueByName(name:$f){... on ProjectV2ItemFieldSingleSelectValue{name optionId}}}}}}}";
         let mut out = Vec::new();
         each_item_page(self, project_id, q, json!({"f": field}), |nodes| {
@@ -449,21 +451,21 @@ impl BoardStore for Client {
         Ok(out)
     }
 
-    fn board_draft(&self, item_id: &ItemId) -> Result<Option<Draft>, GhError> {
+    fn board_draft(&self, item_id: &ItemId) -> Result<Option<Draft>, BackendError> {
         let d = self.graphql(
             "query($i:ID!){node(id:$i){... on ProjectV2Item{content{__typename ... on DraftIssue{id body}}}}}",
             json!({"i": item_id}),
         )?;
         let c = d
             .pointer("/node/content")
-            .ok_or_else(|| GhError::Shape(format!("item {item_id} has no content")))?;
+            .ok_or_else(|| BackendError::Shape(format!("item {item_id} has no content")))?;
         if c.get("__typename").and_then(Value::as_str) != Some("DraftIssue") {
             return Ok(None);
         }
         let id = c
             .get("id")
             .and_then(Value::as_str)
-            .ok_or_else(|| GhError::Shape("draft issue has no id".into()))?;
+            .ok_or_else(|| BackendError::Shape("draft issue has no id".into()))?;
         Ok(Some(Draft {
             id: id.to_string(),
             body: c
@@ -480,7 +482,7 @@ impl BoardStore for Client {
         item_id: &ItemId,
         field_id: &str,
         value: CellValue<'_>,
-    ) -> Result<(), GhError> {
+    ) -> Result<(), BackendError> {
         match value {
             CellValue::Text(t) => self.graphql(
                 "mutation($p:ID!,$i:ID!,$f:ID!,$t:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{text:$t}}){projectV2Item{id}}}",
@@ -502,7 +504,7 @@ impl BoardStore for Client {
         Ok(())
     }
 
-    fn board_add_issue(&self, project_id: &str, content_id: &str) -> Result<ItemId, GhError> {
+    fn board_add_issue(&self, project_id: &str, content_id: &str) -> Result<ItemId, BackendError> {
         let d = self.graphql(
             "mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}",
             json!({"p": project_id, "c": content_id}),
@@ -520,7 +522,7 @@ impl BoardStore for Client {
         project_id: &str,
         title: &str,
         body: &str,
-    ) -> Result<ItemId, GhError> {
+    ) -> Result<ItemId, BackendError> {
         let d = self.graphql(
             "mutation($p:ID!,$t:String!,$b:String!){addProjectV2DraftIssue(input:{projectId:$p,title:$t,body:$b}){projectItem{id}}}",
             json!({"p": project_id, "t": title, "b": body}),
@@ -533,7 +535,7 @@ impl BoardStore for Client {
         .map(ItemId::from)
     }
 
-    fn board_set_draft_body(&self, draft_id: &str, body: &str) -> Result<(), GhError> {
+    fn board_set_draft_body(&self, draft_id: &str, body: &str) -> Result<(), BackendError> {
         let d = self.graphql(
             "mutation($d:ID!,$b:String!){updateProjectV2DraftIssue(input:{draftIssueId:$d,body:$b}){draftIssue{id}}}",
             json!({"d": draft_id, "b": body}),
@@ -546,7 +548,7 @@ impl BoardStore for Client {
         .map(|_| ())
     }
 
-    fn board_add_number_field(&self, project_id: &str, name: &str) -> Result<(), GhError> {
+    fn board_add_number_field(&self, project_id: &str, name: &str) -> Result<(), BackendError> {
         self.graphql(
             "mutation($p:ID!,$n:String!){createProjectV2Field(input:{projectId:$p,dataType:NUMBER,name:$n}){projectV2Field{... on ProjectV2Field{id}}}}",
             json!({"p": project_id, "n": name}),
@@ -554,7 +556,11 @@ impl BoardStore for Client {
         Ok(())
     }
 
-    fn board_set_options(&self, field: &FieldInfo, desired: &[OptionInput]) -> Result<(), GhError> {
+    fn board_set_options(
+        &self,
+        field: &FieldInfo,
+        desired: &[OptionInput],
+    ) -> Result<(), BackendError> {
         let inputs = options_payload(field, desired);
         self.graphql(
             "mutation($f:ID!,$o:[ProjectV2SingleSelectFieldOptionInput!]!){updateProjectV2Field(input:{fieldId:$f,singleSelectOptions:$o}){projectV2Field{... on ProjectV2SingleSelectField{id}}}}",
@@ -568,7 +574,7 @@ impl BoardStore for Client {
         owner: &str,
         kind: &OwnerKind,
         number: u64,
-    ) -> Result<Vec<Workflow>, GhError> {
+    ) -> Result<Vec<Workflow>, BackendError> {
         let root = graphql_root(kind);
         let q = format!(
             "query($l:String!,$n:Int!){{{root}(login:$l){{projectV2(number:$n){{workflows(first:30){{nodes{{id number name enabled}}}}}}}}}}"
@@ -577,11 +583,13 @@ impl BoardStore for Client {
         let p = d
             .pointer(&format!("/{root}/projectV2"))
             .filter(|p| p.is_object())
-            .ok_or_else(|| GhError::Shape("project not found in the workflows answer".into()))?;
+            .ok_or_else(|| {
+                BackendError::Shape("project not found in the workflows answer".into())
+            })?;
         parse_workflows(p)
     }
 
-    fn board_delete_workflow(&self, workflow_id: &str) -> Result<(), GhError> {
+    fn board_delete_workflow(&self, workflow_id: &str) -> Result<(), BackendError> {
         self.graphql(
             "mutation($w:ID!){deleteProjectV2Workflow(input:{workflowId:$w}){deletedWorkflowId}}",
             json!({"w": workflow_id}),
@@ -589,7 +597,11 @@ impl BoardStore for Client {
         Ok(())
     }
 
-    fn board_last_status_actor(&self, repo: &str, issue: u64) -> Result<Option<String>, GhError> {
+    fn board_last_status_actor(
+        &self,
+        repo: &str,
+        issue: u64,
+    ) -> Result<Option<String>, BackendError> {
         let t = super::api::issues::timeline(self, repo, issue)?;
         if t.truncated {
             return Ok(None);
@@ -602,7 +614,7 @@ impl BoardStore for Client {
         project_id: &str,
         status: &str,
         body: &str,
-    ) -> Result<String, GhError> {
+    ) -> Result<String, BackendError> {
         let d = self.graphql(
             "mutation($p:ID!,$s:ProjectV2StatusUpdateStatus!,$b:String!){createProjectV2StatusUpdate(input:{projectId:$p,status:$s,body:$b}){statusUpdate{id status body createdAt}}}",
             json!({"p": project_id, "s": status, "b": body}),
@@ -617,7 +629,7 @@ impl BoardStore for Client {
     fn board_newest_status_update(
         &self,
         project_id: &str,
-    ) -> Result<Option<StatusUpdate>, GhError> {
+    ) -> Result<Option<StatusUpdate>, BackendError> {
         let r = self.graphql(
             "query($p:ID!){node(id:$p){... on ProjectV2{statusUpdates(first:1,orderBy:{field:CREATED_AT,direction:DESC}){nodes{id status body createdAt}}}}}",
             json!({"p": project_id}),

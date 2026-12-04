@@ -60,10 +60,9 @@ pub fn ensure_selftest_issue(client: &Client, repo: &str, initiative: &str) -> C
             "labels": [SELFTEST_LABEL],
         }),
     )?;
-    r.body
-        .get("number")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| crate::github::GhError::Shape("created issue has no number".into()).into())
+    r.body.get("number").and_then(Value::as_u64).ok_or_else(|| {
+        crate::base::BackendError::Shape("created issue has no number".into()).into()
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

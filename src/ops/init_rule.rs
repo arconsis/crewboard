@@ -14,7 +14,7 @@
 //! line with the reason and the manual fix; the warning of `start` and `doctor --board` stays.
 
 use crate::backend::hosting::Hosting;
-use crate::base::GhError;
+use crate::base::BackendError;
 use crate::github::Client;
 
 /// The name of the ruleset. A rerun finds the ruleset by this name.
@@ -23,9 +23,9 @@ pub const RULE_NAME: &str = "crewboard: default branch";
 /// The manual fix, as a sentence.
 const MANUAL: &str = "in the repo settings, add a ruleset (or branch protection) for the default branch that requires a pull request (docs/guides/owner.md#branch-rule)";
 
-fn reason(e: &GhError) -> String {
+fn reason(e: &BackendError) -> String {
     match e {
-        GhError::Http {
+        BackendError::Http {
             status, message, ..
         } => format!("HTTP {status}: {message}"),
         other => other.to_string(),
@@ -68,7 +68,7 @@ mod tests {
 
     #[test]
     fn a_failure_reads_as_one_line_with_status_and_message() {
-        let e = GhError::Http {
+        let e = BackendError::Http {
             status: 403,
             message: "Upgrade to GitHub Pro".into(),
             accepted_permissions: None,

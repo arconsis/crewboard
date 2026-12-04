@@ -5,6 +5,7 @@
 //! the cursor. A cycle never decides "nothing changed" from the item listing.
 
 use super::{AgentCtx, World, duties, load_world};
+use crate::base::BackendError;
 use crate::base::TicketRef;
 use crate::base::ids;
 use crate::base::ignore::best_effort_output;
@@ -18,7 +19,6 @@ use crate::events::{
 };
 use crate::exit::Exit;
 use crate::feed;
-use crate::github::GhError;
 use crate::late::liveness::{heartbeat_due, heartbeat_state};
 use crate::protocol::replay::COPY_LOOKBACK_SECS;
 use crate::registry::CREW_PREFIX;
@@ -926,7 +926,7 @@ pub fn watch(
             Ok(c) if c.exit == Exit::Ok => return Ok(Exit::Ok),
             Ok(_) => consecutive_errors = 0,
             Err(CbError::Network(e))
-                if !matches!(e, GhError::Auth(_)) && consecutive_errors < 2 =>
+                if !matches!(e, BackendError::Auth(_)) && consecutive_errors < 2 =>
             {
                 consecutive_errors += 1;
                 best_effort_output(writeln!(

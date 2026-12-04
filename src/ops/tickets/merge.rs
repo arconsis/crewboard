@@ -19,7 +19,7 @@ use super::{
 };
 use crate::authority::Authority;
 use crate::backend::hosting::{BranchDelete, Hosting};
-use crate::base::GhError;
+use crate::base::BackendError;
 use crate::base::ids;
 use crate::clock::{Clock, SystemClock};
 use crate::domain::ci::evaluate::CiRuns;
@@ -941,7 +941,7 @@ fn put_merge(ac: &AgentCtx, s: &MergeSteps) -> CbResult<String> {
         Ok(commit) => commit,
         Err(e) => {
             // 405, 409 and 422 are refusals of the merge with their own names
-            if let GhError::Http {
+            if let BackendError::Http {
                 status: status @ (405 | 409 | 422),
                 message,
                 ..
@@ -965,7 +965,7 @@ fn act_branch(ac: &AgentCtx, s: &MergeSteps) -> String {
                 format!("warning: branch {} not deleted: {why}\n", s.head_ref)
             }
             // 404 and 422: already gone (GitHub can delete the head branch itself)
-            Err(GhError::Http {
+            Err(BackendError::Http {
                 status: 404 | 422, ..
             }) => format!("branch {} was already gone\n", s.head_ref),
             Err(e) => format!("warning: branch {} not deleted: {e}\n", s.head_ref),

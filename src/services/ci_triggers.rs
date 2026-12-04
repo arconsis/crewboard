@@ -100,7 +100,7 @@ pub fn check_repos(checks: &dyn Checks, repos: &[String], prefix: &str) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::GhError;
+    use crate::base::BackendError;
     use crate::github::Rest;
     use crate::github::checks::OverGet;
     use serde_json::Value;
@@ -114,14 +114,14 @@ mod tests {
         use base64::Engine;
         use std::cell::RefCell;
         let log: RefCell<Vec<String>> = RefCell::new(Vec::new());
-        let ok = |v: Value| -> Result<Rest, GhError> {
+        let ok = |v: Value| -> Result<Rest, BackendError> {
             Ok(Rest {
                 etag: None,
                 link_next: None,
                 body: v,
             })
         };
-        let get = |p: &str| -> Result<Rest, GhError> {
+        let get = |p: &str| -> Result<Rest, BackendError> {
             log.borrow_mut().push(p.to_string());
             let path = p.split('?').next().unwrap_or("");
             match path {
@@ -134,7 +134,7 @@ mod tests {
                 })),
                 "repos/o/r/branches/main" => ok(serde_json::json!({"protected": false})),
                 "repos/o/r/rules/branches/main" => ok(serde_json::json!([])),
-                _ => Err(GhError::Http {
+                _ => Err(BackendError::Http {
                     status: 404,
                     message: "Not Found".into(),
                     accepted_permissions: None,
@@ -219,7 +219,7 @@ mod tests {
     #[test]
     fn a_workflow_file_without_text_refuses_the_judge_and_warns_with_its_reason() {
         use base64::Engine;
-        let get = |p: &str| -> Result<Rest, GhError> {
+        let get = |p: &str| -> Result<Rest, BackendError> {
             let path = p.split('?').next().unwrap_or("");
             let body = match path {
                 "repos/o/r/contents/.github/workflows" => serde_json::json!([

@@ -11,12 +11,14 @@ mod registry_view;
 mod token;
 
 use crate::backend::hosting::Hosting;
+use crate::backend::optional;
+use crate::base::BackendError;
 use crate::board::{Board, FieldValue, ItemRef};
 use crate::comments::Comment;
 use crate::config::{AgentConfig, BoardConfig, ConfigDir, load_key};
 use crate::error::{CbError, CbResult};
 use crate::feed;
-use crate::github::{Client, GhError, optional};
+use crate::github::Client;
 use crate::items::ItemSnapshot;
 use crate::protocol::names::AgentName;
 use crate::registry::{Registry, Trust, build_trust, resolve};
@@ -71,7 +73,7 @@ fn read_authority(
     let read = fetch_authority_text(client, cfg.main_repo(), &cfg.authority);
     let former = read
         .as_ref()
-        .map_err(|e| CbError::Network(GhError::Shape(e.to_string())))
+        .map_err(|e| CbError::Network(BackendError::Shape(e.to_string())))
         .and_then(|t| Ok(t.as_deref().map(crate::authority::parse).transpose()?))
         .and_then(|a| {
             if let Some(Some(a)) = &a {

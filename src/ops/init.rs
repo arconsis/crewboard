@@ -14,16 +14,18 @@ use super::init_identity::Mode;
 use super::{Global, new_owner_client};
 use crate::backend::hosting::Hosting;
 use crate::backend::identity::Identity;
+use crate::backend::optional;
 use crate::backend::record::{IssueState, IssueSummary, Record};
+use crate::base::BackendError;
 use crate::base::ids;
 use crate::board::{Board, OwnerInfo, OwnerKind, default_color, graphql_root, owner_info};
 use crate::config::{
     BoardConfig, INITIATIVE_FILE, merge_init_keys, split_repo, valid_initiative_name,
 };
 use crate::error::{CbError, CbResult};
+use crate::github::Client;
 use crate::github::projects;
 use crate::github::setup::{self, FileWrite, Made};
-use crate::github::{Client, GhError, optional};
 use crate::rules::fields::Field;
 use crate::rules::options::{is_noop, plan_options};
 use serde_json::{Value, json};
@@ -394,7 +396,7 @@ fn read_repos(
         let id = info
             .node_id
             .as_deref()
-            .ok_or_else(|| GhError::Shape(format!("repo {r} has no node_id")))?;
+            .ok_or_else(|| BackendError::Shape(format!("repo {r} has no node_id")))?;
         repo_ids.push(id.to_string());
         if let Some(w) = spelling_warning(r, info.full_name.as_deref()) {
             rep.line(w);
@@ -542,7 +544,7 @@ fn ensure_registry_issue(
         }
     };
     if number == 0 || node.is_empty() {
-        return Err(GhError::Shape("registry issue has no number or node id".into()).into());
+        return Err(BackendError::Shape("registry issue has no number or node id".into()).into());
     }
     Ok((number, node, locked))
 }
@@ -974,10 +976,10 @@ fn check_crew_login(
         )));
     }
     let id =
-        u.id.ok_or_else(|| GhError::Shape("crew user has no numeric id".into()))?;
+        u.id.ok_or_else(|| BackendError::Shape("crew user has no numeric id".into()))?;
     let node = u
         .node_id
-        .ok_or_else(|| GhError::Shape("crew user has no node_id".into()))?;
+        .ok_or_else(|| BackendError::Shape("crew user has no node_id".into()))?;
     rep.line(format!("agent account: {crew}"));
     for repo in repos {
         split_repo(repo)?;
@@ -991,7 +993,7 @@ fn check_crew_login(
                     ));
                 }
             }
-            Err(GhError::Http { status: 403 | 404, .. }) => rep.line(format!(
+            Err(BackendError::Http { status: 403 | 404, .. }) => rep.line(format!(
                 "WARNING: could not read the permission of {crew} on {repo}; make sure it is a write collaborator."
             )),
             Err(e) => return Err(e.into()),
@@ -1123,7 +1125,7 @@ pub fn ensure_views(
             .find(|f| f.get("name").and_then(Value::as_str) == Some(n))
             .and_then(|f| f.get("id").and_then(Value::as_u64))
     };
-    let missing_field = |f: Field| GhError::Shape(format!("REST fields list has no '{f}'"));
+    let missing_field = |f: Field| BackendError::Shape(format!("REST fields list has no '{f}'"));
     let status = id_of(Field::Status.name()).ok_or_else(|| missing_field(Field::Status))?;
     let agent = id_of(Field::Agent.name()).ok_or_else(|| missing_field(Field::Agent))?;
     // `Title` is a field of GitHub itself, not a crew field
@@ -1189,7 +1191,7 @@ pub fn ensure_views(
         };
         match create(&body) {
             Ok(_) => rep.line(format!("view {name}: created")),
-            Err(GhError::Http { status: 422, .. }) if body.get("visible_fields").is_some() => {
+            Err(BackendError::Http { status: 422, .. }) if body.get("visible_fields").is_some() => {
                 // Some projects refuse a column list or a sort; the view is still useful without.
                 body.as_object_mut().map(|o| {
                     o.remove("visible_fields");
@@ -1262,7 +1264,7 @@ fn open_pr(
     let base_sha = match setup::branch_head(client, repo, default_branch) {
         Ok(sha) => sha,
         // GitHub answers 409 "Git Repository is empty" (or 404) when there is no commit.
-        Err(GhError::Http {
+        Err(BackendError::Http {
             status: 409 | 404, ..
         }) => {
             return Err(CbError::refused(
@@ -1295,7 +1297,7 @@ fn open_pr(
         };
         match setup::put_file(client, repo, &write) {
             Ok(()) => {}
-            Err(GhError::Http {
+            Err(BackendError::Http {
                 status: 403 | 404, ..
             }) if *path == super::init_ci::CI_PATH => {
                 return Err(super::init_ci::workflow_scope_error("not shown"));

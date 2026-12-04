@@ -15,12 +15,13 @@
 
 use super::resolve_board_config;
 use crate::backend::record::{IssueState, IssueSummary, Record};
+use crate::base::BackendError;
 use crate::comments::Comment;
 use crate::config::BoardConfig;
 use crate::ctx::{Global, fetch_authority_text, new_client};
 use crate::error::CbResult;
 use crate::feed;
-use crate::github::{Client, GhError};
+use crate::github::Client;
 use crate::protocol::former::{FormerRepo, under_name, verify_with_former};
 use crate::protocol::header::Message;
 use crate::protocol::replay::Seen;
@@ -359,7 +360,7 @@ pub fn render(
 }
 
 /// The numbers of the ticket issues of one repo: all open ones, and the newest closed ones.
-fn ticket_issues(client: &Client, repo: &str) -> Result<(Vec<u64>, Vec<u64>), GhError> {
+fn ticket_issues(client: &Client, repo: &str) -> Result<(Vec<u64>, Vec<u64>), BackendError> {
     let numbers = |list: Vec<IssueSummary>| list.into_iter().map(|i| i.number).collect();
     let open = client.issues_labelled(repo, WORK_LABEL, IssueState::Open)?;
     // The closed list is a sample: one page, newest change first.

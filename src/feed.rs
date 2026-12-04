@@ -6,13 +6,12 @@
 
 use crate::backend::identity::Identity;
 use crate::backend::record::{CommentData, CommentsRead, EditHistory, PostedComment, Record};
+use crate::base::BackendError;
 /// The persons whose edited comments a read checks (re-exported for the callers of the feed).
 pub use crate::base::Named;
 use crate::comments::{Comment, Editor, Edits};
 use crate::error::{CbError, CbResult};
-use crate::github::{
-    Client, GhError, TRANSIENT_ATTEMPTS, is_transient, retry_transient, with_attempts,
-};
+use crate::github::{Client, TRANSIENT_ATTEMPTS, is_transient, retry_transient, with_attempts};
 use crate::state::CachedComments;
 
 /// The comment reads of the backend that the feed makes. Every `Record` has them; a test gives
@@ -23,14 +22,14 @@ trait CommentReads {
         repo: &str,
         number: u64,
         tag: Option<&str>,
-    ) -> Result<CommentsRead, GhError>;
+    ) -> Result<CommentsRead, BackendError>;
     fn comments_since(
         &self,
         repo: &str,
         since_epoch: i64,
         tag: Option<&str>,
-    ) -> Result<CommentsRead, GhError>;
-    fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, GhError>;
+    ) -> Result<CommentsRead, BackendError>;
+    fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, BackendError>;
 }
 
 impl<R: Record> CommentReads for R {
@@ -39,7 +38,7 @@ impl<R: Record> CommentReads for R {
         repo: &str,
         number: u64,
         tag: Option<&str>,
-    ) -> Result<CommentsRead, GhError> {
+    ) -> Result<CommentsRead, BackendError> {
         Record::issue_comments(self, repo, number, tag)
     }
     fn comments_since(
@@ -47,10 +46,10 @@ impl<R: Record> CommentReads for R {
         repo: &str,
         since_epoch: i64,
         tag: Option<&str>,
-    ) -> Result<CommentsRead, GhError> {
+    ) -> Result<CommentsRead, BackendError> {
         Record::comments_since(self, repo, since_epoch, tag)
     }
-    fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, GhError> {
+    fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, BackendError> {
         Record::comment_edits(self, node_ids)
     }
 }
@@ -244,7 +243,7 @@ fn issue_comments_in(
                 resolve_edits_in(record, &mut comments, maintainers)?;
                 Ok((comments, Some(c.etag.clone())))
             }
-            None => Err(GhError::Shape("304 without a cached body".into()).into()),
+            None => Err(BackendError::Shape("304 without a cached body".into()).into()),
         },
         CommentsRead::Changed { comments, tag } => {
             let mut comments: Vec<Comment> =
@@ -282,7 +281,7 @@ pub fn post_comment_at(
                 issue_comments(client, repo, issue, None, &crate::base::Named::default()).map_err(
                     |e| match e {
                         CbError::Network(g) => g,
-                        other => GhError::Shape(other.to_string()),
+                        other => BackendError::Shape(other.to_string()),
                     },
                 )?;
             Ok(all
@@ -313,9 +312,9 @@ pub fn edit_comment(client: &Client, repo: &str, id: u64, body: &str) -> CbResul
 /// transient error is returned (exit 3) with the number of attempts.
 pub fn post_once_safely<T>(
     mut sleep: impl FnMut(std::time::Duration),
-    mut post: impl FnMut() -> Result<T, GhError>,
-    mut find_existing: impl FnMut() -> Result<Option<T>, GhError>,
-) -> Result<T, GhError> {
+    mut post: impl FnMut() -> Result<T, BackendError>,
+    mut find_existing: impl FnMut() -> Result<Option<T>, BackendError>,
+) -> Result<T, BackendError> {
     let mut n = 0;
     loop {
         n += 1;
@@ -349,7 +348,8 @@ pub fn delete_comment(client: &Client, repo: &str, id: u64) -> CbResult<()> {
 #[cfg(test)]
 mod tests {
     use super::post_once_safely;
-    use crate::github::{GhError, Rest};
+    use crate::base::BackendError;
+    use crate::github::Rest;
     use serde_json::json;
     use std::cell::Cell;
 
@@ -361,8 +361,8 @@ mod tests {
         }
     }
 
-    fn net() -> GhError {
-        GhError::Network("error sending request".into())
+    fn net() -> BackendError {
+        BackendError::Network("error sending request".into())
     }
 
     #[test]
@@ -434,7 +434,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(&e, GhError::Network(m) if m.contains("after 3 attempts")),
+            matches!(&e, BackendError::Network(m) if m.contains("after 3 attempts")),
             "{e}"
         );
         assert_eq!(posts.get(), 3);
@@ -452,7 +452,7 @@ mod tests {
             || Err(net()),
         )
         .unwrap_err();
-        assert!(matches!(e, GhError::Network(_)));
+        assert!(matches!(e, BackendError::Network(_)));
         assert_eq!(
             posts.get(),
             1,
@@ -467,7 +467,7 @@ mod tests {
             |_| {},
             || {
                 posts.set(posts.get() + 1);
-                Err(GhError::Http {
+                Err(BackendError::Http {
                     status: 422,
                     message: "x".into(),
                     accepted_permissions: None,
@@ -476,7 +476,7 @@ mod tests {
             || Ok(None),
         )
         .unwrap_err();
-        assert!(matches!(e, GhError::Http { status: 422, .. }));
+        assert!(matches!(e, BackendError::Http { status: 422, .. }));
         assert_eq!(posts.get(), 1);
     }
 
@@ -540,7 +540,7 @@ mod tests {
             _: &str,
             _: u64,
             tag: Option<&str>,
-        ) -> Result<CommentsRead, GhError> {
+        ) -> Result<CommentsRead, BackendError> {
             Ok(self.answer(tag))
         }
         fn comments_since(
@@ -548,10 +548,10 @@ mod tests {
             _: &str,
             _: i64,
             tag: Option<&str>,
-        ) -> Result<CommentsRead, GhError> {
+        ) -> Result<CommentsRead, BackendError> {
             Ok(self.answer(tag))
         }
-        fn comment_edits(&self, _: &[String]) -> Result<Vec<EditHistory>, GhError> {
+        fn comment_edits(&self, _: &[String]) -> Result<Vec<EditHistory>, BackendError> {
             self.edit_reads.set(self.edit_reads.get() + 1);
             Ok(Vec::new())
         }
@@ -611,7 +611,7 @@ mod tests {
 
     /// A comment of one element of a GitHub answer, as a read of the feed makes it: the parse of
     /// the GitHub module, then [`comment_of`].
-    fn from_json(v: &serde_json::Value, repo: &str) -> Result<Comment, GhError> {
+    fn from_json(v: &serde_json::Value, repo: &str) -> Result<Comment, BackendError> {
         Ok(comment_of(crate::github::comments::parse_comment(v)?, repo))
     }
 

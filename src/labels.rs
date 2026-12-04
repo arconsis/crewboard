@@ -10,7 +10,7 @@
 //! therefore a warning, not a refusal.
 
 use crate::backend::record::Record;
-use crate::base::GhError;
+use crate::base::BackendError;
 use crate::github::Client;
 
 /// Prefix of the per-agent label.
@@ -58,7 +58,7 @@ fn ensure_label(
     name: &str,
     color: &str,
     desc: &str,
-) -> Result<(), GhError> {
+) -> Result<(), BackendError> {
     // Under the write cap of a wake, one read saves a counted write for a label that exists
     // (spec/agents#write-cap-per-wake). Without a cap the post alone is cheaper.
     if client.write_cap_active() && client.label_exists(repo, name) {
@@ -67,11 +67,11 @@ fn ensure_label(
     client.create_label(repo, name, color, desc)
 }
 
-fn add(client: &Client, repo: &str, issue: u64, name: &str) -> Result<(), GhError> {
+fn add(client: &Client, repo: &str, issue: u64, name: &str) -> Result<(), BackendError> {
     client.add_label(repo, issue, name)
 }
 
-fn remove(client: &Client, repo: &str, issue: u64, name: &str) -> Result<(), GhError> {
+fn remove(client: &Client, repo: &str, issue: u64, name: &str) -> Result<(), BackendError> {
     client.remove_label(repo, issue, name)
 }
 
@@ -84,7 +84,7 @@ pub fn sync_agent_label(
     issue: u64,
     existing: &[String],
     new: Option<&str>,
-) -> Result<String, GhError> {
+) -> Result<String, BackendError> {
     let mut out = String::new();
     for old in stale_agent_labels(existing, new) {
         remove(client, repo, issue, &old)?;
@@ -108,7 +108,12 @@ pub fn sync_agent_label(
 }
 
 /// `needs-owner` on (a question to the owner is open on the ticket) or off.
-pub fn set_needs_owner(client: &Client, repo: &str, issue: u64, on: bool) -> Result<(), GhError> {
+pub fn set_needs_owner(
+    client: &Client,
+    repo: &str,
+    issue: u64,
+    on: bool,
+) -> Result<(), BackendError> {
     if on {
         ensure_label(
             client,

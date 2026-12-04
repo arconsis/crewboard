@@ -8,11 +8,11 @@
 
 use super::Reader;
 use crate::backend::record::{IssueState, Record};
+use crate::base::BackendError;
 use crate::base::ItemId;
 use crate::config::BoardConfig;
 use crate::error::{CbError, CbResult};
 use crate::feed;
-use crate::github::GhError;
 use crate::items::ItemSnapshot;
 use crate::registry::{Registry, Trust};
 use crate::state::TicketIndex;
@@ -201,10 +201,10 @@ fn read_items_retrying(
         }
         match r.board.read_items(r.client, &ids) {
             Ok(items) => return Ok(Read::Items(items)),
-            Err(CbError::Network(GhError::GraphQl(m))) => {
+            Err(CbError::Network(BackendError::GraphQl(m))) => {
                 let gone = unresolvable_ids(&m);
                 if gone.is_empty() {
-                    return Err(CbError::Network(GhError::GraphQl(m)));
+                    return Err(CbError::Network(BackendError::GraphQl(m)));
                 }
                 forget(&gone);
                 ids.retain(|i| !gone.iter().any(|g| i == g.as_str()));
@@ -265,7 +265,7 @@ pub(crate) fn read_ticket_rows_and_closed(
     let items = match read {
         Read::Empty => return Ok((Vec::new(), BTreeSet::new())),
         Read::Exhausted { ids } if !ids.is_empty() => {
-            return Err(GhError::Shape(format!(
+            return Err(BackendError::Shape(format!(
                 "ticket items could not be read after {ATTEMPTS} attempts"
             ))
             .into());
@@ -299,9 +299,10 @@ pub(crate) fn read_items_tolerant(r: &Reader, ids: &[ItemId]) -> CbResult<Vec<It
             .flatten()
             .filter(|i| of_project(i, r.cfg))
             .collect()),
-        Read::Exhausted { .. } => {
-            Err(GhError::Shape(format!("items could not be read after {ATTEMPTS} attempts")).into())
-        }
+        Read::Exhausted { .. } => Err(BackendError::Shape(format!(
+            "items could not be read after {ATTEMPTS} attempts"
+        ))
+        .into()),
     }
 }
 

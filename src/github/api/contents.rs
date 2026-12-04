@@ -1,7 +1,7 @@
 //! Repo files through the contents API (`GET repos/<owner>/<name>/contents/<path>`).
 
 use super::repo_path;
-use crate::github::{Client, GhError};
+use crate::github::{BackendError, Client};
 use serde_json::Value;
 
 pub use crate::backend::hosting::RepoFile;
@@ -15,7 +15,7 @@ pub fn file(
     repo: &str,
     path: &str,
     git_ref: Option<&str>,
-) -> Result<RepoFile, GhError> {
+) -> Result<RepoFile, BackendError> {
     let at = git_ref.map(|r| format!("?ref={r}")).unwrap_or_default();
     let r = client.get(&format!("{}/contents/{path}{at}", repo_path(repo)?))?;
     Ok(RepoFile {
@@ -37,7 +37,7 @@ pub fn dir_names(
     repo: &str,
     dir: &str,
     git_ref: &str,
-) -> Result<Vec<String>, GhError> {
+) -> Result<Vec<String>, BackendError> {
     let path = if dir.is_empty() {
         format!("{}/contents?ref={git_ref}", repo_path(repo)?)
     } else {

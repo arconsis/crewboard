@@ -3,7 +3,7 @@
 //! header); an account is `GET users/<login>`.
 
 use super::api::users;
-use super::{Client, GhError};
+use super::{BackendError, Client};
 use crate::backend::identity::{Account, Identity, RateLimit};
 use serde_json::Value;
 
@@ -14,11 +14,11 @@ fn push_of(body: &Value) -> Option<bool> {
 }
 
 impl Identity for Client {
-    fn me(&self) -> Result<String, GhError> {
+    fn me(&self) -> Result<String, BackendError> {
         self.viewer_login()
     }
 
-    fn my_id(&self) -> Result<Option<u64>, GhError> {
+    fn my_id(&self) -> Result<Option<u64>, BackendError> {
         self.viewer_id()
     }
 
@@ -26,15 +26,15 @@ impl Identity for Client {
         self.oauth_scopes()
     }
 
-    fn account(&self, login: &str) -> Result<Account, GhError> {
+    fn account(&self, login: &str) -> Result<Account, BackendError> {
         users::get(self, login)
     }
 
-    fn push_access(&self, repo: &str) -> Result<Option<bool>, GhError> {
+    fn push_access(&self, repo: &str) -> Result<Option<bool>, BackendError> {
         Ok(push_of(&self.get(&format!("repos/{repo}"))?.body))
     }
 
-    fn budget(&self, resource: &str) -> Result<RateLimit, GhError> {
+    fn budget(&self, resource: &str) -> Result<RateLimit, BackendError> {
         self.rate_limit_of(resource)
     }
 }

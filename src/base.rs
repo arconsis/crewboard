@@ -144,7 +144,7 @@ pub enum BackendError {
     /// The answer has a different shape than expected.
     Shape(String),
     /// A list that the caller needs complete has more pages than crewboard reads
-    /// (`github::paging::MAX_PAGES`). A repeat gives the same answer.
+    /// ([`MAX_PAGES`]). A repeat gives the same answer.
     PageLimit(String),
     /// "temporary conflict" after the retries were used up.
     ConflictExhausted(String),
@@ -153,9 +153,9 @@ pub enum BackendError {
     Refused(Refusal),
 }
 
-/// The old name of `BackendError`. Code that is not yet behind the backend seam still uses it;
-/// new code names `BackendError`.
-pub type GhError = BackendError;
+/// The most pages one list read of the backend follows (100 items each, so 5000 items). A list
+/// that is longer is an error, never a cut list.
+pub const MAX_PAGES: usize = 50;
 
 impl BackendError {
     /// HTTP 404: the thing asked for is not there (or the token may not see it).

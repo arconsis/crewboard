@@ -53,14 +53,14 @@ impl fmt::Debug for Token {
 }
 
 // re-export; new code imports from base
-pub use crate::base::GhError;
+use crate::base::BackendError;
 
 /// The `login` of a `GET /user` answer. A missing or empty login is a shape error: a check
 /// that cannot read the login must fail, never pass.
-fn parse_viewer_login(body: &Value) -> Result<String, GhError> {
+fn parse_viewer_login(body: &Value) -> Result<String, BackendError> {
     match body.get("login").and_then(Value::as_str) {
         Some(l) if !l.is_empty() => Ok(l.to_string()),
-        _ => Err(GhError::Shape("GET /user has no login".into())),
+        _ => Err(BackendError::Shape("GET /user has no login".into())),
     }
 }
 
@@ -68,8 +68,8 @@ pub use crate::backend::optional;
 
 /// HTTP 422 whose error list says `already_exists` (a duplicate label). Any other 422 is a
 /// real validation failure and must not be mistaken for "reuse".
-pub fn is_already_exists(e: &GhError) -> bool {
-    matches!(e, GhError::Http { status: 422, message, .. } if message.contains("already_exists"))
+pub fn is_already_exists(e: &BackendError) -> bool {
+    matches!(e, BackendError::Http { status: 422, message, .. } if message.contains("already_exists"))
 }
 
 /// True if a GraphQL/REST message is GitHub's transient write conflict.
@@ -80,22 +80,22 @@ pub fn is_temporary_conflict(text: &str) -> bool {
 /// Judge one GraphQL HTTP answer. Returns the `data` object.
 ///
 /// Pure, so it can be tested without a network.
-pub fn parse_graphql(status: u16, body: &str) -> Result<Value, GhError> {
+pub fn parse_graphql(status: u16, body: &str) -> Result<Value, BackendError> {
     if status == 401 {
-        return Err(GhError::Auth(format!("HTTP 401: {}", snippet(body))));
+        return Err(BackendError::Auth(format!("HTTP 401: {}", snippet(body))));
     }
     if status != 200 {
-        return Err(GhError::Http {
+        return Err(BackendError::Http {
             status,
             message: snippet(body),
             accepted_permissions: None,
         });
     }
     let v: Value = serde_json::from_str(body).map_err(|e| {
-        GhError::Shape(format!("GraphQL body is not JSON ({e}): {}", snippet(body)))
+        BackendError::Shape(format!("GraphQL body is not JSON ({e}): {}", snippet(body)))
     })?;
     let Some(obj) = v.as_object() else {
-        return Err(GhError::Shape(format!(
+        return Err(BackendError::Shape(format!(
             "GraphQL body is not an object: {}",
             snippet(body)
         )));
@@ -108,7 +108,9 @@ pub fn parse_graphql(status: u16, body: &str) -> Result<Value, GhError> {
     }
     match obj.get("data") {
         Some(d) if d.is_object() => Ok(d.clone()),
-        _ => Err(GhError::Shape("GraphQL answer has no `data` object".into())),
+        _ => Err(BackendError::Shape(
+            "GraphQL answer has no `data` object".into(),
+        )),
     }
 }
 
@@ -118,11 +120,11 @@ const MAX_GRAPHQL_MESSAGES: usize = 3;
 /// Turn the `errors` value of a GraphQL answer into one error.
 ///
 /// GitHub answers a token without a needed scope with one `INSUFFICIENT_SCOPES` error per
-/// field, each with the same message. Those become `GhError::InsufficientScopes`. Other errors
+/// field, each with the same message. Those become `BackendError::InsufficientScopes`. Other errors
 /// are deduplicated (order kept) and capped at `MAX_GRAPHQL_MESSAGES`.
-fn graphql_errors(errs: &Value) -> GhError {
+fn graphql_errors(errs: &Value) -> BackendError {
     let Some(list) = errs.as_array() else {
-        return GhError::GraphQl(errs.to_string());
+        return BackendError::GraphQl(errs.to_string());
     };
     let mut needed: Vec<String> = Vec::new();
     let mut granted: Vec<String> = Vec::new();
@@ -154,13 +156,13 @@ fn graphql_errors(errs: &Value) -> GhError {
     }
     if scope_error {
         let other = cap_messages(others);
-        return GhError::InsufficientScopes {
+        return BackendError::InsufficientScopes {
             needed,
             granted,
             other,
         };
     }
-    GhError::GraphQl(cap_messages(others).join("; "))
+    BackendError::GraphQl(cap_messages(others).join("; "))
 }
 
 /// The first `MAX_GRAPHQL_MESSAGES` messages, then one entry "and N more".
@@ -209,16 +211,16 @@ fn snippet(s: &str) -> String {
 pub fn retry_conflict<T>(
     max_retries: u32,
     mut sleep: impl FnMut(Duration),
-    mut f: impl FnMut() -> Result<T, GhError>,
-) -> Result<T, GhError> {
+    mut f: impl FnMut() -> Result<T, BackendError>,
+) -> Result<T, BackendError> {
     let mut attempt = 0;
     loop {
         match f() {
-            Err(GhError::GraphQl(m)) | Err(GhError::Http { message: m, .. })
+            Err(BackendError::GraphQl(m)) | Err(BackendError::Http { message: m, .. })
                 if is_temporary_conflict(&m) =>
             {
                 if attempt >= max_retries {
-                    return Err(GhError::ConflictExhausted(m));
+                    return Err(BackendError::ConflictExhausted(m));
                 }
                 sleep(Duration::from_millis(500 * (1u64 << attempt)));
                 attempt += 1;
@@ -235,10 +237,10 @@ const TRANSIENT_WAITS: [u64; 2] = [2, 5];
 
 /// A failure that may go away: transport errors (connect, send, timeout, reset) and HTTP
 /// 502, 503, 504. An auth error, a 4xx, a GraphQL error or a bad shape is never transient.
-pub fn is_transient(e: &GhError) -> bool {
+pub fn is_transient(e: &BackendError) -> bool {
     match e {
-        GhError::Network(_) => true,
-        GhError::Http { status, .. } => matches!(status, 502..=504),
+        BackendError::Network(_) => true,
+        BackendError::Http { status, .. } => matches!(status, 502..=504),
         _ => false,
     }
 }
@@ -251,8 +253,8 @@ pub fn is_transient(e: &GhError) -> bool {
 pub fn retry_transient<T>(
     attempts: u32,
     mut sleep: impl FnMut(Duration),
-    mut f: impl FnMut() -> Result<T, GhError>,
-) -> Result<T, GhError> {
+    mut f: impl FnMut() -> Result<T, BackendError>,
+) -> Result<T, BackendError> {
     let mut n = 0;
     loop {
         n += 1;
@@ -273,17 +275,17 @@ pub fn retry_transient<T>(
 }
 
 /// The error with "(after N attempts)" in its text; the kind stays.
-pub fn with_attempts(e: GhError, n: u32) -> GhError {
+pub fn with_attempts(e: BackendError, n: u32) -> BackendError {
     if n <= 1 {
         return e;
     }
     match e {
-        GhError::Network(m) => GhError::Network(format!("{m} (after {n} attempts)")),
-        GhError::Http {
+        BackendError::Network(m) => BackendError::Network(format!("{m} (after {n} attempts)")),
+        BackendError::Http {
             status,
             message,
             accepted_permissions,
-        } => GhError::Http {
+        } => BackendError::Http {
             status,
             message: format!("{message} (after {n} attempts)"),
             accepted_permissions,
@@ -372,12 +374,12 @@ const DEFAULT_API_BASE: &str = "https://api.github.com";
 /// checked by [`parse_api_base`]. Only a build with debug assertions (the builds of
 /// `cargo test`) reads it; a release build ignores it and always uses `https://api.github.com`.
 /// `None`: the variable is not set, is empty, or the build is a release build.
-pub fn test_api_base() -> Result<Option<String>, GhError> {
+pub fn test_api_base() -> Result<Option<String>, BackendError> {
     checked_test_base(cfg!(debug_assertions), crate::agent_env::var(API_BASE_ENV))
 }
 
 /// [`test_api_base`] for the value `raw`; `debug` says whether the build has debug assertions.
-fn checked_test_base(debug: bool, raw: Option<String>) -> Result<Option<String>, GhError> {
+fn checked_test_base(debug: bool, raw: Option<String>) -> Result<Option<String>, BackendError> {
     match raw {
         Some(v) if debug && !v.trim().is_empty() => parse_api_base(&v).map(Some),
         _ => Ok(None),
@@ -387,9 +389,9 @@ fn checked_test_base(debug: bool, raw: Option<String>) -> Result<Option<String>,
 /// Check a `CREWBOARD_API_BASE` value. Only `http://` with the host `127.0.0.1`, `localhost`
 /// or `[::1]` (and an optional port) is accepted, so the token can never go to a foreign
 /// host. Anything else is a configuration error (exit 4).
-pub fn parse_api_base(raw: &str) -> Result<String, GhError> {
+pub fn parse_api_base(raw: &str) -> Result<String, BackendError> {
     let bad = |why: &str| {
-        GhError::Auth(format!(
+        BackendError::Auth(format!(
             "{API_BASE_ENV}={raw:?} is refused: {why}. Only http://127.0.0.1, http://localhost or http://[::1] (optional port) is allowed, so the token never leaves this machine"
         ))
     };
@@ -475,14 +477,14 @@ fn next_link(headers: &HeaderMap) -> Option<String> {
 fn with_file_proxies(
     mut b: reqwest::blocking::ClientBuilder,
     env: &crate::agent_env::AgentEnv,
-) -> Result<reqwest::blocking::ClientBuilder, GhError> {
+) -> Result<reqwest::blocking::ClientBuilder, BackendError> {
     let entries = env.proxy_entries(&crate::agent_env::caller_has);
     let no_proxy = entries
         .iter()
         .find(|(k, _)| k == "no_proxy")
         .and_then(|(_, v)| reqwest::NoProxy::from_string(v));
     for (kind, url) in entries.iter().filter(|(k, _)| k != "no_proxy") {
-        let bad = |_| GhError::Network(format!("{kind} in the env file is not a proxy URL"));
+        let bad = |_| BackendError::Network(format!("{kind} in the env file is not a proxy URL"));
         let p = match kind.as_str() {
             "https_proxy" => reqwest::Proxy::https(url),
             "http_proxy" => reqwest::Proxy::http(url),
@@ -495,7 +497,7 @@ fn with_file_proxies(
 }
 
 impl Client {
-    pub fn new(token: Token) -> Result<Self, GhError> {
+    pub fn new(token: Token) -> Result<Self, BackendError> {
         let fake = test_api_base()?;
         let base = fake.clone().unwrap_or_else(|| DEFAULT_API_BASE.to_string());
         let mut client = Client::with_base(token, base)?;
@@ -507,7 +509,7 @@ impl Client {
 
     /// A client for the API base `raw_base`, checked like `CREWBOARD_API_BASE` (loopback only).
     /// Tests that call the library use it, so they do not change the process environment.
-    pub fn for_base(token: Token, raw_base: &str) -> Result<Self, GhError> {
+    pub fn for_base(token: Token, raw_base: &str) -> Result<Self, BackendError> {
         Client::with_base(token, parse_api_base(raw_base)?)
     }
 
@@ -517,7 +519,7 @@ impl Client {
         crate::clock::pause(self.sleep_cap.map_or(d, |cap| d.min(cap)));
     }
 
-    fn with_base(token: Token, base: String) -> Result<Self, GhError> {
+    fn with_base(token: Token, base: String) -> Result<Self, BackendError> {
         let mut builder = Http::builder().timeout(Duration::from_secs(40));
         // reqwest reads the proxy variables of the process itself; the ones of the env file are
         // not in the process environment, so they are given here
@@ -526,7 +528,7 @@ impl Client {
         }
         let http = builder
             .build()
-            .map_err(|e| GhError::Network(e.to_string()))?;
+            .map_err(|e| BackendError::Network(e.to_string()))?;
         Ok(Client {
             http,
             token,
@@ -557,7 +559,7 @@ impl Client {
     /// Check the command before its first write, also a write that the cap does not count
     /// (the own `State`): refused at the cap ([`write_cap::WriteCap::admit`]). Does nothing
     /// without a cap.
-    pub fn admit_writes(&self) -> Result<(), GhError> {
+    pub fn admit_writes(&self) -> Result<(), BackendError> {
         match self.write_cap.get() {
             Some(c) => c.admit(),
             None => Ok(()),
@@ -570,7 +572,7 @@ impl Client {
     }
 
     /// Check and count one write before it is sent ([`write_cap`]); `what` names it.
-    fn before_write(&self, what: impl FnOnce() -> String) -> Result<(), GhError> {
+    fn before_write(&self, what: impl FnOnce() -> String) -> Result<(), BackendError> {
         match self.write_cap.get() {
             Some(c) => c.before_write(&what()),
             None => Ok(()),
@@ -585,7 +587,7 @@ impl Client {
     }
 
     /// The login of the account the token belongs to (`GET /user`), cached for the run.
-    pub fn viewer_login(&self) -> Result<String, GhError> {
+    pub fn viewer_login(&self) -> Result<String, BackendError> {
         if let Some(v) = self.viewer.get() {
             return Ok(v.clone());
         }
@@ -600,7 +602,7 @@ impl Client {
 
     /// The user id of the account the token belongs to, read with [`Client::viewer_login`].
     /// `None` when the answer had no id.
-    pub fn viewer_id(&self) -> Result<Option<u64>, GhError> {
+    pub fn viewer_id(&self) -> Result<Option<u64>, BackendError> {
         self.viewer_login()?;
         Ok(self.viewer_id.get().copied().flatten())
     }
@@ -617,7 +619,7 @@ impl Client {
     /// The full URL for `path`. A relative path goes under the base. An absolute URL is
     /// followed only when it starts with `<base>/`. Any other absolute URL is an error that
     /// names its host, so the token never goes to a host that an answer names.
-    fn url(&self, path: &str) -> Result<String, GhError> {
+    fn url(&self, path: &str) -> Result<String, BackendError> {
         let lower = path.get(..8).unwrap_or(path).to_ascii_lowercase();
         if !(lower.starts_with("http://") || lower.starts_with("https://")) {
             return Ok(format!("{}/{}", self.base, path.trim_start_matches('/')));
@@ -629,14 +631,14 @@ impl Client {
             .ok()
             .and_then(|u| u.host_str().map(str::to_string))
             .unwrap_or_else(|| "(unreadable host)".to_string());
-        Err(GhError::Shape(format!(
+        Err(BackendError::Shape(format!(
             "refused to follow an absolute URL on host {host}: only URLs under {}/ are followed, and no request was sent",
             self.base
         )))
     }
 
     /// GraphQL call. Returns the `data` object. Retries a temporary conflict 3 times.
-    pub fn graphql(&self, query: &str, variables: Value) -> Result<Value, GhError> {
+    pub fn graphql(&self, query: &str, variables: Value) -> Result<Value, BackendError> {
         if is_mutation(query) {
             self.before_write(|| format!("graphql {}", mutation_names(query).join(",")))?;
         }
@@ -651,7 +653,7 @@ impl Client {
         }
     }
 
-    fn graphql_once(&self, query: &str, variables: &Value) -> Result<Value, GhError> {
+    fn graphql_once(&self, query: &str, variables: &Value) -> Result<Value, BackendError> {
         retry_conflict(
             3,
             |d| self.sleep(d),
@@ -664,7 +666,7 @@ impl Client {
                 let status = resp.status().as_u16();
                 let text = resp
                     .text()
-                    .map_err(|e| GhError::Network(format!("reading GraphQL body: {e}")))?;
+                    .map_err(|e| BackendError::Network(format!("reading GraphQL body: {e}")))?;
                 parse_graphql(status, &text)
             },
         )
@@ -676,12 +678,12 @@ impl Client {
         &self,
         patient: bool,
         build: impl Fn() -> reqwest::blocking::RequestBuilder,
-    ) -> Result<reqwest::blocking::Response, GhError> {
+    ) -> Result<reqwest::blocking::Response, BackendError> {
         let mut tries = 0;
         loop {
             let resp = build()
                 .send()
-                .map_err(|e| GhError::Network(e.without_url().to_string()))?;
+                .map_err(|e| BackendError::Network(e.without_url().to_string()))?;
             let status = resp.status().as_u16();
             if status == 403 || status == 429 {
                 let headers = resp.headers().clone();
@@ -707,7 +709,7 @@ impl Client {
                         self.sleep(Duration::from_secs(wait + 1));
                         continue;
                     }
-                    return Err(GhError::Http {
+                    return Err(BackendError::Http {
                         status,
                         message: format!("rate limited; retry after {wait} s"),
                         accepted_permissions: None,
@@ -724,7 +726,7 @@ impl Client {
         path: &str,
         body: Option<&Value>,
         etag: Option<&str>,
-    ) -> Result<Conditional, GhError> {
+    ) -> Result<Conditional, BackendError> {
         // A GET can always be repeated. A write is sent once (comments: `feed::post_comment`).
         if method == reqwest::Method::GET {
             retry_transient(
@@ -745,7 +747,7 @@ impl Client {
         body: Option<&Value>,
         etag: Option<&str>,
         patient: bool,
-    ) -> Result<Conditional, GhError> {
+    ) -> Result<Conditional, BackendError> {
         retry_conflict(
             if patient { 3 } else { 0 },
             |d| self.sleep(d),
@@ -787,7 +789,7 @@ impl Client {
                     .filter(|v| !v.is_empty());
                 let text = resp
                     .text()
-                    .map_err(|e| GhError::Network(format!("reading body: {e}")))?;
+                    .map_err(|e| BackendError::Network(format!("reading body: {e}")))?;
                 if status >= 400 {
                     let message = serde_json::from_str::<Value>(&text)
                         .ok()
@@ -799,9 +801,9 @@ impl Client {
                         .map(|e| format!(" {}", snippet(&e)))
                         .unwrap_or_default();
                     if status == 401 {
-                        return Err(GhError::Auth(message));
+                        return Err(BackendError::Auth(message));
                     }
-                    return Err(GhError::Http {
+                    return Err(BackendError::Http {
                         status,
                         message: format!("{message}{detail}"),
                         accepted_permissions,
@@ -811,7 +813,7 @@ impl Client {
                     Value::Null
                 } else {
                     serde_json::from_str(&text)
-                        .map_err(|e| GhError::Shape(format!("REST body is not JSON: {e}")))?
+                        .map_err(|e| BackendError::Shape(format!("REST body is not JSON: {e}")))?
                 };
                 Ok(Conditional::Modified(Rest {
                     etag,
@@ -822,50 +824,65 @@ impl Client {
         )
     }
 
-    pub fn get(&self, path: &str) -> Result<Rest, GhError> {
+    pub fn get(&self, path: &str) -> Result<Rest, BackendError> {
         match self.rest_inner(reqwest::Method::GET, path, None, None)? {
             Conditional::Modified(r) => Ok(r),
-            Conditional::NotModified => Err(GhError::Shape("304 without If-None-Match".into())),
+            Conditional::NotModified => {
+                Err(BackendError::Shape("304 without If-None-Match".into()))
+            }
         }
     }
 
     /// A GET that is sent one time: no repeat after a transient failure, no wait for a rate
     /// limit, and so no line on stderr. For a read that the caller can do without.
-    pub fn get_once(&self, path: &str) -> Result<Rest, GhError> {
+    pub fn get_once(&self, path: &str) -> Result<Rest, BackendError> {
         match self.rest_once(&reqwest::Method::GET, path, None, None, false)? {
             Conditional::Modified(r) => Ok(r),
-            Conditional::NotModified => Err(GhError::Shape("304 without If-None-Match".into())),
+            Conditional::NotModified => {
+                Err(BackendError::Shape("304 without If-None-Match".into()))
+            }
         }
     }
 
-    pub fn get_conditional(&self, path: &str, etag: Option<&str>) -> Result<Conditional, GhError> {
+    pub fn get_conditional(
+        &self,
+        path: &str,
+        etag: Option<&str>,
+    ) -> Result<Conditional, BackendError> {
         self.rest_inner(reqwest::Method::GET, path, None, etag)
     }
 
-    pub fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Rest, GhError> {
+    pub fn send(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Rest, BackendError> {
         let m = reqwest::Method::from_bytes(method.as_bytes())
-            .map_err(|e| GhError::Shape(e.to_string()))?;
+            .map_err(|e| BackendError::Shape(e.to_string()))?;
         match self.rest_inner(m, path, body, None)? {
             Conditional::Modified(r) => Ok(r),
-            Conditional::NotModified => Err(GhError::Shape("unexpected 304".into())),
+            Conditional::NotModified => Err(BackendError::Shape("unexpected 304".into())),
         }
     }
 
-    pub fn post(&self, path: &str, body: &Value) -> Result<Rest, GhError> {
+    pub fn post(&self, path: &str, body: &Value) -> Result<Rest, BackendError> {
         self.send("POST", path, Some(body))
     }
 
     /// `resource` is `core` (REST) or `graphql`.
-    pub fn rate_limit_of(&self, resource: &str) -> Result<RateLimit, GhError> {
+    pub fn rate_limit_of(&self, resource: &str) -> Result<RateLimit, BackendError> {
         let r = self.get("rate_limit")?;
         let core = r
             .body
             .pointer(&format!("/resources/{resource}"))
-            .ok_or_else(|| GhError::Shape(format!("rate_limit has no resources.{resource}")))?;
+            .ok_or_else(|| {
+                BackendError::Shape(format!("rate_limit has no resources.{resource}"))
+            })?;
         let n = |k: &str| {
             core.get(k)
                 .and_then(Value::as_u64)
-                .ok_or_else(|| GhError::Shape(format!("rate_limit core.{k} missing")))
+                .ok_or_else(|| BackendError::Shape(format!("rate_limit core.{k} missing")))
         };
         Ok(RateLimit {
             remaining: n("remaining")?,
@@ -884,7 +901,7 @@ mod tests {
     fn graphql_200_with_errors_is_a_failure() {
         let body = r#"{"data":{"x":1},"errors":[{"message":"Could not resolve"}]}"#;
         let e = parse_graphql(200, body).unwrap_err();
-        assert_eq!(e, GhError::GraphQl("Could not resolve".into()));
+        assert_eq!(e, BackendError::GraphQl("Could not resolve".into()));
     }
 
     /// The answer of GitHub to a token without `read:project`: one error per field, one type.
@@ -905,7 +922,7 @@ mod tests {
         let e = parse_graphql(200, &scope_errors_body(10)).unwrap_err();
         assert_eq!(
             e,
-            GhError::InsufficientScopes {
+            BackendError::InsufficientScopes {
                 needed: vec!["read:project".into()],
                 granted: ["gist", "read:org", "repo", "workflow"]
                     .map(String::from)
@@ -937,7 +954,7 @@ mod tests {
         ]})
         .to_string();
         let e = parse_graphql(200, &body).unwrap_err();
-        let GhError::InsufficientScopes {
+        let BackendError::InsufficientScopes {
             needed, granted, ..
         } = &e
         else {
@@ -955,7 +972,7 @@ mod tests {
         errs.push(json!({"message": "Could not resolve"}));
         errs.push(json!({"message": "Could not resolve"}));
         let e = parse_graphql(200, &v.to_string()).unwrap_err();
-        let GhError::InsufficientScopes { other, .. } = &e else {
+        let BackendError::InsufficientScopes { other, .. } = &e else {
             panic!("{e:?}");
         };
         assert_eq!(other, &["Could not resolve"]);
@@ -972,7 +989,7 @@ mod tests {
         let body = r#"{"errors":[{"type":"INSUFFICIENT_SCOPES","message":"odd"}]}"#;
         assert_eq!(
             parse_graphql(200, body).unwrap_err(),
-            GhError::GraphQl("odd".into())
+            BackendError::GraphQl("odd".into())
         );
     }
 
@@ -983,12 +1000,12 @@ mod tests {
         let body = json!({"errors": errs}).to_string();
         assert_eq!(
             parse_graphql(200, &body).unwrap_err(),
-            GhError::GraphQl("a; b; c; and 3 more".into())
+            BackendError::GraphQl("a; b; c; and 3 more".into())
         );
         let body = json!({"errors": [{"message": "a"}, {"message": "a"}]}).to_string();
         assert_eq!(
             parse_graphql(200, &body).unwrap_err(),
-            GhError::GraphQl("a".into())
+            BackendError::GraphQl("a".into())
         );
     }
 
@@ -1005,18 +1022,24 @@ mod tests {
     fn graphql_bad_shapes_and_statuses_are_errors() {
         assert!(matches!(
             parse_graphql(200, "<html>bad gateway</html>"),
-            Err(GhError::Shape(_))
+            Err(BackendError::Shape(_))
         ));
-        assert!(matches!(parse_graphql(200, "[]"), Err(GhError::Shape(_))));
+        assert!(matches!(
+            parse_graphql(200, "[]"),
+            Err(BackendError::Shape(_))
+        ));
         assert!(matches!(
             parse_graphql(200, r#"{"data":null}"#),
-            Err(GhError::Shape(_))
+            Err(BackendError::Shape(_))
         ));
         assert!(matches!(
             parse_graphql(502, "bad gateway"),
-            Err(GhError::Http { status: 502, .. })
+            Err(BackendError::Http { status: 502, .. })
         ));
-        assert!(matches!(parse_graphql(401, "{}"), Err(GhError::Auth(_))));
+        assert!(matches!(
+            parse_graphql(401, "{}"),
+            Err(BackendError::Auth(_))
+        ));
     }
 
     #[test]
@@ -1027,12 +1050,12 @@ mod tests {
             |_| {},
             || {
                 calls.set(calls.get() + 1);
-                Err(GhError::GraphQl(
+                Err(BackendError::GraphQl(
                     "Your attempt created a temporary conflict.".into(),
                 ))
             },
         );
-        assert!(matches!(r, Err(GhError::ConflictExhausted(_))));
+        assert!(matches!(r, Err(BackendError::ConflictExhausted(_))));
         assert_eq!(calls.get(), 4, "1 try + 3 retries");
     }
 
@@ -1046,7 +1069,7 @@ mod tests {
             || {
                 calls.set(calls.get() + 1);
                 if calls.get() < 3 {
-                    Err(GhError::GraphQl("temporary conflict".into()))
+                    Err(BackendError::GraphQl("temporary conflict".into()))
                 } else {
                     Ok(7)
                 }
@@ -1065,16 +1088,16 @@ mod tests {
             |_| {},
             || {
                 calls.set(calls.get() + 1);
-                Err(GhError::GraphQl("Could not resolve to a node".into()))
+                Err(BackendError::GraphQl("Could not resolve to a node".into()))
             },
         );
-        assert!(matches!(r, Err(GhError::GraphQl(_))));
+        assert!(matches!(r, Err(BackendError::GraphQl(_))));
         assert_eq!(calls.get(), 1);
     }
 
     #[test]
     fn only_an_already_exists_422_means_reuse() {
-        let dup = GhError::Http {
+        let dup = BackendError::Http {
             status: 422,
             message:
                 r#"Validation Failed [{"resource":"Label","code":"already_exists","field":"name"}]"#
@@ -1082,14 +1105,14 @@ mod tests {
             accepted_permissions: None,
         };
         assert!(is_already_exists(&dup));
-        let other = GhError::Http {
+        let other = BackendError::Http {
             status: 422,
             message: r#"Validation Failed [{"resource":"Label","code":"invalid","field":"color"}]"#
                 .into(),
             accepted_permissions: None,
         };
         assert!(!is_already_exists(&other));
-        assert!(!is_already_exists(&GhError::Http {
+        assert!(!is_already_exists(&BackendError::Http {
             status: 404,
             message: "already_exists".into(),
             accepted_permissions: None,
@@ -1109,14 +1132,14 @@ mod tests {
             json!([]),
         ] {
             assert!(
-                matches!(parse_viewer_login(&bad), Err(GhError::Shape(_))),
+                matches!(parse_viewer_login(&bad), Err(BackendError::Shape(_))),
                 "{bad}"
             );
         }
     }
 
-    fn net() -> GhError {
-        GhError::Network("error sending request".into())
+    fn net() -> BackendError {
+        BackendError::Network("error sending request".into())
     }
 
     #[test]
@@ -1150,7 +1173,7 @@ mod tests {
         );
         let e = r.unwrap_err();
         assert!(
-            matches!(&e, GhError::Network(m) if m.contains("after 3 attempts")),
+            matches!(&e, BackendError::Network(m) if m.contains("after 3 attempts")),
             "{e}"
         );
         assert_eq!(calls.get(), 3);
@@ -1164,7 +1187,7 @@ mod tests {
 
     #[test]
     fn only_transport_errors_and_502_503_504_are_transient() {
-        let http = |s| GhError::Http {
+        let http = |s| BackendError::Http {
             status: s,
             message: "m".into(),
             accepted_permissions: None,
@@ -1177,9 +1200,9 @@ mod tests {
         }
         assert!(is_transient(&net()));
         for e in [
-            GhError::Auth("x".into()),
-            GhError::GraphQl("x".into()),
-            GhError::Shape("x".into()),
+            BackendError::Auth("x".into()),
+            BackendError::GraphQl("x".into()),
+            BackendError::Shape("x".into()),
         ] {
             assert!(!is_transient(&e));
         }
@@ -1302,7 +1325,7 @@ mod tests {
             format!("http://127.0.0.1:{}/x", port.wrapping_add(1)),
         ] {
             let e = c.get(&bad).unwrap_err();
-            assert!(matches!(e, GhError::Shape(_)), "{bad}: {e}");
+            assert!(matches!(e, BackendError::Shape(_)), "{bad}: {e}");
             assert!(!e.to_string().contains("secret-token-xyz"));
         }
         assert_eq!(hits.load(Ordering::SeqCst), 1);
@@ -1342,7 +1365,7 @@ mod tests {
             "",
         ] {
             let e = parse_api_base(bad).unwrap_err();
-            assert!(matches!(e, GhError::Auth(_)), "{bad}");
+            assert!(matches!(e, BackendError::Auth(_)), "{bad}");
             assert!(e.to_string().contains(API_BASE_ENV), "{e}");
         }
     }

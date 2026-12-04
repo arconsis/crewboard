@@ -3,16 +3,16 @@
 //! editors of comments (GraphQL), and post, edit and delete of a comment.
 
 use super::paging::{MAX_PAGES, paged_from};
-use super::{Client, Conditional, GhError, Rest};
+use super::{BackendError, Client, Conditional, Rest};
 use crate::backend::record::{CommentData, CommentsRead, EditHistory, EditorData, PostedComment};
 use crate::clock::parse_ts;
 use serde_json::{Value, json};
 
 /// One element of `GET /repos/{r}/issues/comments` or of the comments of an issue. Every field
 /// that the logic needs is checked; a missing one is a shape error, never a default.
-pub(crate) fn parse_comment(v: &Value) -> Result<CommentData, GhError> {
-    let shape = |m: &str| GhError::Shape(format!("comment: {m}"));
-    let s = |k: &str| -> Result<String, GhError> {
+pub(crate) fn parse_comment(v: &Value) -> Result<CommentData, BackendError> {
+    let shape = |m: &str| BackendError::Shape(format!("comment: {m}"));
+    let s = |k: &str| -> Result<String, BackendError> {
         v.get(k)
             .and_then(Value::as_str)
             .map(str::to_string)
@@ -51,9 +51,9 @@ pub(crate) fn parse_comment(v: &Value) -> Result<CommentData, GhError> {
 }
 
 /// The comments of one page; a page that is not a list is a shape error, never an empty list.
-fn comments_of(rest: &Rest, repo: &str) -> Result<Vec<CommentData>, GhError> {
+fn comments_of(rest: &Rest, repo: &str) -> Result<Vec<CommentData>, BackendError> {
     let arr = rest.body.as_array().ok_or_else(|| {
-        GhError::Shape(format!(
+        BackendError::Shape(format!(
             "comments feed of {repo} is not a list ({})",
             match &rest.body {
                 Value::Object(o) => format!(
@@ -69,7 +69,7 @@ fn comments_of(rest: &Rest, repo: &str) -> Result<Vec<CommentData>, GhError> {
 
 /// Read all pages starting at `first`. Later pages are read without the ETag; the ETag of the
 /// result is the one of the first page.
-fn read_all(client: &Client, first: Rest, repo: &str) -> Result<CommentsRead, GhError> {
+fn read_all(client: &Client, first: Rest, repo: &str) -> Result<CommentsRead, BackendError> {
     let tag = first.etag.clone();
     let paged = paged_from(client, first, MAX_PAGES)?.complete(&format!("comments of {repo}"))?;
     let mut comments = Vec::new();
@@ -85,7 +85,7 @@ fn read_list(
     path: &str,
     repo: &str,
     tag: Option<&str>,
-) -> Result<CommentsRead, GhError> {
+) -> Result<CommentsRead, BackendError> {
     match client.get_conditional(path, tag)? {
         Conditional::NotModified => Ok(CommentsRead::Unchanged),
         Conditional::Modified(first) => read_all(client, first, repo),
@@ -98,7 +98,7 @@ pub(crate) fn issue_comments(
     repo: &str,
     issue: u64,
     tag: Option<&str>,
-) -> Result<CommentsRead, GhError> {
+) -> Result<CommentsRead, BackendError> {
     let path = format!("repos/{repo}/issues/{issue}/comments?per_page=100");
     read_list(client, &path, repo, tag)
 }
@@ -114,7 +114,7 @@ pub(crate) fn comments_since(
     repo: &str,
     since_epoch: i64,
     tag: Option<&str>,
-) -> Result<CommentsRead, GhError> {
+) -> Result<CommentsRead, BackendError> {
     let since = crate::clock::format_ts(since_epoch);
     let path = format!(
         "repos/{repo}/issues/comments?since={since}&sort=updated&direction=desc&per_page=100"
@@ -172,14 +172,14 @@ pub(crate) fn edit_history_of_node(node: &Value) -> EditHistory {
 pub(crate) fn comment_edits(
     client: &Client,
     node_ids: &[String],
-) -> Result<Vec<EditHistory>, GhError> {
+) -> Result<Vec<EditHistory>, BackendError> {
     let mut out = Vec::new();
     for chunk in node_ids.chunks(EDITORS_BATCH) {
         let data = client.graphql(EDITORS_QUERY, json!({ "ids": chunk }))?;
         let nodes = data
             .get("nodes")
             .and_then(Value::as_array)
-            .ok_or_else(|| GhError::Shape("editors query: `nodes` is not a list".into()))?;
+            .ok_or_else(|| BackendError::Shape("editors query: `nodes` is not a list".into()))?;
         out.extend(
             nodes
                 .iter()
@@ -191,12 +191,12 @@ pub(crate) fn comment_edits(
 }
 
 /// The comment that a post created, from the answer of GitHub.
-fn posted(r: &Rest) -> Result<PostedComment, GhError> {
+fn posted(r: &Rest) -> Result<PostedComment, BackendError> {
     let id = r
         .body
         .get("id")
         .and_then(Value::as_u64)
-        .ok_or_else(|| GhError::Shape("posted comment has no id".into()))?;
+        .ok_or_else(|| BackendError::Shape("posted comment has no id".into()))?;
     Ok(PostedComment {
         id,
         url: r
@@ -219,7 +219,7 @@ pub(crate) fn post_comment(
     repo: &str,
     issue: u64,
     body: &str,
-) -> Result<PostedComment, GhError> {
+) -> Result<PostedComment, BackendError> {
     let r = client.post(
         &format!("repos/{repo}/issues/{issue}/comments"),
         &json!({"body": body}),
@@ -234,7 +234,7 @@ pub(crate) fn edit_comment(
     repo: &str,
     id: u64,
     body: &str,
-) -> Result<(), GhError> {
+) -> Result<(), BackendError> {
     client.send(
         "PATCH",
         &format!("repos/{repo}/issues/comments/{id}"),
@@ -244,7 +244,7 @@ pub(crate) fn edit_comment(
 }
 
 /// `DELETE /repos/{repo}/issues/comments/{id}`.
-pub(crate) fn delete_comment(client: &Client, repo: &str, id: u64) -> Result<(), GhError> {
+pub(crate) fn delete_comment(client: &Client, repo: &str, id: u64) -> Result<(), BackendError> {
     client.send(
         "DELETE",
         &format!("repos/{repo}/issues/comments/{id}"),

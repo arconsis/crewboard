@@ -6,7 +6,7 @@
 use super::AgentCtx;
 use super::tickets::{load_world_cached, me_of};
 use crate::backend::board::BoardStore;
-use crate::base::{GhError, ids};
+use crate::base::{BackendError, ids};
 use crate::error::{CbError, CbResult};
 
 /// `on-track` -> `ON_TRACK`, and so on; `None` for anything else.
@@ -67,7 +67,9 @@ pub(crate) fn post(ac: &AgentCtx, agent: &str, status: &str, text: &str) -> CbRe
         .ctx
         .client()
         .board_newest_status_update(project)?
-        .ok_or_else(|| GhError::Shape("project has no status update after the create".into()))?;
+        .ok_or_else(|| {
+            BackendError::Shape("project has no status update after the create".into())
+        })?;
     let (back_id, back_body) = (back.id.as_str(), back.body.as_str());
     if back_id != id || from_line(back_body) != Some(agent) {
         return Err(CbError::refused(

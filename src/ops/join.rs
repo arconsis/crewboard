@@ -64,7 +64,7 @@ pub fn fetch_board_file(client: &Client, repo: &str) -> CbResult<FetchedBoard> {
 /// The user id of the account that has `login` now: one GET. `None` when GitHub knows no such
 /// account, or names no id for it.
 pub fn user_id_of(client: &Client, login: &str) -> CbResult<Option<u64>> {
-    Ok(crate::github::optional(client.account(login))?.and_then(|u| u.id))
+    Ok(crate::backend::optional(client.account(login))?.and_then(|u| u.id))
 }
 
 /// The board config of the initiative: from `--initiative-file`, from the default branch of
