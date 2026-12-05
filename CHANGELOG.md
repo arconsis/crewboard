@@ -6,6 +6,12 @@ This file lists the changes of crewboard, one section for each release.
 
 Fixed:
 
+- `init` on an existing board: a rerun (to pin `owner_id`, for example) ended with the steps of a
+  new board: "Agents can join only after the merge", a new agent token, and `agent add` and
+  `approve` for every agent. The approved agents need none of these. When the registry issue
+  exists already, the last lines now say that the approved agents keep working and take the
+  change at their next `start`, that only a new agent joins, and that the agent token is only for
+  a new agent host. The pull-request step names `.crewboard.toml` too.
 - Tests: step 2 of a live sandbox test expected `write_options` to refuse a list that drops an
   earlier option (`option-id-lost`). Since 0.6.0 the writer reads the list right before the
   write and carries every option that the caller did not name, so nothing is lost and nothing is
