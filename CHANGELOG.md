@@ -2,7 +2,13 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.22.0 (2026-12-05)
+
+A minor release: `doctor` says how the checks of `AUTHORITY.md` run on each host, and which
+sandbox back end the host could give them (stage 0 of sandboxed checks). Nothing changes on the
+board, in a signed line or in an exit code; run `crewboard update` on every host. `doctor
+--setup` no longer offers the agent shim for a checkout of another repo, and it warns about
+classic agent token scopes beyond `repo` and `project`.
 
 Added:
 
