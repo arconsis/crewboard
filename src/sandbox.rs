@@ -138,7 +138,11 @@ fn probe_os() -> Backend {
     if !std::path::Path::new(SANDBOX_EXEC).is_file() {
         return Backend::None(format!("sandbox-exec: {SANDBOX_EXEC} is not on this host"));
     }
-    let dir = std::env::temp_dir().join(format!("crewboard-probe-{}", std::process::id()));
+    // one dir for each probe: two probes of one process (doctor, parallel tests) must not share
+    // it, or one removes the canary of the other
+    static PROBES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("crewboard-probe-{}-{n}", std::process::id()));
     let canary = dir.join("canary");
     let made = std::fs::create_dir_all(&dir)
         .and_then(|()| std::fs::write(&canary, "canary"))
