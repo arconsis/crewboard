@@ -289,7 +289,9 @@ ci_mode: local     # ci (default) or local
 5. **`merge` in `ci_mode: local`.** The CI part passes only if (a) `ci_mode` is still `local`
    at merge time, (b) the latest `done` is a local-run `done` with its line, and (c) its PASSED
    verify has a `coordinator-local-gate` line, with `sha:` and `head_now:` equal to the SHA of
-   the `done`. Otherwise `local-gate-not-enabled` (a) or `local-gate-missing` (b, c). Every other
+   the `done`, and (d) with `check_isolation: sandbox`, a line that the tool wrote names its
+   sandbox (the clause `isolation sandbox(...)`; a typed line is the coordinator's claim and is
+   not judged by it). Otherwise `local-gate-not-enabled` (a) or `local-gate-missing` (b, c, d). Every other
    check of `merge` stays, and the merge call carries the SHA. The notice to the dev names both
    local-run lines.
 6. **`ci_mode: ci` (default).** `--local-run` on `done` or `verify` is refused with

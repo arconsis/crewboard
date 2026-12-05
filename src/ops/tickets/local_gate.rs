@@ -185,6 +185,28 @@ pub(super) fn local_gate_for_verify(
     }
 }
 
+/// With `check_isolation: sandbox`, a local gate that the tool wrote (`tool-run ...`) counts
+/// only when it names its sandbox (`; isolation sandbox(...)`): a binary older than the key
+/// ignores it and runs the checks as the host user, and its line has no such clause
+/// (docs/design/proposals/sandboxed-checks.md). A typed line is the coordinator's claim, as
+/// always, and is not judged here. `None`: the line counts. Pure.
+pub(crate) fn isolation_missing(
+    level: crate::authority::Isolation,
+    coordinator_line: &str,
+) -> Option<Refusal> {
+    if level != crate::authority::Isolation::Sandbox {
+        return None;
+    }
+    let run = crate::protocol::acts::parse_tool_run(coordinator_line.trim())?;
+    if run.isolation.is_some() {
+        return None;
+    }
+    Some(Refusal::new(
+        ids::LOCAL_GATE_MISSING,
+        "AUTHORITY.md asks for check_isolation: sandbox, and the coordinator's tool-run line names no sandbox (no `isolation sandbox(...)` clause): its checks ran as the host user, by a binary older than the key or on a host without a back end. Run `crewboard verify <ticket> --run-check <name>` again on a Linux host with crewboard 0.23.0 or newer",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,5 +415,24 @@ mod tests {
             rule_of(v(true, Some(GATE), false, false)),
             "local-gate-unexpected"
         );
+    }
+
+    #[test]
+    fn with_a_sandbox_key_a_tool_run_line_counts_only_with_its_isolation_clause() {
+        use crate::authority::Isolation;
+        let plain = "tool-run host-a: tests rc=0 3s; clean checkout of fedcba987654; logs /s/x";
+        let boxed = "tool-run host-a: tests rc=0 3s; isolation sandbox(landlock 8, TCP off); clean checkout of fedcba987654; logs /s/x";
+        let typed = "host-a: make test rc=0, log /tmp/x";
+        // without the key every line counts as before
+        for l in [plain, boxed, typed] {
+            assert_eq!(isolation_missing(Isolation::None, l), None, "{l}");
+        }
+        // with the key: the tool line without the clause is refused, with it it counts
+        let r = isolation_missing(Isolation::Sandbox, plain).unwrap();
+        assert_eq!(r.rule, ids::LOCAL_GATE_MISSING);
+        assert!(r.message.contains("names no sandbox"), "{}", r.message);
+        assert_eq!(isolation_missing(Isolation::Sandbox, boxed), None);
+        // a typed line is the coordinator's claim and is not judged here
+        assert_eq!(isolation_missing(Isolation::Sandbox, typed), None);
     }
 }
