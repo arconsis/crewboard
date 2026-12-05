@@ -802,6 +802,24 @@ impl Texts {
     }
 }
 
+/// The hint after a failed write in the dir of the binary, by the kind of the error. Pure.
+fn write_hint(kind: io::ErrorKind, dir: &Path) -> String {
+    match kind {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => format!(
+            "hint: the disk of {} is full; free some space (a new binary needs about two times its size) and run the update again",
+            dir.display()
+        ),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => format!(
+            "hint: run as the owner of {}, or update with the tool that installed the binary",
+            dir.display()
+        ),
+        _ => format!(
+            "hint: crewboard must create a file in {}; repair that, or update with the tool that installed the binary",
+            dir.display()
+        ),
+    }
+}
+
 fn run_steps(
     a: &UpdateArgs,
     exe: &Path,
@@ -825,10 +843,7 @@ fn steps(a: &UpdateArgs, exe: &Path, target: &str, installed: &str, s: &mut Say<
         Ok(t) => t,
         Err(e) => {
             let code = s.failed(&format!("write in {}", dir.display()), &e);
-            s.line(format!(
-                "hint: run as the owner of {}, or update with the tool that installed the binary",
-                dir.display()
-            ));
+            s.line(write_hint(e.kind(), dir));
             return Err(Stop::Exit(code));
         }
     };
@@ -1060,6 +1075,21 @@ pub fn run_update(a: &UpdateArgs) -> CbResult<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_hint_of_a_failed_write_names_its_cause() {
+        let d = std::path::Path::new("/h/.local/bin");
+        let full = super::write_hint(std::io::ErrorKind::StorageFull, d);
+        assert!(full.contains("disk of /h/.local/bin is full"), "{full}");
+        assert!(!full.contains("owner"), "{full}");
+        let denied = super::write_hint(std::io::ErrorKind::PermissionDenied, d);
+        assert!(
+            denied.contains("run as the owner of /h/.local/bin"),
+            "{denied}"
+        );
+        let other = super::write_hint(std::io::ErrorKind::Other, d);
+        assert!(other.contains("create a file in /h/.local/bin"), "{other}");
+    }
+
     use super::*;
     use flate2::Compression;
     use flate2::write::GzEncoder;
