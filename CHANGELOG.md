@@ -17,13 +17,19 @@ Fixed:
   `Backlog`.
 - Tests: two live liveness tests used a heartbeat interval of 10 s, so a window of 20 s
   between "late" and "dead". Real GitHub calls take seconds each, and one poll can take half a
-  minute, so the agents were late or dead before the test looked. The dead-agent test now uses
-  20 s, writes the heartbeat of the agent right before the assign and waits up to 300 s; the
-  late-agent test uses 30 s and writes the heartbeat of its agent right before its wait. The
-  dead-agent test also expects the returned ticket in `Backlog`. v0.20.2 failed these tests in
-  the same way, so this was no regression of the backend seam. Both tests also counted every
-  ping and pong of the registry issue, also those of earlier versions (174 on the sandbox);
-  they now count only the ones that the test causes.
+  minute, so the agents were late or dead before the test looked. v0.20.2 failed these tests in
+  the same way, so this was no regression of the backend seam. Now:
+  - The dead-agent test uses 20 s. Its agent writes a heartbeat before the coordinator's poll
+    and again right before the assign, and the test counts the dead reports only from the
+    `take` on. A slow setup made the agent dead once before the assign; `take` made it alive
+    again, and its second silence was a second, rightly reported episode. The test expects the
+    returned ticket in `Backlog`.
+  - The late-agent test uses 60 s (late after 180 s, dead after 300 s). It waits from the
+    heartbeat on the board until 10 s after "late", so only the poll itself stands between the
+    wait and the judgement, and it fails with "test timing" when GitHub was too slow.
+  - Both tests judge only the events about their own agent, so a correct report about a
+    leftover of an earlier test is no fault, and they count only the pings and pongs that the
+    test causes, not those of earlier versions (174 on the sandbox).
 
 ## v0.21.0 (2026-12-04)
 
