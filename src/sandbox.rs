@@ -1,27 +1,32 @@
 //! The sandbox back ends for the checks of `AUTHORITY.md`
 //! (docs/design/proposals/sandboxed-checks.md).
 //!
-//! Stage 1 has one back end: Landlock on Linux. crewboard asks the kernel for the Landlock ABI
-//! version; it needs no other program and no administrator. The parent makes a rule set from a
-//! [`Policy`] ([`Prepared::new`]); the child applies it before its `exec`
-//! ([`Prepared::confine`]). Landlock denies by default: a path that no rule names cannot be
-//! read, written or run, so the config dir and the state dir of crewboard, `~/.ssh` and the login
-//! of `gh` stay out of reach unless a rule names them, and [`clear_of`] keeps them out of the
-//! rules.
+//! Two back ends, one for each OS, both with no administrator:
+//!
+//! - Linux: Landlock. crewboard asks the kernel for the Landlock ABI version; it needs no other
+//!   program. The parent makes a rule set from a [`Policy`] ([`Prepared::new`]); the child
+//!   applies it before its `exec` ([`Prepared::confine`]).
+//! - macOS: Seatbelt through `/usr/bin/sandbox-exec`. The parent writes a profile from the
+//!   [`Policy`] ([`seatbelt_profile`]), and the command of the check starts under
+//!   `sandbox-exec` ([`Prepared::wrap`]). The probe applies a real profile, so a host where
+//!   crewboard itself runs in a sandbox (a sandbox inside a sandbox fails) has no back end.
+//!
+//! Both deny reads by default: a path that no rule names cannot be read, so the config dir and
+//! the state dir of crewboard, `~/.ssh` and the login of `gh` stay out of reach unless a rule
+//! names them, and [`clear_of`] keeps them out of the rules.
 
 /// What this host can give a check, from a local probe with no network call.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    not(target_os = "linux"),
-    allow(
-        dead_code,
-        reason = "Landlock exists only on Linux; the tests use it on every OS"
-    )
+#[allow(
+    dead_code,
+    reason = "each back end exists on one OS only; the tests use both on every OS"
 )]
 pub enum Backend {
     /// Landlock with this ABI version (1 = files, 4 = also TCP, 6 = also signals and abstract
     /// sockets).
     Landlock { abi: u32 },
+    /// Seatbelt through `/usr/bin/sandbox-exec` (macOS): files, the network and the keychain.
+    Seatbelt,
     /// No back end, with the reason.
     None(String),
 }
@@ -45,6 +50,7 @@ impl Backend {
                 }
                 format!("landlock ABI {abi} (it can deny: {})", can.join(", "))
             }
+            Backend::Seatbelt => "sandbox-exec (it can deny: files, network, keychain)".into(),
             Backend::None(why) => format!("none ({why})"),
         }
     }
@@ -93,10 +99,83 @@ fn probe_os() -> Backend {
     landlock_from(rc as i64, errno)
 }
 
-#[cfg(not(target_os = "linux"))]
+/// The program of the macOS back end.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "used by the macOS back end and the tests")
+)]
+pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// The meaning of the probe of `sandbox-exec`: it ran `/bin/cat` on a canary file under a
+/// profile that denies the read of that file. `started`: the program started; `read`: cat
+/// exited 0; `stderr`: what was written. Pure.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(
+        dead_code,
+        reason = "only the macOS probe calls it; the tests use it on every OS"
+    )
+)]
+pub fn seatbelt_from(started: bool, read: bool, stderr: &str) -> Backend {
+    if !started {
+        return Backend::None(format!("sandbox-exec: {SANDBOX_EXEC} cannot start"));
+    }
+    if read {
+        return Backend::None("sandbox-exec: the probe read a file that its profile denies".into());
+    }
+    // its own errors start with its name; a denied read is an error of cat
+    if let Some(line) = stderr.lines().find(|l| l.starts_with("sandbox-exec:")) {
+        return Backend::None(format!(
+            "sandbox-exec cannot apply a profile here (does crewboard itself run in a sandbox?): {}",
+            line.trim()
+        ));
+    }
+    Backend::Seatbelt
+}
+
+#[cfg(target_os = "macos")]
+fn probe_os() -> Backend {
+    if !std::path::Path::new(SANDBOX_EXEC).is_file() {
+        return Backend::None(format!("sandbox-exec: {SANDBOX_EXEC} is not on this host"));
+    }
+    let dir = std::env::temp_dir().join(format!("crewboard-probe-{}", std::process::id()));
+    let canary = dir.join("canary");
+    let made = std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(&canary, "canary"))
+        .and_then(|()| std::fs::canonicalize(&canary));
+    let canary_real = match made {
+        Ok(p) => p,
+        Err(e) => {
+            crate::base::ignore::best_effort_cleanup(std::fs::remove_dir_all(&dir));
+            return Backend::None(format!(
+                "sandbox-exec: the probe cannot make its file ({e})"
+            ));
+        }
+    };
+    let profile = format!(
+        "(version 1)(allow default)(deny file-read-data (literal {}))",
+        sb_string(&canary_real).unwrap_or_default()
+    );
+    let out = std::process::Command::new(SANDBOX_EXEC)
+        .args(["-p", &profile, "--", "/bin/cat"])
+        .arg(&canary_real)
+        .stdin(std::process::Stdio::null())
+        .output();
+    crate::base::ignore::best_effort_cleanup(std::fs::remove_dir_all(&dir));
+    match out {
+        Ok(o) => seatbelt_from(
+            true,
+            o.status.success(),
+            &String::from_utf8_lossy(&o.stderr),
+        ),
+        Err(_) => seatbelt_from(false, false, ""),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn probe_os() -> Backend {
     Backend::None(format!(
-        "no back end on {} yet; Linux has Landlock",
+        "no back end on {}; Linux has Landlock, macOS has sandbox-exec",
         std::env::consts::OS
     ))
 }
@@ -113,6 +192,10 @@ pub struct Policy {
     pub write: Vec<std::path::PathBuf>,
     /// TCP to and from the network (`check_network`).
     pub network: bool,
+    /// The paths that a check must never read, even when a read path holds them or links to
+    /// them. The macOS profile denies them last; Landlock has no deny rule, so there
+    /// [`clear_of`] keeps them out of `read`.
+    pub denied: Vec<std::path::PathBuf>,
 }
 
 /// The lowest Landlock ABI that can deny TCP (bind and connect).
@@ -122,17 +205,99 @@ pub struct Policy {
 )]
 pub const ABI_TCP: u32 = 4;
 
-/// The system paths that every check may read: programs, libraries, certificates, the
-/// configuration of the system, the devices and the kernel views. None of them holds a file of
-/// a user. Pure.
+/// The system paths that every check may read on this OS. Pure.
 pub fn system_read_paths() -> Vec<std::path::PathBuf> {
-    [
-        "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix",
-        "/proc", "/sys", "/dev",
-    ]
-    .iter()
-    .map(std::path::PathBuf::from)
-    .collect()
+    system_read_paths_of(std::env::consts::OS)
+}
+
+/// The system paths that every check may read on `os`: programs, libraries, certificates, the
+/// configuration of the system, the devices and the kernel views. None of them holds a file of
+/// a user. macOS names the real paths (`/etc` is a link to `/private/etc`), because Seatbelt
+/// matches the path after its links. Pure.
+pub fn system_read_paths_of(os: &str) -> Vec<std::path::PathBuf> {
+    let paths: &[&str] = if os == "macos" {
+        &[
+            "/usr",
+            "/bin",
+            "/sbin",
+            "/System",
+            "/Library",
+            "/Applications",
+            "/opt",
+            "/nix",
+            "/private/etc",
+            "/private/var/db/timezone",
+            "/private/var/select",
+            "/dev",
+        ]
+    } else {
+        &[
+            "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix",
+            "/proc", "/sys", "/dev",
+        ]
+    };
+    paths.iter().map(std::path::PathBuf::from).collect()
+}
+
+/// A path as a string of the profile language of Seatbelt, with its quotes; `None` for a path
+/// that is not UTF-8 (the profile then names no rule for it, so it stays denied). Pure.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "used by the macOS back end and the tests")
+)]
+pub fn sb_string(p: &std::path::Path) -> Option<String> {
+    let s = p.to_str()?;
+    Some(format!(
+        "\"{}\"",
+        s.replace('\\', "\\\\").replace('"', "\\\"")
+    ))
+}
+
+/// The Seatbelt profile of `policy`. Of the rules for the same operation, the last one that
+/// matches wins; a rule for `file-read-data` is not changed by a later rule for `file-read*`,
+/// so every rule names the same operations. The order is: deny every read of file content and
+/// every write; allow the reads of `read`; deny the paths of `denied` (also when a read path
+/// holds them); allow reads and writes in `write` and of the device files; then the network and
+/// the keychain. `xcrun` (behind `/usr/bin/git` and
+/// others) keeps one cache file in the temp dir of the user; it may use that file only. Pure.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "used by the macOS back end and the tests")
+)]
+pub fn seatbelt_profile(policy: &Policy) -> String {
+    let rules = |kind: &str, paths: &[std::path::PathBuf]| -> String {
+        paths
+            .iter()
+            .filter_map(|p| sb_string(p))
+            .map(|s| format!(" ({kind} {s})"))
+            .collect()
+    };
+    let mut out = String::from("(version 1)\n(allow default)\n");
+    out.push_str("(deny file-read-data)\n(deny file-write*)\n");
+    out.push_str(&format!(
+        "(allow file-read-data (literal \"/\"){})\n",
+        rules("subpath", &policy.read)
+    ));
+    if !policy.denied.is_empty() {
+        out.push_str(&format!(
+            "(deny file-read-data file-write*{})\n",
+            rules("subpath", &policy.denied)
+        ));
+    }
+    out.push_str(&format!(
+        "(allow file-read-data file-write*{})\n",
+        rules("subpath", &policy.write)
+    ));
+    out.push_str(
+        "(allow file-read-data file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\") (regex #\"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db\"))\n",
+    );
+    if !policy.network {
+        out.push_str(
+            "(deny network*)\n(allow network* (local unix-socket) (remote unix-socket))\n",
+        );
+    }
+    out.push_str("(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\"))\n");
+    out
 }
 
 /// Is `path` free of every path that a check must never read (`denied`): not one of them, not
@@ -160,6 +325,8 @@ pub fn path_dirs(path_var: &str, denied: &[std::path::PathBuf]) -> Vec<std::path
 pub struct Prepared {
     #[cfg(target_os = "linux")]
     ruleset: std::os::fd::OwnedFd,
+    #[cfg(target_os = "macos")]
+    profile: String,
     /// The words for the verify line and `doctor`, for example `landlock 8`.
     pub label: String,
 }
@@ -172,10 +339,34 @@ impl Prepared {
         prepare_os(policy)
     }
 
-    /// Confine the child of `cmd` before its `exec`: no new privileges, then the rule set.
+    /// Confine the child of `cmd` before its `exec` (Linux: no new privileges, then the rule
+    /// set; macOS: nothing, see [`Prepared::wrap`]). The caller calls both.
     pub fn confine(&self, cmd: &mut std::process::Command) {
         confine_os(self, cmd);
     }
+
+    /// The command line of a check in the sandbox (macOS: under `sandbox-exec` with the
+    /// profile; Linux: the same line, see [`Prepared::confine`]). The caller calls both.
+    pub fn wrap(&self, argv: Vec<String>) -> Vec<String> {
+        wrap_os(self, argv)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn wrap_os(p: &Prepared, argv: Vec<String>) -> Vec<String> {
+    let mut out = vec![
+        SANDBOX_EXEC.to_string(),
+        "-p".to_string(),
+        p.profile.clone(),
+        "--".to_string(),
+    ];
+    out.extend(argv);
+    out
+}
+
+#[cfg(not(target_os = "macos"))]
+fn wrap_os(_p: &Prepared, argv: Vec<String>) -> Vec<String> {
+    argv
 }
 
 /// The Landlock access rights of files (`LANDLOCK_ACCESS_FS_*`) that the ABI `abi` handles.
@@ -318,11 +509,47 @@ fn prepare_os(policy: &Policy) -> Result<Prepared, String> {
     })
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn prepare_os(policy: &Policy) -> Result<Prepared, String> {
+    if let Backend::None(why) = Backend::probe() {
+        return Err(why);
+    }
+    // Seatbelt matches the path after its links (/var is /private/var), so the rules name the
+    // real paths; a path that does not exist keeps its name and allows nothing
+    let real = |ps: &[std::path::PathBuf]| -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        for p in ps {
+            out.push(p.clone());
+            if let Ok(r) = std::fs::canonicalize(p)
+                && &r != p
+            {
+                out.push(r);
+            }
+        }
+        out
+    };
+    let real_policy = Policy {
+        read: real(&policy.read),
+        write: real(&policy.write),
+        network: policy.network,
+        denied: real(&policy.denied),
+    };
+    let net_word = if policy.network {
+        "network on"
+    } else {
+        "network off"
+    };
+    Ok(Prepared {
+        profile: seatbelt_profile(&real_policy),
+        label: format!("seatbelt, {net_word}"),
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn prepare_os(_policy: &Policy) -> Result<Prepared, String> {
     match Backend::probe() {
         Backend::None(why) => Err(why),
-        Backend::Landlock { .. } => Err("landlock exists only on Linux".into()),
+        _ => Err("no sandbox back end on this OS".into()),
     }
 }
 
@@ -350,7 +577,8 @@ fn confine_os(p: &Prepared, cmd: &mut std::process::Command) {
 
 #[cfg(not(target_os = "linux"))]
 fn confine_os(_p: &Prepared, _cmd: &mut std::process::Command) {
-    // `Prepared::new` never succeeds here, so there is no rule set to apply
+    // macOS: the profile is in the command line (`Prepared::wrap`); other OSes: `Prepared::new`
+    // never succeeds, so there is nothing to apply
 }
 
 #[cfg(test)]
@@ -391,10 +619,16 @@ mod tests {
 
     #[test]
     fn the_probe_of_this_host_gives_an_answer() {
-        // a Linux runner usually has Landlock; any other OS has no back end yet
+        // a Linux runner usually has Landlock, a Mac has sandbox-exec; any other OS has none
         let b = Backend::probe();
-        if cfg!(not(target_os = "linux")) {
+        if cfg!(not(any(target_os = "linux", target_os = "macos"))) {
             assert!(matches!(b, Backend::None(_)), "{b:?}");
+        }
+        if cfg!(target_os = "linux") {
+            assert!(!matches!(b, Backend::Seatbelt), "{b:?}");
+        }
+        if cfg!(target_os = "macos") {
+            assert!(!matches!(b, Backend::Landlock { .. }), "{b:?}");
         }
         assert!(!b.describe().is_empty());
     }
@@ -437,6 +671,157 @@ mod tests {
         assert_eq!(FS_READ & !fs_rights_of(1), 0);
     }
 
+    #[test]
+    fn the_seatbelt_probe_names_why_it_failed() {
+        assert_eq!(
+            seatbelt_from(true, false, "cat: /x: Operation not permitted\n"),
+            Backend::Seatbelt
+        );
+        let Backend::None(why) = seatbelt_from(false, false, "") else {
+            panic!("a program that cannot start is a back end")
+        };
+        assert!(why.contains("cannot start"), "{why}");
+        let Backend::None(why) = seatbelt_from(true, true, "") else {
+            panic!("a readable canary is a back end")
+        };
+        assert!(why.contains("read a file that its profile denies"), "{why}");
+        let Backend::None(why) = seatbelt_from(
+            true,
+            false,
+            "sandbox-exec: sandbox_apply: Operation not permitted\n",
+        ) else {
+            panic!("a sandbox inside a sandbox is a back end")
+        };
+        assert!(
+            why.contains("sandbox_apply: Operation not permitted"),
+            "{why}"
+        );
+        assert_eq!(
+            Backend::Seatbelt.describe(),
+            "sandbox-exec (it can deny: files, network, keychain)"
+        );
+    }
+
+    #[test]
+    fn macos_names_the_real_system_paths() {
+        let mac = system_read_paths_of("macos");
+        for want in ["/System", "/private/etc", "/usr", "/dev"] {
+            assert!(mac.contains(&std::path::PathBuf::from(want)), "{want}");
+        }
+        // /etc is a link on macOS, and no path of a user is readable
+        for not in ["/etc", "/Users", "/private/var", "/private/tmp"] {
+            assert!(!mac.contains(&std::path::PathBuf::from(not)), "{not}");
+        }
+        assert!(system_read_paths_of("linux").contains(&std::path::PathBuf::from("/etc")));
+    }
+
+    #[test]
+    fn the_profile_denies_by_default_and_the_last_rules_are_the_denied_and_the_write_paths() {
+        let policy = Policy {
+            read: vec!["/usr".into(), "/opt/a \"b\"".into()],
+            write: vec!["/w/tree".into()],
+            network: false,
+            denied: vec!["/h/.ssh".into()],
+        };
+        let p = seatbelt_profile(&policy);
+        let at = |needle: &str| p.find(needle).unwrap_or_else(|| panic!("{needle}: {p}"));
+        assert!(p.starts_with(
+            "(version 1)\n(allow default)\n(deny file-read-data)\n(deny file-write*)\n"
+        ));
+        // the read rules come before the deny of the secrets, and the write rules after it
+        assert!(at("(subpath \"/usr\")") < at("(subpath \"/h/.ssh\")"));
+        assert!(at("(subpath \"/h/.ssh\")") < at("(subpath \"/w/tree\")"));
+        assert!(p.contains("(subpath \"/opt/a \\\"b\\\"\")"), "{p}");
+        assert!(p.contains(
+            "(deny network*)\n(allow network* (local unix-socket) (remote unix-socket))"
+        ));
+        assert!(p.contains("(global-name \"com.apple.SecurityServer\")"));
+        let open = seatbelt_profile(&Policy {
+            network: true,
+            ..policy
+        });
+        assert!(!open.contains("network"), "{open}");
+        assert!(open.contains("com.apple.securityd.xpc"));
+    }
+
+    /// On a macOS host with sandbox-exec: a confined child reads an allowed file, cannot read a
+    /// file outside the rules or a denied file inside an allowed dir, writes only in its write
+    /// dir, and cannot open TCP. Without a back end (crewboard in a sandbox) the host refuses to
+    /// prepare, and the test checks that instead.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_seatbelt_child_reads_and_writes_only_what_the_policy_names() {
+        let base = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(base.path()).unwrap();
+        let allowed = base.join("allowed");
+        let secret = base.join("secret");
+        let work = base.join("work");
+        for d in [&allowed, &secret, &work, &allowed.join("hidden")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(allowed.join("a.txt"), "open").unwrap();
+        std::fs::write(allowed.join("hidden").join("h.txt"), "key").unwrap();
+        std::fs::write(secret.join("s.txt"), "key").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let policy = |network: bool| Policy {
+            read: {
+                let mut r = system_read_paths();
+                r.push(allowed.clone());
+                r
+            },
+            write: vec![work.clone()],
+            network,
+            denied: vec![allowed.join("hidden")],
+        };
+        let prepared = match Prepared::new(&policy(false)) {
+            Ok(p) => p,
+            Err(why) => {
+                assert!(matches!(Backend::probe(), Backend::None(_)), "{why}");
+                return;
+            }
+        };
+        let run = |p: &Prepared, script: &str| {
+            let argv = p.wrap(vec!["/bin/sh".into(), "-c".into(), script.into()]);
+            let mut c = std::process::Command::new(&argv[0]);
+            c.args(&argv[1..]).current_dir(&work);
+            p.confine(&mut c);
+            c.output().unwrap()
+        };
+        let ok = run(
+            &prepared,
+            &format!("cat {}", allowed.join("a.txt").display()),
+        );
+        assert!(ok.status.success(), "{ok:?}");
+        assert_eq!(String::from_utf8_lossy(&ok.stdout), "open");
+        for f in [secret.join("s.txt"), allowed.join("hidden").join("h.txt")] {
+            let denied = run(&prepared, &format!("cat {}", f.display()));
+            assert!(
+                !denied.status.success(),
+                "{} was read: {denied:?}",
+                f.display()
+            );
+        }
+        let wrote = run(&prepared, "echo x > made.txt");
+        assert!(wrote.status.success(), "{wrote:?}");
+        assert!(work.join("made.txt").exists());
+        let outside = run(
+            &prepared,
+            &format!("echo x > {}", secret.join("new.txt").display()),
+        );
+        assert!(!outside.status.success(), "{outside:?}");
+        assert!(!secret.join("new.txt").exists());
+        // curl exits 7 when it cannot connect; with the network on it connects to the listener
+        // and then waits for an answer until its limit
+        let tcp = format!("/usr/bin/curl -s -m 2 http://127.0.0.1:{port}/");
+        let off = run(&prepared, &tcp);
+        assert_eq!(off.status.code(), Some(7), "{off:?}");
+        let on = run(&Prepared::new(&policy(true)).unwrap(), &tcp);
+        assert_ne!(on.status.code(), Some(7), "{on:?}");
+        assert_eq!(prepared.label, "seatbelt, network off");
+        drop(listener);
+    }
+
     /// On a Linux host with Landlock: a confined child reads an allowed file, cannot read a
     /// file outside the rules, and writes only in its write dir. Without Landlock the host
     /// refuses to prepare (fail closed), and the test checks that instead.
@@ -460,6 +845,7 @@ mod tests {
             },
             write: vec![work.clone()],
             network: true,
+            denied: Vec::new(),
         };
         let prepared = match Prepared::new(&policy) {
             Ok(p) => p,

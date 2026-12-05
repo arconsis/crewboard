@@ -171,10 +171,18 @@ mode that keeps that user out.
 crewboard starts each check inside a sandbox of the OS, as the same user and with no
 administrator rights.
 
-- **macOS:** `sandbox-exec` with a Seatbelt profile that crewboard writes. The command exists
-  on macOS 27.2 at `/usr/bin/sandbox-exec`, and its man page marks it "DEPRECATED" (checked on
-  one host, 2026-12-02). No removal date is known (to verify). The profile language is not a
-  documented public interface (to verify).
+- **macOS (chosen for stage 2):** `sandbox-exec` with a Seatbelt profile that crewboard writes.
+  The command exists on macOS 27.2 at `/usr/bin/sandbox-exec`, and its man page marks it
+  "DEPRECATED" (checked on one host, 2026-12-02). Apple names no removal date, and the profile
+  language is not a documented public interface. Measured on 2026-12-05 on macOS 27.2.1 (arm64):
+  a profile that denies every read of file content and allows only listed paths runs `git`,
+  `python3` and `sh`; it denies the home, writes outside the listed dirs, every IP socket (TCP
+  out and TCP bind on `127.0.0.1`) and the keychain service (`com.apple.SecurityServer`), and
+  keeps local Unix sockets. The start costs about 27 ms. Of the rules for the same operation the
+  last one wins, but a rule for `file-read-data` is not changed by a later rule for
+  `file-read*`, so every rule of the profile names the same operations. `xcrun` (behind
+  `/usr/bin/git`) keeps one cache file in the temp dir of the user; the profile allows that file
+  only.
 - **Linux, first way (chosen for stage 1):** Landlock, set by crewboard in the child before
   `exec`. It needs no other program and no administrator. File rules exist from the first
   Landlock ABI (kernel 5.13). TCP bind and connect rules need ABI 4 (kernel 6.7); UDP stays
@@ -194,15 +202,17 @@ administrator rights.
   A PID namespace on Linux also ends each process of the check with the sandbox.
 - **Does not protect:** against a fault in the kernel or the sandbox. On macOS a process can
   leave the process group but not the sandbox; the kill at the end stays as weak as today.
-  Access to the keychain through a system service: to verify that a profile can deny it.
+  The macOS profile denies the keychain service (measured on 2026-12-05); other system services
+  that a check can call stay open.
 - **Cost to build:** high. Two back ends with different models, a profile to maintain, and
   tests on each platform. macOS has no CI runner in this project, so that back end is tested
   by a local gate only.
-- **Cost to run:** low. No image, no daemon, a start cost of milliseconds (to verify by a
-  measurement). The owner must list the toolchain paths that a check may read.
+- **Cost to run:** low. No image, no daemon, a start cost of milliseconds (about 27 ms
+  for `sandbox-exec` on macOS, measured on 2026-12-05). The owner must list the toolchain paths that a check may read.
 - **A sandbox inside a sandbox:** an agent runtime can run in a Seatbelt sandbox itself
-  (`docs/guides/runtimes/codex.md:72-75`). Whether `sandbox-exec` starts inside one: to verify.
-  If not, `done --run-check` and `check` of such a dev cannot reach this level.
+  (`docs/guides/runtimes/codex.md:72-75`). Measured on 2026-12-05: `sandbox-exec` inside
+  `sandbox-exec` fails with `sandbox_apply: Operation not permitted`. So `done --run-check` and
+  `check` of such a dev cannot reach this level, and the probe says so.
 - **Fails closed:** yes, if crewboard probes first. The probe runs a fixed command in the
   sandbox that tries to read a canary file outside it. A failed start or a readable canary is
   `check-not-run`.
@@ -300,7 +310,11 @@ choice to the maintainers on the same day. Stage 1 is built for Linux: the keys
 because a sandboxed check needs a readable toolchain to be usable), the Landlock back end, the
 clone without hardlinks, the empty `HOME`, the isolation clause in the verify line, and the
 rule of `merge` and `tick`: with the key at `sandbox`, a tool-run line without the clause does
-not count (an older binary ignores the key and runs the checks as the host user).
+not count (an older binary ignores the key and runs the checks as the host user). Stage 2 is
+built for macOS on the same day: the back end `sandbox-exec` with a profile that crewboard writes
+from the same policy, a probe that applies a real profile and reads a canary file, and the clause
+`isolation sandbox(seatbelt, network off)`. The profile also denies the paths of the secret dirs
+when a read path holds them or links to them.
 
 | Stage | What ships | Contract change |
 |---|---|---|
@@ -387,7 +401,8 @@ code, like the warning for unprotected check files (`src/ops/doctor.rs:267-281`)
 3. **Linux first or macOS first for the sandbox back end?**
    Recommended: Linux first. Linux has CI runners, and Landlock needs no administrator (the
    measurement under option C moved the Linux back end from `bwrap` to Landlock).
-   macOS follows when the "to verify" items of `sandbox-exec` are answered.
+   macOS follows when the "to verify" items of `sandbox-exec` are answered (answered and built
+   on 2026-12-05).
 4. **Is a deprecated `sandbox-exec` acceptable as the macOS back end?**
    Recommended: yes, with the probe at each run and `ci_mode: ci` as the fallback. If Apple
    removes it, the host fails closed and the board uses CI.

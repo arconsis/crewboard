@@ -460,6 +460,7 @@ fn policy_of(
         read,
         write: vec![tree.to_path_buf(), tmp.to_path_buf()],
         network: rule.network,
+        denied: denied.to_vec(),
     })
 }
 
@@ -546,8 +547,12 @@ fn run_one(
             c.prepared.confine(cmd);
         }
     };
+    let mut argv = argv_in(tree, &c.argv);
+    if let Some(k) = confined {
+        argv = k.prepared.wrap(argv);
+    }
     let end = crate::ops::repeat_cmd::run_logged(
-        &argv_in(tree, &c.argv),
+        &argv,
         tree,
         log,
         &prepare,
@@ -1630,6 +1635,7 @@ mod tests {
             ]
         );
         assert!(!p.network);
+        assert_eq!(p.denied, denied);
         // a check_read entry that holds a secret on this host is refused, not dropped
         let wide = ["/home".to_string()];
         let rule = SandboxRule {
