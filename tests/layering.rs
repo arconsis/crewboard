@@ -192,6 +192,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("ops", "repeat"),
     ("ops", "retro"),
     ("ops", "rules"),
+    ("ops", "sandbox"),
     ("ops", "seam"),
     ("ops", "secrets"),
     ("ops", "services"),

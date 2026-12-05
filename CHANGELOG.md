@@ -13,6 +13,10 @@ Added:
   token and SSH keys in reach, and that names `ci_mode: ci` for a company. The exit code does not
   change. This is stage 0 of [sandboxed checks](docs/design/proposals/sandboxed-checks.md):
   measurement only, no sandbox yet.
+- The `check isolation` line of `doctor` also names the sandbox back end that the host could
+  give a check, from a local probe: `landlock ABI <n> (it can deny: files, TCP, signals)` on Linux
+  with Landlock, or `none (<reason>)`. Landlock, not `bwrap`, is the Linux back end of stage 1:
+  on a default Ubuntu 24.04 host `bwrap` needs an administrator and Landlock does not.
 
 Fixed:
 

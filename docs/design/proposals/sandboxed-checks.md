@@ -175,15 +175,20 @@ administrator rights.
   on macOS 27.2 at `/usr/bin/sandbox-exec`, and its man page marks it "DEPRECATED" (checked on
   one host, 2026-12-02). No removal date is known (to verify). The profile language is not a
   documented public interface (to verify).
-- **Linux and WSL 2:** `bwrap` (bubblewrap) with a new mount, PID and network namespace. It
-  needs unprivileged user namespaces. Ubuntu 24.04 limits those with AppArmor, and reports say
-  that `bwrap` fails there without an AppArmor profile (the exact fix per release: to verify).
-  Whether the default WSL 2 kernel allows them: to verify.
-- **Linux, second way:** Landlock, set by crewboard in the child before `exec`. It needs no
-  other program. File rules exist from the first Landlock ABI (kernel 5.13: to verify). TCP
-  bind and connect rules need ABI 4 (kernel 6.7: to verify). Signal and abstract socket scopes
-  need ABI 6 (Linux 6.12). Landlock does not hide a path, it denies the access. Whether the
-  default WSL 2 kernel has Landlock on: to verify.
+- **Linux, first way (chosen for stage 1):** Landlock, set by crewboard in the child before
+  `exec`. It needs no other program and no administrator. File rules exist from the first
+  Landlock ABI (kernel 5.13). TCP bind and connect rules need ABI 4 (kernel 6.7); UDP stays
+  open. Signal and abstract socket scopes need ABI 6 (Linux 6.12). Landlock does not hide a
+  path, it denies the access. Measured on 2026-12-05 on a default Ubuntu 24.04.5 LTS host
+  (kernel 7.0, arm64): Landlock is in the active list of security modules. Whether the default
+  WSL 2 kernel has Landlock on: to verify.
+- **Linux, second way (later, optional):** `bwrap` (bubblewrap) with a new mount, PID and
+  network namespace. It needs unprivileged user namespaces. Measured on the same Ubuntu 24.04
+  host (bubblewrap 0.9.0, `kernel.apparmor_restrict_unprivileged_userns = 1`): every variant
+  fails, with `setting up uid map: Permission denied`, or with `loopback: Failed RTM_NEWADDR`
+  when the network is unshared. It works there only after an administrator installs an
+  AppArmor profile for `bwrap`. Whether the default WSL 2 kernel allows user namespaces: to
+  verify.
 - **Protects:** reads of the home (only an allow list of toolchain paths is readable), writes
   outside the work tree and the temp directory, and the network when the profile denies it.
   A PID namespace on Linux also ends each process of the check with the sandbox.
@@ -287,14 +292,17 @@ Reasons:
 ### Staged path
 
 Status (2026-12-05): the owner accepted the recommended answers to the questions below. Stage 0
-is built: `doctor` prints the `check isolation` line and `doctor --setup` the warning.
+is built: `doctor` prints the `check isolation` line and `doctor --setup` the warning. The Linux
+back end of stage 1 is Landlock, not `bwrap`: a measurement on a default Ubuntu 24.04 host showed
+that `bwrap` needs an administrator there and Landlock does not (option C). The owner left that
+choice to the maintainers on the same day.
 
 | Stage | What ships | Contract change |
 |---|---|---|
 | 0 | `doctor` and `doctor --setup` print the isolation level of the host (today always `none`) and one warning when `checks` is set. The guides name `ci_mode: ci` as the mode for a company. | One new output line. No key. |
-| 1 | The key `check_isolation` with the values `none` and `sandbox`. The Linux back end (`bwrap`). The probe. The level in the verify line. | Key, line clause. |
+| 1 | The key `check_isolation` with the values `none` and `sandbox`. The Linux back end (Landlock). The probe. The level in the verify line. | Key, line clause. |
 | 2 | The macOS back end (`sandbox-exec`). `check_network` and `check_read`. | Two keys. |
-| 3 | The value `container` with `check_image`. Landlock as a second Linux back end if `bwrap` is not usable on WSL 2 or Ubuntu. | One value, one key. |
+| 3 | The value `container` with `check_image`. `bwrap` as a second Linux back end, for a host whose administrator allows it. | One value, one key. |
 
 ### Proposed keys of `AUTHORITY.md` (all proposals)
 
@@ -325,7 +333,7 @@ Inside the sandbox, for each level above `none`:
   only. A flag that lowers the level would be a way around the owner.
 - `crewboard check --isolation <level>`: a dev may ask for a higher level than the key, to try
   a check before the owner raises the key. Never lower.
-- The verify line gets one clause: `tool-run <host>: tests rc=0 12s; isolation sandbox(bwrap);
+- The verify line gets one clause: `tool-run <host>: tests rc=0 12s; isolation sandbox(landlock 6);
   clean checkout of <sha>; logs <dir>`. The line already has an optional clause that older
   readers skip (`src/ops/tickets/run_checks.rs:1253`). A run with `none` writes no clause, so
   the line of an existing board stays byte for byte the same.
@@ -336,9 +344,9 @@ Inside the sandbox, for each level above `none`:
 
 ```text
 check isolation: none (AUTHORITY.md asks for: none). Checks run as user <user> with its files.
-check isolation: sandbox, back end bwrap, network off (AUTHORITY.md asks for: sandbox). ok
-check isolation: FAIL. AUTHORITY.md asks for sandbox; this host has no back end (bwrap: user
-  namespaces are off). No check runs on this host. Fix: <one command or one doc link>
+check isolation: sandbox, back end landlock ABI 6, TCP off (AUTHORITY.md asks for: sandbox). ok
+check isolation: FAIL. AUTHORITY.md asks for sandbox; this host has no back end (landlock: not
+  in the active security modules). No check runs on this host. Fix: <one command or one doc link>
 ```
 
 `doctor --setup` adds one check line with `ok`, `FAIL` or `skip`, as its other checks
@@ -372,7 +380,8 @@ code, like the warning for unprotected check files (`src/ops/doctor.rs:267-281`)
 2. **Does stage 0 ship now, during the freeze, as measurement and docs?**
    Recommended: yes. It adds one output line and no behaviour.
 3. **Linux first or macOS first for the sandbox back end?**
-   Recommended: Linux first. `bwrap` has a documented interface and Linux has CI runners.
+   Recommended: Linux first. Linux has CI runners, and Landlock needs no administrator (the
+   measurement under option C moved the Linux back end from `bwrap` to Landlock).
    macOS follows when the "to verify" items of `sandbox-exec` are answered.
 4. **Is a deprecated `sandbox-exec` acceptable as the macOS back end?**
    Recommended: yes, with the probe at each run and `ci_mode: ci` as the fallback. If Apple
