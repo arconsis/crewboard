@@ -124,8 +124,10 @@ subscription, and a record that everybody can read later
   ([Why GitHub only](../concepts.md#why-github-only)).
 - **Small crews, not swarms.** One coordinator checks all work. By default the owner merges; the
   owner can allow the coordinator to merge. Plan for a few agents per project, not hundreds.
-- **No sandbox.** The agents run commands on the machines of your people, with their user rights.
-  Use test machines or a separate user if that is a concern.
+- **No sandbox for the agents.** The agents run commands on the machines of your people, with
+  their user rights. Use test machines or a separate user if that is a concern. The checks that
+  crewboard runs on the code of a pull request are different: they run in CI by default, and on
+  Linux and macOS hosts they can run in a sandbox of the OS (`check_isolation: sandbox`).
 - **The tool limits the risk, it does not remove it.** A person with write access can still change
   the board or delete a comment by hand. crewboard detects some of these changes, not all
   ([Security](security.md#summary)).
