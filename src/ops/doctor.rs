@@ -476,6 +476,28 @@ pub fn judge_scopes_in(header: Option<&str>, trial: bool) -> CheckVerdict {
     CheckVerdict::Ok(format!("classic token, scopes {h}"))
 }
 
+/// A warning for the scopes of a classic agent token beyond `repo` and `project`, the two that
+/// crewboard needs (docs/guides/owner.md#the-agent-token). The too-wide scopes that the owner
+/// keeps (`workflow`, `delete_repo`, `admin:*`) fail in [`judge_scopes_in`]; every other extra
+/// scope, for example `write:packages` or `gist`, works but gives a leaked token more power
+/// than the agent needs. `None`: a fine-grained token, or no extra scope. Pure.
+pub fn extra_scopes_warning(header: Option<&str>) -> Option<String> {
+    let extra: Vec<&str> = header?
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter(|s| !matches!(*s, "repo" | "project"))
+        .filter(|s| !(*s == "workflow" || *s == "delete_repo" || s.starts_with("admin:")))
+        .collect();
+    if extra.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "warning: the classic agent token has the scope(s) {} beyond repo and project; crewboard needs none of them, and a leaked token could use them. Make a new classic token with the scopes repo and project only, write it to the env file, and revoke the old one",
+        extra.join(", ")
+    ))
+}
+
 /// Write access of the agent account to one repo ([`Identity::push_access`]).
 pub fn judge_push(
     repo: &str,
@@ -748,6 +770,17 @@ pub struct GitIdentity {
     pub email: Option<String>,
     /// Every `credential.helper` entry, in order (the last one wins).
     pub helpers: Vec<String>,
+    /// The URL of each remote of the checkout.
+    pub remotes: Vec<String>,
+}
+
+/// Is `url` a remote of the GitHub repo `owner/name`? It accepts the https and the ssh form,
+/// with or without `.git`, in any case. Pure.
+fn remote_is(url: &str, repo: &str) -> bool {
+    let u = url.trim().trim_end_matches('/').to_ascii_lowercase();
+    let u = u.strip_suffix(".git").unwrap_or(&u);
+    let r = repo.to_ascii_lowercase();
+    u.ends_with(&format!("github.com/{r}")) || u.ends_with(&format!("github.com:{r}"))
 }
 
 /// Judge the git identity of the work dir (`crewboard agent shim --work-dir` sets it).
@@ -757,9 +790,10 @@ pub fn judge_git(
     crew: &str,
     email: &str,
     shim: &Path,
-    repo: &str,
+    repos: &[String],
 ) -> CheckVerdict {
     let wd = work_dir.display();
+    let repo = repos.first().map(String::as_str).unwrap_or("");
     let Some(id) = id else {
         return fail(
             format!("{wd} is not a git checkout"),
@@ -768,6 +802,25 @@ pub fn judge_git(
             ),
         );
     };
+    // A checkout of another repo: the shim there would give the agent's identity to the commits
+    // of that repo. A checkout without a remote says nothing, so the checks below judge it.
+    if !id.remotes.is_empty()
+        && !id
+            .remotes
+            .iter()
+            .any(|u| repos.iter().any(|r| remote_is(u, r)))
+    {
+        return fail(
+            format!(
+                "{wd} is a checkout of {}, not of a repo of this initiative ({})",
+                id.remotes.join(", "),
+                repos.join(", ")
+            ),
+            format!(
+                "run this check in the checkout of the agent, or name it with --work-dir <checkout>; if the agent has no checkout yet: git clone https://github.com/{repo} <checkout>"
+            ),
+        );
+    }
     let mut wrong = Vec::new();
     if !id
         .name
@@ -840,6 +893,13 @@ pub fn read_git_identity(work_dir: &Path) -> Option<GitIdentity> {
         email: one("user.email"),
         helpers: value(&["config", "--get-all", "credential.helper"])
             .map(|s| s.lines().map(str::to_string).collect())
+            .unwrap_or_default(),
+        remotes: value(&["config", "--get-regexp", r"^remote\..*\.url$"])
+            .map(|s| {
+                s.lines()
+                    .filter_map(|l| l.split_once(' ').map(|(_, u)| u.trim().to_string()))
+                    .collect()
+            })
             .unwrap_or_default(),
     })
 }
@@ -1052,10 +1112,11 @@ fn check_token(
                 rep.push("token", CheckVerdict::Ok(who));
                 // trial mode: the board key
                 let trial = cfg.insecure_one_account;
-                rep.push(
-                    "token scopes",
-                    judge_scopes_in(c.client().token_scopes().as_deref(), trial),
-                );
+                let scopes = c.client().token_scopes();
+                rep.push("token scopes", judge_scopes_in(scopes.as_deref(), trial));
+                if let Some(w) = extra_scopes_warning(scopes.as_deref()) {
+                    rep.warnings.push(w);
+                }
                 Some((c, login))
             }
             Err(e) => {
@@ -1154,14 +1215,7 @@ fn check_git_identity(
                 let found = read_git_identity(work_dir);
                 rep.push(
                     "git identity",
-                    judge_git(
-                        work_dir,
-                        found.as_ref(),
-                        crew,
-                        &email,
-                        shim,
-                        cfg.main_repo(),
-                    ),
+                    judge_git(work_dir, found.as_ref(), crew, &email, shim, &cfg.repos),
                 );
             }
             None => rep.push(
@@ -1793,6 +1847,98 @@ mod tests {
     }
 
     #[test]
+    fn git_identity_of_a_checkout_of_another_repo_fails_without_the_shim_fix() {
+        let wd = Path::new("/w");
+        let shim = Path::new("/a/bin/gh");
+        let email = "7+crew-bot@users.noreply.github.com";
+        let repos = ["o/r".to_string(), "o/site".to_string()];
+        let id = |remotes: &[&str]| GitIdentity {
+            name: Some("wfrank".into()),
+            email: Some("owner@example.org".into()),
+            helpers: vec!["osxkeychain".into()],
+            remotes: remotes.iter().map(|r| r.to_string()).collect(),
+        };
+        // another repo: no shim fix, which would give the agent's identity to that repo
+        let CheckVerdict::Fail { what, fix } = judge_git(
+            wd,
+            Some(&id(&["git@github.com:other/tool.git"])),
+            "crew-bot",
+            email,
+            shim,
+            &repos,
+        ) else {
+            panic!("a checkout of another repo must fail");
+        };
+        assert!(what.contains("is a checkout of git@github.com:other/tool.git, not of a repo of this initiative (o/r, o/site)"), "{what}");
+        assert!(!fix.contains("crewboard agent shim"), "{fix}");
+        assert!(
+            fix.starts_with("run this check in the checkout of the agent"),
+            "{fix}"
+        );
+        // each form of a remote of the initiative counts, also of the second repo and in any case
+        for url in [
+            "https://github.com/o/r",
+            "https://github.com/O/R.git",
+            "git@github.com:o/r.git",
+            "ssh://git@github.com/o/site.git",
+            "https://github.com/o/r/",
+        ] {
+            let CheckVerdict::Fail { fix, .. } = judge_git(
+                wd,
+                Some(&id(&["https://example.org/x.git", url])),
+                "crew-bot",
+                email,
+                shim,
+                &repos,
+            ) else {
+                panic!("{url}: the wrong identity must still fail");
+            };
+            assert!(fix.contains("crewboard agent shim"), "{url}: {fix}");
+        }
+        // a repo whose name only ends like one of the initiative is another repo
+        assert!(matches!(
+            judge_git(wd, Some(&id(&["https://github.com/xo/r.git"])), "crew-bot", email, shim, &repos),
+            CheckVerdict::Fail { ref fix, .. } if !fix.contains("crewboard agent shim")
+        ));
+        // no remote: nothing to compare, the identity checks judge it
+        let CheckVerdict::Fail { fix, .. } =
+            judge_git(wd, Some(&id(&[])), "crew-bot", email, shim, &repos)
+        else {
+            panic!("no remote and a wrong identity must fail");
+        };
+        assert!(fix.contains("crewboard agent shim"), "{fix}");
+    }
+
+    #[test]
+    fn scopes_beyond_repo_and_project_are_a_warning() {
+        assert_eq!(
+            extra_scopes_warning(None),
+            None,
+            "fine-grained: no scopes to show"
+        );
+        assert_eq!(extra_scopes_warning(Some("repo, project")), None);
+        let w =
+            extra_scopes_warning(Some("delete:packages, project, repo, write:packages")).unwrap();
+        assert!(w.starts_with("warning: the classic agent token has the scope(s) delete:packages, write:packages beyond repo and project"), "{w}");
+        assert!(w.contains("scopes repo and project only"), "{w}");
+        // the scopes that fail in judge_scopes_in are not repeated as a warning
+        assert_eq!(
+            extra_scopes_warning(Some("repo, project, workflow, admin:org, delete_repo")),
+            None
+        );
+        let w = extra_scopes_warning(Some("repo, project, workflow, gist")).unwrap();
+        assert!(w.contains("scope(s) gist beyond"), "{w}");
+        // and the check itself stays ok: the token works
+        assert!(matches!(
+            judge_scopes_in(
+                Some("delete:packages, project, repo, write:packages"),
+                false
+            ),
+            CheckVerdict::Ok(_)
+        ));
+    }
+
+    #[test]
     fn git_identity_needs_name_email_and_the_shim_helper() {
         let wd = Path::new("/w");
         let shim = Path::new("/a/bin/gh");
@@ -1804,10 +1950,12 @@ mod tests {
                 "".into(),
                 "!/a/bin/gh auth git-credential".into(),
             ],
+            remotes: vec!["https://github.com/o/r.git".into()],
         };
         let email = "7+crew-bot@users.noreply.github.com";
+        let repos = ["o/r".to_string(), "o/site".to_string()];
         assert!(matches!(
-            judge_git(wd, Some(&good), "crew-bot", email, shim, "o/r"),
+            judge_git(wd, Some(&good), "crew-bot", email, shim, &repos),
             CheckVerdict::Ok(_)
         ));
         let mut wrong_mail = good.clone();
@@ -1818,7 +1966,7 @@ mod tests {
         wrong_name.name = None;
         for id in [wrong_mail, no_helper, wrong_name] {
             let CheckVerdict::Fail { fix, .. } =
-                judge_git(wd, Some(&id), "crew-bot", email, shim, "o/r")
+                judge_git(wd, Some(&id), "crew-bot", email, shim, &repos)
             else {
                 panic!("{id:?} must fail");
             };
@@ -1828,7 +1976,7 @@ mod tests {
             );
         }
         // no checkout: the fix first names the usual cause (another dir), then the clone
-        let CheckVerdict::Fail { fix, .. } = judge_git(wd, None, "crew-bot", email, shim, "o/r")
+        let CheckVerdict::Fail { fix, .. } = judge_git(wd, None, "crew-bot", email, shim, &repos)
         else {
             panic!("a dir that is no checkout must fail");
         };
