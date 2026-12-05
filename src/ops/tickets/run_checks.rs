@@ -83,8 +83,28 @@ pub(super) struct Target<'a> {
     pub timeout: u64,
     /// `check_passes` of AUTHORITY.md: the runs in a row that each check must pass.
     pub passes: u32,
+    /// `check_isolation`, `check_network` and `check_read` of AUTHORITY.md.
+    pub sandbox: SandboxRule<'a>,
     /// What the refusal of a failed check says after the log: the next step of the caller.
     pub after_fail: &'a str,
+}
+
+/// The sandbox keys of AUTHORITY.md for one run (docs/design/proposals/sandboxed-checks.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct SandboxRule<'a> {
+    pub level: crate::authority::Isolation,
+    pub network: bool,
+    pub read: &'a [String],
+}
+
+impl<'a> SandboxRule<'a> {
+    pub fn of(a: &'a crate::authority::Authority) -> SandboxRule<'a> {
+        SandboxRule {
+            level: a.check_isolation,
+            network: a.check_network,
+            read: &a.check_read,
+        }
+    }
 }
 
 /// One run of checks on one commit: where the rules come from and how a failure reads.
@@ -119,11 +139,15 @@ pub(super) struct Job<'a> {
     /// `--must-fail-at`: a rev of the checkout. Each check runs on that commit first and must
     /// exit with a code that is not 0 there (the red run).
     pub must_fail_at: Option<&'a str>,
+    /// See [`Target::sandbox`].
+    pub sandbox: SandboxRule<'a>,
 }
 
 /// A run in which every check exited 0 on the commit of the job.
 pub(super) struct Passed {
     pub ran: Vec<Ran>,
+    /// The sandbox of the runs (`landlock 8, TCP off`), or `None` at the level `none`.
+    pub isolation: Option<String>,
     /// The red run of `--must-fail-at`: every check failed on that commit first.
     pub red: Option<Red>,
     /// The directory of the logs of this run.
@@ -221,6 +245,7 @@ pub(super) fn tool_text(
     red: Option<&str>,
     passes: u32,
     log_dir: &Path,
+    isolation: Option<&str>,
 ) -> String {
     let short: String = sha.chars().take(12).collect();
     let mut red = red.map_or_else(String::new, |r| {
@@ -228,6 +253,11 @@ pub(super) fn tool_text(
     });
     if passes > 1 {
         red.push_str(&format!("; {passes} runs each"));
+    }
+    // the level of a sandboxed run; a run with `none` writes no clause, so the line of a board
+    // without the key stays the same, and an older reader skips the clause
+    if let Some(i) = isolation {
+        red.push_str(&format!("; isolation sandbox({i})"));
     }
     let each = ran
         .iter()
@@ -301,12 +331,19 @@ fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
 struct Tree<'a> {
     repo: &'a Path,
     dir: PathBuf,
+    /// A clone of its own (the level `sandbox`), not a `git worktree` of `repo`.
+    clone: bool,
 }
 
 impl Drop for Tree<'_> {
     fn drop(&mut self) {
         let dir = self.dir.to_string_lossy().into_owned();
-        if let Err(e) = git(self.repo, &["worktree", "remove", "--force", &dir]) {
+        let gone = if self.clone {
+            std::fs::remove_dir_all(&self.dir).map_err(|e| e.to_string())
+        } else {
+            git(self.repo, &["worktree", "remove", "--force", &dir]).map(|_| ())
+        };
+        if let Err(e) = gone {
             eprintln!("the work tree {dir} was not removed: {e}");
         }
     }
@@ -346,7 +383,84 @@ fn checkout<'a>(repo: &'a Path, sha: &str, dir: PathBuf) -> Result<Tree<'a>, Str
         repo,
         &["worktree", "add", "--detach", "--quiet", &text, sha],
     )?;
-    Ok(Tree { repo, dir })
+    Ok(Tree {
+        repo,
+        dir,
+        clone: false,
+    })
+}
+
+/// The checkout of `sha` for the level `sandbox`: a clone of `repo` without hardlinks, so that
+/// the `.git` directory of `repo` is not in reach of the check (a `git worktree` points into it).
+/// A local clone copies the object files, so the commit that [`bring_commit`] fetched is there.
+fn checkout_clone<'a>(repo: &'a Path, sha: &str, dir: PathBuf) -> Result<Tree<'a>, String> {
+    let text = dir.to_string_lossy().into_owned();
+    let src = repo.to_string_lossy().into_owned();
+    git(
+        repo,
+        &[
+            "clone",
+            "--quiet",
+            "--no-hardlinks",
+            "--no-checkout",
+            &src,
+            &text,
+        ],
+    )?;
+    let tree = Tree {
+        repo,
+        dir,
+        clone: true,
+    };
+    git(&tree.dir, &["checkout", "--quiet", "--detach", sha])?;
+    Ok(tree)
+}
+
+/// The paths of the host user that a check must never read: the secret dirs of the home
+/// ([`crate::authority::SECRET_HOME_DIRS`]) and the root of the logs of crewboard (its state).
+/// Pure.
+fn denied_paths(home: Option<&Path>, log_root: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Some(h) = home {
+        for s in crate::authority::SECRET_HOME_DIRS {
+            out.push(s.iter().fold(h.to_path_buf(), |p, w| p.join(w)));
+        }
+    }
+    out.push(log_root.to_path_buf());
+    out
+}
+
+/// The [`crate::sandbox::Policy`] of one run at the level `sandbox`: reads of the system paths,
+/// of the directories of `PATH` and of `check_read`; writes in the work tree and the temp dir.
+/// `Err`: an entry of `check_read` reaches a denied path on this host. Pure.
+fn policy_of(
+    rule: &SandboxRule<'_>,
+    tree: &Path,
+    tmp: &Path,
+    home: Option<&Path>,
+    path_var: &str,
+    denied: &[PathBuf],
+) -> Result<crate::sandbox::Policy, String> {
+    let mut read = crate::sandbox::system_read_paths();
+    read.extend(crate::sandbox::path_dirs(path_var, denied));
+    for r in rule.read {
+        let p = match (r.strip_prefix("~/"), home) {
+            (Some(rest), Some(h)) => h.join(rest),
+            (Some(_), None) => return Err(format!("check_read names {r}, and HOME is not set")),
+            (None, _) => PathBuf::from(r),
+        };
+        if !crate::sandbox::clear_of(&p, denied) {
+            return Err(format!(
+                "check_read names {r}, which is or holds a path that a check must never read on this host"
+            ));
+        }
+        read.push(p);
+    }
+    Ok(crate::sandbox::Policy {
+        read,
+        write: vec![tree.to_path_buf(), tmp.to_path_buf()],
+        network: rule.network,
+    })
 }
 
 /// A new private directory for the logs of this run under `root`.
@@ -403,7 +517,14 @@ fn argv_in(tree: &Path, argv: &[String]) -> Vec<String> {
     clippy::disallowed_methods,
     reason = "real elapsed time of a child process"
 )]
-fn run_one(tree: &Path, c: &Check, log: &Path, more_env: &[String], limit: u64) -> Ran {
+fn run_one(
+    tree: &Path,
+    c: &Check,
+    log: &Path,
+    more_env: &[String],
+    limit: u64,
+    confined: Option<&Confined>,
+) -> Ran {
     use crate::ops::repeat_cmd::RunEnd;
     let start = std::time::Instant::now();
     let prepare = |cmd: &mut Command| {
@@ -418,6 +539,11 @@ fn run_one(tree: &Path, c: &Check, log: &Path, more_env: &[String], limit: u64) 
             if let Some(v) = std::env::var_os(k) {
                 cmd.env(k, v);
             }
+        }
+        if let Some(c) = confined {
+            // the home of the host user is out of reach; the check gets an empty one
+            cmd.env("HOME", &c.tmp).env("TMPDIR", &c.tmp);
+            c.prepared.confine(cmd);
         }
     };
     let end = crate::ops::repeat_cmd::run_logged(
@@ -524,6 +650,7 @@ pub(super) fn run(
         fetch_pr: Some(t.pr),
         after_fail: t.after_fail,
         must_fail_at: args.must_fail_at,
+        sandbox: t.sandbox,
     };
     let passed = run_job(&top, &job, checks, args.log_root)?;
     let text = tool_text(
@@ -533,6 +660,7 @@ pub(super) fn run(
         passed.red.as_ref().map(|r| r.sha.as_str()),
         job.passes,
         &passed.log_dir,
+        passed.isolation.as_deref(),
     );
     // the line goes into a signed message: the check of every note
     crate::ops::say::check_body_text(&text)?;
@@ -696,13 +824,18 @@ pub(super) fn run_job(
     let log_dir = make_log_dir(log_root, job.key, job.sha).map_err(not_run)?;
     let red = match red_sha {
         Some(sha) => {
-            let ran = run_on(top, job, checks, &log_dir, &sha, Want::Red)?;
+            let (ran, _) = run_on(top, job, checks, &log_dir, &sha, Want::Red)?;
             Some(Red { sha, ran })
         }
         None => None,
     };
-    let ran = run_on(top, job, checks, &log_dir, job.sha, Want::Green)?;
-    Ok(Passed { ran, red, log_dir })
+    let (ran, isolation) = run_on(top, job, checks, &log_dir, job.sha, Want::Green)?;
+    Ok(Passed {
+        ran,
+        isolation,
+        red,
+        log_dir,
+    })
 }
 
 /// One run of `checks` on the commit `sha`, in a work tree of its own under `log_dir`. `Ok`:
@@ -714,13 +847,24 @@ fn run_on(
     log_dir: &Path,
     sha: &str,
     want: Want,
-) -> CbResult<Vec<Ran>> {
+) -> CbResult<(Vec<Ran>, Option<String>)> {
     // a check name has no `.`, so the log of a red run never has the name of another log
     let (tree_name, log_end, note) = match want {
         Want::Green => ("tree", "log", ""),
         Want::Red => ("tree-red", "red.log", " (it must fail there)"),
     };
-    let tree = checkout(top, sha, log_dir.join(tree_name)).map_err(not_run)?;
+    let sandboxed = job.sandbox.level == crate::authority::Isolation::Sandbox;
+    let tree = if sandboxed {
+        checkout_clone(top, sha, log_dir.join(tree_name))
+    } else {
+        checkout(top, sha, log_dir.join(tree_name))
+    }
+    .map_err(not_run)?;
+    let confined = if sandboxed {
+        Some(confine_for(job, &tree.dir, log_dir, tree_name)?)
+    } else {
+        None
+    };
     let open: Vec<String> = checks
         .iter()
         .flat_map(|c| unprotected_files(job.authority, job.protected_paths, &tree.dir, c))
@@ -758,7 +902,7 @@ fn run_on(
                 )
             };
             eprintln!("check {}: running on {}{note}{of} ...", c.name, &sha[..12]);
-            let mut r = run_one(&tree.dir, c, &log, job.env, job.timeout);
+            let mut r = run_one(&tree.dir, c, &log, job.env, job.timeout, confined.as_ref());
             eprintln!("check {}: rc={} after {}s{of}", r.name, r.rc, r.secs);
             r.runs = run;
             if stop_signal().is_some() {
@@ -791,7 +935,40 @@ fn run_on(
             }
         }
     }
-    Ok(ran)
+    Ok((ran, confined.map(|c| c.prepared.label)))
+}
+
+/// A sandbox for the runs in `tree`: its temp dir (the `HOME` and `TMPDIR` of the check) and its
+/// rule set. A host that cannot give the level is `check-not-run`: no check runs then.
+fn confine_for(job: &Job<'_>, tree: &Path, log_dir: &Path, tree_name: &str) -> CbResult<Confined> {
+    let tmp = log_dir.join(format!("{tree_name}-tmp"));
+    std::fs::create_dir_all(&tmp)
+        .map_err(|e| not_run(format!("cannot create {}: {e}", tmp.display())))?;
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let log_root = log_dir.parent().unwrap_or(log_dir);
+    let denied = denied_paths(home.as_deref(), log_root);
+    let path_var = std::env::var("PATH").unwrap_or_default();
+    let policy = policy_of(
+        &job.sandbox,
+        tree,
+        &tmp,
+        home.as_deref(),
+        &path_var,
+        &denied,
+    )
+    .map_err(|e| not_run(format!("check_isolation: sandbox: {e}")))?;
+    let prepared = crate::sandbox::Prepared::new(&policy).map_err(|e| {
+        not_run(format!(
+            "check_isolation: sandbox, and this host cannot give it: {e}. No check ran; the owner or the host setup repairs it, not the dev"
+        ))
+    })?;
+    Ok(Confined { tmp, prepared })
+}
+
+/// The sandbox of the runs of one work tree.
+struct Confined {
+    tmp: PathBuf,
+    prepared: crate::sandbox::Prepared,
 }
 
 /// The start of the runs of one check: their seconds together are the time since.
@@ -981,9 +1158,25 @@ mod tests {
                 .collect()
         };
         let sha = "0123456789abcdef0123456789abcdef01234567";
-        let t = tool_text("host-a", sha, &ran(2), None, 1, Path::new("/s/runs/x"));
+        let t = tool_text(
+            "host-a",
+            sha,
+            &ran(2),
+            None,
+            1,
+            Path::new("/s/runs/x"),
+            None,
+        );
         assert!(t.starts_with("tool-run host-a: check-number-0 rc=0 7s, check-number-1 rc=0 7s; clean checkout of 0123456789ab; logs "), "{t}");
-        let long = tool_text("host-a", sha, &ran(40), None, 1, Path::new("/s/runs/x"));
+        let long = tool_text(
+            "host-a",
+            sha,
+            &ran(40),
+            None,
+            1,
+            Path::new("/s/runs/x"),
+            None,
+        );
         assert!(long.len() <= MAX_TEXT, "{}", long.len());
         assert!(long.contains("40 checks rc=0"), "{long}");
         let odd = tool_text(
@@ -993,10 +1186,11 @@ mod tests {
             None,
             1,
             Path::new("/s/a\nfailed: x"),
+            None,
         );
         assert!(!odd.contains('\n') && !odd.contains("logs"), "{odd}");
         let deep = "/x".repeat(300);
-        let no_logs = tool_text("host-a", sha, &ran(40), None, 1, Path::new(&deep));
+        let no_logs = tool_text("host-a", sha, &ran(40), None, 1, Path::new(&deep), None);
         assert!(
             no_logs.len() <= MAX_TEXT && !no_logs.contains("logs"),
             "{no_logs}"
@@ -1026,24 +1220,32 @@ mod tests {
             runs: 1,
         }];
         assert_eq!(
-            tool_text("host-a", sha, &one, red, 1, Path::new("/s/runs/x")),
+            tool_text("host-a", sha, &one, red, 1, Path::new("/s/runs/x"), None),
             "tool-run host-a: tests rc=0 12s; red at 0123456789ab; clean checkout of fedcba987654; logs /s/runs/x"
         );
         // too long: the count of the checks, and the red clause stays
-        let long = tool_text("host-a", sha, &ran(40), red, 1, Path::new("/s/runs/x"));
+        let long = tool_text(
+            "host-a",
+            sha,
+            &ran(40),
+            red,
+            1,
+            Path::new("/s/runs/x"),
+            None,
+        );
         assert_eq!(
             long,
             "tool-run host-a: 40 checks rc=0; red at 0123456789ab; clean checkout of fedcba987654; logs /s/runs/x"
         );
         // still too long: the logs go first
         let deep = "/x".repeat(300);
-        let no_logs = tool_text("host-a", sha, &ran(40), red, 1, Path::new(&deep));
+        let no_logs = tool_text("host-a", sha, &ran(40), red, 1, Path::new(&deep), None);
         assert_eq!(
             no_logs,
             "tool-run host-a: 40 checks rc=0; red at 0123456789ab; clean checkout of fedcba987654"
         );
         // a path that could read as a result: no logs, and the red clause stays
-        let odd = tool_text("host-a", sha, &one, red, 1, Path::new("/s/a; b"));
+        let odd = tool_text("host-a", sha, &one, red, 1, Path::new("/s/a; b"), None);
         assert_eq!(
             odd,
             "tool-run host-a: tests rc=0 12s; red at 0123456789ab; clean checkout of fedcba987654"
@@ -1075,6 +1277,7 @@ mod tests {
                 red,
                 1,
                 Path::new(logs),
+                None,
             ))
         };
         let want = |names: &[&str], red: bool| {
@@ -1115,6 +1318,7 @@ mod tests {
             fetch_pr: None,
             after_fail: "",
             must_fail_at: None,
+            sandbox: SandboxRule::default(),
         };
         // the note as `verify` makes it from the refusal of a failed check in an unattended run
         let note_of = |rc: i32, end: End| {
@@ -1182,6 +1386,7 @@ mod tests {
             fetch_pr: None,
             after_fail: "",
             must_fail_at: None,
+            sandbox: SandboxRule::default(),
         };
         let Err(CbError::Refused(refusal)) = green_end(&job, r, Path::new("/s/x.2.log")) else {
             panic!("no refusal");
@@ -1261,7 +1466,7 @@ mod tests {
             end: End::Exited,
             runs: 3,
         }];
-        let t = tool_text("host-a", sha, &one, red, 3, Path::new("/s/runs/x"));
+        let t = tool_text("host-a", sha, &one, red, 3, Path::new("/s/runs/x"), None);
         assert_eq!(
             t,
             "tool-run host-a: tests rc=0 36s; red at 0123456789ab; 3 runs each; clean checkout of fedcba987654; logs /s/runs/x"
@@ -1282,11 +1487,13 @@ mod tests {
             .collect();
         let deep = "/x".repeat(300);
         assert_eq!(
-            tool_text("host-a", sha, &many, None, 3, Path::new(&deep)),
+            tool_text("host-a", sha, &many, None, 3, Path::new(&deep), None),
             "tool-run host-a: 40 checks rc=0; 3 runs each; clean checkout of fedcba987654"
         );
         // one pass: no clause
-        assert!(!tool_text("host-a", sha, &one, None, 1, Path::new("/s")).contains("runs each"));
+        assert!(
+            !tool_text("host-a", sha, &one, None, 1, Path::new("/s"), None).contains("runs each")
+        );
     }
 
     #[test]
@@ -1335,5 +1542,108 @@ mod tests {
         assert_eq!(argv_in(tree, &v(&["cargo", "test"])), v(&["cargo", "test"]));
         assert!(is_full_sha("0123456789abcdef0123456789abcdef01234567"));
         assert!(!is_full_sha("--upload-pack=x") && !is_full_sha("0123abc"));
+    }
+
+    #[test]
+    fn a_sandboxed_run_names_its_isolation_and_older_readers_skip_it() {
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let one = vec![Ran {
+            name: "tests".into(),
+            rc: 0,
+            secs: 3,
+            end: End::Exited,
+            runs: 1,
+        }];
+        let t = tool_text(
+            "host-a",
+            sha,
+            &one,
+            None,
+            1,
+            Path::new("/s/runs/x"),
+            Some("landlock 8, TCP off"),
+        );
+        assert!(
+            t.contains("tests rc=0 3s; isolation sandbox(landlock 8, TCP off); clean checkout of 0123456789ab"),
+            "{t}"
+        );
+        let parsed = crate::protocol::acts::parse_tool_run(&t).unwrap();
+        assert_eq!(parsed.names, vec!["tests".to_string()]);
+        assert_eq!(parsed.sha.as_deref(), Some("0123456789ab"));
+        // the level none writes no clause: the line of a board without the key stays the same
+        let plain = tool_text("host-a", sha, &one, None, 1, Path::new("/s/runs/x"), None);
+        assert!(!plain.contains("isolation"), "{plain}");
+    }
+
+    #[test]
+    fn the_policy_reads_system_path_and_check_read_and_writes_only_the_tree_and_tmp() {
+        let home = Path::new("/home/u");
+        let denied = denied_paths(Some(home), Path::new("/home/u/.local/state/crewboard/runs"));
+        assert!(denied.contains(&PathBuf::from("/home/u/.ssh")));
+        assert!(denied.contains(&PathBuf::from("/home/u/.config/crewboard")));
+        assert!(denied.contains(&PathBuf::from("/home/u/.config/gh")));
+        let read = ["~/.cargo".to_string(), "/opt/sdk".to_string()];
+        let rule = SandboxRule {
+            level: crate::authority::Isolation::Sandbox,
+            network: false,
+            read: &read,
+        };
+        let path =
+            "/usr/bin:/home/u/.cargo/bin:/home/u/.config/crewboard/agents/a/bin:relative:/home/u";
+        let p = policy_of(
+            &rule,
+            Path::new("/s/runs/x/tree"),
+            Path::new("/s/runs/x/tree-tmp"),
+            Some(home),
+            path,
+            &denied,
+        )
+        .unwrap();
+        for want in [
+            "/usr",
+            "/usr/bin",
+            "/home/u/.cargo/bin",
+            "/home/u/.cargo",
+            "/opt/sdk",
+        ] {
+            assert!(
+                p.read.contains(&PathBuf::from(want)),
+                "{want}: {:?}",
+                p.read
+            );
+        }
+        // the shim dir of the agent (in its config dir), a relative entry and the home itself are
+        // not readable: the home holds the secret dirs
+        for not in [
+            "/home/u/.config/crewboard/agents/a/bin",
+            "relative",
+            "/home/u",
+        ] {
+            assert!(!p.read.contains(&PathBuf::from(not)), "{not}: {:?}", p.read);
+        }
+        assert_eq!(
+            p.write,
+            vec![
+                PathBuf::from("/s/runs/x/tree"),
+                PathBuf::from("/s/runs/x/tree-tmp")
+            ]
+        );
+        assert!(!p.network);
+        // a check_read entry that holds a secret on this host is refused, not dropped
+        let wide = ["/home".to_string()];
+        let rule = SandboxRule {
+            read: &wide,
+            ..rule
+        };
+        let e = policy_of(
+            &rule,
+            Path::new("/t"),
+            Path::new("/m"),
+            Some(home),
+            "",
+            &denied,
+        )
+        .unwrap_err();
+        assert!(e.contains("check_read names /home"), "{e}");
     }
 }

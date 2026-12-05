@@ -348,9 +348,17 @@ protected_paths: [Makefile]
    key). At the limit the group of the check gets a TERM and, 5 seconds later, a KILL. The log
    has no size limit. With `check_passes` from 2, each check runs that many times in a row: see
    [A check that must pass more than once](#a-check-that-must-pass-more-than-once).
+   With `check_isolation: sandbox` the check runs under the sandbox of the OS (Linux: Landlock):
+   the work tree is a clone without hardlinks, `HOME` and `TMPDIR` are an empty temp dir of the
+   run, reads are allowed only for the system paths, the directories of `PATH` and
+   `check_read`, writes only in the work tree and the temp dir, and TCP only with
+   `check_network: true`. A host that cannot give that level refuses with `check-not-run`
+   before any check starts ([sandboxed checks](../proposals/sandboxed-checks.md)).
 4. **A check that passes.** When every check exits 0, `verify` reads the head of the PR again
    and goes on as with `--local-run`. The `coordinator-local-gate:` line is `tool-run <host>:
-   <name> rc=0 <seconds>s, ...; clean checkout of <sha, 12 digits>; logs <dir>`. The first word
+   <name> rc=0 <seconds>s, ...; clean checkout of <sha, 12 digits>; logs <dir>`; a sandboxed run
+   has the clause `; isolation sandbox(landlock <abi>, TCP off|on)` before `clean checkout`,
+   which older readers skip. The first word
    marks a line that the tool wrote. A typed `--local-run` text must not start with it, in any
    letter case or with other signs, or with a word that has a character outside printable
    ASCII (`local-gate-invalid`), on `done` and on `verify`. A `--body` of `verify` must not

@@ -2,8 +2,12 @@
 //! (docs/design/proposals/sandboxed-checks.md).
 //!
 //! Stage 1 has one back end: Landlock on Linux. crewboard asks the kernel for the Landlock ABI
-//! version; it needs no other program and no administrator. This module only probes: what the
-//! host could give. No check runs in a sandbox yet.
+//! version; it needs no other program and no administrator. The parent makes a rule set from a
+//! [`Policy`] ([`Prepared::new`]); the child applies it before its `exec`
+//! ([`Prepared::confine`]). Landlock denies by default: a path that no rule names cannot be
+//! read, written or run, so the config dir and the state dir of crewboard, `~/.ssh` and the login
+//! of `gh` stay out of reach unless a rule names them, and [`clear_of`] keeps them out of the
+//! rules.
 
 /// What this host can give a check, from a local probe with no network call.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +101,258 @@ fn probe_os() -> Backend {
     ))
 }
 
+// ---- enforcement -----------------------------------------------------------------------------
+
+/// What a check may touch at the level `sandbox`. Every other path is denied.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Policy {
+    /// Directories and files that the check may read and run (the system paths, the
+    /// directories of `PATH`, `check_read`).
+    pub read: Vec<std::path::PathBuf>,
+    /// Directories that the check may change in every way (its work tree and its temp dir).
+    pub write: Vec<std::path::PathBuf>,
+    /// TCP to and from the network (`check_network`).
+    pub network: bool,
+}
+
+/// The lowest Landlock ABI that can deny TCP (bind and connect).
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "used by the Linux back end and the tests")
+)]
+pub const ABI_TCP: u32 = 4;
+
+/// The system paths that every check may read: programs, libraries, certificates, the
+/// configuration of the system, the devices and the kernel views. None of them holds a file of
+/// a user. Pure.
+pub fn system_read_paths() -> Vec<std::path::PathBuf> {
+    [
+        "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix",
+        "/proc", "/sys", "/dev",
+    ]
+    .iter()
+    .map(std::path::PathBuf::from)
+    .collect()
+}
+
+/// Is `path` free of every path that a check must never read (`denied`): not one of them, not
+/// inside one, and not a directory that holds one? Pure (no read of the disk).
+pub fn clear_of(path: &std::path::Path, denied: &[std::path::PathBuf]) -> bool {
+    denied
+        .iter()
+        .all(|d| !(path.starts_with(d) || d.starts_with(path)))
+}
+
+/// The directories of a `PATH` value that a check may read: absolute ones that are clear of
+/// `denied` (an agent's own `gh` shim lives in its config dir, and `PATH` may name the home).
+/// Pure.
+pub fn path_dirs(path_var: &str, denied: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    for d in std::env::split_paths(path_var) {
+        if d.is_absolute() && clear_of(&d, denied) && !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// A rule set made in the parent, ready for the child ([`Prepared::confine`]).
+pub struct Prepared {
+    #[cfg(target_os = "linux")]
+    ruleset: std::os::fd::OwnedFd,
+    /// The words for the verify line and `doctor`, for example `landlock 8`.
+    pub label: String,
+}
+
+impl Prepared {
+    /// Make the rule set of `policy` for this host. `Err` with the reason when the host cannot
+    /// give the level `sandbox` with this policy; the caller refuses with `check-not-run` then
+    /// and runs nothing (fail closed).
+    pub fn new(policy: &Policy) -> Result<Prepared, String> {
+        prepare_os(policy)
+    }
+
+    /// Confine the child of `cmd` before its `exec`: no new privileges, then the rule set.
+    pub fn confine(&self, cmd: &mut std::process::Command) {
+        confine_os(self, cmd);
+    }
+}
+
+/// The Landlock access rights of files (`LANDLOCK_ACCESS_FS_*`) that the ABI `abi` handles.
+/// Pure.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "used by the Linux back end and the tests")
+)]
+pub fn fs_rights_of(abi: u32) -> u64 {
+    // ABI 1: EXECUTE .. MAKE_SYM (13 rights); 2: REFER; 3: TRUNCATE; 5: IOCTL_DEV
+    let mut r = (1u64 << 13) - 1;
+    if abi >= 2 {
+        r |= 1 << 13;
+    }
+    if abi >= 3 {
+        r |= 1 << 14;
+    }
+    if abi >= 5 {
+        r |= 1 << 15;
+    }
+    r
+}
+
+/// Read, list and run.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "used by the Linux back end and the tests")
+)]
+pub const FS_READ: u64 = 1 | 4 | 8;
+/// The rights that apply to a file that is not a directory: EXECUTE, WRITE_FILE, READ_FILE,
+/// TRUNCATE, IOCTL_DEV.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "used by the Linux back end and the tests")
+)]
+pub const FS_FILE: u64 = 1 | 2 | 4 | (1 << 14) | (1 << 15);
+
+#[cfg(target_os = "linux")]
+fn prepare_os(policy: &Policy) -> Result<Prepared, String> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    const CREATE_RULESET: libc::c_long = 444;
+    const ADD_RULE: libc::c_long = 445;
+    const RULE_PATH_BENEATH: libc::c_int = 1;
+    let abi = match Backend::probe() {
+        Backend::Landlock { abi } => abi,
+        Backend::None(why) => return Err(why),
+    };
+    if !policy.network && abi < ABI_TCP {
+        return Err(format!(
+            "landlock ABI {abi} cannot deny TCP (ABI {ABI_TCP}, Linux 6.7, is needed); the owner sets check_network: true, or the host gets a newer kernel"
+        ));
+    }
+    let fs = fs_rights_of(abi);
+    let net: u64 = if !policy.network { 1 | 2 } else { 0 };
+    // ABI 6: deny abstract unix sockets and signals to processes outside the sandbox
+    let scoped: u64 = if abi >= 6 { 1 | 2 } else { 0 };
+    #[repr(C)]
+    struct RulesetAttr {
+        fs: u64,
+        net: u64,
+        scoped: u64,
+    }
+    let attr = RulesetAttr { fs, net, scoped };
+    // the kernel reads only the fields that the ABI knows
+    let size = if abi >= 6 {
+        24usize
+    } else if abi >= ABI_TCP {
+        16
+    } else {
+        8
+    };
+    // SAFETY: `attr` lives until the call returns, and `size` is at most its size.
+    let fd = unsafe { libc::syscall(CREATE_RULESET, &attr as *const RulesetAttr, size, 0u32) };
+    if fd < 0 {
+        return Err(format!(
+            "landlock: cannot create a rule set ({})",
+            std::io::Error::last_os_error()
+        ));
+    }
+    // SAFETY: the kernel returned a new file descriptor that nothing else owns.
+    let ruleset = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+    #[repr(C, packed)]
+    struct PathBeneath {
+        allowed: u64,
+        parent: i32,
+    }
+    let mut add = |p: &std::path::Path, want: u64| -> Result<(), String> {
+        let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else {
+            return Ok(());
+        };
+        // SAFETY: `c` is a valid C string; O_PATH opens no content and makes a new descriptor.
+        let raw = unsafe { libc::open(c.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+        if raw < 0 {
+            // a path that this host does not have (/lib64 on arm64, a missing check_read
+            // entry): nothing to allow
+            return Ok(());
+        }
+        // SAFETY: `open` returned a new descriptor that nothing else owns.
+        let dir = unsafe { OwnedFd::from_raw_fd(raw) };
+        let is_dir = std::fs::metadata(p).map(|m| m.is_dir()).unwrap_or(false);
+        let allowed = want & fs & if is_dir { u64::MAX } else { FS_FILE };
+        let rule = PathBeneath {
+            allowed,
+            parent: dir.as_raw_fd(),
+        };
+        // SAFETY: `rule` lives until the call returns; the kernel copies it.
+        let rc = unsafe {
+            libc::syscall(
+                ADD_RULE,
+                ruleset.as_raw_fd(),
+                RULE_PATH_BENEATH,
+                &rule as *const PathBeneath,
+                0u32,
+            )
+        };
+        if rc < 0 {
+            return Err(format!(
+                "landlock: cannot allow {} ({})",
+                p.display(),
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(())
+    };
+    for p in &policy.read {
+        add(p, FS_READ)?;
+    }
+    for p in &policy.write {
+        add(p, fs)?;
+    }
+    // the device files that every program writes or reads
+    for p in ["/dev/null", "/dev/zero", "/dev/full", "/dev/tty"] {
+        add(std::path::Path::new(p), FS_READ | 2 | (1 << 14))?;
+    }
+    let net_word = if policy.network { "TCP on" } else { "TCP off" };
+    Ok(Prepared {
+        ruleset,
+        label: format!("landlock {abi}, {net_word}"),
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn prepare_os(_policy: &Policy) -> Result<Prepared, String> {
+    match Backend::probe() {
+        Backend::None(why) => Err(why),
+        Backend::Landlock { .. } => Err("landlock exists only on Linux".into()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn confine_os(p: &Prepared, cmd: &mut std::process::Command) {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    const RESTRICT_SELF: libc::c_long = 446;
+    let fd = p.ruleset.as_raw_fd();
+    // SAFETY: the closure runs in the child between fork and exec. It only calls prctl and one
+    // syscall, both async-signal-safe; it allocates nothing and takes no lock. The descriptor
+    // `fd` is open in the child, because `Prepared` lives until the spawn returns.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::syscall(RESTRICT_SELF, fd, 0u32) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn confine_os(_p: &Prepared, _cmd: &mut std::process::Command) {
+    // `Prepared::new` never succeeds here, so there is no rule set to apply
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,5 +397,98 @@ mod tests {
             assert!(matches!(b, Backend::None(_)), "{b:?}");
         }
         assert!(!b.describe().is_empty());
+    }
+
+    #[test]
+    fn a_path_is_clear_when_it_neither_is_nor_holds_nor_lies_in_a_denied_one() {
+        let denied = [
+            std::path::PathBuf::from("/home/u/.ssh"),
+            std::path::PathBuf::from("/home/u/.config/crewboard"),
+        ];
+        let clear = |p: &str| clear_of(std::path::Path::new(p), &denied);
+        assert!(clear("/usr/bin"));
+        assert!(clear("/home/u/.cargo"));
+        assert!(clear("/home/u/.config/rustup"));
+        assert!(!clear("/home/u/.ssh"));
+        assert!(!clear("/home/u/.ssh/id_ed25519"));
+        assert!(!clear("/home/u"), "the home holds .ssh");
+        assert!(
+            !clear("/home/u/.config"),
+            "it holds the config dir of crewboard"
+        );
+        assert!(!clear("/"));
+        assert_eq!(
+            path_dirs("/usr/bin:rel:/home/u:/home/u/.cargo/bin:/usr/bin", &denied),
+            vec![
+                std::path::PathBuf::from("/usr/bin"),
+                std::path::PathBuf::from("/home/u/.cargo/bin")
+            ]
+        );
+    }
+
+    #[test]
+    fn the_rights_grow_with_the_abi() {
+        assert_eq!(fs_rights_of(1), (1 << 13) - 1);
+        assert_eq!(fs_rights_of(2), (1 << 14) - 1);
+        assert_eq!(fs_rights_of(3), (1 << 15) - 1);
+        assert_eq!(fs_rights_of(4), (1 << 15) - 1);
+        assert_eq!(fs_rights_of(5), (1 << 16) - 1);
+        assert_eq!(fs_rights_of(8), (1 << 16) - 1);
+        assert_eq!(FS_READ & !fs_rights_of(1), 0);
+    }
+
+    /// On a Linux host with Landlock: a confined child reads an allowed file, cannot read a
+    /// file outside the rules, and writes only in its write dir. Without Landlock the host
+    /// refuses to prepare (fail closed), and the test checks that instead.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_confined_child_reads_and_writes_only_what_the_policy_names() {
+        let base = tempfile::tempdir().unwrap();
+        let allowed = base.path().join("allowed");
+        let secret = base.path().join("secret");
+        let work = base.path().join("work");
+        for d in [&allowed, &secret, &work] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(allowed.join("a.txt"), "open").unwrap();
+        std::fs::write(secret.join("s.txt"), "key").unwrap();
+        let policy = Policy {
+            read: {
+                let mut r = system_read_paths();
+                r.push(allowed.clone());
+                r
+            },
+            write: vec![work.clone()],
+            network: true,
+        };
+        let prepared = match Prepared::new(&policy) {
+            Ok(p) => p,
+            Err(why) => {
+                assert!(matches!(Backend::probe(), Backend::None(_)), "{why}");
+                return;
+            }
+        };
+        let run = |script: &str| {
+            let mut c = std::process::Command::new("/bin/sh");
+            c.arg("-c").arg(script).current_dir(&work);
+            prepared.confine(&mut c);
+            c.output().unwrap()
+        };
+        let ok = run(&format!("cat {}", allowed.join("a.txt").display()));
+        assert!(ok.status.success(), "{ok:?}");
+        assert_eq!(String::from_utf8_lossy(&ok.stdout), "open");
+        let denied = run(&format!("cat {}", secret.join("s.txt").display()));
+        assert!(!denied.status.success(), "the secret was read: {denied:?}");
+        let wrote = run("echo x > made.txt");
+        assert!(wrote.status.success(), "{wrote:?}");
+        assert!(work.join("made.txt").exists());
+        let outside = run(&format!("echo x > {}", secret.join("new.txt").display()));
+        assert!(!outside.status.success(), "{outside:?}");
+        assert!(!secret.join("new.txt").exists());
+        assert!(
+            prepared.label.starts_with("landlock "),
+            "{}",
+            prepared.label
+        );
     }
 }

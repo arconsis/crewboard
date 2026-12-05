@@ -415,6 +415,9 @@ protected: [main]
 # check_env: [APP_TEST_DATA]        # optional: more variables of the host that a check gets
 # check_timeout: 1h                 # optional: the time limit of one check
 # check_passes: 3                   # optional: each check must pass 3 times in a row; a pass then a fail is flaky
+# check_isolation: sandbox          # optional: each check runs in a sandbox of the OS (Linux: Landlock)
+# check_network: true               # optional, with sandbox: the check may use TCP
+# check_read: [~/.cargo]            # optional, with sandbox: more paths that a check may read
 # daily_digest: true                # optional: one project status update per day by the headless tick
 # max_rounds: 3                     # optional: after 3 failed verifies a ticket goes to the owner
 # owner_wait_days: 3                # optional: status and the daily digest name a question to the owner open this many days
@@ -461,6 +464,9 @@ the enforced keys, the keys that it reads as information only (`rules`,
 | `unattended_budget` | The verdicts per UTC day of the unattended coordinator: one more is refused with `unattended-budget` (the limits of 2 verdicts per ticket, 30 messages and 5 questions to the owner per day are fixed). `tick` prints the budget in the line of the verdict count. A whole number from 1 to 50; no key means 10; any other value is `authority-bad-front-matter` |
 | `check_timeout` | `verify --run-check`: the time limit of one check (`90s`, `30m`, `2h`; default one hour) |
 | `check_passes` | `verify --run-check`, `done --run-check`, `check`, `tick`: each check must pass this many times in a row on the tested commit; a pass and then a fail is a fail marked flaky ([A check that must pass more than once](ci.md#a-check-that-must-pass-more-than-once)). A whole number from 1 to 10; no key means 1; any other value is `authority-bad-front-matter` |
+| `check_isolation` | `verify --run-check`, `done --run-check`, `check`, `tick`: `none` (no key) runs a check as the host user; `sandbox` runs it under the sandbox of the OS (Linux: Landlock), and a host that cannot give it refuses with `check-not-run` and runs nothing ([sandboxed checks](../proposals/sandboxed-checks.md)). `container` and any other value are `authority-bad-front-matter` |
+| `check_network` | With `check_isolation: sandbox`: `true` lets a check use TCP; no key means `false` (TCP off; it needs Landlock ABI 4). Any other value is `authority-bad-front-matter` |
+| `check_read` | With `check_isolation: sandbox`: more paths that a check may read and run, absolute or from `~/`. `/`, `~`, `..`, and a path in or (from `~/`) above `.ssh`, `.gnupg`, `.config/crewboard`, `.local/state/crewboard` or `.config/gh` are `authority-bad-front-matter`; an absolute path that holds such a dir on the host is `check-not-run` |
 | `check_env` | `verify --run-check`: the names of more environment variables that a check gets ([Checks that the tool runs](ci.md#checks-that-the-tool-runs)) |
 | `checks` | `verify --run-check`: the named commands that the tool runs itself on a clean checkout of the PR head ([Checks that the tool runs](ci.md#checks-that-the-tool-runs)) |
 | `former_repos` | which messages verify after a repo transfer or rename: earlier names with an exclusive cutoff ([Repository moves](messages.md#repository-moves)) |
