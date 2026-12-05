@@ -2,7 +2,13 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.24.0 (2026-12-05)
+
+A minor release: sandboxed checks on macOS. With `check_isolation: sandbox` in `AUTHORITY.md`,
+a check on a Mac now runs under `/usr/bin/sandbox-exec`, with the same policy as on Linux and no
+access to the keychain. Before, a Mac ran no check on such a board. Without the key nothing
+changes. Run `crewboard update` on every host; a board that sets the key needs 0.24.0 on each Mac
+that runs checks.
 
 Added:
 
