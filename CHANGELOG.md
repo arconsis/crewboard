@@ -2,6 +2,14 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Fixed:
+
+- `update`: a failed write in the dir of the binary always gave the hint "run as the owner".
+  The hint now follows the cause: a full disk asks to free space, a denied write names the
+  owner, and any other error names the dir.
+
 ## v0.24.0 (2026-12-05)
 
 A minor release: sandboxed checks on macOS. With `check_isolation: sandbox` in `AUTHORITY.md`,
