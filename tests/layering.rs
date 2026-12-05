@@ -234,6 +234,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("retro", "ticket"),
     ("rules", "base"),
     ("rules", "protocol"),
+    ("sandbox", "base"),
     ("seam", "fsutil"),
     ("services", "backend"),
     ("services", "base"),

@@ -6,6 +6,15 @@ This file lists the changes of crewboard, one section for each release.
 
 Added:
 
+- Sandboxed checks on macOS (stage 2 of [sandboxed checks](docs/design/proposals/sandboxed-checks.md)).
+  With `check_isolation: sandbox`, a check on a Mac runs under `/usr/bin/sandbox-exec` with a
+  profile that crewboard writes from the same policy as on Linux: reads only of the system
+  paths, the directories of `PATH` and `check_read`; writes only in the clone and the temp dir;
+  no IP socket unless `check_network: true` (local Unix sockets stay open); no keychain service.
+  The secret dirs of the home stay denied also when a read path holds them or links to them. The
+  probe applies a real profile and reads a canary file, so a host where crewboard itself runs in
+  a sandbox has no back end and runs no check. The verify line has the clause
+  `isolation sandbox(seatbelt, network off|on)`; `doctor` names the back end.
 - `scripts/maintainer/live-suite.sh`: the live sandbox suite as a step before each release tag.
   It runs each test of `tests/it_sandbox.rs` alone, with one log per test and a pass marker per
   commit, so a second run after a stop runs only what has not passed. Before each test it waits

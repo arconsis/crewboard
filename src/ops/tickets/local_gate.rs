@@ -203,7 +203,7 @@ pub(crate) fn isolation_missing(
     }
     Some(Refusal::new(
         ids::LOCAL_GATE_MISSING,
-        "AUTHORITY.md asks for check_isolation: sandbox, and the coordinator's tool-run line names no sandbox (no `isolation sandbox(...)` clause): its checks ran as the host user, by a binary older than the key or on a host without a back end. Run `crewboard verify <ticket> --run-check <name>` again on a Linux host with crewboard 0.23.0 or newer",
+        "AUTHORITY.md asks for check_isolation: sandbox, and the coordinator's tool-run line names no sandbox (no `isolation sandbox(...)` clause): its checks ran as the host user, by a binary older than the key or on a host without a back end. Run `crewboard verify <ticket> --run-check <name>` again on a Linux host with crewboard 0.23.0 or newer, or on a Mac with 0.24.0 or newer",
     ))
 }
 

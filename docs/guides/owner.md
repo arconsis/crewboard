@@ -483,16 +483,21 @@ that crewboard reads from GitHub, and no code of a pull request runs on an agent
 on the agent host as its OS user, with no sandbox: the agent's signing key, its token and its SSH
 keys are in reach of such a check. `doctor` names this on each host (`check isolation: none`), and
 `doctor --setup` warns when `AUTHORITY.md` has `checks`. For a company, keep `ci_mode: ci` and run
-the checks as CI jobs. On Linux hosts a check can run in a sandbox instead
+the checks as CI jobs. On Linux and macOS hosts a check can run in a sandbox instead
 ([sandboxed checks](../design/proposals/sandboxed-checks.md)):
 
 ```yaml
-check_isolation: sandbox     # Landlock; a host that cannot give it refuses with check-not-run
+check_isolation: sandbox     # Linux: Landlock, macOS: sandbox-exec; a host that cannot give it refuses with check-not-run
 check_network: true          # only if a check must download; default: TCP off
 check_read: [~/.cargo, ~/.rustup]   # a toolchain or a cache that a check reads
 ```
 
 The check then reads only the system paths, the directories of `PATH` and `check_read`, and
 writes only in its own clone and an empty temp dir (its `HOME`). The config and state dirs of
-crewboard, `~/.ssh`, `~/.gnupg` and the login of `gh` stay out of reach. Other platforms have no
-sandbox back end yet: there, a board with `check_isolation: sandbox` runs no check.
+crewboard, `~/.ssh`, `~/.gnupg` and the login of `gh` stay out of reach; on macOS the keychain
+too. Linux uses Landlock (kernel 5.13 or newer; TCP off needs 6.7) and needs crewboard 0.23.0.
+macOS uses `/usr/bin/sandbox-exec` and needs crewboard 0.24.0. Apple marks `sandbox-exec` as
+deprecated; if it goes away, the probe fails and the host runs no check. On macOS a check cannot
+start inside another sandbox, so a host where the agent runtime itself runs in a sandbox has no
+back end. Windows (WSL 2) is not measured yet. A host without a back end runs no check on a board
+with `check_isolation: sandbox`.
