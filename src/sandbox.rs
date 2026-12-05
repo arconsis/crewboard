@@ -418,6 +418,7 @@ fn prepare_os(policy: &Policy) -> Result<Prepared, String> {
     let abi = match Backend::probe() {
         Backend::Landlock { abi } => abi,
         Backend::None(why) => return Err(why),
+        Backend::Seatbelt => return Err("sandbox-exec exists only on macOS".into()),
     };
     if !policy.network && abi < ABI_TCP {
         return Err(format!(
