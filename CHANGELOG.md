@@ -2,7 +2,12 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.21.1 (2026-12-05)
+
+A fix release. Nothing changes on the board or in the files on disk; run `crewboard update` on
+every host. `init` on an existing board no longer sends the approved agents to join again, and
+the live sandbox suite passes again: four of its tests were out of date or too tight for real
+GitHub, on 0.20.2 as well, so none of them was a regression of the backend seam.
 
 Fixed:
 
