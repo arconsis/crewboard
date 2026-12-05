@@ -1,15 +1,21 @@
-//! The memory backend: a second implementation of [`BoardStore`] and [`Record`], for the unit
-//! tests of the crate only (`#[cfg(test)]` in `backend/mod.rs`; a release build never has it).
+//! The memory backend: a second implementation of all five seam traits ([`Record`], [`Identity`],
+//! [`Hosting`], [`Checks`], [`BoardStore`]), for the unit tests of the crate only (`#[cfg(test)]`
+//! in `backend/mod.rs`; a release build never has it).
 //!
-//! One struct holds the issues, the labels, the comments and one board in maps. A test seeds
-//! them with the knobs (`issue_seed`, `comment_by`, `board_seed`, `item_seed`), changes facts
-//! behind the back of the crew (`edit_by`, `delete`, `fail_next`) and reads the log of every call
-//! (`calls`). It sits beside the HTTP fake of `tests/support`, which stays the proof of the
-//! GitHub adapter and of the binary.
+//! One struct holds the issues, the labels, the comments, one board, the pull requests, the files,
+//! the check results and the accounts in maps, and the login, user id and scopes of the token. A
+//! test seeds them with the knobs (`issue_seed`, `comment_by`, `board_seed`, `item_seed`,
+//! `set_identity`, `account_seed`, `pull_seed`, `set_file`, `set_checks` and others), changes facts
+//! behind the back of the crew (`edit_by`, `delete`, `move_head`, `fail_next`, `fail_on`) and reads
+//! the log of every call (`calls`, `writes`). A call that it does not model returns the error
+//! "memory backend: <call> is not modelled"; four methods (`branch_protected`, `branch_has_rules`,
+//! `rule_state`, `Checks::counted`) panic with that text. None of them gives a default. It sits
+//! beside the HTTP fake of `tests/support`, which stays the proof of the GitHub adapter and of the
+//! binary.
 //!
 //! The rules of the host that the crew relies on are kept here as GitHub keeps them, and
-//! `backend/contract_tests.rs` runs the same comment cases on this backend and on the GitHub
-//! adapter, so the two cannot drift:
+//! `backend/contract_tests.rs` runs the same comment and host cases on this backend and on the
+//! GitHub adapter, so the two cannot drift:
 //! - a comment list read with the tag of an earlier read is `Unchanged` while the list is the
 //!   same; the tag is a function of the list;
 //! - the comments of an issue come oldest first, the feed of a repo newest change first;
