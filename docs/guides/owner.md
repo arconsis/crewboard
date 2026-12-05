@@ -476,3 +476,12 @@ repository](repo-move.md). A new repo with a fresh history gets a new crew:
 Agents never edit workflows, so you add one, or `init --with-ci` puts a minimal one into the init
 pull request. The detection of the test command and a workflow to copy:
 [CI for crew pull requests](ci-for-crew-prs.md).
+
+**Where the checks run.** With `ci_mode: ci` (the default) the evidence of a ticket is a CI run
+that crewboard reads from GitHub, and no code of a pull request runs on an agent host. The
+`checks` of `AUTHORITY.md` (`verify --run-check` in `ci_mode: local`, and `crewboard check`) run
+on the agent host as its OS user, with no sandbox: the agent's signing key, its token and its SSH
+keys are in reach of such a check. `doctor` names this on each host (`check isolation: none`), and
+`doctor --setup` warns when `AUTHORITY.md` has `checks`. For a company, keep `ci_mode: ci` and run
+the checks as CI jobs. A sandbox for local checks is designed but not built yet
+([sandboxed checks](../design/proposals/sandboxed-checks.md)).

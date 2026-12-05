@@ -4,6 +4,16 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Added:
+
+- `doctor` names the isolation of the checks of `AUTHORITY.md` on each host, in one line with no
+  network call: `check isolation: none; a check of AUTHORITY.md runs as the user <user>, with its
+  files`. `doctor --setup` has the same check line and, when `AUTHORITY.md` has `checks`, one
+  warning that the code of a pull request then runs on the host with the agent's signing key,
+  token and SSH keys in reach, and that names `ci_mode: ci` for a company. The exit code does not
+  change. This is stage 0 of [sandboxed checks](docs/design/proposals/sandboxed-checks.md):
+  measurement only, no sandbox yet.
+
 Fixed:
 
 - `doctor --setup` in a checkout of another repo: the git identity check failed with the fix

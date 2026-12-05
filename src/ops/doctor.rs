@@ -35,6 +35,8 @@ pub struct Host {
     pub gh: Option<String>,
     pub git: Option<String>,
     pub skill: Option<(String, PathBuf)>,
+    /// The OS user that a check of `AUTHORITY.md` runs as on this host (`USER`, `USERNAME`).
+    pub user: Option<String>,
 }
 
 impl Host {
@@ -53,6 +55,7 @@ impl Host {
             skill: super::skill_cmd::home_dir()
                 .ok()
                 .and_then(|h| super::skill_cmd::installed(&h)),
+            user: host_user(),
         }
     }
 }
@@ -174,12 +177,13 @@ pub fn board_report(g: &Global, scope_ok: bool) -> String {
 pub fn host_report(host: &Host) -> (String, CbResult<()>) {
     let (gh, gh_ok) = gh_line(host.gh.as_deref());
     let out = format!(
-        "{gh}\n{}\n{}\n",
+        "{gh}\n{}\n{}\n{}\n",
         git_line(host.git.as_deref()),
         skill_line(
             host.skill.as_ref().map(|(v, p)| (v.as_str(), p.as_path())),
             env!("CARGO_PKG_VERSION")
-        )
+        ),
+        isolation_line(host.user.as_deref())
     );
     let result = if gh_ok {
         Ok(())
@@ -187,6 +191,45 @@ pub fn host_report(host: &Host) -> (String, CbResult<()>) {
         Err(CbError::config(gh))
     };
     (out, result)
+}
+
+/// The spec of the isolation of checks (stage 0 of the design: the level is always `none`).
+pub const ISOLATION_DOC: &str = "docs/design/proposals/sandboxed-checks.md";
+
+/// The OS user of this process, for the isolation line: `USER`, else `USERNAME` (Windows).
+pub fn host_user() -> Option<String> {
+    ["USER", "USERNAME"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))
+}
+
+/// The isolation of a check of `AUTHORITY.md` on this host. Stage 0 of the design has no
+/// sandbox, so the level is always `none`: a check runs as the OS user of the caller, with every
+/// file of that user in reach. No network call. Pure.
+pub fn isolation_line(user: Option<&str>) -> String {
+    format!(
+        "check isolation: none; a check of AUTHORITY.md runs as {}, with its files ({ISOLATION_DOC})",
+        user.map_or_else(
+            || "the calling user".to_string(),
+            |u| format!("the user {u}")
+        )
+    )
+}
+
+/// The warning of `doctor --setup` for a board whose `AUTHORITY.md` has `checks`, at the level
+/// `none`: the code of a PR then runs on the agent host with the agent's secrets in reach. The
+/// way without a local run is `ci_mode: ci`, where the checks are CI jobs. It never changes the
+/// exit code. `None`: no `checks`. Pure.
+pub fn unsandboxed_checks_warning(
+    a: &crate::authority::Authority,
+    user: Option<&str>,
+) -> Option<String> {
+    (!a.checks.is_empty()).then(|| {
+        format!(
+            "warning: checks of AUTHORITY.md run the code of a pull request on this host as {}, with no sandbox: the agent's signing key, its token and its SSH keys are in reach of a check. For a company, run the checks as CI jobs instead (ci_mode: ci; {ISOLATION_DOC})",
+            user.map_or_else(|| "the calling user".to_string(), |u| format!("the user {u}"))
+        )
+    })
 }
 
 /// The headless scope part, and the result: `Ok`, or a config error when the config dir cannot
@@ -1320,6 +1363,20 @@ fn check_board_side(
     {
         rep.warnings.push(w);
     }
+    let user = host_user();
+    rep.push(
+        "check isolation",
+        CheckVerdict::Ok(
+            isolation_line(user.as_deref())
+                .trim_start_matches("check isolation: ")
+                .to_string(),
+        ),
+    );
+    if let Some(a) = crate::ctx::load_authority_quiet(&ctx)
+        && let Some(w) = unsandboxed_checks_warning(&a, user.as_deref())
+    {
+        rep.warnings.push(w);
+    }
     if let Some(w) = dropped_option_warning(
         ctx.board
             .has_status_option(crate::rules::status::Status::Dropped),
@@ -1520,18 +1577,20 @@ mod tests {
                 env!("CARGO_PKG_VERSION").into(),
                 PathBuf::from("/home/u/.config/agent-skills/crewboard"),
             )),
+            user: Some("dev".into()),
         }
     }
 
     #[test]
-    fn host_report_has_one_line_each_for_gh_git_and_the_skill() {
+    fn host_report_has_one_line_each_for_gh_git_the_skill_and_the_check_isolation() {
         let (text, r) = host_report(&full_host());
         assert!(r.is_ok(), "{text}");
         assert_eq!(
             text,
             format!(
-                "gh: 2.40.1 ok\ngit: 2.39.5 ok\nskill: {} at /home/u/.config/agent-skills/crewboard\n",
-                env!("CARGO_PKG_VERSION")
+                "gh: 2.40.1 ok\ngit: 2.39.5 ok\nskill: {} at /home/u/.config/agent-skills/crewboard\n{}\n",
+                env!("CARGO_PKG_VERSION"),
+                isolation_line(Some("dev"))
             )
         );
         // a stale shared copy (a package upgrade replaced only the binary): a warning, no failure
@@ -1543,8 +1602,9 @@ mod tests {
         assert!(r.is_ok(), "{text}");
         assert!(
             text.ends_with(&format!(
-                "\nskill: 0.0.1 at /h/s\nwarning: skill copy 0.0.1 differs from crewboard {}: run crewboard skill install\n",
-                env!("CARGO_PKG_VERSION")
+                "\nskill: 0.0.1 at /h/s\nwarning: skill copy 0.0.1 differs from crewboard {}: run crewboard skill install\n{}\n",
+                env!("CARGO_PKG_VERSION"),
+                isolation_line(Some("dev"))
             )),
             "{text}"
         );
@@ -1561,6 +1621,44 @@ mod tests {
         );
         assert!(text.contains(GUARDRAIL), "{text}");
         assert!(text.contains("not a boundary"), "{text}");
+    }
+
+    #[test]
+    fn the_host_report_names_the_isolation_of_checks() {
+        let (text, r) = host_report(&full_host());
+        assert!(r.is_ok(), "{text}");
+        assert!(
+            text.contains("\ncheck isolation: none; a check of AUTHORITY.md runs as the user dev, with its files (docs/design/proposals/sandboxed-checks.md)\n"),
+            "{text}"
+        );
+        let anon = Host {
+            user: None,
+            ..full_host()
+        };
+        assert!(
+            host_report(&anon)
+                .0
+                .contains("runs as the calling user, with its files")
+        );
+    }
+
+    #[test]
+    fn checks_without_a_sandbox_are_a_warning_that_names_ci_mode_ci() {
+        let mut a = crate::authority::Authority::default();
+        assert_eq!(
+            unsandboxed_checks_warning(&a, Some("dev")),
+            None,
+            "no checks"
+        );
+        a.checks = vec![crate::authority::Check {
+            name: "tests".into(),
+            argv: vec!["make".into(), "test".into()],
+        }];
+        let w = unsandboxed_checks_warning(&a, Some("dev")).unwrap();
+        assert!(w.starts_with("warning: checks of AUTHORITY.md run the code of a pull request on this host as the user dev, with no sandbox"), "{w}");
+        assert!(w.contains("signing key, its token and its SSH keys"), "{w}");
+        assert!(w.contains("ci_mode: ci"), "{w}");
+        assert!(w.contains(ISOLATION_DOC), "{w}");
     }
 
     #[test]
