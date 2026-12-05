@@ -1896,6 +1896,15 @@ fn it_heartbeat_pause_resume_stop_and_the_owner_commands() {
     assert_eq!(o.code, 2, "{}", o.stderr);
 }
 
+/// The agent-dead reports of `name` in the registry: (to all, to the owner).
+fn dead_reports(c: &Cleanup, name: &str) -> (usize, usize) {
+    let dead = format!("agent-dead: {name}");
+    (
+        count_registry(c, |b| b.contains("to=all kind=report") && b.contains(&dead)),
+        count_registry(c, |b| b.contains("to=owner kind=info") && b.contains(&dead)),
+    )
+}
+
 #[test]
 #[ignore = "needs CREWBOARD_IT=1 and a sandbox board"]
 fn it_a_dead_agent_loses_its_ticket_and_the_owner_is_told_once() {
@@ -1923,9 +1932,12 @@ fn it_a_dead_agent_loses_its_ticket_and_the_owner_is_told_once() {
     });
     let t = new_ticket(&mut c, "IT dead agent", true, true);
     let ts = t.to_string();
-    // the commands are slow against the interval: y heartbeats right before the assign, after
-    // the poll of the coordinator (one poll can take half a minute against GitHub)
+    // the commands are slow against the interval: y heartbeats before the poll of the
+    // coordinator (the setup above takes minutes against GitHub, so the heartbeat of `start`
+    // is too old by now) and again right before the assign, after that poll (one poll can take
+    // half a minute against GitHub)
     keep_alive(&z_dir);
+    expect_ok(&run_env(&y_dir, &["heartbeat"], env), "heartbeat of y");
     let _ = poll_in(&c_dir, env);
     expect_ok(&run_env(&y_dir, &["heartbeat"], env), "heartbeat of y");
     let o = run_env(&c_dir, &["assign", &ts, "--to", &y], env);
@@ -1934,6 +1946,9 @@ fn it_a_dead_agent_loses_its_ticket_and_the_owner_is_told_once() {
     expect_ok(&run_env(&y_dir, &["take", &ts], env), "take");
     let hb = epoch_of(&yi, Field::Heartbeat);
     assert!(hb > 0);
+    // The reports of y from here on. An earlier dead episode of y (a setup that was slower than
+    // 5 intervals) is a report of its own, with its own last heartbeat, and not under test.
+    let before = dead_reports(&c, &y);
     // y is silent from here on; z (the control) keeps polling; c polls and looks
     let (mut dead_events, mut dead_at, mut z_events, mut late_events) = (0, None, 0, 0);
     let start = crewboard::clock::now_epoch();
@@ -1999,14 +2014,8 @@ fn it_a_dead_agent_loses_its_ticket_and_the_owner_is_told_once() {
     assert_eq!(notes, 1);
     // one report, one message to the owner; two more polls add nothing
     let counts = |c: &Cleanup| {
-        (
-            count_registry(c, |b| {
-                b.contains("to=all kind=report") && b.contains(&format!("agent-dead: {y}"))
-            }),
-            count_registry(c, |b| {
-                b.contains("to=owner kind=info") && b.contains(&format!("agent-dead: {y}"))
-            }),
-        )
+        let (r, o) = dead_reports(c, &y);
+        (r - before.0, o - before.1)
     };
     assert_eq!(counts(&c), (1, 1));
     for _ in 0..2 {
@@ -2075,9 +2084,11 @@ fn it_a_dead_agent_loses_its_ticket_and_the_owner_is_told_once() {
 fn it_a_late_agent_causes_no_traffic_and_wakes_nobody_but_a_real_message_does() {
     let _g = it!();
     setup_coordinator();
-    // 30 s: late after 90 s, dead after 150 s. The window between the two must hold the real
-    // GitHub calls of the steps below (seconds each), so it is a minute wide.
-    let env: &[(&str, &str)] = &[("CREWBOARD_TEST_HEARTBEAT_INTERVAL", "30s")];
+    // 60 s: late after 180 s, dead after 300 s. The judgement of x must fall between the two,
+    // after the real GitHub calls of one poll (10 to 30 s each), so the window is two minutes
+    // wide.
+    let interval = 60i64;
+    let env: &[(&str, &str)] = &[("CREWBOARD_TEST_HEARTBEAT_INTERVAL", "60s")];
     let c_dir = dir("c");
     let (x_dir, x) = fresh_dev("kimi");
     let c = Cleanup::new();
@@ -2099,21 +2110,51 @@ fn it_a_late_agent_causes_no_traffic_and_wakes_nobody_but_a_real_message_does() 
         // real wait: stale heartbeats age on the board's own clock (an ignored sandbox test)
         std::thread::sleep(std::time::Duration::from_secs(8));
     }
-    keep();
-    let _ = poll_in(&x_dir, env);
-    let (v, code) = poll_in(&c_dir, env);
-    assert_eq!(code, 1, "the drain left events: {v}");
-    // x heartbeats now, then is silent for 3 intervals and a little more: late (dead only
-    // after 5). The coordinator sends nothing and says nothing.
-    expect_ok(&run_env(&x_dir, &["heartbeat"], env), "heartbeat of x");
-    // real wait: lateness is judged by the board's own timestamps (an ignored sandbox test)
-    std::thread::sleep(std::time::Duration::from_secs(95));
-    keep();
-    let o = run_env(&c_dir, &["poll", "--quiet"], env);
-    if o.code != 1 {
-        let (v, _) = poll_in(&c_dir, env);
-        panic!("a late agent is no event for the coordinator: {v}");
+    // More reports of earlier tests can come in late (a ticket that the cleanup of an earlier
+    // test took off the board is reported once): drain until a poll is quiet, at most 5 more
+    // times. The checks below judge only the events about x, so a leftover is no fault.
+    for _ in 0..5 {
+        keep();
+        let _ = poll_in(&x_dir, env);
+        if poll_in(&c_dir, env).1 == 1 {
+            break;
+        }
     }
+    // x heartbeats now, then is silent for 3 intervals and a little more: late (dead only
+    // after 5). The coordinator sends nothing and says nothing. a and b heartbeat before the
+    // wait, not after it: a late agent causes no event, so they only must not be dead, and no
+    // call stands between the end of the wait and the judgement but the poll itself.
+    keep();
+    expect_ok(&run_env(&x_dir, &["heartbeat"], env), "heartbeat of x");
+    let hb = epoch_of(&item_id_of(&x_dir), Field::Heartbeat);
+    assert!(hb > 0);
+    // real wait: lateness is judged by the heartbeat on the board against the clock, so the
+    // wait ends by that heartbeat, 10 s after x turns late (an ignored sandbox test)
+    // late after 3 intervals without a heartbeat (src/late/liveness.rs LATE_INTERVALS)
+    let late_at = hb + 3 * interval + 10;
+    let wait = late_at - crewboard::clock::now_epoch();
+    assert!(
+        wait > 0,
+        "x is late before the wait: the calls since its heartbeat took {} s",
+        crewboard::clock::now_epoch() - hb
+    );
+    std::thread::sleep(std::time::Duration::from_secs(wait.unsigned_abs()));
+    // Judge only this test's agent: a leftover agent of an earlier test that turns dead in
+    // this wait is a right report of the coordinator, not a fault.
+    let (v, code) = poll_in(&c_dir, env);
+    assert!(code <= 1, "{v}");
+    // The poll judged x before it returned, so this age is an upper bound of its judgement
+    // time. At 5 intervals x is dead by design: a slower GitHub is a fault of the test timing.
+    let age = crewboard::clock::now_epoch() - hb;
+    assert!(
+        age < 5 * interval,
+        "test timing: the poll returned {age} s after the heartbeat of x, so it may have judged x after the dead limit of {} s; GitHub was too slow for this run",
+        5 * interval
+    );
+    assert!(
+        events_naming(&v, &x).is_empty() && liveness_events(&v, "agent-late").is_empty(),
+        "a late agent is no event for the coordinator ({age} s after its heartbeat): {v}"
+    );
     let traffic = || {
         count_registry(&c, |b: &str| {
             b.contains("kind=ping") || b.contains("kind=pong")
@@ -2129,14 +2170,21 @@ fn it_a_late_agent_causes_no_traffic_and_wakes_nobody_but_a_real_message_does() 
     assert_eq!(w.code, 1, "{}{}", w.stdout, w.stderr);
     assert!(!w.stdout.contains("== ["), "no event block: {}", w.stdout);
     assert_eq!(traffic(), 0, "no pong either");
-    // the coordinator: still no event, quiet or not
-    // (the commands are slow against a 3 s interval: x heartbeats again, as its loop would)
+    // the coordinator: still no event about x, quiet or not (x heartbeats again, as its loop
+    // would)
     keep();
     expect_ok(&run_env(&x_dir, &["heartbeat"], env), "heartbeat of x");
-    let o = run_env(&c_dir, &["poll", "--quiet"], env);
-    assert_eq!(o.code, 1, "{}{}", o.stdout, o.stderr);
+    let o = run_env(&c_dir, &["poll", "--quiet", "--json"], env);
+    let quiet: Value = serde_json::from_str(o.stdout.lines().last().unwrap_or(""))
+        .unwrap_or_else(|e| panic!("poll --quiet --json is not JSON ({e}): {}", o.stdout));
     let (v, code) = poll_in(&c_dir, env);
-    assert_eq!(code, 1, "{v}");
+    assert!(code <= 1, "{v}");
+    for v in [&quiet, &v] {
+        assert!(
+            events_naming(v, &x).is_empty() && liveness_events(v, "agent-late").is_empty(),
+            "{v}"
+        );
+    }
     assert_eq!(traffic(), 0);
     // the same period plus ONE real message: exit 0, exactly that event
     expect_ok(
