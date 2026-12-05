@@ -37,6 +37,9 @@ pub struct Host {
     pub skill: Option<(String, PathBuf)>,
     /// The OS user that a check of `AUTHORITY.md` runs as on this host (`USER`, `USERNAME`).
     pub user: Option<String>,
+    /// The sandbox back end that this host could give a check ([`crate::sandbox::Backend`]);
+    /// `None`: not probed.
+    pub sandbox: Option<String>,
 }
 
 impl Host {
@@ -56,6 +59,7 @@ impl Host {
                 .ok()
                 .and_then(|h| super::skill_cmd::installed(&h)),
             user: host_user(),
+            sandbox: Some(crate::sandbox::Backend::probe().describe()),
         }
     }
 }
@@ -183,7 +187,7 @@ pub fn host_report(host: &Host) -> (String, CbResult<()>) {
             host.skill.as_ref().map(|(v, p)| (v.as_str(), p.as_path())),
             env!("CARGO_PKG_VERSION")
         ),
-        isolation_line(host.user.as_deref())
+        isolation_line(host.user.as_deref(), host.sandbox.as_deref())
     );
     let result = if gh_ok {
         Ok(())
@@ -206,13 +210,14 @@ pub fn host_user() -> Option<String> {
 /// The isolation of a check of `AUTHORITY.md` on this host. Stage 0 of the design has no
 /// sandbox, so the level is always `none`: a check runs as the OS user of the caller, with every
 /// file of that user in reach. No network call. Pure.
-pub fn isolation_line(user: Option<&str>) -> String {
+pub fn isolation_line(user: Option<&str>, sandbox: Option<&str>) -> String {
     format!(
-        "check isolation: none; a check of AUTHORITY.md runs as {}, with its files ({ISOLATION_DOC})",
+        "check isolation: none; a check of AUTHORITY.md runs as {}, with its files; sandbox back end of this host: {} ({ISOLATION_DOC})",
         user.map_or_else(
             || "the calling user".to_string(),
             |u| format!("the user {u}")
-        )
+        ),
+        sandbox.unwrap_or("not probed")
     )
 }
 
@@ -1284,6 +1289,28 @@ fn check_runtime(rep: &mut SetupReport, runtime: &str) {
     );
 }
 
+/// The `check isolation` line of `doctor --setup` and, when `AUTHORITY.md` has `checks`, the
+/// warning that they run with no sandbox (stage 0 of the sandboxed checks).
+fn push_check_isolation(rep: &mut SetupReport, ctx: &super::Ctx) {
+    let user = host_user();
+    rep.push(
+        "check isolation",
+        CheckVerdict::Ok(
+            isolation_line(
+                user.as_deref(),
+                Some(&crate::sandbox::Backend::probe().describe()),
+            )
+            .trim_start_matches("check isolation: ")
+            .to_string(),
+        ),
+    );
+    if let Some(a) = crate::ctx::load_authority_quiet(ctx)
+        && let Some(w) = unsandboxed_checks_warning(&a, user.as_deref())
+    {
+        rep.warnings.push(w);
+    }
+}
+
 /// The checks that read the board: the board, AUTHORITY.md, the registry and the toolchain.
 fn check_board_side(
     rep: &mut SetupReport,
@@ -1363,20 +1390,7 @@ fn check_board_side(
     {
         rep.warnings.push(w);
     }
-    let user = host_user();
-    rep.push(
-        "check isolation",
-        CheckVerdict::Ok(
-            isolation_line(user.as_deref())
-                .trim_start_matches("check isolation: ")
-                .to_string(),
-        ),
-    );
-    if let Some(a) = crate::ctx::load_authority_quiet(&ctx)
-        && let Some(w) = unsandboxed_checks_warning(&a, user.as_deref())
-    {
-        rep.warnings.push(w);
-    }
+    push_check_isolation(rep, &ctx);
     if let Some(w) = dropped_option_warning(
         ctx.board
             .has_status_option(crate::rules::status::Status::Dropped),
@@ -1578,6 +1592,7 @@ mod tests {
                 PathBuf::from("/home/u/.config/agent-skills/crewboard"),
             )),
             user: Some("dev".into()),
+            sandbox: Some("landlock ABI 6 (it can deny: files, TCP, signals)".into()),
         }
     }
 
@@ -1590,7 +1605,10 @@ mod tests {
             format!(
                 "gh: 2.40.1 ok\ngit: 2.39.5 ok\nskill: {} at /home/u/.config/agent-skills/crewboard\n{}\n",
                 env!("CARGO_PKG_VERSION"),
-                isolation_line(Some("dev"))
+                isolation_line(
+                    Some("dev"),
+                    Some("landlock ABI 6 (it can deny: files, TCP, signals)")
+                )
             )
         );
         // a stale shared copy (a package upgrade replaced only the binary): a warning, no failure
@@ -1604,7 +1622,7 @@ mod tests {
             text.ends_with(&format!(
                 "\nskill: 0.0.1 at /h/s\nwarning: skill copy 0.0.1 differs from crewboard {}: run crewboard skill install\n{}\n",
                 env!("CARGO_PKG_VERSION"),
-                isolation_line(Some("dev"))
+                isolation_line(Some("dev"), Some("landlock ABI 6 (it can deny: files, TCP, signals)"))
             )),
             "{text}"
         );
@@ -1628,17 +1646,22 @@ mod tests {
         let (text, r) = host_report(&full_host());
         assert!(r.is_ok(), "{text}");
         assert!(
-            text.contains("\ncheck isolation: none; a check of AUTHORITY.md runs as the user dev, with its files (docs/design/proposals/sandboxed-checks.md)\n"),
+            text.contains("\ncheck isolation: none; a check of AUTHORITY.md runs as the user dev, with its files; sandbox back end of this host: landlock ABI 6 (it can deny: files, TCP, signals) (docs/design/proposals/sandboxed-checks.md)\n"),
             "{text}"
         );
         let anon = Host {
             user: None,
+            sandbox: None,
             ..full_host()
         };
+        let t = host_report(&anon).0;
         assert!(
-            host_report(&anon)
-                .0
-                .contains("runs as the calling user, with its files")
+            t.contains("runs as the calling user, with its files"),
+            "{t}"
+        );
+        assert!(
+            t.contains("sandbox back end of this host: not probed"),
+            "{t}"
         );
     }
 

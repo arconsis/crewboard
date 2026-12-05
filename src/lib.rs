@@ -85,6 +85,7 @@ pub(crate) mod repeat;
 pub(crate) mod retro;
 #[doc(hidden)]
 pub mod rules;
+pub(crate) mod sandbox;
 pub(crate) mod seam;
 pub(crate) mod secrets;
 pub(crate) mod services;
