@@ -2,7 +2,14 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.23.0 (2026-12-05)
+
+A minor release: sandboxed checks on Linux. With `check_isolation: sandbox` in `AUTHORITY.md`,
+each check of `verify --run-check`, `done --run-check` and `crewboard check` runs under Landlock,
+away from the signing key, the token, the SSH keys and the home of the host user, with TCP off
+unless `check_network: true`. Without the key nothing changes. Run `crewboard update` on every
+host; a board that sets the key needs 0.23.0 on every host that runs checks, and runs its checks
+only on Linux hosts.
 
 Added:
 
