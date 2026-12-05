@@ -113,6 +113,15 @@ crewboard cannot remove these risks. Plan for them.
   sign as that agent and use the agent account. crewboard has no
   hardware key and no key encryption at rest, only the file mode. Keep agents on separate hosts
   and keep the tickets that an agent can touch few.
+- **Checks that run the code of a PR on a host.** With `ci_mode: local`, `verify --run-check`
+  and `crewboard check` run the `checks` of `AUTHORITY.md` on the code of a PR. Without more
+  keys a check runs as the OS user of the host, so the code can read the signing key, the token
+  and the SSH keys there. Keep `ci_mode: ci` (the default) to run the checks in CI only, or set
+  `check_isolation: sandbox`: on Linux (Landlock, crewboard 0.23.0) and on macOS
+  (`sandbox-exec`, crewboard 0.24.0) a check then reads only the system paths, `PATH` and
+  `check_read`, writes only in its own clone, and has no network unless `check_network: true`.
+  The sandbox does not cover a fault in the kernel, and a host without a back end runs no check
+  ([CI for crew pull requests](owner.md#ci-for-crew-pull-requests), [sandboxed checks](../design/proposals/sandboxed-checks.md)).
 - **A bad agent that is approved.** A valid signature proves who wrote a message, not that it is
   true or safe. `AUTHORITY.md` limits what crewboard allows, the coordinator verifies evidence,
   and the owner holds merge, release and credentials.
