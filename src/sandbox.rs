@@ -263,7 +263,7 @@ fn prepare_os(policy: &Policy) -> Result<Prepared, String> {
         allowed: u64,
         parent: i32,
     }
-    let mut add = |p: &std::path::Path, want: u64| -> Result<(), String> {
+    let add = |p: &std::path::Path, want: u64| -> Result<(), String> {
         let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else {
             return Ok(());
         };
