@@ -2,6 +2,23 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Fixed:
+
+- `doctor --setup` in a checkout of another repo: the git identity check failed with the fix
+  `crewboard agent shim ... --work-dir <that checkout>`, which would write the agent's name, email
+  and credential helper into a repo that is not the agent's. It now reads the remotes of the
+  checkout and, when none is a repo of the initiative, says so and names `--work-dir` and the
+  clone instead. A checkout without a remote is judged as before.
+
+Changed:
+
+- `doctor --setup` warns about each scope of a classic agent token beyond `repo` and
+  `project`, for example `write:packages` or `delete:packages`. crewboard needs none of them, and a
+  leaked token could use them. The check itself stays ok; the scopes that the owner keeps
+  (`workflow`, `delete_repo`, `admin:*`) still fail.
+
 ## v0.21.1 (2026-12-05)
 
 A fix release. Nothing changes on the board or in the files on disk; run `crewboard update` on

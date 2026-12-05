@@ -142,7 +142,10 @@ crewboard agent exec --agent-dir <agent-dir> -- crewboard doctor --setup --work-
 ```
 
 The checks: agent config, token (an agent account, never the owner), token scopes (compare with
-the [token table](owner.md#the-agent-token)), push access, gh shim, git identity,
+the [token table](owner.md#the-agent-token); a warning for each scope of a classic token beyond
+`repo` and `project`), push access, gh shim, git identity (of a checkout of a repo of the
+initiative; a checkout of another repo fails without the shim fix, so that the agent's identity
+never reaches that repo),
 runtime on the `PATH`, board access, `AUTHORITY.md` on the default branch, the root owner (pinned
 by its user id `owner_id`; a warning when the board has none), the approval (its bound account must
 be the account of the token), and the toolchain (only with `required_tools`).
