@@ -51,7 +51,7 @@ built-in project workflows: 4 deleted (the four that write Status; one way, the 
 [...]
 PR: opened https://github.com/demo/app/pull/2 (not merged)
 owner checklist (web UI, the API cannot do these):
-  1. Review AUTHORITY.md in https://github.com/demo/app/pull/2 and merge it. Agents can join only after the merge.
+  1. Review https://github.com/demo/app/pull/2 (AUTHORITY.md and .crewboard.toml) and merge it. Agents can join only after the merge.
 ```
 
 The owner set `coordinator_may_merge` to `true` and merged the pull request. Each agent then

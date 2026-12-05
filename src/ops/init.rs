@@ -524,12 +524,12 @@ fn ensure_registry_issue(
     a: &InitArgs<'_>,
     main: &str,
     rep: &mut Report,
-) -> CbResult<(u64, String, bool)> {
+) -> CbResult<(u64, String, bool, bool)> {
     let title = format!("Crew registry - {}", a.initiative);
-    let (number, node, locked) = match find_registry_issue(client, cd, a, main, &title)? {
+    let (number, node, locked, existed) = match find_registry_issue(client, cd, a, main, &title)? {
         Some(i) => {
             rep.line(format!("registry issue #{}: exists", i.number));
-            (i.number, i.node_id, i.locked)
+            (i.number, i.node_id, i.locked, true)
         }
         None => {
             split_repo(main)?;
@@ -541,13 +541,13 @@ fn ensure_registry_issue(
                 &["crew:registry"],
             )?;
             rep.line(format!("registry issue #{n}: created"));
-            (n, node, false)
+            (n, node, false, false)
         }
     };
     if number == 0 || node.is_empty() {
         return Err(BackendError::Shape("registry issue has no number or node id".into()).into());
     }
-    Ok((number, node, locked))
+    Ok((number, node, locked, existed))
 }
 
 /// Locks the conversation of the registry issue: only collaborators of the repo can comment
@@ -706,7 +706,9 @@ pub fn run(g: &Global, a: InitArgs<'_>) -> CbResult<String> {
     // what came before stays, and a second run continues.
     let workflows = delete_status_writers(&client, &board, &mut rep)?;
     ensure_labels(&client, a.repos, &mut rep)?;
-    let (reg_number, reg_node, locked) = ensure_registry_issue(&client, &cd, &a, &main, &mut rep)?;
+    // An existing registry issue: a rerun on a board that may have approved agents already.
+    let (reg_number, reg_node, locked, rerun) =
+        ensure_registry_issue(&client, &cd, &a, &main, &mut rep)?;
     ensure_pin(&client, &main, reg_number, &reg_node, &mut rep)?;
     ensure_lock(&client, &main, reg_number, locked, &mut rep);
 
@@ -770,6 +772,7 @@ pub fn run(g: &Global, a: InitArgs<'_>) -> CbResult<String> {
         crew_login: a.crew_login,
         pr: pr.as_deref(),
         main_repo: &main,
+        rerun,
     });
     for l in list.lines() {
         rep.line(l);
@@ -779,6 +782,7 @@ pub fn run(g: &Global, a: InitArgs<'_>) -> CbResult<String> {
         &main,
         pr.is_some(),
         a.insecure_one_account,
+        rerun,
     ));
     Ok(String::new())
 }
@@ -856,6 +860,8 @@ pub struct Checklist<'a> {
     /// The URL of the init PR; `None`: no PR (not needed, or `--no-pr`).
     pub pr: Option<&'a str>,
     pub main_repo: &'a str,
+    /// A rerun on an existing registry: approved agents have their token already.
+    pub rerun: bool,
 }
 
 /// The last lines of `init`: the steps that only the owner can do in the web UI, each with
@@ -877,16 +883,22 @@ pub fn owner_checklist(c: &Checklist<'_>) -> String {
         );
     }
     if let Some(crew) = c.crew_login {
+        // a rerun: the approved agents have their token; only a new agent host needs one
+        let only_new = if c.rerun {
+            " (only for a new agent host)"
+        } else {
+            ""
+        };
         step(
             &mut s,
             if c.org {
                 format!(
-                    "Agent token: as {crew}, open https://github.com/settings/personal-access-tokens/new (fine-grained; resource owner {}; only the initiative repos; permissions as in README.md, action 15).",
+                    "Agent token{only_new}: as {crew}, open https://github.com/settings/personal-access-tokens/new (fine-grained; resource owner {}; only the initiative repos; permissions as in README.md, action 15).",
                     c.main_repo.split('/').next().unwrap_or("")
                 )
             } else {
                 format!(
-                    "Agent token: as {crew}, open https://github.com/settings/tokens/new (classic; scopes repo and project, nothing else)."
+                    "Agent token{only_new}: as {crew}, open https://github.com/settings/tokens/new (classic; scopes repo and project, nothing else)."
                 )
             },
         );
@@ -895,7 +907,12 @@ pub fn owner_checklist(c: &Checklist<'_>) -> String {
         step(
             &mut s,
             format!(
-                "Review AUTHORITY.md in {pr} and merge it. Agents can join only after the merge."
+                "Review {pr} (AUTHORITY.md and .crewboard.toml) and merge it. {}",
+                if c.rerun {
+                    "The approved agents take the change at their next `start`."
+                } else {
+                    "Agents can join only after the merge."
+                }
             ),
         );
     }
@@ -905,8 +922,16 @@ pub fn owner_checklist(c: &Checklist<'_>) -> String {
 /// The last line of `init`: the next owner command. Pure.
 /// In trial mode (`trial`: one account) there is no agent token to store: the agents use the
 /// owner's token, so the join starts from the env file that holds it.
-pub fn next_step(initiative: &str, repo: &str, pr: bool, trial: bool) -> String {
-    let merge = if pr {
+pub fn next_step(initiative: &str, repo: &str, pr: bool, trial: bool, rerun: bool) -> String {
+    // A rerun on an existing registry: the approved agents do not join again. Each takes a
+    // changed board file at its next `start`; only a new agent joins.
+    let merge = if rerun {
+        if pr {
+            "After the merge of the init PR, the approved agents keep working and take the change at their next `start` (no new join). A new agent "
+        } else {
+            "The approved agents keep working (no new join). A new agent "
+        }
+    } else if pr {
         "After the merge of the init PR, the agents "
     } else {
         "The agents "
@@ -921,7 +946,8 @@ pub fn next_step(initiative: &str, repo: &str, pr: bool, trial: bool) -> String 
         )
     };
     format!(
-        "next step: {merge}join. {join}; it prints the approve command for you. As the owner run: crewboard approve <agent> [<agent>...] --initiative {initiative} (add --role coordinator for the coordinator)"
+        "next step: {merge}{}. {join}; it prints the approve command for you. As the owner run: crewboard approve <agent> [<agent>...] --initiative {initiative} (add --role coordinator for the coordinator)",
+        if rerun { "joins" } else { "join" }
     )
 }
 
@@ -1521,6 +1547,7 @@ mod tests {
             crew_login: crew,
             pr,
             main_repo: "acme/app",
+            rerun: false,
         })
     }
 
@@ -1533,7 +1560,7 @@ mod tests {
             "switch off the 5 built-in workflow(s)",
             "as acme-crew, open https://github.com/settings/personal-access-tokens/new",
             "resource owner acme",
-            "Review AUTHORITY.md in https://github.com/acme/app/pull/3 and merge it",
+            "Review https://github.com/acme/app/pull/3 (AUTHORITY.md and .crewboard.toml) and merge it",
         ] {
             assert!(t.contains(want), "{want}: {t}");
         }
@@ -1546,7 +1573,7 @@ mod tests {
 
     #[test]
     fn init_ends_with_the_next_owner_command() {
-        let t = next_step("demo", "o/app", true, false);
+        let t = next_step("demo", "o/app", true, false, false);
         assert!(
             t.starts_with("next step: After the merge of the init PR"),
             "{t}"
@@ -1563,7 +1590,7 @@ mod tests {
         assert!(!t.contains('\n'), "one line: {t}");
         assert!(t.contains("crewboard agent token --initiative demo"), "{t}");
         // trial mode: no agent token to store, the owner's env file is used
-        let tr = next_step("demo", "o/app", true, true);
+        let tr = next_step("demo", "o/app", true, true, false);
         assert!(!tr.contains("crewboard agent token"), "{tr}");
         assert!(tr.contains("Trial mode, one account"), "{tr}");
         assert!(
@@ -1573,7 +1600,44 @@ mod tests {
         assert!(tr.contains("crewboard approve <agent>"), "{tr}");
         assert!(!tr.contains('\n'), "one line: {tr}");
         // no PR: nothing to merge first
-        assert!(next_step("demo", "o/app", false, false).starts_with("next step: The agents join"));
+        assert!(
+            next_step("demo", "o/app", false, false, false)
+                .starts_with("next step: The agents join")
+        );
+    }
+
+    #[test]
+    fn a_rerun_on_an_existing_registry_does_not_send_the_approved_agents_to_join_again() {
+        let t = next_step("demo", "o/app", true, false, true);
+        assert!(
+            t.starts_with(
+                "next step: After the merge of the init PR, the approved agents keep working"
+            ),
+            "{t}"
+        );
+        assert!(t.contains("next `start` (no new join)"), "{t}");
+        assert!(t.contains("A new agent joins. On each agent host"), "{t}");
+        assert!(!t.contains('\n'), "one line: {t}");
+        assert!(
+            next_step("demo", "o/app", false, false, true)
+                .starts_with("next step: The approved agents keep working (no new join)")
+        );
+        let pr = "https://github.com/acme/app/pull/3";
+        let c = owner_checklist(&Checklist {
+            board_url: "https://github.com/orgs/acme/projects/15",
+            org: true,
+            workflows: 0,
+            crew_login: Some("acme-crew"),
+            pr: Some(pr),
+            main_repo: "acme/app",
+            rerun: true,
+        });
+        assert!(
+            c.contains("Agent token (only for a new agent host): as acme-crew"),
+            "{c}"
+        );
+        assert!(c.contains("take the change at their next `start`"), "{c}");
+        assert!(!c.contains("Agents can join only after the merge"), "{c}");
     }
 
     #[test]
@@ -1584,7 +1648,10 @@ mod tests {
         let t = list(true, 0, None, Some("https://github.com/acme/app/pull/3"));
         assert!(!t.contains("/workflows"), "{t}");
         assert!(!t.contains("token"), "{t}");
-        assert!(t.contains("  1. Review AUTHORITY.md"), "{t}");
+        assert!(
+            t.contains("  1. Review https://github.com/acme/app/pull/3"),
+            "{t}"
+        );
         assert!(!t.contains("  2."), "only one step: {t}");
     }
 }
