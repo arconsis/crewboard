@@ -286,6 +286,9 @@ Reasons:
 
 ### Staged path
 
+Status (2026-12-05): the owner accepted the recommended answers to the questions below. Stage 0
+is built: `doctor` prints the `check isolation` line and `doctor --setup` the warning.
+
 | Stage | What ships | Contract change |
 |---|---|---|
 | 0 | `doctor` and `doctor --setup` print the isolation level of the host (today always `none`) and one warning when `checks` is set. The guides name `ci_mode: ci` as the mode for a company. | One new output line. No key. |
