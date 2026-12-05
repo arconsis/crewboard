@@ -117,7 +117,8 @@ Use the lowest tier that can prove your change.
    - Keep a reserve of REST quota. All `gh` calls of one owner share 5000 requests per hour, and one
      test can use more than 1500. Start a run only when `gh api rate_limit --jq .resources.core.remaining`
      shows at least 2000.
-   - Run one test filter at a time, with `-- --test-threads=1`:
+   - `scripts/maintainer/live-suite.sh` runs the whole suite this way, one test at a time, and can
+     be run again after a stop. By hand, run one test filter at a time, with `-- --test-threads=1`:
 
      ```sh
      CREWBOARD_IT=1 CREWBOARD_IT_OWNER=<owner> CREWBOARD_IT_PROJECT=<n> \
@@ -185,6 +186,11 @@ equal to it.
 
 1. Update `CHANGELOG.md`, set the version in `Cargo.toml`, run `scripts/third-party-licenses.sh`
    and merge the change.
+   Before the tag, run the live sandbox suite on that commit of `main`:
+   `scripts/maintainer/live-suite.sh` (see "Sandbox integration tests"). It runs each test alone,
+   keeps a log per test and a pass marker per commit, and waits for the REST budget, so a second
+   run after a stop runs only what has not passed. Tag only when it ends with "every test
+   passed". It needs the sandbox and takes about two hours, so CI does not run it.
 2. Push the tag. `.github/workflows/release.yml` calls `build.yml` for the tag. The build makes
    `crewboard-<version>-<target>.tar.gz` for each target (the binary, `README.md`, `LICENSE`,
    `NOTICE` and `THIRD-PARTY-LICENSES.md`), a `.deb` and an `.rpm` for each Linux target and a

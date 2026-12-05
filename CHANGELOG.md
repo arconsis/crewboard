@@ -2,6 +2,16 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Added:
+
+- `scripts/maintainer/live-suite.sh`: the live sandbox suite as a step before each release tag.
+  It runs each test of `tests/it_sandbox.rs` alone, with one log per test and a pass marker per
+  commit, so a second run after a stop runs only what has not passed. Before each test it waits
+  for enough REST budget and for any other run of the suite on the host to end. The release
+  process in CONTRIBUTING.md names it.
+
 ## v0.23.0 (2026-12-05)
 
 A minor release: sandboxed checks on Linux. With `check_isolation: sandbox` in `AUTHORITY.md`,
