@@ -163,6 +163,12 @@ pub fn judge_merge(i: &MergeInput<'_>) -> Result<Evidence, Refusal> {
                     ),
                 ));
             }
+            if let Some(r) = i
+                .coordinator_local_gate
+                .and_then(|t| super::local_gate::isolation_missing(i.auth.check_isolation, t))
+            {
+                return Err(r);
+            }
             Some(dev)
         }
     };

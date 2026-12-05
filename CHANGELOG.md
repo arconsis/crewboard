@@ -19,8 +19,11 @@ Added:
   (no Landlock, or a Landlock ABI below 4 with the network off) refuses with `check-not-run`
   and runs nothing. A sandboxed run names its level in the signed line:
   `; isolation sandbox(landlock <abi>, TCP off)`; a run with `none` writes no clause, and older
-  readers skip it. Other platforms have no back end yet, so a board with `check_isolation:
-  sandbox` runs its checks only on Linux hosts.
+  readers skip it. With the key at `sandbox`, `merge` and `tick` count a tool-run line of the
+  coordinator only when it has that clause (`local-gate-missing` otherwise): an older binary
+  ignores the key and runs the checks as the host user. A typed `--local-run` line stays the
+  coordinator's claim, as before. Other platforms have no back end yet, so a board with
+  `check_isolation: sandbox` runs its checks only on Linux hosts.
 
 ## v0.22.0 (2026-12-05)
 

@@ -1286,6 +1286,7 @@ mod tests {
                 red,
                 // the tested commit, as the line names it
                 sha: Some("fedcba987654".to_string()),
+                isolation: None,
             })
         };
         assert_eq!(

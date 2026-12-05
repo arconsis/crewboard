@@ -141,6 +141,27 @@ fn a_local_gate_merges_in_local_mode_with_both_lines_whatever_the_ci_says() {
 }
 
 #[test]
+fn with_check_isolation_sandbox_a_tool_run_gate_merges_only_with_its_isolation_clause() {
+    let dev = Some("host-a: make test rc=0");
+    let plain = Some("tool-run host-c: tests rc=0 3s; clean checkout of fedcba987654; logs /s/x");
+    let boxed = Some(
+        "tool-run host-c: tests rc=0 3s; isolation sandbox(landlock 8, TCP off); clean checkout of fedcba987654; logs /s/x",
+    );
+    let ci = CiFacts::NoCi(vec![]);
+    let mut auth = local_auth(true);
+    // without the key both lines merge, as before
+    for c in [plain, boxed] {
+        assert!(judge_local(&auth, Some(true), dev, c, &ci).is_ok());
+    }
+    auth.check_isolation = crate::authority::Isolation::Sandbox;
+    assert_eq!(
+        rule(judge_local(&auth, Some(true), dev, plain, &ci)),
+        "local-gate-missing"
+    );
+    assert!(judge_local(&auth, Some(true), dev, boxed, &ci).is_ok());
+}
+
+#[test]
 fn a_local_gate_does_not_merge_in_ci_mode_or_without_both_lines_or_without_a_passed_verify() {
     let dev = Some("host-a: make test rc=0");
     let coord = Some("host-c: make test rc=0");

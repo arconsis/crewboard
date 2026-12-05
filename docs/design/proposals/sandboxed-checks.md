@@ -298,9 +298,9 @@ that `bwrap` needs an administrator there and Landlock does not (option C). The 
 choice to the maintainers on the same day. Stage 1 is built for Linux: the keys
 `check_isolation`, `check_network` and `check_read` (the last two came forward from stage 2,
 because a sandboxed check needs a readable toolchain to be usable), the Landlock back end, the
-clone without hardlinks, the empty `HOME`, and the isolation clause in the verify line. Open in
-stage 1: `merge` and `tick` do not yet require the isolation clause in a tool-run line when the
-key asks for `sandbox` (an older binary ignores the key).
+clone without hardlinks, the empty `HOME`, the isolation clause in the verify line, and the
+rule of `merge` and `tick`: with the key at `sandbox`, a tool-run line without the clause does
+not count (an older binary ignores the key and runs the checks as the host user).
 
 | Stage | What ships | Contract change |
 |---|---|---|

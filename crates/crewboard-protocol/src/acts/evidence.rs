@@ -28,6 +28,10 @@ pub struct ToolRun {
     /// The tested commit (`clean checkout of <sha12>`), in lower case. `None`: the line has no
     /// such clause.
     pub sha: Option<String>,
+    /// The clause `; isolation sandbox(<words>)`: the checks ran in a sandbox, and the words
+    /// name it (`landlock 8, TCP off`). `None`: the line has no such clause (the level `none`, or
+    /// a binary older than the clause).
+    pub isolation: Option<String>,
 }
 
 /// Read a local-run line that the tool wrote: `tool-run <host>: <name> rc=0 <n>s, ...; red at
@@ -39,8 +43,15 @@ pub fn parse_tool_run(text: &str) -> Option<ToolRun> {
     let mut parts = rest.split("; ");
     let results = parts.next()?;
     let hex = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit());
-    let (mut red, mut sha) = (false, None);
+    let (mut red, mut sha, mut isolation) = (false, None, None);
     for p in parts {
+        if let Some(w) = p
+            .strip_prefix("isolation sandbox(")
+            .and_then(|r| r.strip_suffix(')'))
+            .filter(|w| !w.is_empty())
+        {
+            isolation.get_or_insert_with(|| w.to_string());
+        }
         red |= p.strip_prefix("red at ").is_some_and(hex);
         if let Some(s) = p.strip_prefix("clean checkout of ").filter(|s| hex(s)) {
             sha.get_or_insert_with(|| s.to_ascii_lowercase());
@@ -58,7 +69,12 @@ pub fn parse_tool_run(text: &str) -> Option<ToolRun> {
     let items: Vec<&str> = results.split(", ").collect();
     let names: Option<Vec<String>> = items.iter().map(|i| name_of(i)).collect();
     match names {
-        Some(names) => Some(ToolRun { names, red, sha }),
+        Some(names) => Some(ToolRun {
+            names,
+            red,
+            sha,
+            isolation,
+        }),
         // the short form: `<n> checks rc=0`
         None => {
             let count = results.strip_suffix(" checks rc=0")?;
@@ -66,6 +82,7 @@ pub fn parse_tool_run(text: &str) -> Option<ToolRun> {
                 names: Vec::new(),
                 red,
                 sha,
+                isolation,
             })
         }
     }
@@ -184,7 +201,29 @@ mod tests {
             names: names.iter().map(|n| n.to_string()).collect(),
             red,
             sha: sha.map(str::to_string),
+            isolation: None,
         })
+    }
+
+    #[test]
+    fn a_tool_run_line_names_its_isolation_when_it_ran_in_a_sandbox() {
+        let t = "tool-run host-a: tests rc=0 3s; isolation sandbox(landlock 8, TCP off); clean checkout of fedcba987654; logs /s/x";
+        let r = parse_tool_run(t).unwrap();
+        assert_eq!(r.isolation.as_deref(), Some("landlock 8, TCP off"));
+        assert_eq!(r.sha.as_deref(), Some("fedcba987654"));
+        let short = "tool-run host-a: 40 checks rc=0; isolation sandbox(landlock 8, TCP on); clean checkout of fedcba987654";
+        assert_eq!(
+            parse_tool_run(short).unwrap().isolation.as_deref(),
+            Some("landlock 8, TCP on")
+        );
+        // no clause, or an empty one: no isolation
+        for t in [
+            "tool-run host-a: tests rc=0 3s; clean checkout of fedcba987654",
+            "tool-run host-a: tests rc=0 3s; isolation sandbox(); clean checkout of fedcba987654",
+            "tool-run host-a: tests rc=0 3s; isolation none; clean checkout of fedcba987654",
+        ] {
+            assert_eq!(parse_tool_run(t).unwrap().isolation, None, "{t}");
+        }
     }
 
     #[test]
