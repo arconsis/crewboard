@@ -352,8 +352,8 @@ protected_paths: [Makefile]
    the work tree is a clone without hardlinks, `HOME` and `TMPDIR` are an empty temp dir of the
    run, reads are allowed only for the system paths, the directories of `PATH` and
    `check_read`, writes only in the work tree and the temp dir, and TCP only with
-   `check_network: true`. A host that cannot give that level refuses with `check-not-run`
-   before any check starts ([sandboxed checks](../proposals/sandboxed-checks.md)).
+   `check_network: true`. On a host that cannot give that level no check starts, and the run
+   ends with `check-not-run` ([sandboxed checks](../proposals/sandboxed-checks.md)).
 4. **A check that passes.** When every check exits 0, `verify` reads the head of the PR again
    and goes on as with `--local-run`. The `coordinator-local-gate:` line is `tool-run <host>:
    <name> rc=0 <seconds>s, ...; clean checkout of <sha, 12 digits>; logs <dir>`; a sandboxed run
