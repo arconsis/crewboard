@@ -483,5 +483,16 @@ that crewboard reads from GitHub, and no code of a pull request runs on an agent
 on the agent host as its OS user, with no sandbox: the agent's signing key, its token and its SSH
 keys are in reach of such a check. `doctor` names this on each host (`check isolation: none`), and
 `doctor --setup` warns when `AUTHORITY.md` has `checks`. For a company, keep `ci_mode: ci` and run
-the checks as CI jobs. A sandbox for local checks is designed but not built yet
-([sandboxed checks](../design/proposals/sandboxed-checks.md)).
+the checks as CI jobs. On Linux hosts a check can run in a sandbox instead
+([sandboxed checks](../design/proposals/sandboxed-checks.md)):
+
+```yaml
+check_isolation: sandbox     # Landlock; a host that cannot give it refuses with check-not-run
+check_network: true          # only if a check must download; default: TCP off
+check_read: [~/.cargo, ~/.rustup]   # a toolchain or a cache that a check reads
+```
+
+The check then reads only the system paths, the directories of `PATH` and `check_read`, and
+writes only in its own clone and an empty temp dir (its `HOME`). The config and state dirs of
+crewboard, `~/.ssh`, `~/.gnupg` and the login of `gh` stay out of reach. Other platforms have no
+sandbox back end yet: there, a board with `check_isolation: sandbox` runs no check.

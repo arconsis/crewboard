@@ -2,6 +2,26 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Added:
+
+- Sandboxed checks on Linux (stage 1 of [sandboxed checks](docs/design/proposals/sandboxed-checks.md)).
+  Three keys of `AUTHORITY.md`: `check_isolation: sandbox` (default `none`), `check_network`
+  (default `false`) and `check_read` (more paths that a check may read). At the level `sandbox`
+  each check of `verify --run-check`, `done --run-check` and `crewboard check` runs under
+  Landlock: it reads only the system paths, the directories of `PATH` and `check_read`, it
+  writes only in its work tree and an empty temp dir that is its `HOME` and `TMPDIR`, and TCP is
+  off unless `check_network: true`. The work tree is a clone without hardlinks, so the `.git` of
+  the agent's checkout is out of reach. The config and state dirs of crewboard, `~/.ssh`,
+  `~/.gnupg` and the login of `gh` are never readable: `check_read` refuses them, and the
+  directories of `PATH` that hold or lie in one are left out. A host that cannot give the level
+  (no Landlock, or a Landlock ABI below 4 with the network off) refuses with `check-not-run`
+  and runs nothing. A sandboxed run names its level in the signed line:
+  `; isolation sandbox(landlock <abi>, TCP off)`; a run with `none` writes no clause, and older
+  readers skip it. Other platforms have no back end yet, so a board with `check_isolation:
+  sandbox` runs its checks only on Linux hosts.
+
 ## v0.22.0 (2026-12-05)
 
 A minor release: `doctor` says how the checks of `AUTHORITY.md` run on each host, and which

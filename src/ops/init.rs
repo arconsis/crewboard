@@ -151,6 +151,9 @@ protected: [main]\n\
 # check_env: [APP_TEST_DATA]        # more variables of the host that a check gets (names only)\n\
 # check_timeout: 1h                 # the time limit of one check\n\
 # check_passes: 3                   # each check must pass 3 times in a row (1 to 10); a pass then a fail is marked flaky\n\
+# check_isolation: sandbox          # a check runs in a sandbox of the OS (Linux: Landlock); a host that cannot give it refuses\n\
+# check_network: true               # with sandbox: the check may use TCP (default: no)\n\
+# check_read: [~/.cargo, /opt/sdk]  # with sandbox: more paths that a check may read (a toolchain, a cache)\n\
 # daily_digest: true                # the headless tick posts one project status update per day\n\
 # max_rounds: 3                     # after 3 failed verifies a ticket goes to the owner, not back to the dev\n\
 # owner_wait_days: 3                # status and the daily digest name a question to the owner open this many days (default 3)\n\

@@ -207,6 +207,7 @@ pub fn check(g: &Global, a: &CheckArgs<'_>) -> CbResult<String> {
         fetch_pr: None,
         after_fail: "",
         must_fail_at: red.as_deref(),
+        sandbox: run_checks::SandboxRule::of(&auth),
     };
     let passed = run_checks::run_job(&top, &job, &checks, a.log_root)?;
     Ok(report(

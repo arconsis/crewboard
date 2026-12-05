@@ -60,7 +60,7 @@ use crate::protocol::former::FormerRepo;
 use crate::rules::{Refusal, Verdict};
 
 /// The keys that crewboard reads and enforces (spec/board#authority).
-pub const ENFORCED_KEYS: [&str; 23] = [
+pub const ENFORCED_KEYS: [&str; 26] = [
     "initiative",
     "owner",
     "coordinator_may_create_tickets",
@@ -76,6 +76,9 @@ pub const ENFORCED_KEYS: [&str; 23] = [
     "check_env",
     "check_timeout",
     "check_passes",
+    "check_isolation",
+    "check_network",
+    "check_read",
     "daily_digest",
     "max_rounds",
     "owner_wait_days",
@@ -123,6 +126,14 @@ pub struct Authority {
     /// How many times in a row each check must pass on the tested commit (1 without the key).
     /// The time limit is for each run.
     pub check_passes: u32,
+    /// The lowest isolation that a run of a check must have (docs/design/proposals/
+    /// sandboxed-checks.md). A host that cannot give it refuses with `check-not-run`.
+    pub check_isolation: Isolation,
+    /// At the level `sandbox`: the check may use TCP. Without the key: no.
+    pub check_network: bool,
+    /// At the level `sandbox`: more paths of the host that a check may read and run (a
+    /// toolchain, a read-only cache). Absolute, or from `~/`.
+    pub check_read: Vec<String>,
     /// The headless `tick` posts one project status update per day (default: no).
     pub daily_digest: bool,
     /// The round limit: after this many failed verifies that count, a ticket goes to the owner
@@ -154,6 +165,18 @@ pub struct Check {
     pub name: String,
     /// The words of the command line; the first is the program.
     pub argv: Vec<String>,
+}
+
+/// The value of `check_isolation`: how a check of `AUTHORITY.md` must be kept from the files of
+/// the host user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Isolation {
+    /// As the host user, with its files (the default; no sandbox).
+    #[default]
+    None,
+    /// In a sandbox of the OS: reads only of the system paths, `PATH` and `check_read`, writes
+    /// only in the work tree and a temp dir, TCP off unless `check_network`.
+    Sandbox,
 }
 
 /// The value of `ci_mode` (spec/ci#local-run-ci_mode-local).
@@ -252,6 +275,9 @@ impl Default for Authority {
             check_env: Vec::new(),
             check_timeout: DEFAULT_CHECK_TIMEOUT,
             check_passes: 1,
+            check_isolation: Isolation::None,
+            check_network: false,
+            check_read: Vec::new(),
             daily_digest: false,
             max_rounds: None,
             owner_wait_days: DEFAULT_OWNER_WAIT_DAYS,
@@ -311,6 +337,20 @@ fn parse_bool(key: &str, v: &str) -> Result<bool, Refusal> {
         "true" => Ok(true),
         "false" => Ok(false),
         other => Err(bad(format!("{key}: '{other}' is not true or false"))),
+    }
+}
+
+/// The value of `check_isolation`: `none` or `sandbox`; `container` is designed but not built.
+fn parse_isolation(v: &str) -> Result<Isolation, Refusal> {
+    match unquote(v).as_str() {
+        "none" => Ok(Isolation::None),
+        "sandbox" => Ok(Isolation::Sandbox),
+        "container" => Err(bad(
+            "check_isolation: 'container' is not built yet; use none or sandbox",
+        )),
+        other => Err(bad(format!(
+            "check_isolation: '{other}' is not none or sandbox"
+        ))),
     }
 }
 
@@ -402,6 +442,62 @@ fn parse_former_repo(item: &str) -> Result<FormerRepo, Refusal> {
 
 /// The `check_env` entries: names of environment variables. A variable that holds a token of
 /// GitHub or a setting of crewboard is never passed on.
+/// The directories of the home that hold a secret of the host user: SSH and GPG keys, the
+/// config and the state dir of crewboard (signing key, token), the login of `gh`.
+pub const SECRET_HOME_DIRS: [&[&str]; 5] = [
+    &[".ssh"],
+    &[".gnupg"],
+    &[".config", "crewboard"],
+    &[".local", "state", "crewboard"],
+    &[".config", "gh"],
+];
+
+/// The entries of `check_read`: absolute paths or paths from `~/`, never `/` or `~`, never a
+/// path with `..`, never a path inside a secret dir of [`SECRET_HOME_DIRS`], and, from `~/`,
+/// never a dir that holds one (`~/.config`). An absolute path above the home (`/home`) is caught
+/// on the host, against the real paths. Pure.
+fn check_check_read(items: Vec<String>) -> Result<Vec<String>, Refusal> {
+    for i in &items {
+        let p = i.trim_end_matches('/');
+        if p.is_empty() && i.starts_with('/') {
+            return Err(bad(format!(
+                "check_read: '{i}' would let a check read every file of the host user"
+            )));
+        }
+        let (home, rest) = if let Some(r) = p.strip_prefix("~/") {
+            (true, r)
+        } else if let Some(r) = p.strip_prefix('/') {
+            (false, r)
+        } else {
+            return Err(bad(format!(
+                "check_read: '{i}' is not an absolute path or a path from ~/"
+            )));
+        };
+        let words: Vec<&str> = rest.split('/').filter(|w| !w.is_empty()).collect();
+        if words.is_empty() {
+            return Err(bad(format!(
+                "check_read: '{i}' would let a check read every file of the host user"
+            )));
+        }
+        if words.contains(&"..") {
+            return Err(bad(format!("check_read: '{i}' has a '..'")));
+        }
+        let inside = SECRET_HOME_DIRS
+            .iter()
+            .any(|s| words.windows(s.len()).any(|w| w == *s));
+        let holds = home
+            && SECRET_HOME_DIRS
+                .iter()
+                .any(|s| s.len() > words.len() && s[..words.len()] == words[..]);
+        if inside || holds {
+            return Err(bad(format!(
+                "check_read: '{i}' would let a check read a secret of the host user (.ssh, .gnupg, the config or state dir of crewboard, the login of gh)"
+            )));
+        }
+    }
+    Ok(items)
+}
+
 fn check_check_env(items: Vec<String>) -> Result<Vec<String>, Refusal> {
     for i in &items {
         let ok =
@@ -681,7 +777,7 @@ pub fn ci_ignored(list: &[String], name: &str) -> bool {
 }
 
 /// The keys whose value may be a block list (`- a` lines after `key:`).
-const BLOCK_KEYS: [&str; 8] = [
+const BLOCK_KEYS: [&str; 9] = [
     "protected",
     "protected_paths",
     "needs_owner",
@@ -689,6 +785,7 @@ const BLOCK_KEYS: [&str; 8] = [
     "former_repos",
     "checks",
     "check_env",
+    "check_read",
     "rules",
 ];
 
@@ -755,6 +852,7 @@ pub fn parse(text: &str) -> Result<Option<Authority>, Refusal> {
                 "needs_owner" => a.needs_owner = items,
                 "ci_ignore" => a.ci_ignore = check_ci_ignore(items)?,
                 "check_env" => a.check_env = check_check_env(items)?,
+                "check_read" => a.check_read = check_check_read(items)?,
                 "former_repos" => a.former_repos = check_former_repos(items)?,
                 "checks" => a.checks = check_checks(items)?,
                 "rules" => a.rules = check_rules(items)?,
@@ -825,6 +923,9 @@ pub fn parse(text: &str) -> Result<Option<Authority>, Refusal> {
             "needs_owner" => a.needs_owner = parse_flow_list(k, v)?,
             "ci_ignore" => a.ci_ignore = check_ci_ignore(parse_flow_list(k, v)?)?,
             "check_env" => a.check_env = check_check_env(parse_flow_list(k, v)?)?,
+            "check_read" => a.check_read = check_check_read(parse_flow_list(k, v)?)?,
+            "check_network" => a.check_network = parse_bool(k, v)?,
+            "check_isolation" => a.check_isolation = parse_isolation(v)?,
             "former_repos" if v == "[]" => a.former_repos = Vec::new(),
             "former_repos" => {
                 return Err(bad(
@@ -1524,6 +1625,9 @@ needs_owner: [release, credentials, delete, new-scope, new-repo]\n\
                 | "dev_may_open_prs"
                 | "daily_digest" => "true",
                 "protected" | "ci_ignore" | "protected_paths" | "check_env" => "[a]",
+                "check_read" => "[/opt/sdk]",
+                "check_network" => "false",
+                "check_isolation" => "sandbox",
                 "former_repos" | "checks" | "rules" => "[]",
                 "ci_mode" => "ci",
                 "check_timeout" => "30m",
@@ -1941,5 +2045,52 @@ needs_owner: [release, credentials, delete, new-scope, new-repo]\n\
         );
         // control: a name that no repo of the initiative has
         assert!(check_former_against_repos(&former, &repos(&["acme/new", "acme/gadgets"])).is_ok());
+    }
+
+    #[test]
+    fn the_sandbox_keys_parse_and_check_read_keeps_the_secrets_out() {
+        let a = parsed(
+            "---\ncheck_isolation: sandbox\ncheck_network: true\ncheck_read: [~/.cargo, /opt/sdk]\n---\n",
+        );
+        assert_eq!(a.check_isolation, Isolation::Sandbox);
+        assert!(a.check_network);
+        assert_eq!(
+            a.check_read,
+            vec!["~/.cargo".to_string(), "/opt/sdk".to_string()]
+        );
+        let d = parsed("---\ninitiative: x\n---\n");
+        assert_eq!(d.check_isolation, Isolation::None);
+        assert!(!d.check_network && d.check_read.is_empty());
+        let block = parsed("---\ncheck_read:\n  - ~/.rustup\n  - /nix/store\n---\n");
+        assert_eq!(
+            block.check_read,
+            vec!["~/.rustup".to_string(), "/nix/store".to_string()]
+        );
+        for (v, want) in [
+            ("check_isolation: container", "not built yet"),
+            ("check_isolation: strong", "is not none or sandbox"),
+            ("check_network: yes", "is not true or false"),
+            ("check_read: [relative/dir]", "not an absolute path"),
+            ("check_read: [/]", "every file of the host user"),
+            ("check_read: [~]", "not an absolute path"),
+            ("check_read: [~/]", "not an absolute path"),
+            ("check_read: [~/.ssh]", "a secret of the host user"),
+            (
+                "check_read: [/home/u/.ssh/keys]",
+                "a secret of the host user",
+            ),
+            ("check_read: [~/.config]", "a secret of the host user"),
+            ("check_read: [~/.config/gh]", "a secret of the host user"),
+            ("check_read: [~/.local/state]", "a secret of the host user"),
+            ("check_read: [~/.gnupg]", "a secret of the host user"),
+            ("check_read: [/opt/../home]", "has a '..'"),
+        ] {
+            let r = parse(&format!("---\n{v}\n---\n")).unwrap_err();
+            assert!(r.message.contains(want), "{v}: {}", r.message);
+        }
+        // a path that only looks near a secret is fine
+        let ok =
+            parsed("---\ncheck_read: [~/.config/rustup, ~/.local/share/x, /srv/ssh-tools]\n---\n");
+        assert_eq!(ok.check_read.len(), 3);
     }
 }
