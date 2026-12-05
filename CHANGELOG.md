@@ -11,6 +11,19 @@ Fixed:
   write and carries every option that the caller did not name, so nothing is lost and nothing is
   refused. The test now checks that (`it_adding_an_option_keeps_item_values_and_a_dropped_option_is_carried_back`).
   The live suite had not run for many releases, so the stale step was not seen.
+- Tests: the live test of the owner commands expected a ticket that the coordinator takes back
+  from a stopped agent in `Ready`. Since 0.6.0 such a ticket goes to `Backlog`, because `Ready`
+  always has an agent (`rules/reassign`); the coordinator's event says so. The test now expects
+  `Backlog`.
+- Tests: two live liveness tests used a heartbeat interval of 10 s, so a window of 20 s
+  between "late" and "dead". Real GitHub calls take seconds each, and one poll can take half a
+  minute, so the agents were late or dead before the test looked. The dead-agent test now uses
+  20 s, writes the heartbeat of the agent right before the assign and waits up to 300 s; the
+  late-agent test uses 30 s and writes the heartbeat of its agent right before its wait. The
+  dead-agent test also expects the returned ticket in `Backlog`. v0.20.2 failed these tests in
+  the same way, so this was no regression of the backend seam. Both tests also counted every
+  ping and pong of the registry issue, also those of earlier versions (174 on the sandbox);
+  they now count only the ones that the test causes.
 
 ## v0.21.0 (2026-12-04)
 

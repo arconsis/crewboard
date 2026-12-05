@@ -1854,7 +1854,8 @@ fn it_heartbeat_pause_resume_stop_and_the_owner_commands() {
     assert!(!liveness_events(&v, "owner-command").is_empty(), "{v}");
     assert_eq!(field_of(&xi, Field::State).as_deref(), Some("active"));
 
-    // owner command: stop, with a ticket In Progress. draining -> coordinator returns it -> left
+    // owner command: stop, with a ticket In Progress. draining -> coordinator returns it to
+    // Backlog -> left
     let o = run(&owner, &["stop", "--agent", &x, "--initiative", "sandbox"]);
     expect_ok(&o, "owner stop");
     let (v, _) = poll_in(&x_dir, &[]);
@@ -1876,7 +1877,9 @@ fn it_heartbeat_pause_resume_stop_and_the_owner_commands() {
             .any(|e| e["body"].as_str().unwrap().contains(&format!("#{t}"))),
         "{vc}"
     );
-    assert_eq!(field_of(&item, Field::Status).as_deref(), Some("Ready"));
+    // a returned ticket has no agent, and Ready always has one (rules/reassign
+    // target_status): it goes back to Backlog
+    assert_eq!(field_of(&item, Field::Status).as_deref(), Some("Backlog"));
     assert_eq!(
         field_of(&item, Field::Agent),
         None,
@@ -1898,9 +1901,10 @@ fn it_heartbeat_pause_resume_stop_and_the_owner_commands() {
 fn it_a_dead_agent_loses_its_ticket_and_the_owner_is_told_once() {
     let _g = it!();
     setup_coordinator();
-    // The interval is 10 s for every process of this test: late after 30 s, dead after 50 s.
-    let env: &[(&str, &str)] = &[("CREWBOARD_TEST_HEARTBEAT_INTERVAL", "10s")];
-    let (c_dir, i) = (dir("c"), 10i64);
+    // The interval is 20 s for every process of this test: late after 60 s, dead after 100 s.
+    // Real GitHub calls take seconds each, so a shorter interval makes y late before the assign.
+    let env: &[(&str, &str)] = &[("CREWBOARD_TEST_HEARTBEAT_INTERVAL", "20s")];
+    let (c_dir, i) = (dir("c"), 20i64);
     let (y_dir, y) = fresh_dev("claude");
     let (z_dir, z) = fresh_dev("hermes");
     let (yi, _zi) = (item_id_of(&y_dir), item_id_of(&z_dir));
@@ -1913,12 +1917,17 @@ fn it_a_dead_agent_loses_its_ticket_and_the_owner_is_told_once() {
         }
     };
     keep_alive(&z_dir);
+    // the registry keeps the pings and pongs of earlier versions: count only new ones
+    let pings_before = count_registry(&c, |b: &str| {
+        b.contains("kind=ping") || b.contains("kind=pong")
+    });
     let t = new_ticket(&mut c, "IT dead agent", true, true);
     let ts = t.to_string();
-    // the commands are slow against a 3 s interval: y heartbeats right before the assign
+    // the commands are slow against the interval: y heartbeats right before the assign, after
+    // the poll of the coordinator (one poll can take half a minute against GitHub)
     keep_alive(&z_dir);
-    expect_ok(&run_env(&y_dir, &["heartbeat"], env), "heartbeat of y");
     let _ = poll_in(&c_dir, env);
+    expect_ok(&run_env(&y_dir, &["heartbeat"], env), "heartbeat of y");
     let o = run_env(&c_dir, &["assign", &ts, "--to", &y], env);
     expect_ok(&o, "assign to the live agent");
     let item = item_of(&mut c, &o);
@@ -1928,7 +1937,7 @@ fn it_a_dead_agent_loses_its_ticket_and_the_owner_is_told_once() {
     // y is silent from here on; z (the control) keeps polling; c polls and looks
     let (mut dead_events, mut dead_at, mut z_events, mut late_events) = (0, None, 0, 0);
     let start = crewboard::clock::now_epoch();
-    while crewboard::clock::now_epoch() - start < 150 && dead_at.is_none() {
+    while crewboard::clock::now_epoch() - start < 300 && dead_at.is_none() {
         // real wait: a poll of the sandbox for a heartbeat age that only real time makes
         std::thread::sleep(std::time::Duration::from_millis(1500));
         keep_alive(&z_dir);
@@ -1961,12 +1970,15 @@ fn it_a_dead_agent_loses_its_ticket_and_the_owner_is_told_once() {
         "dead only after 5 intervals without a heartbeat"
     );
     assert_eq!(
-        count_registry(&c, |b| b.contains("kind=ping") || b.contains("kind=pong")),
+        count_registry(&c, |b: &str| b.contains("kind=ping")
+            || b.contains("kind=pong"))
+            - pings_before,
         0,
         "no ping or pong on the way to dead"
     );
-    // the ticket is back in Ready without an Agent, with a signed notice and its derived reason
-    assert_eq!(field_of(&item, Field::Status).as_deref(), Some("Ready"));
+    // the ticket is back in Backlog without an Agent (Ready always has an agent,
+    // rules/reassign target_status), with a signed notice and its derived reason
+    assert_eq!(field_of(&item, Field::Status).as_deref(), Some("Backlog"));
     assert_eq!(field_of(&item, Field::Agent), None);
     let (tc, _) = feed::issue_comments(
         &c.client,
@@ -2063,10 +2075,16 @@ fn it_a_dead_agent_loses_its_ticket_and_the_owner_is_told_once() {
 fn it_a_late_agent_causes_no_traffic_and_wakes_nobody_but_a_real_message_does() {
     let _g = it!();
     setup_coordinator();
-    let env: &[(&str, &str)] = &[("CREWBOARD_TEST_HEARTBEAT_INTERVAL", "10s")];
+    // 30 s: late after 90 s, dead after 150 s. The window between the two must hold the real
+    // GitHub calls of the steps below (seconds each), so it is a minute wide.
+    let env: &[(&str, &str)] = &[("CREWBOARD_TEST_HEARTBEAT_INTERVAL", "30s")];
     let c_dir = dir("c");
     let (x_dir, x) = fresh_dev("kimi");
     let c = Cleanup::new();
+    // the registry keeps the pings and pongs of earlier versions: count only new ones
+    let pings_before = count_registry(&c, |b: &str| {
+        b.contains("kind=ping") || b.contains("kind=pong")
+    });
     let keep = || {
         for d in [dir("a"), dir("b")] {
             expect_ok(&run_env(&d, &["heartbeat"], env), "heartbeat");
@@ -2085,17 +2103,22 @@ fn it_a_late_agent_causes_no_traffic_and_wakes_nobody_but_a_real_message_does() 
     let _ = poll_in(&x_dir, env);
     let (v, code) = poll_in(&c_dir, env);
     assert_eq!(code, 1, "the drain left events: {v}");
-    // x is silent for 3 intervals and a little more: late (dead only after 5). The coordinator
-    // sends nothing and says nothing.
+    // x heartbeats now, then is silent for 3 intervals and a little more: late (dead only
+    // after 5). The coordinator sends nothing and says nothing.
+    expect_ok(&run_env(&x_dir, &["heartbeat"], env), "heartbeat of x");
     // real wait: lateness is judged by the board's own timestamps (an ignored sandbox test)
-    std::thread::sleep(std::time::Duration::from_secs(32));
+    std::thread::sleep(std::time::Duration::from_secs(95));
     keep();
     let o = run_env(&c_dir, &["poll", "--quiet"], env);
     if o.code != 1 {
         let (v, _) = poll_in(&c_dir, env);
         panic!("a late agent is no event for the coordinator: {v}");
     }
-    let traffic = || count_registry(&c, |b| b.contains("kind=ping") || b.contains("kind=pong"));
+    let traffic = || {
+        count_registry(&c, |b: &str| {
+            b.contains("kind=ping") || b.contains("kind=pong")
+        }) - pings_before
+    };
     assert_eq!(traffic(), 0, "a late agent is not pinged");
     // x's watch heartbeats; it prints no event block and exits 1
     let w = run_env(
