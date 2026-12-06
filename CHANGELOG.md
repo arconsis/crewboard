@@ -2,7 +2,10 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.24.1 (2026-12-06)
+
+A patch release. Sandboxed checks now find a toolchain under the home (rustup, cargo), and
+`update` names a full disk as the cause of a failed write. Run `crewboard update` on every host.
 
 Fixed:
 
