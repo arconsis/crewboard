@@ -352,7 +352,8 @@ protected_paths: [Makefile]
    [A check that must pass more than once](#a-check-that-must-pass-more-than-once).
    With `check_isolation: sandbox` the check runs under the sandbox of the OS (Linux: Landlock; macOS: `sandbox-exec` with a profile that crewboard writes):
    the work tree is a clone without hardlinks, `HOME` and `TMPDIR` are an empty temp dir of the
-   run, reads are allowed only for the system paths, the directories of `PATH` and
+   run (with a link for each `check_read` path that starts with `~/`, at the same place below
+   that dir), reads are allowed only for the system paths, the directories of `PATH` and
    `check_read`, writes only in the work tree and the temp dir, and TCP only with
    `check_network: true`. On macOS the profile also denies the keychain service. On a host that cannot give that level no check starts, and the run
    ends with `check-not-run` ([sandboxed checks](../proposals/sandboxed-checks.md)).

@@ -493,7 +493,11 @@ check_read: [~/.cargo, ~/.rustup]   # a toolchain or a cache that a check reads
 ```
 
 The check then reads only the system paths, the directories of `PATH` and `check_read`, and
-writes only in its own clone and an empty temp dir (its `HOME`). The config and state dirs of
+writes only in its own clone and an empty temp dir (its `HOME`). For each `check_read` path that
+starts with `~/`, that `HOME` has a link to the real path, so a tool that finds its data from
+`HOME` (rustup, cargo, a package manager) finds it; the link allows reads only. A Rust project
+needs `check_read: [~/.cargo, ~/.rustup]` for this; with the network off, the crates must be in
+`~/.cargo` already (one build outside the sandbox, or `cargo fetch`). The config and state dirs of
 crewboard, `~/.ssh`, `~/.gnupg` and the login of `gh` stay out of reach; on macOS the keychain
 too. Linux uses Landlock (kernel 5.13 or newer; TCP off needs 6.7) and needs crewboard 0.23.0.
 macOS uses `/usr/bin/sandbox-exec` and needs crewboard 0.24.0. Apple marks `sandbox-exec` as

@@ -6,6 +6,12 @@ This file lists the changes of crewboard, one section for each release.
 
 Fixed:
 
+- Sandboxed checks: a toolchain under the home (rustup, cargo) was not found, because the check
+  gets an empty `HOME`; `check_read: [~/.rustup]` allowed the read, but the tool looked in the
+  empty dir. Now that `HOME` has a link for each `check_read` path that starts with `~/`, at the
+  same place. Measured: `cargo test --locked` of a Rust workspace passes in the sandbox on macOS
+  and on Linux with `check_read: [~/.cargo, ~/.rustup]` and the network off.
+
 - `update`: a failed write in the dir of the binary always gave the hint "run as the owner".
   The hint now follows the cause: a full disk asks to free space, a denied write names the
   owner, and any other error names the dir.

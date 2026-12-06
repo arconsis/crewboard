@@ -962,12 +962,56 @@ fn confine_for(job: &Job<'_>, tree: &Path, log_dir: &Path, tree_name: &str) -> C
         &denied,
     )
     .map_err(|e| not_run(format!("check_isolation: sandbox: {e}")))?;
+    if let Some(h) = home.as_deref() {
+        link_home_paths(&job.sandbox, h, &tmp)
+            .map_err(|e| not_run(format!("check_isolation: sandbox: {e}")))?;
+    }
     let prepared = crate::sandbox::Prepared::new(&policy).map_err(|e| {
         not_run(format!(
             "check_isolation: sandbox, and this host cannot give it: {e}. No check ran; the owner or the host setup repairs it, not the dev"
         ))
     })?;
     Ok(Confined { tmp, prepared })
+}
+
+/// The paths of `check_read` below the home (`~/.rustup` gives `.rustup`), as paths relative to
+/// the home. Pure.
+fn home_relative(read: &[String]) -> Vec<&str> {
+    read.iter()
+        .filter_map(|r| r.strip_prefix("~/"))
+        .map(|r| r.trim_end_matches('/'))
+        .filter(|r| !r.is_empty())
+        .collect()
+}
+
+/// In the empty `HOME` of a sandboxed check, a link for each `check_read` path below the home of
+/// the host user, at the same place: a tool that finds its data from `HOME` (rustup, cargo, a
+/// package manager) finds it there. The sandbox still allows only reads of the target. A path
+/// that does not exist on this host gets no link.
+fn link_home_paths(rule: &SandboxRule<'_>, home: &Path, tmp: &Path) -> Result<(), String> {
+    for rest in home_relative(rule.read) {
+        let target = home.join(rest);
+        if !target.exists() {
+            continue;
+        }
+        let link = tmp.join(rest);
+        if let Some(parent) = link.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+        if link.symlink_metadata().is_ok() {
+            continue;
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).map_err(|e| {
+            format!(
+                "cannot link {} to {}: {e}",
+                link.display(),
+                target.display()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// The sandbox of the runs of one work tree.
@@ -1652,5 +1696,46 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("check_read names /home"), "{e}");
+    }
+
+    #[test]
+    fn the_home_paths_of_check_read_are_linked_into_the_empty_home() {
+        let read = [
+            "~/.rustup".to_string(),
+            "~/.cargo/".to_string(),
+            "/opt/sdk".to_string(),
+            "~/".to_string(),
+            "~/.local/share/x".to_string(),
+        ];
+        assert_eq!(
+            home_relative(&read),
+            vec![".rustup", ".cargo", ".local/share/x"]
+        );
+        let base = tempfile::tempdir().unwrap();
+        let home = base.path().join("home");
+        let tmp = base.path().join("tmp");
+        std::fs::create_dir_all(home.join(".rustup")).unwrap();
+        std::fs::create_dir_all(home.join(".local/share/x")).unwrap();
+        std::fs::create_dir_all(&tmp).unwrap();
+        let rule = SandboxRule {
+            level: crate::authority::Isolation::Sandbox,
+            network: false,
+            read: &read,
+        };
+        link_home_paths(&rule, &home, &tmp).unwrap();
+        // a second run of a check finds the links in place
+        link_home_paths(&rule, &home, &tmp).unwrap();
+        if cfg!(unix) {
+            assert_eq!(
+                std::fs::read_link(tmp.join(".rustup")).unwrap(),
+                home.join(".rustup")
+            );
+            assert_eq!(
+                std::fs::read_link(tmp.join(".local/share/x")).unwrap(),
+                home.join(".local/share/x")
+            );
+        }
+        // ~/.cargo does not exist on this host: no link
+        assert!(tmp.join(".cargo").symlink_metadata().is_err());
     }
 }
