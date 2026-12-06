@@ -192,7 +192,7 @@ a release:
 - `crewboard-X.Y.Z-1.x86_64.rpm` and `crewboard-X.Y.Z-1.aarch64.rpm` (Fedora, RHEL and similar);
 - `SHA256SUMS`, with one line for each tarball and package.
 
-After the release, the job `homebrew-tap` (`.github/workflows/homebrew-tap.yml`) writes the
+After the release, the job `homebrew-tap` starts `.github/workflows/homebrew-tap.yml`, which writes the
 Homebrew formula of the new version to `arconsis/homebrew-tap`, for
 `brew install arconsis/tap/crewboard`.
 

@@ -14,9 +14,9 @@ name: release
 # GitHub-hosted runner in the public repo. If the macOS job fails, build.yml skips the checksum
 # job and no release is created: rerun the failed jobs. A release with Linux tarballs only is
 # created as a draft, and scripts/maintainer/release-macos.sh adds the macOS assets and publishes it.
-# After the release, the job homebrew-tap (homebrew-tap.yml) writes Formula/crewboard.rb to the
-# tap repository (scripts/maintainer/brew-formula.sh). It needs the secret HOMEBREW_TAP_TOKEN;
-# without it the job only prints a notice (CONTRIBUTING.md, "Linux packages and the Homebrew tap").
+# After the release, the job homebrew-tap starts homebrew-tap.yml, which writes
+# Formula/crewboard.rb to the tap repository (scripts/maintainer/brew-formula.sh) with the secret
+# HOMEBREW_TAP_TOKEN (CONTRIBUTING.md, "Linux packages and the Homebrew tap").
 
 on:
   push:
@@ -172,16 +172,32 @@ jobs:
           fi
           gh release view "$TAG" --repo "$REPO" --json assets,isDraft --jq '{draft: .isDraft, assets: [.assets[].name]}'
 
-  # The Homebrew formula of the published release (homebrew-tap.yml). It runs after the release
-  # job, so a failure fails only this job and never the release. The token is a secret of the
-  # environment homebrew-tap, which the called job names: no secret is passed from here. Without
-  # it the job prints a notice and succeeds.
+  # The Homebrew formula of the published release. A workflow that this file calls does not get
+  # the secret of the environment homebrew-tap: the releases 0.19.0 to 0.24.1 left the formula at
+  # 0.18.1, with a green job and a notice. So this job starts homebrew-tap.yml as a run of its own
+  # on main, the path that reads the secret; that run fails when the secret is missing. It runs
+  # after the release job, so a failure fails only this job and never the release. A draft
+  # (Linux only) starts nothing: release-macos.sh publishes it and names the start by hand.
   homebrew-tap:
     name: homebrew tap
     needs: [release]
+    runs-on: ubuntu-22.04
     permissions:
+      actions: write
       contents: read
-    uses: ./.github/workflows/homebrew-tap.yml
-    with:
-      tag: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
-      called: true
+    steps:
+      - name: Start homebrew-tap.yml for the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: |
+          printf '%s\n' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || { echo "::error::tag '$TAG' is not vX.Y.Z"; exit 1; }
+          # this read-only token cannot see a draft: a draft and a missing release look the same
+          draft=$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft 2>/dev/null || echo missing)
+          if [ "$draft" != false ]; then
+            echo "::notice::release $TAG is not published (draft: $draft): start homebrew-tap.yml after release-macos.sh has published it"
+            exit 0
+          fi
+          gh workflow run homebrew-tap.yml --repo "$REPO" --ref main -f tag="$TAG"
+          echo "started homebrew-tap.yml on main for $TAG"

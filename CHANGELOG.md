@@ -2,6 +2,16 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Fixed:
+
+- Release: the Homebrew formula stayed at 0.18.1 from 0.19.0 to 0.24.1. `release.yml` called
+  `homebrew-tap.yml`, and a called workflow does not get the secret of its environment, so the
+  job printed a notice and ended green. `release.yml` now starts the tap workflow as a run of its
+  own on `main`, and that run fails when the secret is missing. The formula of 0.24.1 was written
+  by a start by hand.
+
 ## v0.24.1 (2026-12-06)
 
 A patch release. Sandboxed checks now find a toolchain under the home (rustup, cargo), and

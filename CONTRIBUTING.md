@@ -221,12 +221,13 @@ assets include the packages.
 The build of a tag needs `scripts/maintainer/linux-packages.sh` in the tree of that tag, so
 `release.yml` cannot rebuild a tag from before the packages (v0.16.0 and older).
 
-The workflow `homebrew-tap.yml` writes the Homebrew formula. `release.yml` calls it after the
-release is published, and a maintainer can start it for an existing release. It runs
+The workflow `homebrew-tap.yml` writes the Homebrew formula. `release.yml` starts it as a run of
+its own on `main` after the release is published (a called workflow does not get the secret of
+its environment), and a maintainer can start it for an existing release. It runs
 `scripts/maintainer/brew-formula.sh <X.Y.Z> SHA256SUMS` with the `SHA256SUMS` of the release and
 pushes `Formula/crewboard.rb` to `arconsis/homebrew-tap` (branch `main`, commit
 `crewboard <X.Y.Z>`). Users then run `brew install arconsis/tap/crewboard`. Without the secret
-`HOMEBREW_TAP_TOKEN` it prints a notice and pushes nothing. A start by hand for a tag without a
+`HOMEBREW_TAP_TOKEN` the run fails and pushes nothing. A start by hand for a tag without a
 published release fails. It never replaces the formula of a
 newer version. A failure does not change the release: fix the cause and start the workflow
 again. Runs of the workflow wait for each other, so two releases do not race; only a push to
