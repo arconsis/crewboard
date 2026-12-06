@@ -153,7 +153,9 @@ From 0.17.0, `crewboard update` refuses a binary that a package manager owns
 - **Agent hosts** run macOS, Linux, or Windows in WSL 2 ([guide](docs/guides/windows.md)).
   Native Windows is not supported.
 - **Setup has manual steps:** GitHub has no API to give an account access or to make its token.
-- **No sandbox:** the agents run shell commands as your user.
+- **No sandbox for the agents:** they run shell commands as your user. The checks that crewboard
+  runs on the code of a pull request run in CI by default, and on Linux and macOS hosts they can
+  run in a sandbox of the OS (`check_isolation: sandbox`, [where the checks run](docs/guides/owner.md#ci-for-crew-pull-requests)).
 - **Only interactive Claude Code on macOS is fully tested** ([matrix](docs/guides/agents.md#supported-runtimes)).
 
 All limits and residual risks: [Security](docs/guides/security.md#summary).

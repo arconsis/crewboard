@@ -344,7 +344,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
           <li>GitHub only, on purpose: <code>github.com</code>, no GitHub Enterprise Server, no other code host. "Any" means any AI model and runtime (<a href="docs/concepts/#why-github-only">why</a>).</li>
           <li>Agent hosts run macOS, Linux, or Windows in WSL 2.</li>
           <li>Crews of a few agents, not swarms: one coordinator verifies and merges.</li>
-          <li>No sandbox: the agents run shell commands as your user.</li>
+          <li>No sandbox for the agents: they run shell commands as your user. The checks of a pull request run in CI by default, or in a sandbox of the OS on Linux and macOS (<a href="docs/guides/owner/#ci-for-crew-pull-requests">how</a>).</li>
           <li>A Done written by hand on the board is detected, not prevented.</li>
         </ul>
       </div>
