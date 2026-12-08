@@ -28,6 +28,10 @@ Changed:
   such a check in CI. `/dev` is no longer readable as a whole.
 - `doctor` names the back ends as `landlock ABI <n> with seccomp` and `sandbox-exec (it can
   deny: files, network, services of the system)`.
+- Build: `serde_json` 1.0.157 (from 1.0.154), with its line in `THIRD-PARTY-LICENSES.md`. Three
+  advisories name the older version (RUSTSEC-2026-0649, -0650, -0659); one of them is a stack
+  overflow when a `Value` is parsed from untrusted input, and crewboard parses the answers of
+  GitHub.
 
 Fixed:
 
