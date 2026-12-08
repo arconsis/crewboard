@@ -133,7 +133,8 @@ crewboard cannot remove these risks. Plan for them.
   release cannot be changed. `crewboard update` checks the build attestation of its download
   when the host has `gh` 2.49 or newer: the file must be built by the release workflow at the
   tag. A stolen admin token of the crewboard repository can still publish a bad release under a
-  new version; a host without `gh` checks only the checksum, which comes from the same release;
+  new version; a host without `gh`, or where `gh` has no login, checks only the checksum, which comes from
+  the same release;
   and `install.sh` never checks the attestation ([Install](install.md)). Pin a version
   (`update --release vX.Y.Z`) on hosts where you want to read the release notes first.
 - **A bad agent that is approved.** A valid signature proves who wrote a message, not that it is
