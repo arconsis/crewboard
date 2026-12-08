@@ -186,8 +186,10 @@ pub(super) fn local_gate_for_verify(
 }
 
 /// With `check_isolation: sandbox`, a local gate that the tool wrote (`tool-run ...`) counts
-/// only when it names its sandbox (`; isolation sandbox(...)`): a binary older than the key
-/// ignores it and runs the checks as the host user, and its line has no such clause
+/// only when it names its sandbox (`; isolation sandbox(...)`) and the sandbox is of the
+/// generation of this binary ([`crate::sandbox::GENERATION`]): a binary older than the key
+/// ignores it and runs the checks as the host user, and its line has no such clause; a binary
+/// of 0.23.0 to 0.24.1 ran them in a sandbox that a check could leave
 /// (docs/design/proposals/sandboxed-checks.md). A typed line is the coordinator's claim, as
 /// always, and is not judged here. `None`: the line counts. Pure.
 pub(crate) fn isolation_missing(
@@ -198,12 +200,20 @@ pub(crate) fn isolation_missing(
         return None;
     }
     let run = crate::protocol::acts::parse_tool_run(coordinator_line.trim())?;
-    if run.isolation.is_some() {
-        return None;
+    if let Some(words) = run.isolation.as_deref() {
+        if crate::sandbox::generation_of(words) >= crate::sandbox::GENERATION {
+            return None;
+        }
+        return Some(Refusal::new(
+            ids::LOCAL_GATE_MISSING,
+            format!(
+                "AUTHORITY.md asks for check_isolation: sandbox, and the coordinator's tool-run line names a sandbox of an older generation (`{words}`): crewboard 0.23.0 to 0.24.1 ran the checks in a sandbox that a check could leave. Run `crewboard verify <ticket> --run-check <name>` again with crewboard 0.24.2 or newer"
+            ),
+        ));
     }
     Some(Refusal::new(
         ids::LOCAL_GATE_MISSING,
-        "AUTHORITY.md asks for check_isolation: sandbox, and the coordinator's tool-run line names no sandbox (no `isolation sandbox(...)` clause): its checks ran as the host user, by a binary older than the key or on a host without a back end. Run `crewboard verify <ticket> --run-check <name>` again on a Linux host with crewboard 0.23.0 or newer, or on a Mac with 0.24.0 or newer",
+        "AUTHORITY.md asks for check_isolation: sandbox, and the coordinator's tool-run line names no sandbox (no `isolation sandbox(...)` clause): its checks ran as the host user, by a binary older than the key or on a host without a back end. Run `crewboard verify <ticket> --run-check <name>` again on a Linux or macOS host with crewboard 0.24.2 or newer",
     ))
 }
 
@@ -421,10 +431,12 @@ mod tests {
     fn with_a_sandbox_key_a_tool_run_line_counts_only_with_its_isolation_clause() {
         use crate::authority::Isolation;
         let plain = "tool-run host-a: tests rc=0 3s; clean checkout of fedcba987654; logs /s/x";
-        let boxed = "tool-run host-a: tests rc=0 3s; isolation sandbox(landlock 8, TCP off); clean checkout of fedcba987654; logs /s/x";
+        let boxed = "tool-run host-a: tests rc=0 3s; isolation sandbox(gen 2, landlock 8 + seccomp, network off); clean checkout of fedcba987654; logs /s/x";
+        let old = "tool-run host-a: tests rc=0 3s; isolation sandbox(landlock 8, TCP off); clean checkout of fedcba987654; logs /s/x";
+        let old_mac = "tool-run host-a: tests rc=0 3s; isolation sandbox(seatbelt, network off); clean checkout of fedcba987654; logs /s/x";
         let typed = "host-a: make test rc=0, log /tmp/x";
         // without the key every line counts as before
-        for l in [plain, boxed, typed] {
+        for l in [plain, boxed, old, old_mac, typed] {
             assert_eq!(isolation_missing(Isolation::None, l), None, "{l}");
         }
         // with the key: the tool line without the clause is refused, with it it counts
@@ -432,6 +444,13 @@ mod tests {
         assert_eq!(r.rule, ids::LOCAL_GATE_MISSING);
         assert!(r.message.contains("names no sandbox"), "{}", r.message);
         assert_eq!(isolation_missing(Isolation::Sandbox, boxed), None);
+        // a line of 0.23.0 to 0.24.1 names a sandbox that a check could leave: it does not count
+        for l in [old, old_mac] {
+            let r = isolation_missing(Isolation::Sandbox, l).unwrap();
+            assert_eq!(r.rule, ids::LOCAL_GATE_MISSING);
+            assert!(r.message.contains("older generation"), "{}", r.message);
+            assert!(r.message.contains("0.24.2"), "{}", r.message);
+        }
         // a typed line is the coordinator's claim and is not judged here
         assert_eq!(isolation_missing(Isolation::Sandbox, typed), None);
     }

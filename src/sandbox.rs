@@ -14,6 +14,35 @@
 //! Both deny reads by default: a path that no rule names cannot be read, so the config dir and
 //! the state dir of crewboard, `~/.ssh` and the login of `gh` stay out of reach unless a rule
 //! names them, and [`clear_of`] keeps them out of the rules.
+//!
+//! A file rule alone is not a sandbox: a process of the host user outside it will run a command
+//! for whoever can talk to it. So both back ends also close those ways out ([`GENERATION`]):
+//!
+//! - Linux: a seccomp filter ([`socket_filter`]) denies every Unix socket, because Landlock does
+//!   not control a connect to one (the service manager of the user, a container daemon, a key
+//!   agent), and every IP socket without `check_network`.
+//! - macOS: the profile denies everything by default. A check may look up only the services of
+//!   [`SEATBELT_SERVICES`], so it cannot start a program through LaunchServices or launchd, send
+//!   an Apple Event, or read the pasteboard, the keychain or a preference; a Unix socket is
+//!   allowed only below its own dirs.
+//! - Both: no rule names a terminal (a write to one can type a command into it).
+
+/// The generation of the sandbox rules. The words of a verify line start with it
+/// (`gen 2, ...`), so a reader can tell which rules a check ran under. Generation 1 (crewboard
+/// 0.23.0 to 0.24.1, no `gen` word) had ways out: on macOS a service of the system started a
+/// program of the check outside the sandbox, on Linux a Unix socket of the host user did.
+/// Generation 2 denies the services and the sockets.
+pub const GENERATION: u32 = 2;
+
+/// The generation that the words of an isolation clause name: `gen <n>, ...` is `n`, and words
+/// without it are generation 1. Pure.
+pub fn generation_of(words: &str) -> u32 {
+    words
+        .strip_prefix("gen ")
+        .and_then(|rest| rest.split([',', ' ']).next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(1)
+}
 
 /// What this host can give a check, from a local probe with no network call.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,16 +70,18 @@ impl Backend {
     pub fn describe(&self) -> String {
         match self {
             Backend::Landlock { abi } => {
-                let mut can = vec!["files"];
-                if *abi >= 4 {
-                    can.push("TCP");
-                }
+                let mut can = vec!["files", "sockets"];
                 if *abi >= 6 {
                     can.push("signals");
                 }
-                format!("landlock ABI {abi} (it can deny: {})", can.join(", "))
+                format!(
+                    "landlock ABI {abi} with seccomp (it can deny: {})",
+                    can.join(", ")
+                )
             }
-            Backend::Seatbelt => "sandbox-exec (it can deny: files, network, keychain)".into(),
+            Backend::Seatbelt => {
+                "sandbox-exec (it can deny: files, network, services of the system)".into()
+            }
             Backend::None(why) => format!("none ({why})"),
         }
     }
@@ -215,8 +246,9 @@ pub fn system_read_paths() -> Vec<std::path::PathBuf> {
 }
 
 /// The system paths that every check may read on `os`: programs, libraries, certificates, the
-/// configuration of the system, the devices and the kernel views. None of them holds a file of
-/// a user. macOS names the real paths (`/etc` is a link to `/private/etc`), because Seatbelt
+/// configuration of the system and the kernel views. None of them holds a file of a user. `/dev`
+/// is not one of them: it holds the terminals of the user, and a write to a terminal can type a
+/// command into it. Each back end allows the few device files that a program needs. macOS names the real paths (`/etc` is a link to `/private/etc`), because Seatbelt
 /// matches the path after its links. Pure.
 pub fn system_read_paths_of(os: &str) -> Vec<std::path::PathBuf> {
     let paths: &[&str] = if os == "macos" {
@@ -232,12 +264,11 @@ pub fn system_read_paths_of(os: &str) -> Vec<std::path::PathBuf> {
             "/private/etc",
             "/private/var/db/timezone",
             "/private/var/select",
-            "/dev",
         ]
     } else {
         &[
             "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix",
-            "/proc", "/sys", "/dev",
+            "/proc", "/sys",
         ]
     };
     paths.iter().map(std::path::PathBuf::from).collect()
@@ -257,13 +288,50 @@ pub fn sb_string(p: &std::path::Path) -> Option<String> {
     ))
 }
 
-/// The Seatbelt profile of `policy`. Of the rules for the same operation, the last one that
-/// matches wins; a rule for `file-read-data` is not changed by a later rule for `file-read*`,
-/// so every rule names the same operations. The order is: deny every read of file content and
-/// every write; allow the reads of `read`; deny the paths of `denied` (also when a read path
-/// holds them); allow reads and writes in `write` and of the device files; then the network and
-/// the keychain. `xcrun` (behind `/usr/bin/git` and
-/// others) keeps one cache file in the temp dir of the user; it may use that file only. Pure.
+/// The services of the system that a check may look up on macOS: the names of users and groups,
+/// notifications, the log, the temp dir of the user and the check of a TLS certificate. Every
+/// other service is denied. That closes the ways out of the sandbox that a service gives: start
+/// a program (LaunchServices, launchd), send an Apple Event, read the pasteboard, write a
+/// preference, read the keychain.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "used by the macOS back end and the tests")
+)]
+pub const SEATBELT_SERVICES: &[&str] = &[
+    "com.apple.system.opendirectoryd.libinfo",
+    "com.apple.system.opendirectoryd.membership",
+    "com.apple.system.notification_center",
+    "com.apple.system.logger",
+    "com.apple.logd",
+    "com.apple.bsd.dirhelper",
+    "com.apple.trustd",
+    "com.apple.trustd.agent",
+    "com.apple.TrustEvaluationAgent",
+];
+
+/// The services that a check may also look up with `check_network: true`: the network
+/// configuration and the name lookup.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "used by the macOS back end and the tests")
+)]
+pub const SEATBELT_NET_SERVICES: &[&str] = &[
+    "com.apple.SystemConfiguration.configd",
+    "com.apple.SystemConfiguration.DNSConfiguration",
+    "com.apple.dnssd.service",
+    "com.apple.networkd",
+];
+
+/// The Seatbelt profile of `policy`. It denies everything and then allows what a build or a
+/// test needs: to start and signal its own processes, to read the listed paths, to read and
+/// write its work tree and temp dir, and to look up the services of [`SEATBELT_SERVICES`]. A
+/// Unix socket is allowed only below a write path, so the sockets of the host user (an SSH
+/// agent, a container daemon) stay out of reach; IP sockets only with `network`. No rule names a
+/// terminal. Of the rules for the same operation the last one that matches wins, and a rule for
+/// `file-read-data` is not changed by a later rule for `file-read*`, so every file rule names
+/// the same operations: the reads of `read`, then the deny of `denied` (also when a read path
+/// holds them), then `write`. `xcrun` (behind `/usr/bin/git` and others) keeps one cache file in
+/// the temp dir of the user; it may use that file only. Pure.
 #[cfg_attr(
     not(target_os = "macos"),
     allow(dead_code, reason = "used by the macOS back end and the tests")
@@ -276,8 +344,16 @@ pub fn seatbelt_profile(policy: &Policy) -> String {
             .map(|s| format!(" ({kind} {s})"))
             .collect()
     };
-    let mut out = String::from("(version 1)\n(allow default)\n");
-    out.push_str("(deny file-read-data)\n(deny file-write*)\n");
+    let services = |names: &[&str]| -> String {
+        names
+            .iter()
+            .map(|n| format!(" (global-name \"{n}\")"))
+            .collect()
+    };
+    let mut out = String::from("(version 1)\n(deny default)\n");
+    out.push_str(
+        "(allow process-fork)\n(allow process-exec*)\n(allow signal (target same-sandbox))\n(allow process-info* (target same-sandbox))\n(allow sysctl-read)\n(allow ipc-posix-sem)\n(allow file-read-metadata)\n(allow file-map-executable)\n",
+    );
     out.push_str(&format!(
         "(allow file-read-data (literal \"/\"){})\n",
         rules("subpath", &policy.read)
@@ -289,18 +365,111 @@ pub fn seatbelt_profile(policy: &Policy) -> String {
         ));
     }
     out.push_str(&format!(
-        "(allow file-read-data file-write*{})\n",
+        "(allow file-read-data file-write* file-ioctl{})\n",
         rules("subpath", &policy.write)
     ));
     out.push_str(
-        "(allow file-read-data file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\") (regex #\"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db\"))\n",
+        "(allow file-read-data file-write* file-ioctl (literal \"/dev/null\") (literal \"/dev/zero\") (regex #\"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db\"))\n(allow file-read-data (literal \"/dev/random\") (literal \"/dev/urandom\") (literal \"/dev/dtracehelper\"))\n(allow file-write-data (literal \"/dev/dtracehelper\"))\n",
     );
-    if !policy.network {
-        out.push_str(
-            "(deny network*)\n(allow network* (local unix-socket) (remote unix-socket))\n",
-        );
+    out.push_str(&format!(
+        "(allow mach-lookup{})\n",
+        services(SEATBELT_SERVICES)
+    ));
+    for w in policy.write.iter().filter_map(|p| sb_string(p)) {
+        out.push_str(&format!(
+            "(allow network* (local unix-socket (subpath {w})) (remote unix-socket (subpath {w})))\n"
+        ));
     }
-    out.push_str("(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\"))\n");
+    if policy.network {
+        out.push_str(
+            "(allow network-outbound (remote ip))\n(allow network-inbound (local ip))\n(allow network-bind (local ip))\n(allow system-socket)\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n",
+        );
+        out.push_str(&format!(
+            "(allow mach-lookup{})\n",
+            services(SEATBELT_NET_SERVICES)
+        ));
+    }
+    out
+}
+
+/// One instruction of a seccomp filter (classic BPF): the code, the two jump offsets and the
+/// constant, as `struct sock_filter` of the kernel has them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct BpfInsn {
+    pub code: u16,
+    pub jt: u8,
+    pub jf: u8,
+    pub k: u32,
+}
+
+/// What the filter answers for a syscall that it denies: the error `EACCES`.
+pub const SECCOMP_DENY: u32 = 0x0005_0000 | 13;
+/// What the filter answers for a syscall that it lets through.
+pub const SECCOMP_ALLOW: u32 = 0x7fff_0000;
+
+/// The socket families that a check may create on Linux: IPv4, IPv6 and netlink (the name
+/// lookup reads the interfaces through it) with `network`, else none. `AF_UNIX` is never one of
+/// them: Landlock does not control a connect to a Unix socket, and the sockets of the host user
+/// (the service manager, a container daemon, a key agent) run commands or sign for it. Pure.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "used by the Linux back end and the tests")
+)]
+pub fn socket_families(network: bool) -> Vec<u32> {
+    if network { vec![2, 10, 16] } else { Vec::new() }
+}
+
+/// The seccomp filter of a sandboxed check on Linux. It lets every syscall through but three
+/// groups: every syscall of another architecture than `arch` (and of the x32 table with
+/// `x32`), `io_uring_setup` (a ring can create a socket without the `socket` syscall), and
+/// `socket` for a family that is not in `families`. A socket pair (`socketpair`) stays, it has
+/// no address. The layout of the data that the filter reads: the syscall number at offset 0,
+/// the architecture at 4, the low half of the first argument at 16. Pure.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "used by the Linux back end and the tests")
+)]
+pub fn socket_filter(
+    arch: u32,
+    sys_socket: u32,
+    sys_io_uring_setup: u32,
+    x32: bool,
+    families: &[u32],
+) -> Vec<BpfInsn> {
+    const LD: u16 = 0x20; // load a 32-bit word at an absolute offset
+    const JEQ: u16 = 0x15;
+    const JGE: u16 = 0x35;
+    const RET: u16 = 0x06;
+    // The tail is: [.., RET deny, RET allow]. Each jump names its target from the end.
+    let n_x32 = usize::from(x32);
+    let len = 4 + n_x32 + 3 + families.len() + 2;
+    let deny = len - 2;
+    let allow = len - 1;
+    let mut out: Vec<BpfInsn> = Vec::with_capacity(len);
+    let to = |from: usize, target: usize| -> u8 { (target - from - 1) as u8 };
+    let insn = |code: u16, jt: u8, jf: u8, k: u32| BpfInsn { code, jt, jf, k };
+    out.push(insn(LD, 0, 0, 4));
+    // the architecture of this build: go on; any other: deny
+    out.push(insn(JEQ, 1, 0, arch));
+    out.push(insn(RET, 0, 0, SECCOMP_DENY));
+    out.push(insn(LD, 0, 0, 0));
+    if x32 {
+        let i = out.len();
+        out.push(insn(JGE, to(i, deny), 0, 0x4000_0000));
+    }
+    let i = out.len();
+    out.push(insn(JEQ, to(i, deny), 0, sys_io_uring_setup));
+    let i = out.len();
+    out.push(insn(JEQ, 0, to(i, allow), sys_socket));
+    out.push(insn(LD, 0, 0, 16));
+    for f in families {
+        let i = out.len();
+        out.push(insn(JEQ, to(i, allow), 0, *f));
+    }
+    out.push(insn(RET, 0, 0, SECCOMP_DENY));
+    out.push(insn(RET, 0, 0, SECCOMP_ALLOW));
+    debug_assert_eq!(out.len(), len);
     out
 }
 
@@ -329,6 +498,8 @@ pub fn path_dirs(path_var: &str, denied: &[std::path::PathBuf]) -> Vec<std::path
 pub struct Prepared {
     #[cfg(target_os = "linux")]
     ruleset: std::os::fd::OwnedFd,
+    #[cfg(target_os = "linux")]
+    filter: Vec<BpfInsn>,
     #[cfg(target_os = "macos")]
     profile: String,
     /// The words for the verify line and `doctor`, for example `landlock 8`.
@@ -344,7 +515,8 @@ impl Prepared {
     }
 
     /// Confine the child of `cmd` before its `exec` (Linux: no new privileges, then the rule
-    /// set; macOS: nothing, see [`Prepared::wrap`]). The caller calls both.
+    /// set of Landlock, then the socket filter; macOS: nothing, see [`Prepared::wrap`]). The
+    /// caller calls both.
     pub fn confine(&self, cmd: &mut std::process::Command) {
         confine_os(self, cmd);
     }
@@ -420,11 +592,7 @@ fn prepare_os(policy: &Policy) -> Result<Prepared, String> {
         Backend::None(why) => return Err(why),
         Backend::Seatbelt => return Err("sandbox-exec exists only on macOS".into()),
     };
-    if !policy.network && abi < ABI_TCP {
-        return Err(format!(
-            "landlock ABI {abi} cannot deny TCP (ABI {ABI_TCP}, Linux 6.7, is needed); the owner sets check_network: true, or the host gets a newer kernel"
-        ));
-    }
+    let filter = linux_filter(policy.network)?;
     let fs = fs_rights_of(abi);
     let net: u64 = if !policy.network { 1 | 2 } else { 0 };
     // ABI 6: deny abstract unix sockets and signals to processes outside the sandbox
@@ -503,15 +671,58 @@ fn prepare_os(policy: &Policy) -> Result<Prepared, String> {
     for p in &policy.write {
         add(p, fs)?;
     }
-    // the device files that every program writes or reads
-    for p in ["/dev/null", "/dev/zero", "/dev/full", "/dev/tty"] {
+    // the device files that every program writes or reads; no terminal is one of them
+    for p in ["/dev/null", "/dev/zero", "/dev/full"] {
         add(std::path::Path::new(p), FS_READ | 2 | (1 << 14))?;
     }
-    let net_word = if policy.network { "TCP on" } else { "TCP off" };
+    for p in ["/dev/random", "/dev/urandom"] {
+        add(std::path::Path::new(p), FS_READ)?;
+    }
+    // With the network: the file that `/etc/resolv.conf` links to. On a host with
+    // systemd-resolved it is in `/run`, which no rule names, and a name lookup fails without it.
+    if policy.network
+        && let Ok(real) = std::fs::canonicalize("/etc/resolv.conf")
+        && real.is_file()
+    {
+        add(&real, FS_READ)?;
+    }
+    let net_word = if policy.network {
+        "network on"
+    } else {
+        "network off"
+    };
     Ok(Prepared {
         ruleset,
-        label: format!("landlock {abi}, {net_word}"),
+        filter,
+        label: format!("gen {GENERATION}, landlock {abi} + seccomp, {net_word}"),
     })
+}
+
+/// The socket filter of this host, or the reason why it cannot have one (no seccomp in the
+/// kernel, or a CPU type whose syscall numbers this build does not know).
+#[cfg(target_os = "linux")]
+fn linux_filter(network: bool) -> Result<Vec<BpfInsn>, String> {
+    // SAFETY: PR_GET_SECCOMP reads the mode of this process and changes nothing.
+    if unsafe { libc::prctl(libc::PR_GET_SECCOMP) } < 0 {
+        return Err("seccomp: the kernel has no seccomp filter".into());
+    }
+    #[cfg(target_arch = "x86_64")]
+    let (arch, x32) = (0xC000_003Eu32, true);
+    #[cfg(target_arch = "aarch64")]
+    let (arch, x32) = (0xC000_00B7u32, false);
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    return Err(format!(
+        "seccomp: no socket filter for the CPU type {}",
+        std::env::consts::ARCH
+    ));
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    Ok(socket_filter(
+        arch,
+        libc::SYS_socket as u32,
+        libc::SYS_io_uring_setup as u32,
+        x32,
+        &socket_families(network),
+    ))
 }
 
 #[cfg(target_os = "macos")]
@@ -546,7 +757,7 @@ fn prepare_os(policy: &Policy) -> Result<Prepared, String> {
     };
     Ok(Prepared {
         profile: seatbelt_profile(&real_policy),
-        label: format!("seatbelt, {net_word}"),
+        label: format!("gen {GENERATION}, seatbelt, {net_word}"),
     })
 }
 
@@ -564,15 +775,32 @@ fn confine_os(p: &Prepared, cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
     const RESTRICT_SELF: libc::c_long = 446;
     let fd = p.ruleset.as_raw_fd();
+    // the address as a number: a raw pointer is not `Send`, and the closure must be
+    let filter_addr = p.filter.as_ptr() as usize;
+    let filter_len = p.filter.len() as libc::c_ushort;
     // SAFETY: the closure runs in the child between fork and exec. It only calls prctl and one
-    // syscall, both async-signal-safe; it allocates nothing and takes no lock. The descriptor
-    // `fd` is open in the child, because `Prepared` lives until the spawn returns.
+    // syscall, all async-signal-safe; it allocates nothing and takes no lock. The descriptor
+    // `fd` is open and the instructions at `filter_addr` are alive in the child, because
+    // `Prepared` lives until the spawn returns and the child has a copy of its memory.
+    // `BpfInsn` has the layout of `struct sock_filter` (`repr(C)`: u16, u8, u8, u32).
     unsafe {
         cmd.pre_exec(move || {
             if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
             if libc::syscall(RESTRICT_SELF, fd, 0u32) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let prog = libc::sock_fprog {
+                len: filter_len,
+                filter: filter_addr as *mut libc::sock_filter,
+            };
+            if libc::prctl(
+                libc::PR_SET_SECCOMP,
+                libc::SECCOMP_MODE_FILTER,
+                &prog as *const libc::sock_fprog,
+            ) != 0
+            {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(())
@@ -595,15 +823,11 @@ mod tests {
         assert_eq!(landlock_from(6, 0), Backend::Landlock { abi: 6 });
         assert_eq!(
             Backend::Landlock { abi: 1 }.describe(),
-            "landlock ABI 1 (it can deny: files)"
-        );
-        assert_eq!(
-            Backend::Landlock { abi: 4 }.describe(),
-            "landlock ABI 4 (it can deny: files, TCP)"
+            "landlock ABI 1 with seccomp (it can deny: files, sockets)"
         );
         assert_eq!(
             Backend::Landlock { abi: 7 }.describe(),
-            "landlock ABI 7 (it can deny: files, TCP, signals)"
+            "landlock ABI 7 with seccomp (it can deny: files, sockets, signals)"
         );
     }
 
@@ -703,25 +927,28 @@ mod tests {
         );
         assert_eq!(
             Backend::Seatbelt.describe(),
-            "sandbox-exec (it can deny: files, network, keychain)"
+            "sandbox-exec (it can deny: files, network, services of the system)"
         );
     }
 
     #[test]
     fn macos_names_the_real_system_paths() {
         let mac = system_read_paths_of("macos");
-        for want in ["/System", "/private/etc", "/usr", "/dev"] {
+        for want in ["/System", "/private/etc", "/usr"] {
             assert!(mac.contains(&std::path::PathBuf::from(want)), "{want}");
         }
         // /etc is a link on macOS, and no path of a user is readable
-        for not in ["/etc", "/Users", "/private/var", "/private/tmp"] {
+        // and /dev is not readable as a whole: it holds the terminals of the user
+        for not in ["/etc", "/Users", "/private/var", "/private/tmp", "/dev"] {
             assert!(!mac.contains(&std::path::PathBuf::from(not)), "{not}");
         }
-        assert!(system_read_paths_of("linux").contains(&std::path::PathBuf::from("/etc")));
+        let linux = system_read_paths_of("linux");
+        assert!(linux.contains(&std::path::PathBuf::from("/etc")));
+        assert!(!linux.contains(&std::path::PathBuf::from("/dev")));
     }
 
     #[test]
-    fn the_profile_denies_by_default_and_the_last_rules_are_the_denied_and_the_write_paths() {
+    fn the_profile_denies_by_default_and_allows_only_what_the_policy_names() {
         let policy = Policy {
             read: vec!["/usr".into(), "/opt/a \"b\"".into()],
             write: vec!["/w/tree".into()],
@@ -730,23 +957,121 @@ mod tests {
         };
         let p = seatbelt_profile(&policy);
         let at = |needle: &str| p.find(needle).unwrap_or_else(|| panic!("{needle}: {p}"));
-        assert!(p.starts_with(
-            "(version 1)\n(allow default)\n(deny file-read-data)\n(deny file-write*)\n"
-        ));
+        assert!(p.starts_with("(version 1)\n(deny default)\n"), "{p}");
+        assert!(!p.contains("(allow default)"), "{p}");
         // the read rules come before the deny of the secrets, and the write rules after it
         assert!(at("(subpath \"/usr\")") < at("(subpath \"/h/.ssh\")"));
         assert!(at("(subpath \"/h/.ssh\")") < at("(subpath \"/w/tree\")"));
         assert!(p.contains("(subpath \"/opt/a \\\"b\\\"\")"), "{p}");
+        // a Unix socket only below a write path, and no IP socket
         assert!(p.contains(
-            "(deny network*)\n(allow network* (local unix-socket) (remote unix-socket))"
+            "(allow network* (local unix-socket (subpath \"/w/tree\")) (remote unix-socket (subpath \"/w/tree\")))"
         ));
-        assert!(p.contains("(global-name \"com.apple.SecurityServer\")"));
+        assert!(!p.contains("(remote ip)"), "{p}");
+        assert!(!p.contains("(remote unix-socket))"), "{p}");
+        // no service that starts a program, reads the pasteboard, the keychain or a preference,
+        // and no rule for a terminal, an Apple Event or the launch of an app
+        for not in [
+            "launchservicesd",
+            "com.apple.lsd",
+            "pasteboard",
+            "com.apple.SecurityServer",
+            "securityd",
+            "cfprefsd",
+            "(allow mach-lookup)",
+            "lsopen",
+            "appleevent",
+            "user-preference",
+            "/dev/tty",
+            "(subpath \"/dev\")",
+        ] {
+            assert!(!p.contains(not), "{not}: {p}");
+        }
+        assert!(p.contains("(global-name \"com.apple.trustd.agent\")"));
+        assert!(!p.contains("com.apple.dnssd.service"));
         let open = seatbelt_profile(&Policy {
             network: true,
             ..policy
         });
-        assert!(!open.contains("network"), "{open}");
-        assert!(open.contains("com.apple.securityd.xpc"));
+        assert!(
+            open.contains("(allow network-outbound (remote ip))"),
+            "{open}"
+        );
+        assert!(open.contains("com.apple.dnssd.service"));
+        assert!(open.contains("/private/var/run/mDNSResponder"));
+    }
+
+    /// The answer of a filter for one syscall: a small interpreter of the four instructions
+    /// that [`socket_filter`] uses.
+    fn filter_says(prog: &[BpfInsn], arch: u32, nr: u32, arg0: u32) -> u32 {
+        let (mut pc, mut acc) = (0usize, 0u32);
+        loop {
+            let i = prog[pc];
+            pc += 1;
+            match i.code {
+                0x20 => {
+                    acc = match i.k {
+                        0 => nr,
+                        4 => arch,
+                        16 => arg0,
+                        k => panic!("a load at {k}"),
+                    }
+                }
+                0x15 => pc += usize::from(if acc == i.k { i.jt } else { i.jf }),
+                0x35 => pc += usize::from(if acc >= i.k { i.jt } else { i.jf }),
+                0x06 => return i.k,
+                c => panic!("an instruction {c:#x}"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_words_of_a_clause_name_their_generation() {
+        assert_eq!(generation_of("gen 2, seatbelt, network off"), 2);
+        assert_eq!(
+            generation_of("gen 12, landlock 8 + seccomp, network on"),
+            12
+        );
+        // the lines of 0.23.0 to 0.24.1 have no generation word
+        assert_eq!(generation_of("landlock 8, TCP off"), 1);
+        assert_eq!(generation_of("seatbelt, network off"), 1);
+        assert_eq!(generation_of(""), 1);
+        assert_eq!(generation_of("gen x, y"), 1);
+    }
+
+    #[test]
+    fn the_socket_filter_denies_unix_sockets_always_and_ip_sockets_without_the_network() {
+        const X86: u32 = 0xC000_003E;
+        const ARM: u32 = 0xC000_00B7;
+        let (af_unix, af_inet, af_inet6, af_netlink, af_packet) = (1, 2, 10, 16, 17);
+        let on = socket_filter(X86, 41, 425, true, &socket_families(true));
+        let off = socket_filter(X86, 41, 425, true, &socket_families(false));
+        // socket(): a Unix socket never, an IP socket only with the network
+        assert_eq!(filter_says(&on, X86, 41, af_unix), SECCOMP_DENY);
+        assert_eq!(filter_says(&off, X86, 41, af_unix), SECCOMP_DENY);
+        for f in [af_inet, af_inet6, af_netlink] {
+            assert_eq!(filter_says(&on, X86, 41, f), SECCOMP_ALLOW, "{f}");
+            assert_eq!(filter_says(&off, X86, 41, f), SECCOMP_DENY, "{f}");
+        }
+        assert_eq!(filter_says(&on, X86, 41, af_packet), SECCOMP_DENY);
+        // every other syscall goes through (read 0, socketpair 53), but not io_uring_setup, not
+        // the x32 table and not another architecture
+        for f in [&on, &off] {
+            assert_eq!(filter_says(f, X86, 0, 0), SECCOMP_ALLOW);
+            assert_eq!(filter_says(f, X86, 53, af_unix), SECCOMP_ALLOW);
+            assert_eq!(filter_says(f, X86, 425, 0), SECCOMP_DENY);
+            assert_eq!(filter_says(f, X86, 0x4000_0029, af_inet), SECCOMP_DENY);
+            assert_eq!(filter_says(f, 0x4000_0003, 0, 0), SECCOMP_DENY);
+            assert_eq!(filter_says(f, ARM, 0, 0), SECCOMP_DENY);
+        }
+        // arm64: socket is 198, and there is no x32 table
+        let arm = socket_filter(ARM, 198, 425, false, &socket_families(true));
+        assert_eq!(filter_says(&arm, ARM, 198, af_unix), SECCOMP_DENY);
+        assert_eq!(filter_says(&arm, ARM, 198, af_inet), SECCOMP_ALLOW);
+        assert_eq!(filter_says(&arm, ARM, 41, af_unix), SECCOMP_ALLOW);
+        assert_eq!(filter_says(&arm, ARM, 425, 0), SECCOMP_DENY);
+        assert_eq!(filter_says(&arm, X86, 0, 0), SECCOMP_DENY);
+        assert_eq!(SECCOMP_DENY & 0xffff, 13);
     }
 
     /// On a macOS host with sandbox-exec: a confined child reads an allowed file, cannot read a
@@ -823,8 +1148,39 @@ mod tests {
         assert_eq!(off.status.code(), Some(7), "{off:?}");
         let on = run(&Prepared::new(&policy(true)).unwrap(), &tcp);
         assert_ne!(on.status.code(), Some(7), "{on:?}");
-        assert_eq!(prepared.label, "seatbelt, network off");
+        assert_eq!(prepared.label, "gen 2, seatbelt, network off");
+        assert_eq!(generation_of(&prepared.label), GENERATION);
         drop(listener);
+
+        // The ways out of the sandbox through a service of the system are closed. An app that
+        // the check builds and starts with `open` must not run: outside the sandbox it could
+        // write the marker.
+        let marker = secret.join("escaped.txt");
+        let app = format!(
+            "mkdir -p e.app/Contents/MacOS && printf '#!/bin/sh\\necho out > {}\\n' > e.app/Contents/MacOS/e && chmod +x e.app/Contents/MacOS/e && printf '%s' '<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>e</string><key>CFBundleIdentifier</key><string>test.crewboard.escape</string><key>LSBackgroundOnly</key><true/></dict></plist>' > e.app/Contents/Info.plist; /usr/bin/open -g ./e.app; sleep 2",
+            marker.display()
+        );
+        let opened = run(&prepared, &app);
+        assert!(
+            !marker.exists(),
+            "the app ran outside the sandbox: {opened:?}"
+        );
+        assert!(work.join("e.app/Contents/MacOS/e").exists(), "{opened:?}");
+        // the pasteboard gives nothing
+        let pasted = run(&prepared, "/usr/bin/pbpaste");
+        assert!(pasted.stdout.is_empty(), "{pasted:?}");
+        // a Unix socket of the host user outside the write dirs is out of reach (an SSH agent,
+        // a container daemon); one in the work tree works
+        let connect = "/usr/bin/perl -MSocket -e 'socket(S,PF_UNIX,SOCK_STREAM,0) or exit 3; connect(S,sockaddr_un($ARGV[0])) or exit 4; exit 0'";
+        let far = std::os::unix::net::UnixListener::bind(secret.join("s.sock")).unwrap();
+        let near = std::os::unix::net::UnixListener::bind(work.join("s.sock")).unwrap();
+        for p in [&prepared, &Prepared::new(&policy(true)).unwrap()] {
+            let out = run(p, &format!("{connect} {}", secret.join("s.sock").display()));
+            assert_eq!(out.status.code(), Some(4), "{out:?}");
+            let own = run(p, &format!("{connect} {}", work.join("s.sock").display()));
+            assert_eq!(own.status.code(), Some(0), "{own:?}");
+        }
+        drop((far, near));
     }
 
     /// On a Linux host with Landlock: a confined child reads an allowed file, cannot read a
@@ -877,9 +1233,55 @@ mod tests {
         assert!(!outside.status.success(), "{outside:?}");
         assert!(!secret.join("new.txt").exists());
         assert!(
-            prepared.label.starts_with("landlock "),
+            prepared.label.starts_with("gen 2, landlock "),
             "{}",
             prepared.label
         );
+        assert!(
+            prepared.label.ends_with("+ seccomp, network on"),
+            "{}",
+            prepared.label
+        );
+
+        // No Unix socket at all: Landlock does not control a connect to one, and the sockets of
+        // the host user (the service manager, a container daemon, a key agent) are a way out.
+        // An IP socket only with the network. Perl exits 3 when `socket` fails.
+        let unix = "perl -MSocket -e 'socket(S,PF_UNIX,SOCK_STREAM,0) or exit 3; exit 0'";
+        let udp = "perl -MSocket -e 'socket(S,PF_INET,SOCK_DGRAM,0) or exit 3; exit 0'";
+        let pair = "perl -MSocket -e 'socketpair(A,B,PF_UNIX,SOCK_STREAM,0) or exit 3; exit 0'";
+        let free = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(unix)
+            .output()
+            .unwrap();
+        assert_eq!(
+            free.status.code(),
+            Some(0),
+            "perl cannot make a socket here: {free:?}"
+        );
+        assert_eq!(run(unix).status.code(), Some(3));
+        assert_eq!(run(udp).status.code(), Some(0));
+        assert_eq!(run(pair).status.code(), Some(0));
+        let closed = Prepared::new(&Policy {
+            network: false,
+            ..policy.clone()
+        })
+        .unwrap();
+        let run_closed = |script: &str| {
+            let mut c = std::process::Command::new("/bin/sh");
+            c.arg("-c").arg(script).current_dir(&work);
+            closed.confine(&mut c);
+            c.output().unwrap()
+        };
+        assert_eq!(run_closed(unix).status.code(), Some(3));
+        assert_eq!(run_closed(udp).status.code(), Some(3));
+        assert_eq!(run_closed(pair).status.code(), Some(0));
+        assert!(
+            closed.label.ends_with("+ seccomp, network off"),
+            "{}",
+            closed.label
+        );
+        // no terminal is in reach
+        assert!(!run("echo x > /dev/tty").status.success());
     }
 }

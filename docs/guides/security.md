@@ -117,10 +117,16 @@ crewboard cannot remove these risks. Plan for them.
   and `crewboard check` run the `checks` of `AUTHORITY.md` on the code of a PR. Without more
   keys a check runs as the OS user of the host, so the code can read the signing key, the token
   and the SSH keys there. Keep `ci_mode: ci` (the default) to run the checks in CI only, or set
-  `check_isolation: sandbox`: on Linux (Landlock, crewboard 0.23.0) and on macOS
-  (`sandbox-exec`, crewboard 0.24.0) a check then reads only the system paths, `PATH` and
-  `check_read`, writes only in its own clone, and has no network unless `check_network: true`.
-  The sandbox does not cover a fault in the kernel, and a host without a back end runs no check
+  `check_isolation: sandbox`: on Linux (Landlock with a seccomp filter) and on macOS
+  (`sandbox-exec`) a check then reads only the system paths, `PATH` and `check_read`, writes
+  only in its own clone, has no network unless `check_network: true`, and cannot reach the
+  other processes of the host user (no Unix socket on Linux; on macOS only a short list of
+  system services). Use crewboard 0.24.2 or newer: the sandbox of 0.23.0 to 0.24.1 had ways out
+  (on macOS through LaunchServices, on Linux through a Unix socket of the user, for example the
+  service manager or Docker), and a check could run its own code outside it. A sandbox of the OS
+  lowers the risk and is not a proof: a fault in the kernel or a service that the rules missed
+  is a way out, so for code that you do not trust at all keep `ci_mode: ci`. A host without a
+  back end runs no check
   ([CI for crew pull requests](owner.md#ci-for-crew-pull-requests), [sandboxed checks](../design/proposals/sandboxed-checks.md)).
 - **A bad agent that is approved.** A valid signature proves who wrote a message, not that it is
   true or safe. `AUTHORITY.md` limits what crewboard allows, the coordinator verifies evidence,
