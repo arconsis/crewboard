@@ -146,7 +146,7 @@ pub(super) struct Job<'a> {
 /// A run in which every check exited 0 on the commit of the job.
 pub(super) struct Passed {
     pub ran: Vec<Ran>,
-    /// The sandbox of the runs (`landlock 8, TCP off`), or `None` at the level `none`.
+    /// The sandbox of the runs (`gen 2, landlock 8 + seccomp, network off`), or `None` at the level `none`.
     pub isolation: Option<String>,
     /// The red run of `--must-fail-at`: every check failed on that commit first.
     pub red: Option<Red>,
