@@ -4,6 +4,13 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Security:
+
+- Build: `serde_json` 1.0.157 (from 1.0.154), with its line in `THIRD-PARTY-LICENSES.md`. Three
+  advisories name the older version (RUSTSEC-2026-0649, -0650, -0659); one of them is a stack
+  overflow when a `Value` is parsed from untrusted input, and crewboard parses the answers of
+  GitHub.
+
 Fixed:
 
 - Release: the Homebrew formula stayed at 0.18.1 from 0.19.0 to 0.24.1. `release.yml` called
