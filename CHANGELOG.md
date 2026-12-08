@@ -12,8 +12,8 @@ Security:
   `--signer-workflow`, `--source-ref` and `--deny-self-hosted-runners`). Before, `update` checked
   only the sha256 against `SHA256SUMS` of the same release, which a person who can change the
   assets of a release can change too. A download that does not pass is refused with the new id
-  `update-attestation`, and nothing changes. A host without such a `gh` gets a warning and the
-  sha256 check. `--no-attestation` turns the check off (a fork without attestations).
+  `update-attestation`, and nothing changes. A host without such a `gh`, or where `gh` has no login, gets a
+  warning and the sha256 check. `--no-attestation` turns the check off (a fork without attestations).
 - Release: `release.yml` stops when the tag is not a commit of `main`.
 
 ## v0.24.2 (2026-12-09)

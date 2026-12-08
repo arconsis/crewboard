@@ -88,11 +88,16 @@ pub enum Attested {
     Failed(String),
 }
 
+/// The exit code of `gh` when a command needs a login and the host has none.
+const GH_EXIT_NO_LOGIN: i32 = 4;
+
 /// The meaning of the two runs of `gh`. `help` is the exit code of `gh attestation verify
 /// --help` (`None`: `gh` does not start), `verify` the exit code and the error text of the
-/// check itself (`None`: it did not start or did not finish). A host without `gh`, or with a
-/// `gh` that has no such command, cannot check; every other failure is a failed check, because
-/// a changed release cannot be told from a network fault. Pure.
+/// check itself (`None`: it did not start or did not finish). A host without `gh`, with a `gh`
+/// that has no such command, or with a `gh` that has no login (`gh` exits 4 before it asks
+/// GitHub) cannot check: the files of a release have no effect on these three. Every other
+/// failure is a failed check, because a changed release cannot be told from a network fault.
+/// Pure.
 pub fn attestation_verdict(help: Option<i32>, verify: Option<(i32, &str)>) -> Attested {
     match help {
         None => return Attested::NotChecked("gh is not on the PATH".into()),
@@ -105,6 +110,9 @@ pub fn attestation_verdict(help: Option<i32>, verify: Option<(i32, &str)>) -> At
     }
     match verify {
         Some((0, _)) => Attested::Verified,
+        Some((GH_EXIT_NO_LOGIN, _)) => {
+            Attested::NotChecked("gh is not logged in (`gh auth login`, or set GH_TOKEN)".into())
+        }
         Some((rc, err)) => {
             let last = err
                 .lines()
@@ -1133,7 +1141,7 @@ fn check_attestation(
         Attested::Failed(why) => Err(CbError::refused(
             ids::UPDATE_ATTESTATION,
             format!(
-                "the build attestation of {name} does not verify ({why}). The file is not proven to be built by {}/.github/workflows/release.yml at the tag v{version}; nothing was changed. If gh is not logged in (`gh auth status`) or this host cannot reach the attestation service, repair that and run the update again. `--no-attestation` installs with the sha256 check only: use it for a fork without attestations, not to get past this refusal for the main repository",
+                "the build attestation of {name} does not verify ({why}). The file is not proven to be built by {}/.github/workflows/release.yml at the tag v{version}; nothing was changed. If this host cannot reach the attestation service, repair that and run the update again. `--no-attestation` installs with the sha256 check only: use it for a fork without attestations, not to get past this refusal for the main repository",
                 a.repo
             ),
         )),
@@ -1344,10 +1352,15 @@ mod tests {
                     .into()
             )
         );
-        // a network fault or a missing login is a failed check too: it cannot be told from a
-        // changed release
+        // a gh without a login cannot check: gh exits 4 before it asks GitHub
+        let Attested::NotChecked(why) = attestation_verdict(Some(0), Some((4, "gh auth login")))
+        else {
+            panic!("no login is a host that cannot check")
+        };
+        assert!(why.contains("not logged in"), "{why}");
+        // a network fault is a failed check: it cannot be told from a changed release
         assert!(matches!(
-            attestation_verdict(Some(0), Some((4, "gh auth login"))),
+            attestation_verdict(Some(0), Some((1, "dial tcp: i/o timeout"))),
             Attested::Failed(_)
         ));
         assert!(matches!(
