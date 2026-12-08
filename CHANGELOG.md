@@ -2,7 +2,13 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.24.2 (2026-12-09)
+
+A security release. **Update every host that runs checks with `check_isolation: sandbox`.** In
+0.23.0 to 0.24.1 a check could leave that sandbox and run its own code as the host user; this
+release closes both ways out and refuses the verify lines of those versions. A board without the
+key is not affected. The release also updates `serde_json` for three advisories. Run
+`crewboard update` on every host.
 
 Security:
 
