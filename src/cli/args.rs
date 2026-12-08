@@ -1129,6 +1129,14 @@ pub enum HostCmd {
         /// downloaded.
         #[arg(long)]
         check: bool,
+        /// Do not check the build attestation of a release. Without this option, and with `gh`
+        /// 2.49 or newer on the PATH, `update` runs `gh attestation verify` on the download: it
+        /// must be built by the release workflow of the repository at the tag of the release.
+        /// Without such a `gh` the check is skipped with a warning. Use the option for a fork
+        /// without attestations (a private repository has none) or a host that cannot reach
+        /// the attestation service.
+        #[arg(long, conflicts_with = "from")]
+        no_attestation: bool,
     },
     /// Wake an unattended agent from a scheduler (`wake install`).
     ///

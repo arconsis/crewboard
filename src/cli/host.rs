@@ -390,11 +390,13 @@ pub(super) fn dispatch(cli: &Cli, c: &HostCmd) -> Outcome {
             from,
             repo,
             check,
+            no_attestation,
         } => update_cmd(&ops::update_cmd::UpdateArgs {
             release: release.clone(),
             from: from.clone(),
             repo: repo.clone(),
             check: *check,
+            no_attestation: *no_attestation,
         }),
         HostCmd::Repeat(a) => repeat_cmd(cli, a),
         HostCmd::Check {

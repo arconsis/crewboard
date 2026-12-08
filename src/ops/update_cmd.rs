@@ -52,6 +52,70 @@ pub struct UpdateArgs {
     pub from: Option<PathBuf>,
     pub repo: String,
     pub check: bool,
+    /// `--no-attestation`: do not check the build attestation of a release.
+    pub no_attestation: bool,
+}
+
+/// How long one run of `gh` for the attestation has.
+const ATTESTATION_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// The arguments of `gh` that check the build attestation of `file`: it must be built in
+/// `repo` by its release workflow at the tag of the release, on a runner of GitHub. A file that
+/// another workflow, another ref or another repository attested does not pass. Pure.
+pub fn attestation_args(file: &str, repo: &str, tag: &str) -> Vec<String> {
+    vec![
+        "attestation".into(),
+        "verify".into(),
+        file.into(),
+        "--repo".into(),
+        repo.into(),
+        "--signer-workflow".into(),
+        format!("{repo}/.github/workflows/release.yml"),
+        "--source-ref".into(),
+        format!("refs/tags/{tag}"),
+        "--deny-self-hosted-runners".into(),
+    ]
+}
+
+/// The result of the check of a build attestation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attested {
+    /// `gh` verified it.
+    Verified,
+    /// This host cannot check it, with the reason; the update goes on with a warning.
+    NotChecked(String),
+    /// `gh` can check, and the check did not pass, with the last line that `gh` wrote.
+    Failed(String),
+}
+
+/// The meaning of the two runs of `gh`. `help` is the exit code of `gh attestation verify
+/// --help` (`None`: `gh` does not start), `verify` the exit code and the error text of the
+/// check itself (`None`: it did not start or did not finish). A host without `gh`, or with a
+/// `gh` that has no such command, cannot check; every other failure is a failed check, because
+/// a changed release cannot be told from a network fault. Pure.
+pub fn attestation_verdict(help: Option<i32>, verify: Option<(i32, &str)>) -> Attested {
+    match help {
+        None => return Attested::NotChecked("gh is not on the PATH".into()),
+        Some(0) => {}
+        Some(_) => {
+            return Attested::NotChecked(
+                "this gh has no `attestation verify` (gh 2.49 or newer is needed)".into(),
+            );
+        }
+    }
+    match verify {
+        Some((0, _)) => Attested::Verified,
+        Some((rc, err)) => {
+            let last = err
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("no message");
+            Attested::Failed(format!("gh exited {rc}: {last}"))
+        }
+        None => Attested::Failed("gh did not start or did not finish in 90 s".into()),
+    }
 }
 
 // ---------------------------------------------------------------- pure helpers
@@ -768,6 +832,7 @@ type Step<T> = Result<T, Stop>;
 struct Texts {
     get: String,
     verify: String,
+    attest: String,
     version: String,
     install: String,
     skill: String,
@@ -789,6 +854,9 @@ impl Texts {
                 Fetch::Release(..) => format!("download SHA256SUMS and {name}"),
             },
             verify: format!("verify: SHA256SUMS lists {name} once and the sha256 matches"),
+            attest: format!(
+                "verify: the build attestation of {name} (gh attestation verify: the release workflow at the tag v{version}; skipped with a warning when this host has no gh 2.49 or newer)"
+            ),
             version: format!(
                 "verify: the unpacked crewboard prints `crewboard {version}` for --version"
             ),
@@ -856,7 +924,7 @@ fn steps(a: &UpdateArgs, exe: &Path, target: &str, installed: &str, s: &mut Say<
     }
     let t = Texts::new(exe, &name, &fetch, &version, installed, target);
     if a.check {
-        plan_only(s, &t, &name, dir);
+        plan_only(s, &t, &name, dir, attestation_wanted(a, &fetch)?);
         return Ok(());
     }
     s.step(t.get.clone());
@@ -864,6 +932,12 @@ fn steps(a: &UpdateArgs, exe: &Path, target: &str, installed: &str, s: &mut Say<
     // 3. verify, before anything on the host changes
     s.step(t.verify.clone());
     verify_download(&sums, &bytes, &name, s)?;
+    if attestation_wanted(a, &fetch)? {
+        s.step(t.attest.clone());
+        check_attestation(a, &bytes, &name, &version, &tmp, s)?;
+    } else if a.no_attestation {
+        s.line("note: the build attestation was not checked (--no-attestation)".to_string());
+    }
     let unpacked = unpack_new(&bytes, &name, &tmp, s)?;
     s.step(t.version.clone());
     check_version(&unpacked, &name, &version, s)?;
@@ -926,9 +1000,12 @@ fn resolve_source(
 }
 
 /// `--check`: print the plan and change nothing.
-fn plan_only(s: &mut Say<'_>, t: &Texts, name: &str, dir: &Path) {
+fn plan_only(s: &mut Say<'_>, t: &Texts, name: &str, dir: &Path, attest: bool) {
     s.step(t.get.clone());
     s.step(t.verify.clone());
+    if attest {
+        s.step(t.attest.clone());
+    }
     s.step(format!(
         "unpack {name} into {} and check its paths",
         dir.join(".crewboard-update-*").display()
@@ -955,6 +1032,112 @@ fn download(fetch: &Fetch, name: &str) -> CbResult<(String, Vec<u8>)> {
             api.asset(rel, name, MAX_TARBALL)?,
         ),
     })
+}
+
+/// Is the build attestation checked in this run? For a release of GitHub, unless
+/// `--no-attestation`. A directory has no attestation service, and neither has the test server
+/// of a debug build.
+fn attestation_wanted(a: &UpdateArgs, fetch: &Fetch) -> CbResult<bool> {
+    Ok(matches!(fetch, Fetch::Release(..)) && !a.no_attestation && test_api_base()?.is_none())
+}
+
+/// One run of `gh` with these arguments: its exit code and what it wrote to stderr. `None`: it
+/// did not start, or it did not finish in time (it is killed then).
+#[allow(
+    clippy::disallowed_methods,
+    reason = "real elapsed time of a child process"
+)]
+fn gh_run(args: &[String]) -> Option<(i32, String)> {
+    let mut child = crate::spawn::spawn_retrying(
+        Command::new("gh")
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped()),
+    )
+    .ok()?;
+    // stderr is read on a thread, so that a long text cannot block the child
+    let mut pipe = child.stderr.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        (&mut pipe).take(64 * 1024).read_to_string(&mut text).ok(); // what was read so far counts
+        text
+    });
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if start.elapsed() < ATTESTATION_TIMEOUT => {
+                crate::clock::pause(Duration::from_millis(20));
+            }
+            _ => {
+                child_may_have_ended(child.kill());
+                child_may_have_ended(child.wait());
+                return None;
+            }
+        }
+    };
+    let text = reader.join().unwrap_or_default();
+    Some((crate::spawn::code_of(status), text))
+}
+
+/// The check of the build attestation of the download: the sha256 shows that the file is whole
+/// and is the one that `SHA256SUMS` of the same release names; the attestation shows who built
+/// it. A person who can change the assets of a release can change both files, but cannot make
+/// an attestation of the release workflow at the tag.
+fn check_attestation(
+    a: &UpdateArgs,
+    bytes: &[u8],
+    name: &str,
+    version: &str,
+    tmp: &TempDir,
+    s: &mut Say<'_>,
+) -> CbResult<()> {
+    let file = tmp.0.join(name);
+    std::fs::write(&file, bytes).map_err(|e| {
+        CbError::refused(
+            ids::UPDATE_ATTESTATION,
+            format!("cannot write {} for the check: {e}", file.display()),
+        )
+    })?;
+    let help: Vec<String> = ["attestation", "verify", "--help"]
+        .iter()
+        .map(|w| w.to_string())
+        .collect();
+    let help_rc = gh_run(&help).map(|(rc, _)| rc);
+    let verify = if help_rc == Some(0) {
+        gh_run(&attestation_args(
+            &file.to_string_lossy(),
+            &a.repo,
+            &format!("v{version}"),
+        ))
+    } else {
+        None
+    };
+    let verdict = attestation_verdict(help_rc, verify.as_ref().map(|(rc, e)| (*rc, e.as_str())));
+    crate::base::ignore::best_effort_cleanup(std::fs::remove_file(&file));
+    match verdict {
+        Attested::Verified => {
+            s.line(format!(
+                "ok:   built by {}/.github/workflows/release.yml at the tag v{version}",
+                a.repo
+            ));
+            Ok(())
+        }
+        Attested::NotChecked(why) => {
+            s.line(format!(
+                "warning: the build attestation was not checked: {why}. The sha256 shows that the download is whole, not who built it"
+            ));
+            Ok(())
+        }
+        Attested::Failed(why) => Err(CbError::refused(
+            ids::UPDATE_ATTESTATION,
+            format!(
+                "the build attestation of {name} does not verify ({why}). The file is not proven to be built by {}/.github/workflows/release.yml at the tag v{version}; nothing was changed. If gh is not logged in (`gh auth status`) or this host cannot reach the attestation service, repair that and run the update again. `--no-attestation` installs with the sha256 check only: use it for a fork without attestations, not to get past this refusal for the main repository",
+                a.repo
+            ),
+        )),
+    }
 }
 
 /// The sha256 of the tarball must match its line in `SHA256SUMS`.
@@ -1123,12 +1306,64 @@ mod tests {
     }
 
     #[test]
+    fn the_attestation_check_pins_the_release_workflow_and_the_tag() {
+        let args = attestation_args("/t/x.tar.gz", "arconsis/crewboard", "v0.24.2");
+        assert_eq!(
+            args.join(" "),
+            "attestation verify /t/x.tar.gz --repo arconsis/crewboard --signer-workflow arconsis/crewboard/.github/workflows/release.yml --source-ref refs/tags/v0.24.2 --deny-self-hosted-runners"
+        );
+    }
+
+    #[test]
+    fn a_host_that_cannot_check_warns_and_a_check_that_fails_refuses() {
+        // no gh, or a gh without the command: the host cannot check
+        let Attested::NotChecked(why) = attestation_verdict(None, None) else {
+            panic!("no gh is a verdict")
+        };
+        assert!(why.contains("not on the PATH"), "{why}");
+        let Attested::NotChecked(why) = attestation_verdict(Some(1), None) else {
+            panic!("an old gh is a verdict")
+        };
+        assert!(why.contains("2.49"), "{why}");
+        // gh can check: only exit 0 passes
+        assert_eq!(
+            attestation_verdict(Some(0), Some((0, "Loaded digest\n"))),
+            Attested::Verified
+        );
+        let failed = attestation_verdict(
+            Some(0),
+            Some((
+                1,
+                "x\nError: expected SourceRepositoryRef to be refs/tags/v1, got refs/heads/evil\n\n",
+            )),
+        );
+        assert_eq!(
+            failed,
+            Attested::Failed(
+                "gh exited 1: Error: expected SourceRepositoryRef to be refs/tags/v1, got refs/heads/evil"
+                    .into()
+            )
+        );
+        // a network fault or a missing login is a failed check too: it cannot be told from a
+        // changed release
+        assert!(matches!(
+            attestation_verdict(Some(0), Some((4, "gh auth login"))),
+            Attested::Failed(_)
+        ));
+        assert!(matches!(
+            attestation_verdict(Some(0), None),
+            Attested::Failed(_)
+        ));
+    }
+
+    #[test]
     fn update_refuses_a_package_managed_binary_and_writes_nothing() {
         let a = UpdateArgs {
             release: None,
             from: Some(PathBuf::from("/nonexistent-cb-update-source")),
             repo: DEFAULT_REPO.to_string(),
             check: false,
+            no_attestation: false,
         };
         for (exe, want) in [
             (

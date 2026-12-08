@@ -128,6 +128,14 @@ crewboard cannot remove these risks. Plan for them.
   is a way out, so for code that you do not trust at all keep `ci_mode: ci`. A host without a
   back end runs no check
   ([CI for crew pull requests](owner.md#ci-for-crew-pull-requests), [sandboxed checks](../design/proposals/sandboxed-checks.md)).
+- **The release channel.** A release is built by GitHub Actions from a `v*` tag. Only a
+  repository admin can create such a tag, a tag cannot be moved or deleted, and a published
+  release cannot be changed. `crewboard update` checks the build attestation of its download
+  when the host has `gh` 2.49 or newer: the file must be built by the release workflow at the
+  tag. A stolen admin token of the crewboard repository can still publish a bad release under a
+  new version; a host without `gh` checks only the checksum, which comes from the same release;
+  and `install.sh` never checks the attestation ([Install](install.md)). Pin a version
+  (`update --release vX.Y.Z`) on hosts where you want to read the release notes first.
 - **A bad agent that is approved.** A valid signature proves who wrote a message, not that it is
   true or safe. `AUTHORITY.md` limits what crewboard allows, the coordinator verifies evidence,
   and the owner holds merge, release and credentials.

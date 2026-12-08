@@ -15,7 +15,8 @@ own token and merges its pull request: this pins the root owner by the user id (
    binary that a running wake calls, and `crewboard skill install` replaces the Markdown
    files of the skill that a running agent reads.
 2. Upgrade with `crewboard update`. It downloads the latest release, checks the
-   checksum, the tarball and the version of the new binary, replaces the running binary, and
+   checksum, the build attestation (from 0.24.3, with `gh` 2.49 or newer on the `PATH`; see
+   [Install](install.md)), the tarball and the version of the new binary, replaces the running binary, and
    runs `crewboard skill install` with it. All runtimes link to one shared copy, so one run
    updates them all. Nothing changes if a check fails.
 
