@@ -145,6 +145,9 @@ fn with_check_isolation_sandbox_a_tool_run_gate_merges_only_with_its_isolation_c
     let dev = Some("host-a: make test rc=0");
     let plain = Some("tool-run host-c: tests rc=0 3s; clean checkout of fedcba987654; logs /s/x");
     let boxed = Some(
+        "tool-run host-c: tests rc=0 3s; isolation sandbox(gen 2, landlock 8 + seccomp, network off); clean checkout of fedcba987654; logs /s/x",
+    );
+    let old = Some(
         "tool-run host-c: tests rc=0 3s; isolation sandbox(landlock 8, TCP off); clean checkout of fedcba987654; logs /s/x",
     );
     let ci = CiFacts::NoCi(vec![]);
@@ -159,6 +162,11 @@ fn with_check_isolation_sandbox_a_tool_run_gate_merges_only_with_its_isolation_c
         "local-gate-missing"
     );
     assert!(judge_local(&auth, Some(true), dev, boxed, &ci).is_ok());
+    // a line of 0.23.0 to 0.24.1: its sandbox had ways out, so it does not merge
+    assert_eq!(
+        rule(judge_local(&auth, Some(true), dev, old, &ci)),
+        "local-gate-missing"
+    );
 }
 
 #[test]

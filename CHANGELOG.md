@@ -4,7 +4,36 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+Security:
+
+- **Sandboxed checks: two ways out of the sandbox are closed. Update every host that runs
+  checks.** Affected: crewboard 0.23.0 to 0.24.1 with `check_isolation: sandbox`. A check could
+  run its own code outside the sandbox, as the host user: on macOS through LaunchServices (it
+  built an app in its clone and started it with `open`; it could also read the pasteboard), on
+  Linux through a Unix socket of the host user (for example `systemd-run --user`, Docker, the
+  GPG agent; UDP was also open with the network off). A board without the key is not affected:
+  there the checks never ran in a sandbox. Now the macOS profile denies by default and allows
+  only a short list of system services and a Unix socket below the dirs of the check; on Linux a
+  seccomp filter denies every Unix socket, and every IP socket without `check_network`. No
+  terminal is in reach. Found by a security check of the project, not by a report of abuse.
+- The verify line names the generation of the sandbox rules (`isolation sandbox(gen 2, ...)`).
+  With `check_isolation: sandbox`, `merge` and `tick` do not count a tool-run line of 0.23.0 to
+  0.24.1 (`local-gate-missing`): run `verify --run-check` again with this version.
+
+Changed:
+
+- Sandboxed checks, as a result of the fix: on Linux a check that needs a Unix socket (a
+  container, a local database on a socket) or `/dev/shm` (Python `multiprocessing`) does not run
+  in the sandbox; on macOS a check that starts an app, a simulator or a browser does not. Run
+  such a check in CI. `/dev` is no longer readable as a whole.
+- `doctor` names the back ends as `landlock ABI <n> with seccomp` and `sandbox-exec (it can
+  deny: files, network, services of the system)`.
+
 Fixed:
+
+- Sandboxed checks on Linux with `check_network: true`: a name lookup failed on a host with
+  systemd-resolved, because `/etc/resolv.conf` links into `/run`. The file that it links to is
+  readable now.
 
 - Release: the Homebrew formula stayed at 0.18.1 from 0.19.0 to 0.24.1. `release.yml` called
   `homebrew-tap.yml`, and a called workflow does not get the secret of its environment, so the

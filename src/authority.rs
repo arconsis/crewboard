@@ -129,7 +129,7 @@ pub struct Authority {
     /// The lowest isolation that a run of a check must have (docs/design/proposals/
     /// sandboxed-checks.md). A host that cannot give it refuses with `check-not-run`.
     pub check_isolation: Isolation,
-    /// At the level `sandbox`: the check may use TCP. Without the key: no.
+    /// At the level `sandbox`: the check may use the network (IP sockets). Without the key: no.
     pub check_network: bool,
     /// At the level `sandbox`: more paths of the host that a check may read and run (a
     /// toolchain, a read-only cache). Absolute, or from `~/`.
@@ -175,7 +175,7 @@ pub enum Isolation {
     #[default]
     None,
     /// In a sandbox of the OS: reads only of the system paths, `PATH` and `check_read`, writes
-    /// only in the work tree and a temp dir, TCP off unless `check_network`.
+    /// only in the work tree and a temp dir, no network unless `check_network`.
     Sandbox,
 }
 

@@ -354,14 +354,22 @@ protected_paths: [Makefile]
    the work tree is a clone without hardlinks, `HOME` and `TMPDIR` are an empty temp dir of the
    run (with a link for each `check_read` path that starts with `~/`, at the same place below
    that dir), reads are allowed only for the system paths, the directories of `PATH` and
-   `check_read`, writes only in the work tree and the temp dir, and TCP only with
-   `check_network: true`. On macOS the profile also denies the keychain service. On a host that cannot give that level no check starts, and the run
+   `check_read`, writes only in the work tree and the temp dir, and the network only with
+   `check_network: true`. The ways out through other processes of the host user are closed: on
+   Linux a seccomp filter denies every Unix socket (and without the network every IP socket);
+   on macOS the profile denies by default, allows the lookup of a short list of system services
+   only, and allows a Unix socket only below the work tree and the temp dir. No terminal is in
+   reach. On a host that cannot give that level no check starts, and the run
    ends with `check-not-run` ([sandboxed checks](../proposals/sandboxed-checks.md)).
 4. **A check that passes.** When every check exits 0, `verify` reads the head of the PR again
    and goes on as with `--local-run`. The `coordinator-local-gate:` line is `tool-run <host>:
    <name> rc=0 <seconds>s, ...; clean checkout of <sha, 12 digits>; logs <dir>`; a sandboxed run
-   has the clause `; isolation sandbox(landlock <abi>, TCP off|on)` (Linux) or `; isolation sandbox(seatbelt, network off|on)` (macOS) before `clean checkout`,
-   which older readers skip. The first word
+   has the clause `; isolation sandbox(gen 2, landlock <abi> + seccomp, network off|on)` (Linux)
+   or `; isolation sandbox(gen 2, seatbelt, network off|on)` (macOS) before `clean checkout`,
+   which older readers skip. The first words name the generation of the sandbox rules. A clause
+   without them is generation 1 (0.23.0 to 0.24.1), whose sandbox a check could leave: with
+   `check_isolation: sandbox`, `merge` and `tick` count only a line of the generation of their
+   binary or newer (`local-gate-missing`). The first word
    marks a line that the tool wrote. A typed `--local-run` text must not start with it, in any
    letter case or with other signs, or with a word that has a character outside printable
    ASCII (`local-gate-invalid`), on `done` and on `verify`. A `--body` of `verify` must not

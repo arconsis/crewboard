@@ -488,7 +488,7 @@ the checks as CI jobs. On Linux and macOS hosts a check can run in a sandbox ins
 
 ```yaml
 check_isolation: sandbox     # Linux: Landlock, macOS: sandbox-exec; a host that cannot give it refuses with check-not-run
-check_network: true          # only if a check must download; default: TCP off
+check_network: true          # only if a check must download; default: no network
 check_read: [~/.cargo, ~/.rustup]   # a toolchain or a cache that a check reads
 ```
 
@@ -499,8 +499,36 @@ starts with `~/`, that `HOME` has a link to the real path, so a tool that finds 
 needs `check_read: [~/.cargo, ~/.rustup]` for this; with the network off, the crates must be in
 `~/.cargo` already (one build outside the sandbox, or `cargo fetch`). The config and state dirs of
 crewboard, `~/.ssh`, `~/.gnupg` and the login of `gh` stay out of reach; on macOS the keychain
-too. Linux uses Landlock (kernel 5.13 or newer; TCP off needs 6.7) and needs crewboard 0.23.0.
-macOS uses `/usr/bin/sandbox-exec` and needs crewboard 0.24.0. Apple marks `sandbox-exec` as
+too.
+
+The sandbox also closes the ways out through other processes of the host user:
+
+- **Linux** (Landlock with a seccomp filter; kernel 5.13 or newer): a check cannot make a Unix
+  socket, so it cannot reach the service manager of the user, a container daemon (Docker) or a
+  key agent. Without `check_network` it cannot make an IP socket either (TCP and UDP).
+- **macOS** (`/usr/bin/sandbox-exec`, a profile that denies by default): a check can look up
+  only a short list of system services. It cannot start an app or a job, send an Apple Event, or
+  read the pasteboard, the keychain or the preferences. A Unix socket works only below its own
+  clone and temp dir.
+- **Both:** a check has no terminal, and it cannot signal a process outside the sandbox (on Linux
+  from kernel 6.12).
+
+What does not run in the sandbox, and belongs in CI (or on a board with `check_isolation: none`):
+
+- on Linux, a check that needs a Unix socket: a container, a local database on a socket, Python
+  `multiprocessing` (it needs `/dev/shm`);
+- on macOS, a check that starts an app, a simulator or a browser;
+- a check that needs a terminal.
+
+**Use crewboard 0.24.2 or newer on every host that runs checks.** The sandbox of 0.23.0 to
+0.24.1 had ways out: on macOS a check could start its own program outside the sandbox through
+LaunchServices (`open`), and on Linux through a Unix socket of the host user (for example
+`systemd-run --user`). `merge` of 0.24.2 does not count a verify line of those versions on a board
+with `check_isolation: sandbox`; run `verify --run-check` again. A sandbox of the OS lowers the
+risk and is not a proof: a fault in the kernel, or a service that this list missed, is a way
+out. For code that you do not trust at all, keep `ci_mode: ci`.
+
+Apple marks `sandbox-exec` as
 deprecated; if it goes away, the probe fails and the host runs no check. On macOS a check cannot
 start inside another sandbox, so a host where the agent runtime itself runs in a sandbox has no
 back end. Windows (WSL 2) is not measured yet. A host without a back end runs no check on a board

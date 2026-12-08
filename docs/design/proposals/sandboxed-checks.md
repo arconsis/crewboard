@@ -316,6 +316,44 @@ from the same policy, a probe that applies a real profile and reads a canary fil
 `isolation sandbox(seatbelt, network off)`. The profile also denies the paths of the secret dirs
 when a read path holds them or links to them.
 
+Status (2026-12-08): a security check found two ways out of the sandbox of stages 1 and 2
+(crewboard 0.23.0 to 0.24.1), both measured with a probe that wrote a marker file outside:
+
+- macOS: the profile allowed every service of the system. A check built an app in its clone and
+  started it with `open`; LaunchServices ran it outside the sandbox. The check could also read
+  the pasteboard.
+- Linux: Landlock does not control a connect to a Unix socket (ABI 8, kernel 7.0). Over the bus
+  socket of the user, `systemd-run --user` ran a command outside the sandbox; the sockets of
+  Docker and of the GPG agent were in reach, and UDP was open with the network off.
+
+The fix (0.24.2, generation 2 of the rules):
+
+- macOS: the profile denies by default. It allows process start and signals inside the sandbox,
+  the file rules of the policy, a list of nine system services (names of users, notifications,
+  the log, the temp dir, the check of a TLS certificate; four more with the network), a Unix
+  socket only below the write paths, and IP sockets only with the network. The list was found by
+  test: `git`, `cc`, `python3` with `multiprocessing`, `cargo test` and `curl` over HTTPS run.
+- Linux: a seccomp filter denies `socket` for every family but IPv4, IPv6 and netlink with the
+  network, and for every family without it; it denies `io_uring_setup` and every syscall of
+  another architecture. `socketpair` stays. Landlock has no path rule for a Unix socket, so the
+  filter cannot allow one in the work tree only: a check that needs a Unix socket does not run
+  in the sandbox on Linux. No opt-in key exists for it, because the key would open the same way
+  out again.
+- Both: `/dev` is not readable as a whole and no rule names a terminal; the device files are
+  `null`, `zero`, `random` and `urandom` (Linux also `full`).
+- With the network on Linux, the file that `/etc/resolv.conf` links to is readable (on a host
+  with systemd-resolved it is in `/run`, and a name lookup failed without it since 0.23.0).
+- The verify line names the generation (`gen 2, ...`), and `merge` and `tick` do not count a
+  line of generation 1 on a board with `check_isolation: sandbox`.
+- The probes are tests now: on macOS the app that must not start, the pasteboard and a socket
+  outside the write paths; on Linux the socket families; on every OS the filter program, run by
+  a small interpreter. Opening the macOS profile again makes the app test fail (checked).
+
+Limits that stay: a fault in the kernel or in a service that the list allows; on Linux before
+kernel 6.12 a check can signal other processes of the user; `/proc` is readable on Linux (the
+command lines of other processes); Python `multiprocessing` needs `/dev/shm` and does not run
+in the Linux sandbox.
+
 | Stage | What ships | Contract change |
 |---|---|---|
 | 0 | `doctor` and `doctor --setup` print the isolation level of the host (today always `none`) and one warning when `checks` is set. The guides name `ci_mode: ci` as the mode for a company. | One new output line. No key. |
