@@ -548,6 +548,8 @@ catalog! {
             "No release exists for this platform.";
         UPDATE_CHECKSUM = "update-checksum" :
             "The checksum of the download does not match `SHA256SUMS`.";
+        UPDATE_ATTESTATION = "update-attestation" :
+            "The build attestation of the download does not verify.";
         UPDATE_TARBALL = "update-tarball" :
             "The release archive cannot be unpacked.";
         UPDATE_VERSION = "update-version" :

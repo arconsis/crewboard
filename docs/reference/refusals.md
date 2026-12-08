@@ -286,6 +286,7 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `update-release` | The release does not exist or cannot be read. |
 | `update-target` | No release exists for this platform. |
 | `update-checksum` | The checksum of the download does not match `SHA256SUMS`. |
+| `update-attestation` | The build attestation of the download does not verify. |
 | `update-tarball` | The release archive cannot be unpacked. |
 | `update-version` | The new binary does not print the expected version. |
 | `update-package-managed` | A package manager owns the binary, so `update` does not replace it. |

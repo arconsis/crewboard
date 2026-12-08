@@ -48,6 +48,18 @@ jobs:
     steps:
       - run: |
           printf '%s\n' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || { echo "::error::tag '$TAG' is not vX.Y.Z"; exit 1; }
+      # A release is a commit of main. The compare of the tag with main names the commits of the
+      # tag that main does not have: there must be none. This stops a tag on a side branch by
+      # mistake. It is no defence against a person who may create a release tag: that person can
+      # tag a commit with another workflow file. The tag ruleset of the repository limits who may
+      # create a `v*` tag (CONTRIBUTING.md, "Release process").
+      - name: The tag is a commit of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          behind=$(gh api "repos/$REPO/compare/$TAG...main" --jq .behind_by)
+          [ "$behind" = 0 ] || { echo "::error::the tag $TAG has $behind commit(s) that main does not have: a release is a commit of main"; exit 1; }
 
   # The same build as for each main commit (build.yml): the tarballs, SHA256SUMS and COMMIT of
   # the tag, in the artifact crewboard-build.

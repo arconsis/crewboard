@@ -191,7 +191,10 @@ equal to it.
    keeps a log per test and a pass marker per commit, and waits for the REST budget, so a second
    run after a stop runs only what has not passed. Tag only when it ends with "every test
    passed". It needs the sandbox and takes about two hours, so CI does not run it.
-2. Push the tag. `.github/workflows/release.yml` calls `build.yml` for the tag. The build makes
+2. Push the tag. Only a repository admin can create a `v*` tag, and nobody can move or delete
+   one (two tag rulesets); a published release cannot be changed (immutable releases). The
+   workflow stops when the tag is not a commit of `main`. `.github/workflows/release.yml` calls
+   `build.yml` for the tag. The build makes
    `crewboard-<version>-<target>.tar.gz` for each target (the binary, `README.md`, `LICENSE`,
    `NOTICE` and `THIRD-PARTY-LICENSES.md`), a `.deb` and an `.rpm` for each Linux target and a
    `SHA256SUMS` file, and the release job creates the GitHub release from them. The job

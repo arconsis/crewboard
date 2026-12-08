@@ -2,6 +2,20 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Security:
+
+- `update` checks the build attestation of a release before it installs it, when `gh` 2.49 or
+  newer is on the `PATH`: the download must be built by `.github/workflows/release.yml` of the
+  repository at the tag of the release, on a runner of GitHub (`gh attestation verify` with
+  `--signer-workflow`, `--source-ref` and `--deny-self-hosted-runners`). Before, `update` checked
+  only the sha256 against `SHA256SUMS` of the same release, which a person who can change the
+  assets of a release can change too. A download that does not pass is refused with the new id
+  `update-attestation`, and nothing changes. A host without such a `gh` gets a warning and the
+  sha256 check. `--no-attestation` turns the check off (a fork without attestations).
+- Release: `release.yml` stops when the tag is not a commit of `main`.
+
 ## v0.24.2 (2026-12-09)
 
 A security release. **Update every host that runs checks with `check_isolation: sandbox`.** In

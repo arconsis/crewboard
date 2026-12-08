@@ -150,17 +150,26 @@ The checksum shows that the file is not damaged. `install.sh` runs it for you. B
 `SHA256SUMS` comes from the same release as the tarball. It does not show who built the file.
 
 The build attestation shows that GitHub Actions built the file from this repository. Release
-tarballs carry one from the first public release on. Check it with the GitHub CLI:
+tarballs carry one from the first public release on. Check it with the GitHub CLI; the two last
+options also require that the release workflow built the file at the tag of the release:
 
 ```sh
-gh attestation verify crewboard-$V-$TARGET.tar.gz --repo arconsis/crewboard
+gh attestation verify crewboard-$V-$TARGET.tar.gz --repo arconsis/crewboard \
+  --signer-workflow arconsis/crewboard/.github/workflows/release.yml --source-ref refs/tags/v$V
 ```
+
+`crewboard update` runs this check itself from 0.24.3 on, when `gh` 2.49 or newer is on the
+`PATH` (`gh` must be logged in, or `GH_TOKEN` set). A download that does not pass is not
+installed (`update-attestation`). On a host without such a `gh`, `update` prints a warning and
+checks the checksum only. `--no-attestation` turns the check off: use it for a fork without
+attestations, not to get past a refusal for this repository.
 
 The same command verifies a `.deb` or an `.rpm` of the release (from the first release with
 packages on): give its file name instead of the tarball.
 
-`install.sh` does not need `gh` and does not run this check. Releases that a private fork or
-mirror builds have no attestation.
+`install.sh` does not need `gh` and does not run this check: after a first install with it, run
+the command above on the tarball, or run `crewboard update --release v$V` once on a host with
+`gh`. Releases that a private fork or mirror builds have no attestation.
 
 ## Build from source
 
