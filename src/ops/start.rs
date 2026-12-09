@@ -238,6 +238,10 @@ pub fn run(ac: &AgentCtx) -> CbResult<String> {
         ));
     }
     let mut out = refreshed.text;
+    // the registry issue near the comment limit of GitHub (spec/board#registry-chain)
+    if let Some(w) = ac.ctx.cfg.registry_warning() {
+        out.push_str(&format!("warning: {w}\n"));
+    }
     // Single coordinator (spec/board#coordinator-role), checked again at start.
     let crew: Vec<CrewMember> = world
         .trust

@@ -155,7 +155,7 @@ pub fn unread_for_done(
         my_tickets: &my_tickets,
         copies: &copies,
     };
-    let reg = (ac.ctx.main_repo(), ac.ctx.cfg.registry_issue);
+    let reg = &ac.ctx.cfg;
     let me_coordinator = my_role == Some(crate::rules::Role::Coordinator);
     // `take` prints the messages before its own ack and marks them read
     // (spec/events#unread-messages-on-a-ticket): on the ticket of the `done`, everything up to the
@@ -305,7 +305,7 @@ pub fn collect(
     out.next_snaps = next;
     // Pings of the coordinator and the pongs that answer them are liveness traffic: the duties
     // answer and count them, the model is not woken for them.
-    let reg = (ac.ctx.main_repo(), ac.ctx.cfg.registry_issue);
+    let reg = &ac.ctx.cfg;
     let me_coordinator = my_role == Some(crate::rules::Role::Coordinator);
     out.events.retain(|e| {
         let from_coordinator = world
@@ -381,13 +381,11 @@ fn mark_automation(
 /// no event reaches the model.
 pub fn is_liveness_traffic(
     e: &Event,
-    registry: (&str, u64),
+    cfg: &crate::config::BoardConfig,
     me_coordinator: bool,
     from_coordinator: bool,
 ) -> bool {
-    let in_registry = e.class == EventClass::Message
-        && e.issue == registry.1
-        && crate::base::same_repo(&e.repo, registry.0);
+    let in_registry = e.class == EventClass::Message && cfg.is_registry(&e.repo, e.issue);
     in_registry && ((e.kind == "ping" && from_coordinator) || (e.kind == "pong" && me_coordinator))
 }
 
@@ -1116,7 +1114,11 @@ mod tests {
 
     #[test]
     fn ping_and_pong_are_silent_and_a_real_message_is_not() {
-        let reg = ("a/b", 2);
+        let cfg = crate::config::BoardConfig::parse(
+            "initiative = \"x\"\nproject_owner = \"a\"\nproject_number = 1\nrepos = [\"a/b\"]\nowner_login = \"a\"\nregistry_issue = 2\n",
+        )
+        .unwrap();
+        let reg = &cfg;
         // ping from the coordinator in the registry issue: silent
         assert!(is_liveness_traffic(
             &ev("ping", EventClass::Message, 2),

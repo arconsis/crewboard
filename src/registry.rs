@@ -1,7 +1,8 @@
 //! The registry issue as a source of truth for who may speak (spec/identity,
 //! spec/board#registry-and-lifecycle).
 //!
-//! Inputs are the comments of the registry issue. Outputs are who joined, who the owner
+//! Inputs are the comments of the registry log: the registry issue, or every issue of the chain
+//! up to its freeze ([`chain`], spec/board#registry-chain). Outputs are who joined, who the owner
 //! approved, with which role, and which key. Everything here is pure; the caller reads the
 //! comments and the agent items from GitHub.
 //!
@@ -30,6 +31,7 @@ use signed::{Copies, Joins, Signed, Signer, Why};
 use ssh_key::{HashAlg, PublicKey};
 use std::collections::{BTreeMap, HashMap};
 
+pub mod chain;
 pub(crate) mod signed;
 
 pub const CREW_PREFIX: &str = crate::protocol::header::PREFIX;
@@ -377,13 +379,14 @@ pub fn standing_of(group: &Group, c: &Comment) -> Standing {
 
 /// Every person that the registry names as a maintainer, the root owner first: the logins and
 /// the user ids of the `/crew maintainer add` comments of the root owner, before any check of an
-/// edit. The feed reads the editors of the edited comments of these persons.
+/// edit. The feed reads the editors of the edited comments of these persons. `comments` are
+/// comments of registry issues (the caller read them as such: the chain may not be known yet).
 pub fn maintainer_logins(cfg: &BoardConfig, comments: &[Comment]) -> crate::base::Named {
     let mut v = crate::base::Named::logins_only(vec![cfg.owner_login.clone()]);
     v.ids.extend(cfg.owner_id);
     for c in comments
         .iter()
-        .filter(|c| cfg.is_registry(&c.repo, c.issue) && cfg.is_root_owner(&c.author, c.author_id))
+        .filter(|c| cfg.is_main_repo(&c.repo) && cfg.is_root_owner(&c.author, c.author_id))
     {
         if let Ok(Some(OwnerCommand::Maintainer { login, id, .. })) = owner_cmd::parse(&c.body) {
             if !crate::base::Login::of(&login).is_one_of(&v.logins) {
@@ -788,12 +791,14 @@ fn apply_owner(
             }
         }
         // a profile change is applied to the item by the command; it does not decide who may
-        // speak. A move belongs on a ticket; in the registry issue it changes nothing.
+        // speak. A move belongs on a ticket; in the registry issue it changes nothing. The
+        // next-command made the chain already (`chain::read_chain`).
         OwnerCommand::Profile { .. }
         | OwnerCommand::Pause { .. }
         | OwnerCommand::Resume { .. }
         | OwnerCommand::Move { .. }
-        | OwnerCommand::Maintainer { .. } => {}
+        | OwnerCommand::Maintainer { .. }
+        | OwnerCommand::RegistryNext { .. } => {}
     }
 }
 
@@ -1127,7 +1132,7 @@ insecure_one_account = true
         comment(id, "owner-login", text)
     }
 
-    fn fp(k: &PrivateKey) -> String {
+    pub fn fp(k: &PrivateKey) -> String {
         fingerprint(k.public_key())
     }
 

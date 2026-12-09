@@ -233,6 +233,11 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
     check_name_free(&world, &name, &key)?;
     let registered = world.reg.agents.get(name.as_str());
     let approved = registered.is_some_and(|e| e.approved());
+    // a join that will post a request needs room in the registry issue: refuse before the agent
+    // item is made (`registry-full`)
+    if registered.and_then(|e| e.join.as_ref()).is_none() {
+        ctx.cfg.registry_post()?;
+    }
 
     // 1. the agent item (reuse the one in the config, else create it)
     let item_id = match &existing {
@@ -290,7 +295,7 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
         Some(say::send_signed(
             &ac,
             ac.ctx.main_repo(),
-            ac.ctx.cfg.registry_issue,
+            ac.ctx.cfg.registry_post()?,
             To::Owner,
             Kind::Request,
             Re::None,

@@ -83,6 +83,7 @@ Owner tools
   audit          Find unsigned, forged or edited messages
   move           Move a ticket by hand, in the signed log
   maintainer     Add, remove or list the maintainers of the board
+  registry-move  Move the registry to a new issue before the old one is full
 
 Reports and upkeep
   report-status  Post a project status update
@@ -1425,6 +1426,23 @@ List the root owner and the maintainers.
 Any reader: the root owner, the maintainers now (with the pinned user id and the start) and the removed ones, from the registry issue.
 
 Usage: crewboard maintainer list [OPTIONS]
+
+Options:
+      --initiative <INITIATIVE>
+          Initiative name (default: the only one in the config dir)
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### `crewboard registry-move`
+
+```text
+Move the registry to a new issue before the old one is full.
+
+Owner or a maintainer: GitHub refuses a comment on an issue with 2500 comments. This command makes the next registry issue in the main repo (label, title, lock and pin as `init` does) and posts `/crew registry-next #<n>` in the current registry issue. That comment freezes the current issue: every crewboard reads the new issue from then on, and later comments of the old issue are not read. `registry_issue` in `.crewboard.toml` does not change. Update crewboard on every host first: an older version does not follow the move. Below 2000 comments the command does nothing. `doctor`, `status` and `start` warn from 2000 comments on; from 2480 on every other registry post is refused (`registry-full`). The command closes and deletes nothing, and it is safe to run again after a failure.
+
+Usage: crewboard registry-move [OPTIONS]
 
 Options:
       --initiative <INITIATIVE>

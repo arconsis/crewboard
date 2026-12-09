@@ -2,8 +2,8 @@
 //! post to the registry issue, and the report of a security event to the owner. They live here
 //! so that `duties`, `log_check` and `tick` do not import each other.
 
-use super::AgentCtx;
 use super::say::send_signed;
+use super::{AgentCtx, Ctx};
 use crate::audit::{event_key, is_owner_report};
 use crate::clock::now_ts;
 use crate::error::CbResult;
@@ -18,11 +18,11 @@ pub(super) fn liveness_event(ac: &AgentCtx, kind: &str, body: String) -> Event {
         class: EventClass::Liveness,
         comment_id: 0,
         repo: cfg.main_repo().to_string(),
-        issue: cfg.registry_issue,
+        issue: cfg.registry_shown(),
         url: format!(
             "https://github.com/{}/issues/{}",
             cfg.main_repo(),
-            cfg.registry_issue
+            cfg.registry_shown()
         ),
         author: "board".into(),
         from: "board".into(),
@@ -35,7 +35,16 @@ pub(super) fn liveness_event(ac: &AgentCtx, kind: &str, body: String) -> Event {
     }
 }
 
-/// Post one signed message to the registry issue.
+/// Post an owner command (a comment without a header) to the current registry issue
+/// ([`BoardConfig::registry_post`]: an error before a registry read, a refusal in the reserve).
+/// Returns `(comment id, url, created_at)`.
+pub(super) fn post_owner_command(ctx: &Ctx, text: &str) -> CbResult<(u64, String, Option<i64>)> {
+    let issue = ctx.cfg.registry_post()?;
+    crate::feed::post_comment_at(ctx.client(), ctx.main_repo(), issue, text)
+        .map_err(|e| ctx.cfg.registry_post_error(issue, e))
+}
+
+/// Post one signed message to the current registry issue.
 pub(super) fn post_registry(
     ac: &AgentCtx,
     to: To,
@@ -46,7 +55,7 @@ pub(super) fn post_registry(
     send_signed(
         ac,
         ac.ctx.main_repo(),
-        ac.ctx.cfg.registry_issue,
+        ac.ctx.cfg.registry_post()?,
         to,
         kind,
         re,
@@ -70,8 +79,7 @@ pub(super) fn state_event_key(agent: &str, state: &str) -> String {
 pub(super) fn is_late_report(ac: &AgentCtx, s: &SecurityEvent, late: &[VMsg]) -> bool {
     let cfg = &ac.ctx.cfg;
     s.reason == Reason::Replayed
-        && crate::base::same_repo(&s.repo, cfg.main_repo())
-        && s.issue == cfg.registry_issue
+        && cfg.is_registry(&s.repo, s.issue)
         && late
             .iter()
             .any(|m| m.comment_id == s.comment_id && is_owner_report(m))

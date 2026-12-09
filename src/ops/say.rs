@@ -196,6 +196,17 @@ pub fn send_signed(
     ts: &str,
 ) -> CbResult<Posted> {
     check_body_text(body)?;
+    // a post to the registry goes to the current issue of the chain only (spec/board#registry-chain):
+    // a comment in a frozen issue is read by nobody
+    let in_registry = ac.ctx.cfg.is_registry(repo, issue);
+    if in_registry {
+        let current = ac.ctx.cfg.registry_post()?;
+        if current != issue {
+            return Err(CbError::config(format!(
+                "{repo}#{issue} is a registry issue that moved to #{current}; nothing was posted (an error in crewboard: report it)"
+            )));
+        }
+    }
     let body = &super::unattended::stamp_body(ac, &TicketRef::new(repo, issue), &to, kind, body)?;
     check_body_text(body)?;
     let issue_ref = crate::protocol::canonical::IssueRef::parse(&format!("{repo}#{issue}"))?;
@@ -211,7 +222,13 @@ pub fn send_signed(
         },
         body,
     )?;
-    let (id, url) = feed::post_comment(ac.ctx.client(), repo, issue, &msg.to_comment())?;
+    let (id, url) =
+        feed::post_comment(ac.ctx.client(), repo, issue, &msg.to_comment()).map_err(|e| {
+            match in_registry {
+                true => ac.ctx.cfg.registry_post_error(issue, e),
+                false => e,
+            }
+        })?;
     // The one place that every signed post passes: a note of the coordinator on a ticket is
     // remembered here, so that its deletion is seen (spec/security-details#deleted-notes).
     super::own_notes::record(ac, &TicketRef::new(repo, issue), kind, body, id);
@@ -257,6 +274,13 @@ pub fn run(ac: &AgentCtx, a: SayArgs<'_>) -> CbResult<String> {
     let world = load_world(&ac.ctx, std::slice::from_ref(&ac.agent.item_id), &mut cache)?;
     ac.save_cache(&mut cache);
     require_approved(&world, ac.name.as_str())?;
+    // a message for the registry goes to the current issue of the chain, whichever registry
+    // issue the agent named
+    let tref = if ac.ctx.cfg.is_registry(&tref.repo, tref.issue) {
+        TicketRef::new(tref.repo, ac.ctx.cfg.registry_post()?)
+    } else {
+        tref
+    };
     answer_unattended(ac, &world, &tref, &a)?;
     refresh_heartbeat(ac, &world);
     // spec/events#unread-messages-on-a-ticket: refuse while a message for the sender is unread on

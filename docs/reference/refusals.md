@@ -111,6 +111,7 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `wake-inside-wake` | `crewboard wake` does not run inside a wake: only the scheduler starts a wake. |
 | `wake-write-cap` | This wake made the board writes that `max_writes_per_wake` of AUTHORITY.md allows; only a question to the owner on the own ticket (`ask`) still goes out. |
 | `unattended-budget` | The unattended coordinator has no verdict or message left for the day or for the ticket, or the count could not be read. |
+| `registry-full` | The current registry issue is at the comment limit of GitHub (2500) or in the reserve before it. The owner moves the registry to a new issue with `crewboard registry-move`. |
 | `owner-command-malformed` | An owner command (`/crew ...`) cannot be read. |
 | `owner-command-bad-role` | The role in an owner command is not `coordinator` or `dev`. |
 

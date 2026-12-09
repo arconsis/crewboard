@@ -12,7 +12,6 @@ use crate::backend::identity::Identity;
 use crate::base::ids;
 use crate::board::{FieldValue, ItemRef, OptionInfo};
 use crate::error::{CbError, CbResult};
-use crate::feed;
 use crate::owner_cmd::{approve_text, role_name};
 use crate::protocol::names::AgentName;
 use crate::registry::fingerprint;
@@ -329,10 +328,8 @@ pub fn run(g: &Global, name: &str, role: Role) -> CbResult<Approval> {
     // 1. the owner command, as the owner (no header)
     let mut out = String::new();
     if already.is_none() {
-        let (id, url) = feed::post_comment(
-            ctx.client(),
-            ctx.main_repo(),
-            ctx.cfg.registry_issue,
+        let (id, url, _) = super::registry_post::post_owner_command(
+            &ctx,
             &approve_text(&name, role, &fp, join.item_id.as_str(), &join.login),
         )?;
         out.push_str(&format!("approval comment {id}: {url}\n"));

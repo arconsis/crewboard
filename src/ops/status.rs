@@ -725,6 +725,7 @@ fn render_json(snap: &Snapshot, ex: &Extras, queue: bool) -> String {
         "comments_scanned": snap.comments.len(),
         "trust_problems": world.trust.problems,
         "registry_notes": world.reg.notes,
+        "registry": registry_json(&snap.ctx.cfg),
         "maintainers": maintainers_json(&snap.ctx.cfg.maintainers()),
         "rate_limit": {"core": {"remaining": ex.core.remaining, "limit": ex.core.limit},
                        "graphql": {"remaining": ex.gql.remaining, "limit": ex.gql.limit}},
@@ -973,6 +974,20 @@ fn findings_text(snap: &Snapshot, verbose: bool, s: &mut String) {
     }
 }
 
+/// The registry chain of this read (spec/board#registry-chain): the issues, the comment count of
+/// the current one against the limit of GitHub, and the warning near the limit.
+fn registry_json(cfg: &crate::config::BoardConfig) -> serde_json::Value {
+    let chain = cfg.registry_chain.get();
+    let cur = chain.as_ref().and_then(|c| c.current());
+    json!({
+        "issues": chain.as_ref().map_or_else(|| vec![cfg.registry_issue], |c| c.issues()),
+        "current": cfg.registry_shown(),
+        "comments": cur.map(|l| l.comments),
+        "limit": chain.as_ref().map(|c| c.limits.full),
+        "warning": cfg.registry_warning(),
+    })
+}
+
 fn render_text(snap: &Snapshot, ex: &Extras, verbose: bool) -> String {
     let mut s = header_text(snap);
     agents_text(snap, &mut s);
@@ -988,6 +1003,9 @@ fn render_text(snap: &Snapshot, ex: &Extras, verbose: bool) -> String {
     }
     for n in &snap.world.reg.notes {
         s.push_str(&format!("registry note: {n}\n"));
+    }
+    if let Some(w) = snap.ctx.cfg.registry_warning() {
+        s.push_str(&format!("! {w}\n"));
     }
     s.push_str(&format!(
         "rate limit: REST {}/{} left, GraphQL {}/{} left\n",

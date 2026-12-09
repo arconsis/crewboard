@@ -389,13 +389,13 @@ pub fn dry_run(client: &Client, cfg: &BoardConfig) -> CbResult<String> {
         ignored = Some(crate::error::CbError::from(r).to_string());
         former.clear();
     }
-    let (registry, _) = feed::issue_comments(
-        client,
-        &main,
-        cfg.registry_issue,
-        None,
-        &cfg.maintainers().named_set(),
-    )?;
+    // every registry issue of the chain, each up to its freeze (spec/board#registry-chain)
+    let registry =
+        crate::ctx::read_registry(client, cfg, &mut crate::state::PollState::default())?.comments;
+    let chain: Vec<u64> = cfg
+        .registry_chain
+        .get()
+        .map_or_else(|| vec![cfg.registry_issue], |c| c.issues());
     let keys = join_keys(&registry);
     // the crew checks the registry log with the former names of AUTHORITY.md, as `ctx` does
     let mut with_former = cfg.clone();
@@ -423,7 +423,14 @@ pub fn dry_run(client: &Client, cfg: &BoardConfig) -> CbResult<String> {
     let sections = vec![
         (
             "registry issue".to_string(),
-            vec![count(&main, cfg.registry_issue, &registry)],
+            chain
+                .iter()
+                .map(|n| {
+                    let of: Vec<Comment> =
+                        registry.iter().filter(|c| c.issue == *n).cloned().collect();
+                    count(&main, *n, &of)
+                })
+                .collect(),
         ),
         ("open tickets".to_string(), open_counts),
         (

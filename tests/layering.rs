@@ -1643,6 +1643,7 @@ fn only_the_owner_commands_make_an_owner_client() {
             ("src/ops/maintainer.rs", 3),
             ("src/ops/owner_move.rs", 1),
             ("src/ops/profile.rs", 1),
+            ("src/ops/registry_move.rs", 1),
         ]),
         "the places in src/ (outside src/github/) that make the client of an owner command"
     );
@@ -1713,7 +1714,7 @@ fn concrete_client_uses() -> usize {
 
 /// The number of [`concrete_client_uses`]. It may only go down: lower it when a use moves to a
 /// trait of the backend.
-const CONCRETE_CLIENT_USES: usize = 129;
+const CONCRETE_CLIENT_USES: usize = 125;
 
 #[test]
 fn the_uses_of_the_concrete_client_of_a_context_only_go_down() {

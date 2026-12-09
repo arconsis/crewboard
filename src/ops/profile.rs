@@ -17,7 +17,6 @@ use crate::capabilities::facts::{self, RealProbe};
 use crate::capabilities::{Applied, Body, Caps, Change, apply_change, tier_rank};
 use crate::clock::now_ts;
 use crate::error::{CbError, CbResult};
-use crate::feed;
 use crate::items::ItemSnapshot;
 use crate::owner_cmd;
 use crate::profile;
@@ -321,7 +320,7 @@ pub fn set_own(ac: &AgentCtx, change: &Change) -> CbResult<String> {
     let posted = send_signed(
         ac,
         ac.ctx.main_repo(),
-        ac.ctx.cfg.registry_issue,
+        ac.ctx.cfg.registry_post()?,
         to,
         Kind::Info,
         Re::None,
@@ -386,8 +385,7 @@ pub fn set_agent(g: &Global, agent: &str, change: &Change) -> CbResult<String> {
     }
     let text = owner_cmd::profile_text(&name, change);
     crate::ops::say::check_body_text(&text)?;
-    let (id, url) =
-        feed::post_comment(ctx.client(), ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
+    let (id, url, _) = super::registry_post::post_owner_command(&ctx, &text)?;
     let mut out = format!(
         "owner profile change of {name} recorded (comment {id}, {url}):\n{}",
         describe(&applied)
