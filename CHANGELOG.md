@@ -2,7 +2,11 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.24.4 (2026-12-09)
+
+`install.sh` now checks who built its download, with the rules of `crewboard update`. The texts
+of that check agree with each other. Nothing changes on a board; run `crewboard update` on every
+host.
 
 - Maintainer script `release-macos.sh`: four tests no longer read from a pipe with `grep -q`.
   With `pipefail`, such a pipe can fail when `grep` ends before the writer, and a release with
