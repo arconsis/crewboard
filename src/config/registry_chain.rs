@@ -57,9 +57,12 @@ pub struct Link {
     /// The comment id of the back pointer of this issue (`/crew registry-from`): a comment of
     /// this issue counts only from this id on. 0 for the first issue.
     pub from: u64,
-    /// The comment id of the valid next-command of this issue: the issue is frozen there. A
-    /// comment of this issue counts only up to this id. `None`: the current issue.
+    /// The comment id where this issue is frozen: the id of its valid next-command, or the
+    /// `at=` of that command. A comment of this issue counts only up to this id. `None`: the
+    /// current issue.
     pub frozen_at: Option<u64>,
+    /// The comment id of the valid next-command of this issue. `None`: the current issue.
+    pub moved_by: Option<u64>,
 }
 
 impl Link {
@@ -131,6 +134,7 @@ mod tests {
             comments: 9,
             from: 0,
             frozen_at: Some(50),
+            moved_by: Some(50),
         };
         assert!(first.reads(1) && first.reads(50));
         assert!(!first.reads(51), "a comment after the move does not count");
@@ -139,6 +143,7 @@ mod tests {
             comments: 3,
             from: 49,
             frozen_at: None,
+            moved_by: None,
         };
         assert!(current.reads(49) && current.reads(u64::MAX));
         assert!(

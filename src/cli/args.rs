@@ -348,7 +348,8 @@ pub enum CrewCmd {
     /// `/crew maintainer remove`: the comments of the person from then on do not count, the past
     /// acts stay. Only the token of the root owner (`owner_login`) runs `add` and `remove`
     /// (`maintainer-needs-root-owner`). A maintainer may do every owner act but `init`, this
-    /// command, the coordinator role and a merge of a trust-root path. `list` only reads.
+    /// command, the coordinator role, `registry-move` and a merge of a trust-root path. `list`
+    /// only reads.
     #[command(display_order = 36)]
     Maintainer {
         #[command(subcommand)]
@@ -356,7 +357,7 @@ pub enum CrewCmd {
     },
     /// Move the registry to a new issue before the old one is full.
     ///
-    /// Owner or a maintainer: GitHub refuses a comment on an issue with 2500 comments. This
+    /// Root owner only: GitHub refuses a comment on an issue with 2500 comments. This
     /// command makes the next registry issue in the main repo (label, title and lock as `init`
     /// does), posts `/crew registry-from #<old>` as its first comment, and posts
     /// `/crew registry-next #<n>` in the current registry issue. That comment freezes the

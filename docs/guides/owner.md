@@ -189,8 +189,8 @@ count. Then move the registry:
 1. Update crewboard on every host of the crew ([Upgrade](upgrade.md)). A version before the
    registry chain does not follow the move: it still reads and posts in the old issue, and
    nobody reads those posts.
-2. Run `crewboard registry-move --initiative <name>` with your own token (the owner or a
-   maintainer).
+2. Run `crewboard registry-move --initiative <name>` with your own token. The move is a step
+   of the root owner: a maintainer cannot do it.
 
 The command makes a new registry issue in the main repo, posts `/crew registry-from #<old>` as
 its first comment, locks it, and posts `/crew registry-next #<new>` in the old issue. From that
@@ -202,12 +202,12 @@ Rules for you:
 
 - Do not change `registry_issue` in `.crewboard.toml`: it stays the first issue.
 - Do not close or delete the old issue: its comments are the log of the board.
-- Do not post in the old issue any more. `status` shows a registry note when an owner command
+- Do not post in the old issue any more. `status` shows a registry note when a `/crew` command
   landed there after the move, with the issue to post it in.
 - Do not edit the two command comments. An edited `/crew registry-next` or
-  `/crew registry-from` does not count. To correct one, post it again as a new comment.
-- Do not type the two commands by hand unless you repair a chain. A `/crew registry-next`
-  counts only when its target holds `/crew registry-from #<this issue>` from an owner.
+  `/crew registry-from` does not count.
+- Do not type the two commands by hand unless you repair a chain. Only your comments count
+  for them, never those of a maintainer.
 
 **If you wait too long.** From 2480 comments on, crewboard refuses every registry post but the
 move with `registry-full`. So in the reserve, move first, then stop or pause an agent: the
@@ -218,35 +218,46 @@ one obsolete comment of the issue by hand (for example an old late note), then r
 
 **If the chain is cut.** When somebody deletes or edits the `/crew registry-next` comment or
 the `/crew registry-from` comment, an agent host that read the new issue before stops with
-`registry-chain-cut`. Your own `status` keeps no memory and shows the short chain. The text of
-the refusal names the issue and the command:
+`registry-chain-cut`. Your own `status` keeps no memory and shows the chain of today. Take the
+repair from the text of the refusal: it holds the exact commands with the comment ids that the
+host remembers. Post them yourself, as new comments, in the order of the text.
 
-- Post `/crew registry-next #<lost issue>` again as a new comment in the issue that lost it.
-  `crewboard registry-move` tells you the same and makes no new issue.
-- If the `/crew registry-from` comment of the lost issue is gone (deleted or edited), the
-  repair is two comments, in this order:
-  1. You, the root owner, post `/crew registry-from #<old issue> since=<comment id>` in the
-     lost issue. `<comment id>` is the id of the first comment of the lost issue that must
-     count (the number at the end of the link of that comment). A maintainer cannot do this
-     step.
-  2. Post `/crew registry-next #<lost issue>` again as a new comment in the old issue. The old
-     command does not count for a newer `/crew registry-from`.
+The `/crew registry-next` comment of the old issue is gone:
 
-  Before step 2, read the comments of the old issue after the old `/crew registry-next`: with
-  the new command they count. Delete one that must not count. `status` shows their number as a
-  registry note after the repair. Do not leave out `since=`: without it the lost issue counts
-  only from your new comment on.
-- If the refusal says that an issue now counts "only from the comment <id> on", somebody
-  posted its `/crew registry-from` again without `since=`, and the older log of that issue is
-  left out. The text gives the two comments with the number in them: you, the root owner, post
-  `/crew registry-from #<old issue> since=<remembered id>` in that issue, then
-  `/crew registry-next #<that issue>` again as a new comment in the old issue. If you want the
-  new start on purpose, the operator of the host removes the key `registry_chain_seen`, as in
-  the next point.
-- If you decide that the log goes on in another issue than the one that a host remembers, tell
-  the operator of that host: remove the key `registry_chain_seen` from the state file that the
-  refusal names, then run the command again. Do this only for a chain that you checked: the
-  key is the guard against a hidden reject.
+1. Post `/crew registry-next #<new issue> at=<comment id>` in the old issue. `at=` is the
+   comment id where the old issue was frozen. With it, the comments that landed in the old
+   issue after the move still do not count.
+
+The `/crew registry-from` comment of the new issue is gone:
+
+1. Post `/crew registry-from #<old issue> since=<comment id>` in the new issue. `since=` is
+   the first comment id of the new issue that counted. With it, the whole log of the new issue
+   counts again.
+2. Post `/crew registry-next #<new issue> at=<comment id>` in the old issue. The old
+   next-command does not count for a newer `/crew registry-from`.
+
+Somebody posted one of the two commands again in another form (without `at=` or `since=`, or
+to another issue):
+
+1. If the text says so, delete the next-command that counts now. A next-command after the one
+   that counts is never read, so a new one has no effect while the wrong one is there.
+2. Post the commands of the text.
+
+Without the text of a refusal (no host has a memory), find the two ids yourself: `at=` is the
+id of the last comment of the old issue that was a part of the log (the old next-command, when
+you know its id), and `since=` is the id of the first comment of the new issue that must
+count. The id is the number at the end of the link of a comment. `status` shows as registry
+notes how many comments of each issue are not read.
+
+If you decide that the chain of today is right and a host remembers another one, tell the
+operator of that host: remove the key `registry_chain_seen` from the state file that the
+refusal names, then run the command again. Do this only for a chain that you checked: the key
+is the guard against a hidden reject.
+
+**If `registry-move` names an issue that the chain does not reach.** The command stops when an
+issue with the label `crew:registry` holds a back pointer and more comments, and the chain does
+not reach it. Read its comments first. If it was your registry, repair the chain as above. If
+it never was, remove the label `crew:registry` from it, then run the command again.
 
 Details: [Registry chain](../design/spec/board.md#registry-chain).
 
@@ -447,8 +458,8 @@ new file (`board-identity-changed`) and must join again: `crewboard join --repo 
 `init` soon after the rename: the notices about a late agent or a wait for you mention
 `owner_login`, so your old login gets them until then.
 
-**What stays with you.** Only the root owner runs `init`, adds and removes maintainers, approves the
-coordinator role, and merges a pull request that changes a built-in protected path
+**What stays with you.** Only the root owner runs `init`, adds and removes maintainers, moves
+the registry to a next issue (`registry-move`), approves the coordinator role, and merges a pull request that changes a built-in protected path
 (`AUTHORITY.md`, `.crewboard.toml`, CODEOWNERS, workflows, actions) so that `close` counts it.
 A maintainer approves dev agents, rejects, pauses, resumes and stops agents, sets profiles,
 moves tickets, runs `audit`, answers your questions to the owner and merges other pull requests.

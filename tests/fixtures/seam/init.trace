@@ -29,7 +29,7 @@ POST /graphql query organization doc=76d41873a6264d69 vars=[l,n]
 POST /repos/fake-owner/fake-repo/labels body=[color,description,name] name=crew:registry
 POST /repos/fake-owner/fake-repo/labels body=[color,description,name] name=crew:work
 POST /repos/fake-owner/fake-repo/labels body=[color,description,name] name=needs-owner
-GET /repos/fake-owner/fake-repo/issues?labels=crew:registry&per_page=100&state=open
+GET /repos/fake-owner/fake-repo/issues?labels=crew:registry&per_page=100&state=all
 POST /repos/fake-owner/fake-repo/issues body=[body,labels,title] labels=crew:registry
 POST /graphql query repository doc=524a242bd45be642 vars=[n,o] o=fake-owner
 POST /graphql mutation pinIssue doc=e4427c70ee438ede vars=[i] i=I_kwDO_fake-owner_fake-repo_N

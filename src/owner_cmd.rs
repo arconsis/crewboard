@@ -70,17 +70,20 @@ pub enum OwnerCommand {
         /// `YYYY-MM-DDTHH:MM:SSZ`, checked.
         until: Option<String>,
     },
-    /// `/crew registry-next #<n>` in a registry issue: the registry log goes on in the issue
-    /// `<n>` of the main repo, and this issue is frozen at this comment
-    /// (spec/board#registry-chain). The first valid one of an issue counts.
+    /// `/crew registry-next #<n> [at=<comment id>]` in a registry issue: the registry log goes
+    /// on in the issue `<n>` of the main repo, and this issue is frozen at this comment
+    /// (spec/board#registry-chain). The first valid one of an issue counts. With `at=` the
+    /// issue is frozen at that earlier comment id: the repair of a next-command that was
+    /// deleted, which restores the old freeze. Only a comment of the root owner counts.
     RegistryNext {
         issue: u64,
+        at: Option<u64>,
     },
     /// `/crew registry-from #<prev> [since=<comment id>]` in a new registry issue: the back
     /// pointer. The issue goes on the registry log of the issue `<prev>`, and it counts from
     /// this comment on (spec/board#registry-chain). A `registry-next` counts only when its
     /// target holds one. With `since=` the issue counts from that comment id on: the repair of
-    /// a back pointer that was deleted, for the root owner only.
+    /// a back pointer that was deleted. Only a comment of the root owner counts.
     RegistryFrom {
         issue: u64,
         since: Option<u64>,
@@ -184,27 +187,31 @@ fn name(s: Option<&str>) -> Result<AgentName, Refusal> {
     AgentName::parse(s).map_err(|e| bad(e.to_string()))
 }
 
-/// `/crew registry-next #<n>` or `/crew registry-from #<n>` (`verb` is one of the two).
+/// `/crew registry-next #<n> [at=<comment id>]` or `/crew registry-from #<n> [since=<comment
+/// id>]` (`verb` is one of the two).
 fn registry_link(
     verb: &str,
     toks: &mut std::str::SplitWhitespace<'_>,
 ) -> Result<OwnerCommand, Refusal> {
     let issue = issue_number(toks.next(), verb)?;
-    if verb == "registry-next" {
-        return Ok(OwnerCommand::RegistryNext { issue });
-    }
-    let mut since = None;
-    if let Some(v) = toks.clone().next().and_then(|t| t.strip_prefix("since=")) {
+    let next = verb == "registry-next";
+    let key = if next { "at=" } else { "since=" };
+    let mut id = None;
+    if let Some(v) = toks.clone().next().and_then(|t| t.strip_prefix(key)) {
         toks.next();
-        since = Some(
+        id = Some(
             Some(v)
                 .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
                 .and_then(|v| v.parse::<u64>().ok())
                 .filter(|n| *n > 0)
-                .ok_or_else(|| bad("`since=` needs a comment id: since=<number>"))?,
+                .ok_or_else(|| bad(format!("`{key}` needs a comment id: {key}<number>")))?,
         );
     }
-    Ok(OwnerCommand::RegistryFrom { issue, since })
+    Ok(if next {
+        OwnerCommand::RegistryNext { issue, at: id }
+    } else {
+        OwnerCommand::RegistryFrom { issue, since: id }
+    })
 }
 
 /// The issue number of `/crew registry-next` and `/crew registry-from`: `#<n>` or `<n>`,
@@ -566,8 +573,32 @@ mod tests {
         ] {
             assert_eq!(
                 parse(text).unwrap(),
-                Some(OwnerCommand::RegistryNext { issue: 57 }),
+                Some(OwnerCommand::RegistryNext {
+                    issue: 57,
+                    at: None
+                }),
                 "{text}"
+            );
+        }
+        assert_eq!(
+            parse("/crew registry-next #57 at=1234").unwrap(),
+            Some(OwnerCommand::RegistryNext {
+                issue: 57,
+                at: Some(1234)
+            })
+        );
+        for bad in [
+            "/crew registry-next #57 at=",
+            "/crew registry-next #57 at=0",
+            "/crew registry-next #57 at=x",
+            "/crew registry-next #57 at=5 at=6",
+            "/crew registry-next at=5 #57",
+            "/crew registry-from #57 at=5",
+        ] {
+            assert_eq!(
+                parse(bad).unwrap_err().rule,
+                ids::OWNER_COMMAND_MALFORMED,
+                "{bad}"
             );
         }
         assert_eq!(registry_next_text(57), "/crew registry-next #57");

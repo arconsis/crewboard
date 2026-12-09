@@ -564,7 +564,18 @@ pub(super) fn mark_moved(
     }
 }
 
-/// The open registry issue of this initiative, if there is one.
+/// After a move from `old` to `new`: the body line of the old issue and the pin, for a run of
+/// `registry-move` that finds the move done ([`mark_moved`] is idempotent).
+pub(super) fn finish_move(client: &Client, main: &str, old: u64, new: u64, rep: &mut Report) {
+    match setup::issue(client, main, new) {
+        Ok(i) => mark_moved(client, main, old, new, &i.node_id, rep),
+        Err(e) => rep.line(format!(
+            "old registry body and pin: NOT checked (#{new} could not be read: {e})"
+        )),
+    }
+}
+
+/// The first registry issue of this initiative, open or closed, if there is one.
 ///
 /// First the number from an earlier run, read directly: a label listing can lag behind a
 /// just-created issue, and a lagging listing must not make a second registry issue. Else the
@@ -584,14 +595,15 @@ fn find_registry_issue(
     if let Some(n) = remembered
         && let Ok(i) = setup::issue(client, main, n)
         && i.title == title
-        && i.open
     {
         return Ok(Some(i));
     }
     // the first registry issue has the lowest number: a later issue of the chain
-    // (spec/board#registry-chain) has the same label and title
+    // (spec/board#registry-chain) has the same label and title. A closed first issue is still
+    // the first one: an open later issue as `registry_issue` would be read from its first
+    // comment on, without its back pointer
     Ok(client
-        .issues_labelled(main, REGISTRY_LABEL, IssueState::Open)?
+        .issues_labelled(main, REGISTRY_LABEL, IssueState::All)?
         .into_iter()
         .filter(|i| i.title == title)
         .min_by_key(|i| i.number))
@@ -608,7 +620,14 @@ fn ensure_registry_issue(
     let title = registry_title(a.initiative);
     let (number, node, locked, existed) = match find_registry_issue(client, cd, a, main, &title)? {
         Some(i) => {
-            rep.line(format!("registry issue #{}: exists", i.number));
+            rep.line(if i.open {
+                format!("registry issue #{}: exists", i.number)
+            } else {
+                format!(
+                    "registry issue #{}: exists, and it is CLOSED. It stays the registry issue (the first issue with the label and the title, in any state): reopen it",
+                    i.number
+                )
+            });
             (i.number, i.node_id, i.locked, true)
         }
         None => {

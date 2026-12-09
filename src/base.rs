@@ -18,6 +18,7 @@ pub mod shell;
 pub mod trust_path;
 pub use host_lock::ignore;
 mod branch;
+mod seen_link;
 mod ticket_ref;
 
 pub use branch::is_ticket_branch;
@@ -26,6 +27,7 @@ pub use crewboard_protocol::canonical::{repo_key, same_repo};
 pub use item_id::ItemId;
 pub use login::Login;
 pub use named::Named;
+pub use seen_link::SeenLink;
 pub use ticket_ref::TicketRef;
 
 use std::fmt;
