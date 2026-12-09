@@ -161,8 +161,10 @@ gh attestation verify crewboard-$V-$TARGET.tar.gz --repo arconsis/crewboard \
 `crewboard update` runs this check itself from 0.24.3 on, when `gh` 2.49 or newer is on the
 `PATH` and has a login (`gh auth login`, or `GH_TOKEN` set). A download that does not pass is
 not installed (`update-attestation`). On a host without such a `gh`, or where `gh` has no login,
-`update` prints a warning and checks the checksum only. `--no-attestation` turns the check off: use it for a fork without
-attestations, not to get past a refusal for this repository.
+`update` prints a warning and checks the checksum only. `--no-attestation` turns the check off:
+use it for a fork without attestations, not to get past a refusal for this repository. On a host
+that cannot reach the attestation service, check the download on another host with the command
+above and install it with `crewboard update --from <dir>`.
 
 The same command verifies a `.deb` or an `.rpm` of the release (from the first release with
 packages on): give its file name instead of the tarball.
