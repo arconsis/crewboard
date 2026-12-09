@@ -228,7 +228,8 @@ cd build && sha256sum -c SHA256SUMS && cat COMMIT   # macOS: shasum -a 256 -c SH
 ```
 
 A change of `build.yml` or `release.yml` in a pull request also starts a build (it builds the head
-commit of the PR). Use the artifact of such a run only to test the workflow.
+commit of the PR). Use the artifact of such a run only to test the workflow. A manual start of
+`build.yml` builds only a tag or a commit of `main`.
 
 #### macOS builds
 

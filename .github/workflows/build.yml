@@ -31,7 +31,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "The ref to build (default: the selected ref)"
+        description: "The ref to build: a tag or a commit of main (default: the selected ref)"
         required: false
         type: string
   # Only a change of the build itself starts a build for a pull request.
@@ -74,6 +74,18 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           [ -n "$version" ] || { echo "::error::no version in Cargo.toml"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # A manual start builds only a commit that main has. A run that is started on main works in
+      # the cache scope of main, and CI on main reads that cache: code of a side branch must not
+      # run there. This job runs no code of the commit, and every build job needs this job.
+      - name: A manual build is a commit of main
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          behind=$(gh api "repos/$REPO/compare/$sha...main" --jq .behind_by)
+          [ "$behind" = 0 ] || { echo "::error::the commit $sha has $behind commit(s) that main does not have: a manual build is a tag or a commit of main. Open a pull request that changes build.yml to build a branch"; exit 1; }
 
   # Native runners, one per target: each build runs its own binary for the version check, and no
   # cross toolchain is needed for the C code of aws-lc-sys. Ubuntu 22.04 means glibc 2.35.
