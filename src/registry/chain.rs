@@ -122,7 +122,7 @@ pub fn read_chain<E>(
             here.retain(|c| c.id <= at);
             if here.len() < total {
                 out.notes.push(format!(
-                    "registry issue #{issue}: {} comment(s) after the move to #{to} (comment {at}) are not read",
+                    "registry #{issue}: {} comment(s) after the move to #{to} (comment {at}) are not read",
                     total - here.len()
                 ));
             }
@@ -237,7 +237,7 @@ mod tests {
             r.notes,
             [
                 "registry-next #9 (comment 12) ignored: comment 10 moved the registry of #2 to #7 already",
-                "registry issue #2: 3 comment(s) after the move to #7 (comment 10) are not read",
+                "registry #2: 3 comment(s) after the move to #7 (comment 10) are not read",
             ]
         );
         // the writers go to the last issue, the readers know both

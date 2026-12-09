@@ -341,8 +341,8 @@ is the order in time, and a trust span
 ([Trust at signing time](identity.md#trust-at-signing-time)) covers a comment by its id as
 before. A comment that was put into the next issue before the move counts at the place of its
 id. `status` shows how many comments of an issue are not read, as a
-registry note (`registry issue #<n>: <k> comment(s) after the move to #<m> (comment <id>) are
-not read`), and the chain in `--json` (`registry.issues`). A next issue that cannot be read is
+registry note (`registry #<n>: <k> comment(s) after the move to #<m> (comment <id>) are not
+read`), and the chain in `--json` (`registry.issues`). A next issue that cannot be read is
 an error of every command that reads the registry: nothing falls back to the issue before it.
 
 **Writers.** Every post to the registry goes to the last issue of the chain: joins, owner
