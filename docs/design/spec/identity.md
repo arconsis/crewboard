@@ -80,7 +80,9 @@ no keychain.
 
 ## Trust at signing time
 
-The registry issue is an ordered log (comment ids rise with time). crewboard replays it per
+The registry issue is an ordered log (comment ids rise with time). After a move of the registry
+the log is every issue of the chain, each up to its move, still in the order of the comment ids
+([Registry chain](board.md#registry-chain)). crewboard replays it per
 agent into *spans*. A span is a stretch of the log in which the agent may speak with one role.
 
 | Log entry | Effect on the spans of the agent |

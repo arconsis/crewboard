@@ -296,7 +296,9 @@ The watch marks a status change that GitHub automation made
 One issue per initiative, pinned, label `crew:registry`, title
 "Crew registry - <initiative>". Join requests, approvals, role changes and departures
 are comments there. This gives a complete, ordered audit trail of who was allowed to do
-what, and when.
+what, and when. When the issue is near the comment limit of GitHub, the owner moves the
+registry to a next issue ([Registry chain](#registry-chain)); "the registry issue" then means
+the current issue of the chain for a post, and every issue of the chain for a read.
 
 A join request is read from any GitHub account; the account that wrote it is the account of
 the agent ([Accounts](identity.md#accounts)). Every other comment of the registry counts only
@@ -307,6 +309,76 @@ the conversation of the registry issue, so only collaborators of the repo can co
 (`registry lock: locked`). If the lock fails, `init` says so and the owner locks it by hand
 (Lock conversation, on the issue page). On a public repo without the lock, any GitHub user can
 post a join, and `approve` shows the account of each request.
+
+### Registry chain
+
+GitHub refuses a comment on an issue with 2500 comments. A registry issue that is full stops
+`join`, `approve` and every other registry post. So the registry can go on in a next issue.
+
+**The first issue.** `registry_issue` in `.crewboard.toml` is the first registry issue for ever.
+It is an identity key ([Board config refresh](agents.md#board-config-refresh)): a move does not change it, and
+an agent still refuses a config that names another registry issue. The protocol version does
+not change.
+
+**The next-command.** The owner command `/crew registry-next #<n>` in a registry issue names
+the next registry issue: the issue `<n>` of the main repo. It counts like every other owner
+command: a headerless comment of the root owner or of a maintainer inside its stretch
+([Maintainers](security-details.md#maintainers)). One rule is stricter: a next-command that was
+edited does not count, also when only its author edited it. A comment id says when a comment
+was created, not when it got its text. An earlier comment that is edited into a next-command
+would freeze the issue at that earlier comment, and every later comment of the issue would
+stop counting. To correct a command, post it again as a new comment. The first valid
+next-command of an issue counts. A later one in the same issue is ignored. A command that
+names its own issue or an earlier issue of the chain (a cycle) is ignored. Each ignored
+command is a registry note in `status`.
+
+**Readers.** A reader starts at the first issue. An issue with a valid next-command is frozen
+at that comment: a comment of that issue with a larger comment id counts for nothing (no
+join, no owner command, no marker, no event). The reader then reads the next issue in the
+same way. The registry log is the comments that count, of every issue of the chain, replayed in
+the order of the comment ids. GitHub comment ids rise with time across all issues, so the order
+is the order in time, and a trust span
+([Trust at signing time](identity.md#trust-at-signing-time)) covers a comment by its id as
+before. A comment that was put into the next issue before the move counts at the place of its
+id. `status` shows how many comments of an issue are not read, as a
+registry note (`registry issue #<n>: <k> comment(s) after the move to #<m> (comment <id>) are
+not read`), and the chain in `--json` (`registry.issues`). A next issue that cannot be read is
+an error of every command that reads the registry: nothing falls back to the issue before it.
+
+**Writers.** Every post to the registry goes to the last issue of the chain: joins, owner
+commands, markers, late notes, reports and acks. An ack of an owner command of a frozen issue
+is in the current issue and names the frozen issue in its `re`. `say` to any registry issue
+of the chain posts in the current one. A command must read the registry before it posts
+there; crewboard never takes the first issue as a fallback.
+
+**The move.** `crewboard registry-move` does the move in one step, with the token of the owner
+or of a maintainer. It makes the next issue in the main repo (label `crew:registry`, the same
+title, locked, pinned when a pin slot is free), then posts the next-command in the current
+issue. A second run after a failure between the two steps finds the open issue with the label
+and the title that is not in the chain and has no comment, and posts the command. Below the warning count the
+command does nothing. It closes nothing and deletes nothing.
+
+**The reserve.** The next-command needs one free comment. The comment count is known, because
+every read of the registry reads all comments of the current issue.
+
+| Comments in the current issue | Effect |
+|---|---|
+| 2000 or more | `doctor`, `status` and `start` print one warning line with the count and the command. |
+| 2480 or more | Every registry post but the next-command is refused with `registry-full`. The text names the count and `crewboard registry-move`. |
+| 2500 | The issue cannot take the next-command. `crewboard registry-move` is refused with `registry-full`: the owner deletes one obsolete comment of the issue by hand, then runs the command again. |
+
+The refusal of GitHub itself for a registry post (HTTP 403, "Commenting is disabled on issues
+with more than 2500 comments") becomes the same refusal `registry-full`.
+
+**Versions.** A crewboard older than this rule does not follow the chain: it reads and posts in
+the first issue only, and the readers of the chain ignore its posts after the move. Update
+crewboard on every host before the move ([Upgrade](../../guides/upgrade.md)).
+
+**Cost.** Every read of the registry reads every issue of the chain. A frozen issue with 2500
+comments costs 25 requests for each read.
+
+See [registry/chain.rs](../../../src/registry/chain.rs) and `read_registry` in
+[ctx/mod.rs](../../../src/ctx/mod.rs).
 
 ### Lifecycle
 
@@ -331,6 +403,7 @@ post a join, and `approve` shows the account of each request.
 | `/crew approve <name> [role=dev\|coordinator] [key=<fingerprint>] [item=<id>] [login=<account>]` | owner, as an owner comment in the registry issue | crewboard sets `State = approved`, sets Role, adds the name as an option of the `Agent` field. Key and account are frozen. `crewboard approve` writes `key=`, `item=` and `login=`; an approval without `login=` binds the account of the join. On a board with `crew_login` a join of the owner's account is not approved (`approve-owner-account`). |
 | `/crew reject <name>` | owner, as an owner comment in the registry issue | The registry marks the agent rejected. Its trust ends: crewboard no longer delivers its messages (security event `unknown-sender`, see [Signature](messages.md#signature)), `approve` refuses it (`agent-rejected`), and a later join or approval of that name is ignored. crewboard does not change the item `State`. `status` shows the agent as `REJECTED` (text) and `"rejected": true` (`--json`). |
 | `/crew maintainer add <login> id=<user id>`, `/crew maintainer remove <login> id=<user id>` | root owner only, as an owner comment in the registry issue | The add puts a person into the maintainer group. The remove ends the power of the person at the time of the comment. Only a comment of the root owner that nobody else edited counts; the same comment of anybody else is a registry note. `crewboard maintainer add` reads the user id and posts it. `crewboard maintainer remove` copies the pinned id into the remove comment and appends `until=<time of the remove>` to the add comment; only `maintainer remove` writes `until=` ([Maintainers](security-details.md#maintainers)). The item fields do not change. |
+| `/crew registry-next #<n>` | owner, as an owner comment in the current registry issue | The registry log goes on in the issue `<n>` of the main repo, and this issue is frozen at the comment ([Registry chain](#registry-chain)). `crewboard registry-move` makes the issue and posts the command. No item field changes. |
 | `start` | agent | `approved` or `paused` -> `active`. Starts heartbeats. |
 | take a ticket | agent (dev) | Writes no State. The agent must be `active`: `agent-paused` for a paused agent, `agent-not-active` for every other State (the message names `crewboard start`). Doing = ticket. Refused with `take-agent-busy` while another ticket of the agent is In Progress, whatever the State is ([Status flow and writers](tickets.md#status-flow-and-writers)). |
 | `done` / `block` / `ask` | agent (dev) | Write no State. Doing is set to `idle` only when the agent has no other In Progress ticket. `Doing` is a display text. |

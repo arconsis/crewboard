@@ -21,9 +21,10 @@ example [Status flow and writers](tickets.md#status-flow-and-writers) and
 `crewboard` (also `-h`, `help`, `--help`) prints one screen: 26 commands in four groups (Set up,
 Agent life cycle, Dev agent tickets, Coordinator tickets), and two lines that name the topics.
 `crewboard help extensions` lists the optional commands in four groups: owner tools (`audit`,
-`move`, `maintainer`), reports and upkeep (`report-status`, `retro`, `prune`), heavy jobs on a
-shared host (`lock`, `repeat`) and checks of the project (`check`). The overview line names them
-all but `report-status`, `prune` and `repeat`, to fit 80 columns.
+`move`, `maintainer`, `registry-move`), reports and upkeep (`report-status`, `retro`, `prune`),
+heavy jobs on a shared host (`lock`, `repeat`) and checks of the project (`check`). The overview
+line names them all but `report-status`, `prune`, `repeat` and `registry-move`, to fit 80
+columns.
 `crewboard help scheduler` lists the commands that a scheduler, a wrapper script or a Monitor tool
 calls: `wake`, `poll`, `tick`, `heartbeat` and `monitor`. They are hidden from the overview and
 never renamed: a rename would break the wrappers and the scheduler units of running crews. Each of
