@@ -4,6 +4,11 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Maintainer script `release-macos.sh`: four tests no longer read from a pipe with `grep -q`.
+  With `pipefail`, such a pipe can fail when `grep` ends before the writer, and a release with
+  macOS assets could then look as if it had none. A release whose assets cannot be read stops
+  the script.
+
 - `install.sh` checks the build attestation of its download, with the rules of `crewboard
   update`: with `gh` 2.49 or newer and a login, the release workflow must have built the tarball
   at the tag, and a check that fails installs nothing. A host without such a `gh` gets a warning
