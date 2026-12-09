@@ -25,10 +25,14 @@ pub struct NextScan {
 /// the log of the earlier issues, `chain` their numbers.
 ///
 /// A next-command counts like every other owner command: a headerless comment of the root owner
-/// or of a maintainer inside its stretch, that only its author edited. The group is the one of
-/// `before` and of every comment of `here`: a remove of a maintainer counts by its time, also
-/// when its comment is after the move. The first valid command wins. A command that names this
-/// issue or an earlier issue of the chain (a cycle) is ignored.
+/// or of a maintainer inside its stretch. The group is the one of `before` and of every comment
+/// of `here`: a remove of a maintainer counts by its time, also when its comment is after the
+/// move. One rule is stricter than for the other owner commands: a next-command that was
+/// edited, also by its author, does not count. A comment id says when a comment was created,
+/// not when it got its text. An earlier comment that is edited into a next-command would freeze
+/// the issue at that earlier comment: every later comment of the issue (a reject, a remove of a
+/// maintainer, a role change of the root owner) would stop counting. The first valid command
+/// wins. A command that names this issue or an earlier issue of the chain (a cycle) is ignored.
 pub fn scan_next(
     cfg: &BoardConfig,
     before: &[Comment],
@@ -55,7 +59,11 @@ pub fn scan_next(
         };
         let ignored =
             |why: String| format!("registry-next #{to} (comment {}) ignored: {why}", c.id);
-        if let Some((first, moved_to)) = out.next {
+        if c.edited() {
+            out.notes.push(ignored(
+                "the comment was edited, and an edited next-command never counts; post the command again as a new comment".into(),
+            ));
+        } else if let Some((first, moved_to)) = out.next {
             out.notes.push(ignored(format!(
                 "comment {first} moved the registry of #{issue} to #{moved_to} already"
             )));
@@ -401,7 +409,7 @@ mod tests {
             ],
         );
         assert_eq!(r.chain.issues(), [2], "the user id is the person");
-        // a command that somebody else edited does not count; an own edit counts
+        // an edited command does not count, whoever edited it
         let edited = |editors: &[(&str, u64)]| {
             let mut x = root(2, "/crew registry-next #7");
             x.updated_epoch += 60;
@@ -412,7 +420,64 @@ mod tests {
         let r = read(&c, &[edited(&[("owner-login", 1), ("dev-a", 9)])]);
         assert_eq!(r.chain.issues(), [2], "edited by an agent account");
         let r = read(&c, &[edited(&[("owner-login", 1)])]);
-        assert_eq!(r.chain.issues(), [2, 7], "control: an own edit");
+        assert_eq!(r.chain.issues(), [2], "edited by its author");
+        assert_eq!(
+            r.notes,
+            [
+                "registry-next #7 (comment 2) ignored: the comment was edited, and an edited next-command never counts; post the command again as a new comment"
+            ]
+        );
+        // control: the same command, never edited
+        let r = read(&c, &[root(2, "/crew registry-next #7")]);
+        assert_eq!(r.chain.issues(), [2, 7]);
+    }
+
+    /// A comment id says when a comment was created. A maintainer that edits an earlier own
+    /// comment into a next-command must not freeze the issue at that earlier comment: the
+    /// reject and the role change of the root owner after it would stop counting.
+    #[test]
+    fn an_earlier_comment_that_is_edited_into_a_next_command_does_not_set_the_log_back() {
+        let mut c = crate::registry::tests::crew_cfg(None);
+        c.owner_id = Some(1);
+        let k = generate_key().unwrap();
+        let by = |id: u64, who: &str, uid: u64, text: &str| {
+            let mut x = owner(id, text);
+            x.author = who.into();
+            x.author_id = Some(uid);
+            x
+        };
+        let root = |id: u64, text: &str| by(id, "owner-login", 1, text);
+        let mut join = join_comment(2, "claude@a", &k, "PVTI_a");
+        join.author = "dev-a".into();
+        let log = |note: Comment| {
+            vec![
+                root(1, "/crew maintainer add maint-a id=501"),
+                join.clone(),
+                root(3, &approve(&k, "claude@a", "PVTI_a")),
+                note,
+                root(5, "/crew reject claude@a"),
+            ]
+        };
+        // control: the comment 4 of the maintainer is a plain note; the reject counts
+        let r = read(&c, &log(by(4, "maint-a", 501, "a note")));
+        assert_eq!(r.chain.issues(), [2]);
+        assert!(resolve(&c, &r.comments).agents["claude@a"].rejected);
+        // the maintainer edits the comment 4 into a next-command after the reject
+        let mut edited = by(4, "maint-a", 501, "/crew registry-next #7");
+        edited.updated_epoch += 600;
+        edited.updated = "2026-10-15T14:10:00Z".into();
+        edited.set_editors(&[("maint-a", 501)]);
+        let r = read(&c, &log(edited));
+        assert_eq!(
+            r.chain.issues(),
+            [2],
+            "the issue is not frozen at the comment 4"
+        );
+        assert!(
+            resolve(&c, &r.comments).agents["claude@a"].rejected,
+            "the reject of the root owner still counts"
+        );
+        assert_eq!(r.notes.len(), 1, "{:?}", r.notes);
     }
 
     #[test]
