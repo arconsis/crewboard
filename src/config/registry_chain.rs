@@ -3,8 +3,9 @@
 //! GitHub refuses a comment on an issue with 2500 comments. `registry_issue` of the board config
 //! is the FIRST registry issue for ever. The owner command `/crew registry-next #<n>` in a
 //! registry issue names the next one: the issue is frozen at that comment, and the log goes on
-//! in `#<n>`. The registry log is the comments of every issue of the chain, each up to its
-//! freeze.
+//! in `#<n>`. The next issue must point back with `/crew registry-from #<prev>`, and it counts
+//! from that comment on. The registry log is the comments of every issue of the chain, each
+//! from its back pointer to its freeze.
 //!
 //! `ctx::read_registry` reads the chain and keeps it in the [`ChainCell`] of the board config.
 //! Before the first read the cell is empty: a reader then knows the first issue only, and a
@@ -53,6 +54,9 @@ pub struct Link {
     pub issue: u64,
     /// Every comment that the issue has now, also the ones that do not count.
     pub comments: usize,
+    /// The comment id of the back pointer of this issue (`/crew registry-from`): a comment of
+    /// this issue counts only from this id on. 0 for the first issue.
+    pub from: u64,
     /// The comment id of the valid next-command of this issue: the issue is frozen there. A
     /// comment of this issue counts only up to this id. `None`: the current issue.
     pub frozen_at: Option<u64>,
@@ -61,7 +65,7 @@ pub struct Link {
 impl Link {
     /// Does a comment of this issue with the id `comment_id` count?
     pub fn reads(&self, comment_id: u64) -> bool {
-        self.frozen_at.is_none_or(|f| comment_id <= f)
+        comment_id >= self.from && self.frozen_at.is_none_or(|f| comment_id <= f)
     }
 }
 
@@ -121,10 +125,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_link_reads_the_comments_up_to_its_move() {
+    fn a_link_reads_the_comments_from_its_back_pointer_to_its_move() {
         let first = Link {
             issue: 2,
             comments: 9,
+            from: 0,
             frozen_at: Some(50),
         };
         assert!(first.reads(1) && first.reads(50));
@@ -132,9 +137,14 @@ mod tests {
         let current = Link {
             issue: 7,
             comments: 3,
+            from: 49,
             frozen_at: None,
         };
-        assert!(current.reads(1) && current.reads(u64::MAX));
+        assert!(current.reads(49) && current.reads(u64::MAX));
+        assert!(
+            !current.reads(48),
+            "a comment before the back pointer does not count"
+        );
     }
 
     #[test]

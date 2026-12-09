@@ -511,6 +511,59 @@ pub(super) fn new_registry_issue(
     setup::new_issue(client, main, title, REGISTRY_BODY, &[REGISTRY_LABEL])
 }
 
+/// The first line of the body of a registry issue that moved to the issue `next`.
+fn moved_line(next: u64) -> String {
+    format!("Moved: the registry goes on in #{next}. Comments here no longer count.")
+}
+
+/// After a move of the registry (`registry-move`): the old issue `old` says in the first line
+/// of its body that it moved (the title stays: `init` finds the first issue by it), and the pin
+/// moves from `old` to `new`. Best effort: each step that fails is a report line, never an
+/// error, because the move is done.
+pub(super) fn mark_moved(
+    client: &Client,
+    main: &str,
+    old: u64,
+    new: u64,
+    new_node: &str,
+    rep: &mut Report,
+) {
+    let old_issue = setup::issue(client, main, old);
+    let line = moved_line(new);
+    match &old_issue {
+        Ok(i) if i.body.starts_with(&line) => rep.line(format!("old registry body: ok (#{old})")),
+        Ok(i) => match client.set_issue_body(main, old, &format!("{line}\n\n{}", i.body)) {
+            Ok(()) => rep.line(format!("old registry body: says that #{old} moved to #{new}")),
+            Err(e) => rep.line(format!(
+                "old registry body: NOT changed ({e}). Write this line at the top of the body of #{old} yourself: {line}"
+            )),
+        },
+        Err(e) => rep.line(format!(
+            "old registry body: NOT changed ({e}). Write this line at the top of the body of #{old} yourself: {line}"
+        )),
+    }
+    let unpinned = split_repo(main)
+        .map_err(|e| e.to_string())
+        .and_then(|(o, n)| setup::pinned_issues(client, o, n).map_err(|e| e.to_string()))
+        .and_then(|pins| match (&old_issue, pins.contains(&old)) {
+            (_, false) => Ok(false),
+            (Ok(i), true) => setup::unpin_issue(client, &i.node_id)
+                .map(|()| true)
+                .map_err(|e| e.to_string()),
+            (Err(e), true) => Err(e.to_string()),
+        });
+    match unpinned {
+        Ok(true) => rep.line(format!("registry pin: #{old} unpinned")),
+        Ok(false) => {}
+        Err(e) => rep.line(format!(
+            "registry pin: #{old} NOT unpinned ({e}). Unpin it yourself"
+        )),
+    }
+    if let Err(e) = ensure_pin(client, main, new, new_node, rep) {
+        rep.line(format!("registry pin: NOT pinned ({e})"));
+    }
+}
+
 /// The open registry issue of this initiative, if there is one.
 ///
 /// First the number from an earlier run, read directly: a label listing can lag behind a

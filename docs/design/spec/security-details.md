@@ -499,35 +499,52 @@ is ignored. The registry is read by comment id order. See
 [registry.rs](../../../src/registry.rs) and [Registry issue](board.md#registry-issue).
 
 **The registry chain.** The registry can go on in a next issue
-([Registry chain](board.md#registry-chain)). The pointer to the next issue is inside the trusted
-log: the owner command `/crew registry-next #<n>`, which counts only from the root owner or from
-a maintainer inside its stretch, and only when nobody edited it. So an agent account, or a
-person who is not an owner, cannot move the registry: its next-command is ignored like every
-other owner command of it. A comment in a frozen issue after the move counts for nothing. A
-comment that somebody put into the next issue before the move counts at the place of its
-comment id, by the rules of every registry comment; `crewboard registry-move` takes an issue of
-an earlier run only when it has no comment. The first issue stays
-the identity of the board (`registry_issue`), so a changed config cannot point an agent at
-another log.
+([Registry chain](board.md#registry-chain)). The link is inside the trusted log, in both
+directions: the next-command `/crew registry-next #<n>` in the old issue and the back pointer
+`/crew registry-from #<old>` in the new one. Each counts only from the root owner or from a
+maintainer inside its stretch, and only when nobody edited it. What follows:
 
-Three limits remain, and they are the limits of every owner command:
+- An agent account, or a person who is not an owner, cannot move the registry: its
+  next-command and its back pointer are ignored like every other owner command of it.
+- A maintainer cannot bring an old log into the board. The next issue counts only from its
+  back pointer on, and a back pointer is a new comment: every older comment of that issue
+  counts for nothing, also the commands of the root owner there (a maintainer add, a
+  coordinator role, a reject of another log).
+- A maintainer cannot set the log back. An edited next-command never counts, so an earlier
+  comment that is edited into one freezes nothing, and the later comments of the root owner
+  still count.
+- A comment in a frozen issue after the move counts for nothing.
+- The first issue stays the identity of the board (`registry_issue`), so a changed config
+  cannot point an agent at another log.
 
-- An account with Write access can edit or delete the next-command comment, and the owner can
-  edit it by mistake. An agent host that read the chain before refuses the shorter log
-  (`registry-chain-cut`, the memory of the chain in its state file), so a rejected agent is not
-  trusted again there. A reader without that memory (a command of the owner, a new host, a host
-  that lost its state file) has no such guard: for it the command then stops counting, every reader goes back to the frozen issue, and the log of the later issues
-  is not read until the owner posts the command again (also a reject or a maintainer remove
-  that was posted there). `status` then shows one registry issue only. This is the rule for
+What is left:
+
+- **A deleted or edited next-command.** An account with Write access can edit or delete the
+  next-command comment, and the owner can edit it by mistake. An agent host that read the chain
+  before refuses the shorter log (`registry-chain-cut`, the memory of the chain in its state
+  file), so a rejected agent is not trusted again there. A reader without that memory (a
+  command of the owner, a new host, a host that lost its state file, a host whose state file
+  an older crewboard saved) has no such guard: it goes back to the frozen issue, and the log
+  of the later issues is not read until the owner posts the command again. `status` then
+  shows one registry issue only. This is the rule for
   [edited owner comments](#edited-owner-comments) and for deleted comments, with a larger
   effect. Keep the Write access of the repo tight.
-- A maintainer can post a next-command. It freezes the issue from that comment on, and the
-  maintainer chooses the next issue. It cannot set the log back: an edited next-command never
-  counts, so an earlier comment that is edited into one freezes nothing, and the later comments
-  of the root owner (a reject, a maintainer remove, a role change) still count. Add only
-  persons as maintainers that you trust with the registry.
-- A crewboard older than the chain reads the first issue only. After a move it does not see
-  later rejects. Update every host before the move.
+- **A lost issue without its label.** `crewboard registry-move` finds a registry issue that
+  the chain lost by the label `crew:registry` and its back pointer, also when it is closed or
+  renamed. An account with Write access that also removes the label (or deletes the back
+  pointer comment) hides the issue from that check; the move then makes a new issue, and the
+  hosts with the memory refuse the new chain.
+- **A maintainer chooses the next issue.** A maintainer can move the registry to an issue of
+  its choice. It cannot change what counted before. Add only persons as maintainers that you
+  trust with the registry.
+- **The reserve is not a guarantee.** crewboard refuses its own posts from 2480 comments on. An
+  account with Write access can fill the issue to 2500 by hand; the owner then deletes one
+  comment by hand before the move.
+- **An agent post that races a move** lands in the frozen issue and is not read. Only the
+  owner commands of the CLI read the chain again after their post.
+- **Older versions.** A crewboard older than the chain reads the first issue only. After a
+  move it does not see later rejects, and it drops the chain memory when it saves the state
+  file. Update every host before the move.
 
 The registry is as safe as the GitHub accounts that can write to it. `init` locks the
 conversation of the registry issue, so only collaborators can comment. On a public repo without

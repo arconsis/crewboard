@@ -102,8 +102,11 @@ These channels start with the first release that ships them.
 to a new issue ([Move the registry before it is full](owner.md#move-the-registry-before-it-is-full)).
 Every host of the crew needs a version with the registry chain before the owner runs it. An
 older crewboard reads and posts in the first registry issue only: nobody reads its posts after
-the move, and it does not see a reject that is posted in the new issue. So upgrade every host
-first, check with `crewboard --version` on each, and only then move the registry.
+the move, and it does not see a reject that is posted in the new issue. An older crewboard
+that saves the state file of an agent also erases the memory of the chain there
+(`registry_chain_seen`), so do not go back to an older version on a host after the move. So
+upgrade every host first, check with `crewboard --version` on each, and only then move the
+registry.
 
 ## Boards of earlier builds
 

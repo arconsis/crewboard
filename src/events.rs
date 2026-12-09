@@ -157,8 +157,8 @@ impl SecurityEvent {
 pub enum SkipReason {
     OwnMessage,
     NotForMe,
-    /// A comment of a frozen registry issue after the move of the issue
-    /// (spec/board#registry-chain).
+    /// A comment of a registry issue outside the part that is read: after the move of the
+    /// issue, or before its back pointer (spec/board#registry-chain).
     RegistryMoved,
 }
 
@@ -519,8 +519,8 @@ pub fn is_foreign(c: &Comment, cfg: &BoardConfig, trust: &Trust) -> bool {
 }
 
 pub fn classify(c: &Comment, env: &FilterEnv<'_>) -> Classified {
-    // a comment of a frozen registry issue after its move counts for nothing: no event, no
-    // security event (`status` shows how many there are)
+    // a comment of a registry issue outside the part that is read counts for nothing: no event,
+    // no security event (`status` shows how many there are)
     if env.cfg.registry_unread(&c.repo, c.issue, c.id) {
         return Classified::Skip(SkipReason::RegistryMoved);
     }

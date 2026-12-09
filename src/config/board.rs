@@ -437,8 +437,8 @@ impl BoardConfig {
                     .is_some_and(|c| c.link(issue).is_some()))
     }
 
-    /// Is the comment `comment_id` of `(repo, issue)` a comment of a frozen registry issue that
-    /// does not count: one after the move of its issue?
+    /// Is the comment `comment_id` of `(repo, issue)` a comment of a registry issue that does
+    /// not count: one after the move of its issue, or one before its back pointer?
     pub fn registry_unread(&self, repo: &str, issue: u64, comment_id: u64) -> bool {
         self.is_main_repo(repo)
             && self

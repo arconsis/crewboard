@@ -1,5 +1,5 @@
 //! Owner commands (spec/board#lifecycle, spec/messages#owner-messages): `/crew
-//! approve|reject|role|profile|pause|resume|stop|maintainer|registry-next ...` in the registry
+//! approve|reject|role|profile|pause|resume|stop|maintainer|registry-next|registry-from ...` in the registry
 //! issue, and `/crew move <status>` on a ticket (spec/tickets#owner-move).
 //!
 //! An owner command is the first line of an owner comment (a comment of the
@@ -76,6 +76,18 @@ pub enum OwnerCommand {
     RegistryNext {
         issue: u64,
     },
+    /// `/crew registry-from #<prev>` in a new registry issue: the back pointer. The issue goes
+    /// on the registry log of the issue `<prev>`, and it counts from this comment on
+    /// (spec/board#registry-chain). A `registry-next` counts only when its target holds one.
+    RegistryFrom {
+        issue: u64,
+    },
+}
+
+/// The first comment of a new registry issue that `crewboard registry-move` posts: the issue
+/// goes on the registry log of the issue `prev`.
+pub fn registry_from_text(prev: u64) -> String {
+    format!("/crew registry-from #{prev}")
 }
 
 /// The comment of `crewboard registry-move`: the registry log goes on in the issue `issue`.
@@ -169,13 +181,24 @@ fn name(s: Option<&str>) -> Result<AgentName, Refusal> {
     AgentName::parse(s).map_err(|e| bad(e.to_string()))
 }
 
-/// The issue number of `/crew registry-next`: `#<n>` or `<n>`, above 0.
-fn issue_number(s: Option<&str>) -> Result<u64, Refusal> {
+/// `/crew registry-next #<n>` or `/crew registry-from #<n>` (`verb` is one of the two).
+fn registry_link(verb: &str, issue: Option<&str>) -> Result<OwnerCommand, Refusal> {
+    let issue = issue_number(issue, verb)?;
+    Ok(if verb == "registry-next" {
+        OwnerCommand::RegistryNext { issue }
+    } else {
+        OwnerCommand::RegistryFrom { issue }
+    })
+}
+
+/// The issue number of `/crew registry-next` and `/crew registry-from`: `#<n>` or `<n>`,
+/// above 0.
+fn issue_number(s: Option<&str>, verb: &str) -> Result<u64, Refusal> {
     s.map(|t| t.strip_prefix('#').unwrap_or(t))
         .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|t| t.parse::<u64>().ok())
         .filter(|n| *n > 0)
-        .ok_or_else(|| bad("`/crew registry-next` needs an issue number: #<n>"))
+        .ok_or_else(|| bad(format!("`/crew {verb}` needs an issue number: #<n>")))
 }
 
 /// Parse an owner comment. `Ok(None)` if it is not a command (does not start with
@@ -320,9 +343,7 @@ pub fn parse(comment: &str) -> Result<Option<OwnerCommand>, Refusal> {
                 until,
             }
         }
-        "registry-next" => OwnerCommand::RegistryNext {
-            issue: issue_number(toks.next())?,
-        },
+        v @ ("registry-next" | "registry-from") => registry_link(v, toks.next())?,
         other => return Err(bad(format!("unknown command '/crew {other}'"))),
     };
     if toks.next().is_some() {
@@ -534,6 +555,21 @@ mod tests {
             );
         }
         assert_eq!(registry_next_text(57), "/crew registry-next #57");
+        assert_eq!(
+            parse(&registry_from_text(2)).unwrap(),
+            Some(OwnerCommand::RegistryFrom { issue: 2 })
+        );
+        for bad in [
+            "/crew registry-from",
+            "/crew registry-from #0",
+            "/crew registry-from #2 x",
+        ] {
+            assert_eq!(
+                parse(bad).unwrap_err().rule,
+                ids::OWNER_COMMAND_MALFORMED,
+                "{bad}"
+            );
+        }
         for bad in [
             "/crew registry-next",
             "/crew registry-next #",

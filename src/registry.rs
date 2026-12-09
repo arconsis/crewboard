@@ -798,7 +798,8 @@ fn apply_owner(
         | OwnerCommand::Resume { .. }
         | OwnerCommand::Move { .. }
         | OwnerCommand::Maintainer { .. }
-        | OwnerCommand::RegistryNext { .. } => {}
+        | OwnerCommand::RegistryNext { .. }
+        | OwnerCommand::RegistryFrom { .. } => {}
     }
 }
 

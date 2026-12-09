@@ -174,7 +174,16 @@ pub(super) fn graphql(st: &mut State, q: &str, vars: &Value) -> Option<Result<Va
         Ok(json!({"repository": {"pinnedIssues": {"nodes":
             st.project.pins.iter().map(|n| json!({"issue": {"number": n}})).collect::<Vec<_>>()
         }}}))
-    } else if q.contains("pinIssue(") && !q.contains("unpinIssue(") {
+    } else if q.contains("unpinIssue(") {
+        let node = vars["i"].as_str().unwrap_or("");
+        let n = st
+            .issues
+            .iter()
+            .find(|i| tickets::issue_node(&i.repo, i.number) == node)
+            .map(|i| i.number);
+        st.project.pins.retain(|p| Some(*p) != n);
+        Ok(json!({"unpinIssue": {"issue": {"number": n}}}))
+    } else if q.contains("pinIssue(") {
         pin_issue(st, vars)
     } else {
         return None;

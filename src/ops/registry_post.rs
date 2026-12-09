@@ -38,10 +38,47 @@ pub(super) fn liveness_event(ac: &AgentCtx, kind: &str, body: String) -> Event {
 /// Post an owner command (a comment without a header) to the current registry issue
 /// ([`BoardConfig::registry_post`]: an error before a registry read, a refusal in the reserve).
 /// Returns `(comment id, url, created_at)`.
+///
+/// A move of the registry can come between the read of this command and its post: the comment
+/// is then in an issue that is frozen before it, and it counts for nothing. So the chain is
+/// read again after the post. A comment that does not count is posted once more in the issue
+/// that is current now, with one line in the output. A second one that does not count is an
+/// error that names both comments.
 pub(super) fn post_owner_command(ctx: &Ctx, text: &str) -> CbResult<(u64, String, Option<i64>)> {
-    let issue = ctx.cfg.registry_post()?;
-    crate::feed::post_comment_at(ctx.client(), ctx.main_repo(), issue, text)
-        .map_err(|e| ctx.cfg.registry_post_error(issue, e))
+    let (main, client) = (ctx.main_repo(), ctx.client());
+    let post = |issue: u64| {
+        crate::feed::post_comment_at(client, main, issue, text)
+            .map_err(|e| ctx.cfg.registry_post_error(issue, e))
+    };
+    let reread = || {
+        crate::ctx::read_registry(
+            client,
+            &ctx.cfg,
+            &mut crate::state::PollState::default(),
+            None,
+        )
+        .map(|_| ())
+    };
+    let first_issue = ctx.cfg.registry_post()?;
+    let first = post(first_issue)?;
+    reread()?;
+    if !ctx.cfg.registry_unread(main, first_issue, first.0) {
+        return Ok(first);
+    }
+    let second_issue = ctx.cfg.registry_post()?;
+    let second = post(second_issue)?;
+    reread()?;
+    if ctx.cfg.registry_unread(main, second_issue, second.0) {
+        return Err(crate::error::CbError::config(format!(
+            "the registry moved twice while this command ran: the comment {} in {main}#{first_issue} and the comment {} in #{second_issue} do not count. Run the command again",
+            first.0, second.0
+        )));
+    }
+    println!(
+        "the registry moved to #{second_issue} while this command ran: the comment {} in #{first_issue} does not count, and the command was posted again in #{second_issue}",
+        first.0
+    );
+    Ok(second)
 }
 
 /// Post one signed message to the current registry issue.

@@ -148,6 +148,15 @@ pub(crate) fn pin_issue(client: &Client, node_id: &str) -> Result<(), BackendErr
     Ok(())
 }
 
+/// Unpin the issue with the node id `node_id`.
+pub(crate) fn unpin_issue(client: &Client, node_id: &str) -> Result<(), BackendError> {
+    client.graphql(
+        "mutation($i:ID!){unpinIssue(input:{issueId:$i}){issue{number}}}",
+        json!({"i": node_id}),
+    )?;
+    Ok(())
+}
+
 /// The account `login`; `None`: there is no such account.
 pub(crate) fn account(client: &Client, login: &str) -> Result<Option<User>, BackendError> {
     optional(users::get(client, login))

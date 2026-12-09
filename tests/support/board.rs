@@ -234,6 +234,9 @@ struct State {
     post_late: i64,
     /// An issue with this many comments refuses a new one (HTTP 403), as GitHub does at 2500.
     comment_limit: Option<usize>,
+    /// `(issue, comments)`: owner comments `(issue, body)` that land just before the next
+    /// comment that the CLI posts in `issue` (somebody else was faster).
+    before_post: Option<(u64, Vec<(u64, String)>)>,
     /// Every `PATCH` of a comment answers 500 and changes nothing.
     fail_comment_patch: bool,
 }
@@ -357,6 +360,7 @@ fn new_state(base: &str) -> State {
         flip_after_item_reads: Vec::new(),
         post_late: 0,
         comment_limit: None,
+        before_post: None,
         fail_comment_patch: false,
     }
 }
@@ -1092,6 +1096,38 @@ impl FakeBoard {
         self.st.lock().unwrap().comment_limit = n;
     }
 
+    /// The next comment that the CLI posts in `issue` comes too late: the owner comments
+    /// `others` (`(issue, body)`, created now) land just before it.
+    pub fn before_next_post(&self, issue: u64, others: &[(u64, &str)]) {
+        self.st.lock().unwrap().before_post = Some((
+            issue,
+            others.iter().map(|(n, b)| (*n, b.to_string())).collect(),
+        ));
+    }
+
+    /// The body of the issue `number` of the main repo.
+    pub fn issue_body(&self, number: u64) -> String {
+        let st = self.st.lock().unwrap();
+        st.issues
+            .iter()
+            .find(|i| i.repo == REPO && i.number == number)
+            .expect("the issue")
+            .body
+            .clone()
+    }
+
+    /// Close the issue `number` and give it the title `title`, as an account with Write can.
+    pub fn close_and_rename(&self, number: u64, title: &str) {
+        let mut st = self.st.lock().unwrap();
+        let i = st
+            .issues
+            .iter_mut()
+            .find(|i| i.repo == REPO && i.number == number)
+            .expect("the issue");
+        i.state = "closed";
+        i.title = title.to_string();
+    }
+
     /// The open issues of the main repo with the label `label`: `(number, title, locked)`.
     pub fn issues_labelled(&self, label: &str) -> Vec<(u64, String, bool)> {
         let st = self.st.lock().unwrap();
@@ -1753,6 +1789,23 @@ fn post_issue_comment(st: &mut State, repo: &str, num: &str, body: &str) -> Resp
     let Some(text) = text else {
         return Resp::json(422, r#"{"message":"Validation Failed"}"#);
     };
+    if let Some((_, others)) = st.before_post.take_if(|(issue, _)| *issue == n) {
+        let now = now_epoch();
+        for (issue, body) in others {
+            let id = st.next_comment;
+            st.next_comment += 1;
+            st.comments.push(Comment {
+                id,
+                repo: repo.into(),
+                issue,
+                login: OWNER.into(),
+                body,
+                created: now,
+                updated: now,
+                editors: Vec::new(),
+            });
+        }
+    }
     if let Some(limit) = st.comment_limit
         && st
             .comments

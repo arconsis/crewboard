@@ -1,92 +1,137 @@
 //! The chain of registry issues from the comments (spec/board#registry-chain).
 //!
-//! The first registry issue is `registry_issue` of the board config. The first valid owner
-//! command `/crew registry-next #<n>` of an issue freezes it at that comment and names the next
-//! issue. [`read_chain`] follows the commands and returns the registry log: the comments of
-//! every issue that count, issue by issue. The readers of the log sort it by comment id, as
-//! they did for one issue: GitHub comment ids rise with time across all issues. Pure: the
-//! caller reads the comments.
+//! The first registry issue is `registry_issue` of the board config. An owner command
+//! `/crew registry-next #<n>` in an issue names the next one, and it counts only when the issue
+//! `<n>` points back with `/crew registry-from #<this issue>`. The first next-command that
+//! counts freezes its issue at that comment; the next issue counts from its back pointer on.
+//! [`read_chain`] follows the commands and returns the registry log: the comments of every issue
+//! that count, issue by issue. The readers of the log sort it by comment id, as they did for
+//! one issue: GitHub comment ids rise with time across all issues. Pure: the caller reads the
+//! comments.
 
 use super::{CREW_PREFIX, maintainer_list, standing_of};
 use crate::comments::Comment;
 use crate::config::{BoardConfig, Chain, Group, Link, RegistryLimits};
 use crate::owner_cmd::{self, OwnerCommand};
+use std::collections::HashMap;
 
-/// What the comments of one registry issue say about the next one.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct NextScan {
-    /// `(comment id, issue)` of the valid next-command: the issue is frozen at the comment.
-    pub next: Option<(u64, u64)>,
-    /// The next-commands that do not count, and why.
-    pub notes: Vec<String>,
-}
-
-/// The valid next-command among `here`, the comments of the registry issue `issue`. `before` is
-/// the log of the earlier issues, `chain` their numbers.
-///
-/// A next-command counts like every other owner command: a headerless comment of the root owner
-/// or of a maintainer inside its stretch. The group is the one of `before` and of every comment
-/// of `here`: a remove of a maintainer counts by its time, also when its comment is after the
-/// move. One rule is stricter than for the other owner commands: a next-command that was
-/// edited, also by its author, does not count. A comment id says when a comment was created,
-/// not when it got its text. An earlier comment that is edited into a next-command would freeze
-/// the issue at that earlier comment: every later comment of the issue (a reject, a remove of a
-/// maintainer, a role change of the root owner) would stop counting. The first valid command
-/// wins. A command that names this issue or an earlier issue of the chain (a cycle) is ignored.
-pub fn scan_next(
-    cfg: &BoardConfig,
-    before: &[Comment],
-    here: &[Comment],
-    issue: u64,
-    chain: &[u64],
-) -> NextScan {
+/// The maintainer group of the log `before` and of the comments `here`: a remove of a
+/// maintainer counts by its time, also when its comment is after a move.
+fn group_of(cfg: &BoardConfig, before: &[Comment], here: &[Comment]) -> Group {
     let mut sorted: Vec<&Comment> = before.iter().chain(here).collect();
     sorted.sort_by_key(|c| c.id);
     let list = maintainer_list(cfg, &sorted, &mut Vec::new());
-    let group = Group::new(&cfg.owner_login, std::sync::Arc::new(list)).with_root_id(cfg.owner_id);
-    let mut mine: Vec<&Comment> = here.iter().collect();
-    mine.sort_by_key(|c| c.id);
-    let mut out = NextScan::default();
-    for c in mine {
-        if c.body.starts_with(CREW_PREFIX)
-            || !standing_of(&group, c).grants()
-            || c.untrusted_owner_edit().is_some()
-        {
-            continue;
-        }
+    Group::new(&cfg.owner_login, std::sync::Arc::new(list)).with_root_id(cfg.owner_id)
+}
+
+/// Is `c` the word of an owner: a headerless comment of the root owner or of a maintainer
+/// inside its stretch, that nobody else edited?
+fn owner_word(group: &Group, c: &Comment) -> bool {
+    !c.body.starts_with(CREW_PREFIX)
+        && standing_of(group, c).grants()
+        && c.untrusted_owner_edit().is_none()
+}
+
+/// The back pointer of a registry issue with the comments `target` to the issue `prev`: the id
+/// of the first comment `/crew registry-from #<prev>` that is the word of an owner (`group`:
+/// the group of the log up to and including `prev`) and was never edited. `None`: the issue
+/// does not go on the log of `prev`. A back pointer that names another issue is none for
+/// `prev`.
+pub fn back_pointer(group: &Group, target: &[Comment], prev: u64) -> Option<u64> {
+    let mut sorted: Vec<&Comment> = target.iter().collect();
+    sorted.sort_by_key(|c| c.id);
+    sorted
+        .into_iter()
+        .find(|c| {
+            owner_word(group, c)
+                && !c.edited()
+                && owner_cmd::parse(&c.body) == Ok(Some(OwnerCommand::RegistryFrom { issue: prev }))
+        })
+        .map(|c| c.id)
+}
+
+/// [`back_pointer`] with the group of a registry log `log` (every comment that counts, of the
+/// whole chain): for `registry-move`, which looks at issues outside the chain.
+pub fn back_pointer_in(
+    cfg: &BoardConfig,
+    log: &[Comment],
+    target: &[Comment],
+    prev: u64,
+) -> Option<u64> {
+    back_pointer(&group_of(cfg, log, &[]), target, prev)
+}
+
+/// A next-command of an issue that may count: `(comment id, issue that it names)`.
+type Candidate = (u64, u64);
+
+/// The next-commands among `here`, the comments of the registry issue `issue` that count, in
+/// comment order. `chain` holds the numbers of the earlier issues.
+///
+/// A next-command counts like every other owner command: a headerless comment of the root owner
+/// or of a maintainer inside its stretch. One rule is stricter than for the other owner
+/// commands: a next-command that was edited, also by its author, does not count. A comment id
+/// says when a comment was created, not when it got its text. An earlier comment that is edited
+/// into a next-command would freeze the issue at that earlier comment: every later comment of
+/// the issue (a reject, a remove of a maintainer, a role change of the root owner) would stop
+/// counting. A command that names this issue or an earlier issue of the chain (a cycle) is
+/// ignored. Whether the target points back is the caller's check.
+fn candidates(
+    group: &Group,
+    here: &[Comment],
+    issue: u64,
+    chain: &[u64],
+    notes: &mut Vec<String>,
+) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    for c in here.iter().filter(|c| owner_word(group, c)) {
         let Ok(Some(OwnerCommand::RegistryNext { issue: to })) = owner_cmd::parse(&c.body) else {
             continue;
         };
-        let ignored =
-            |why: String| format!("registry-next #{to} (comment {}) ignored: {why}", c.id);
         if c.edited() {
-            out.notes.push(ignored(
-                "the comment was edited, and an edited next-command never counts; post the command again as a new comment".into(),
-            ));
-        } else if let Some((first, moved_to)) = out.next {
-            out.notes.push(ignored(format!(
-                "comment {first} moved the registry of #{issue} to #{moved_to} already"
-            )));
+            notes.push(ignored(to, c.id, "the comment was edited, and an edited next-command never counts; post the command again as a new comment"));
         } else if to == issue {
-            out.notes
-                .push(ignored(format!("#{to} is this registry issue")));
+            notes.push(ignored(to, c.id, &format!("#{to} is this registry issue")));
         } else if chain.contains(&to) {
-            out.notes.push(ignored(format!(
-                "#{to} is an earlier registry issue of the chain"
-            )));
+            notes.push(ignored(
+                to,
+                c.id,
+                &format!("#{to} is an earlier registry issue of the chain"),
+            ));
         } else {
-            out.next = Some((c.id, to));
+            out.push((c.id, to));
         }
     }
     out
+}
+
+/// The note of a next-command that does not count.
+fn ignored(to: u64, comment: u64, why: &str) -> String {
+    format!("registry-next #{to} (comment {comment}) ignored: {why}")
+}
+
+/// Why a read of the comments of the issue `issue` is not the answer for that issue: a comment
+/// of another issue or of another repo. The caller makes it an error of the read: a list that
+/// is not the list of the issue must never read as an empty issue.
+pub fn foreign_comment(cfg: &BoardConfig, issue: u64, comments: &[Comment]) -> Option<String> {
+    comments
+        .iter()
+        .find(|c| c.issue != issue || !cfg.is_main_repo(&c.repo))
+        .map(|c| {
+            format!(
+                "the comments of the registry issue {}#{issue} hold the comment {} of {}#{}",
+                cfg.main_repo(),
+                c.id,
+                c.repo,
+                c.issue
+            )
+        })
 }
 
 /// The registry log of a chain read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChainRead {
     /// The comments that count, issue by issue in the order of the chain: each issue ascending
-    /// by id. A comment that somebody put into a later issue before the move has a smaller id
-    /// than the move; the readers sort by id, so it counts at the place of its id.
+    /// by id. The readers sort by id.
     pub comments: Vec<Comment>,
     pub chain: Chain,
     /// What was ignored: next-commands that do not count, and how many comments of an issue
@@ -95,11 +140,17 @@ pub struct ChainRead {
 }
 
 /// Follow the chain from `registry_issue`. `fetch(issue, log)` returns every comment of the
-/// registry issue `issue`; `log` is the registry log of the earlier issues.
+/// issue `issue` of the main repo, or `None` when there is no such issue; `log` is the registry
+/// log up to the issue that names `issue`. An error of `fetch` is the error of the read: an
+/// issue that cannot be read for a moment is never an issue that is not there.
+///
+/// A next-command counts when its target holds a valid back pointer ([`back_pointer`]). The
+/// first one that counts wins. A target without a back pointer, or one that is not there, makes
+/// that command not count (a note), and a later next-command of the issue is still looked at.
 pub fn read_chain<E>(
     cfg: &BoardConfig,
     limits: RegistryLimits,
-    mut fetch: impl FnMut(u64, &[Comment]) -> Result<Vec<Comment>, E>,
+    mut fetch: impl FnMut(u64, &[Comment]) -> Result<Option<Vec<Comment>>, E>,
 ) -> Result<ChainRead, E> {
     let mut out = ChainRead {
         comments: Vec::new(),
@@ -109,35 +160,102 @@ pub fn read_chain<E>(
         },
         notes: Vec::new(),
     };
-    let mut issue = cfg.registry_issue;
+    // each issue is read once, also one that only a next-command without effect names
+    let mut read: HashMap<u64, Option<Vec<Comment>>> = HashMap::new();
+    // (issue, owner commands after its move): told at the end, with the current issue
+    let mut late_commands: Vec<(u64, usize)> = Vec::new();
+    let (mut issue, mut from) = (cfg.registry_issue, 0u64);
+    let mut all = fetch(issue, &[])?.unwrap_or_default();
     loop {
-        let mut here = fetch(issue, &out.comments)?;
-        here.retain(|c| c.issue == issue && cfg.is_main_repo(&c.repo));
-        here.sort_by_key(|c| c.id);
-        let total = here.len();
-        let scan = scan_next(cfg, &out.comments, &here, issue, &out.chain.issues());
-        out.notes.extend(scan.notes);
-        let frozen_at = scan.next.map(|(at, _)| at);
-        if let Some((at, to)) = scan.next {
-            here.retain(|c| c.id <= at);
-            if here.len() < total {
+        all.sort_by_key(|c| c.id);
+        let total = all.len();
+        let mut here: Vec<Comment> = all.into_iter().filter(|c| c.id >= from).collect();
+        if here.len() < total {
+            out.notes.push(format!(
+                "registry #{issue}: {} comment(s) before its `/crew registry-from` (comment {from}) are not read",
+                total - here.len()
+            ));
+        }
+        let group = group_of(cfg, &out.comments, &here);
+        let cands = candidates(&group, &here, issue, &out.chain.issues(), &mut out.notes);
+        // (comment of the next-command, next issue, its back pointer, its comments)
+        let mut next: Option<(u64, u64, u64, Vec<Comment>)> = None;
+        let mut log: Option<Vec<Comment>> = None;
+        for (comment, to) in cands {
+            if let Some((first, moved_to, ..)) = &next {
+                out.notes.push(ignored(
+                    to,
+                    comment,
+                    &format!(
+                        "comment {first} moved the registry of #{issue} to #{moved_to} already"
+                    ),
+                ));
+                continue;
+            }
+            let target = match read.get(&to) {
+                Some(t) => t.clone(),
+                None => {
+                    let log = log
+                        .get_or_insert_with(|| out.comments.iter().chain(&here).cloned().collect());
+                    let t = fetch(to, log)?;
+                    read.insert(to, t.clone());
+                    t
+                }
+            };
+            match target.as_ref() {
+                None => out.notes.push(ignored(
+                    to,
+                    comment,
+                    &format!("#{to} is not there (the main repo has no such issue)"),
+                )),
+                Some(target) => match back_pointer(&group, target, issue) {
+                    None => out.notes.push(ignored(
+                        to,
+                        comment,
+                        &format!("#{to} holds no valid `/crew registry-from #{issue}` (a comment of an owner that was never edited); `crewboard registry-move` makes a registry issue with it"),
+                    )),
+                    Some(pointer) => next = Some((comment, to, pointer, target.clone())),
+                },
+            }
+        }
+        if let Some((at, to, ..)) = &next {
+            let (kept, after): (Vec<Comment>, Vec<Comment>) =
+                here.into_iter().partition(|c| c.id <= *at);
+            here = kept;
+            if !after.is_empty() {
                 out.notes.push(format!(
                     "registry #{issue}: {} comment(s) after the move to #{to} (comment {at}) are not read",
-                    total - here.len()
+                    after.len()
                 ));
+            }
+            let commands = after
+                .iter()
+                .filter(|c| {
+                    owner_word(&group, c) && matches!(owner_cmd::parse(&c.body), Ok(Some(_)))
+                })
+                .count();
+            if commands > 0 {
+                late_commands.push((issue, commands));
             }
         }
         out.chain.links.push(Link {
             issue,
             comments: total,
-            frozen_at,
+            from,
+            frozen_at: next.as_ref().map(|n| n.0),
         });
         out.comments.extend(here);
-        match scan.next {
-            Some((_, to)) => issue = to,
-            None => return Ok(out),
+        match next {
+            Some((_, to, pointer, target)) => (issue, from, all) = (to, pointer, target),
+            None => break,
         }
     }
+    for (frozen, n) in late_commands {
+        out.notes.push(format!(
+            "{n} owner command(s) in #{frozen} after the move do not count; post them in #{issue}"
+        ));
+    }
+    Ok(out)
 }
 
 /// Where a chain that a read resolved (`now`) leaves the chain that this host read before
@@ -169,17 +287,31 @@ pub fn chain_cut(seen: &[u64], now: &[u64]) -> Option<Cut> {
     })
 }
 
-/// The text of the refusal `registry-chain-cut` for the main repo `repo`.
-pub fn cut_text(repo: &str, cut: Cut) -> String {
-    let now = match cut.now {
-        Some(n) => format!("the log now goes on in #{n}"),
-        None => format!("the log now ends in #{}", cut.at),
-    };
-    format!(
-        "the registry chain is cut: this host read the registry in {repo}#{at} and then in #{lost}, but the `/crew registry-next #{lost}` of #{at} does not count any more (deleted, edited or replaced; {now}). Nothing is read from the shorter log: an agent that the later log rejected must not be trusted again. The owner or a maintainer posts `/crew registry-next #{lost}` again as a new comment in {repo}#{at}",
-        at = cut.at,
-        lost = cut.lost
-    )
+/// The text of the refusal `registry-chain-cut` for the main repo `repo`. `state_file` is the
+/// state file of this host that holds the memory, when the reader knows it.
+pub fn cut_text(repo: &str, cut: Cut, state_file: Option<&std::path::Path>) -> String {
+    let (at, lost) = (cut.at, cut.lost);
+    let head = format!(
+        "the registry chain is cut: this host read the registry in {repo}#{at} and then in #{lost}, but the `/crew registry-next #{lost}` of #{at} does not count any more"
+    );
+    let closed = "Nothing is read from the other log: an agent that the log of this host rejected must not be trusted again";
+    let repost = format!(
+        "the owner or a maintainer posts `/crew registry-next #{lost}` again as a new comment in {repo}#{at}"
+    );
+    match cut.now {
+        None => format!(
+            "{head} (deleted or edited; the log now ends in #{at}). {closed}. The repair: {repost}"
+        ),
+        Some(n) => {
+            let file = state_file.map_or_else(
+                || "the state file of this agent".to_string(),
+                |p| format!("the state file {}", p.display()),
+            );
+            format!(
+                "{head} (deleted, edited or replaced; the log now goes on in #{n}). {closed}. Two ways out. If #{lost} is the right registry: {repost}. If the owner confirms that the log goes on in #{n}: the operator of this host removes the key `registry_chain_seen` from {file} and runs the command again"
+            )
+        }
+    }
 }
 
 #[cfg(test)]
@@ -199,6 +331,11 @@ mod tests {
     fn at(mut c: Comment, issue: u64) -> Comment {
         c.issue = issue;
         c
+    }
+
+    /// The back pointer of the issue `issue` to `prev`, by the owner, as the comment `id`.
+    fn from(issue: u64, id: u64, prev: u64) -> Comment {
+        at(owner(id, &format!("/crew registry-from #{prev}")), issue)
     }
 
     /// A join request that is signed for the issue `issue`.
@@ -221,14 +358,24 @@ mod tests {
         c
     }
 
-    /// Read the chain from `all` (the comments of every issue) and keep it in `cfg`.
-    fn read(cfg: &BoardConfig, all: &[Comment]) -> ChainRead {
+    /// The issues that exist in `all`, plus `empty` (issues without a comment).
+    fn read_with(cfg: &BoardConfig, all: &[Comment], empty: &[u64]) -> ChainRead {
         let r = read_chain::<()>(cfg, L, |issue, _| {
-            Ok(all.iter().filter(|c| c.issue == issue).cloned().collect())
+            let of: Vec<Comment> = all.iter().filter(|c| c.issue == issue).cloned().collect();
+            Ok(
+                (!of.is_empty() || issue == cfg.registry_issue || empty.contains(&issue))
+                    .then_some(of),
+            )
         })
         .unwrap();
         cfg.registry_chain.set(r.chain.clone());
         r
+    }
+
+    /// Read the chain from `all` (the comments of every issue) and keep it in `cfg`. An issue
+    /// without a comment in `all` does not exist, but the first one.
+    fn read(cfg: &BoardConfig, all: &[Comment]) -> ChainRead {
+        read_with(cfg, all, &[])
     }
 
     fn approve(k: &PrivateKey, name: &str, item: &str) -> String {
@@ -261,7 +408,8 @@ mod tests {
             owner(11, "/crew reject claude@a"),
             owner(12, "/crew registry-next #9"),
             join_comment(13, "hermes@b", &kb, "PVTI_b"),
-            // the next issue: the log goes on
+            // the next issue: the back pointer, then the log goes on
+            from(7, 9, 2),
             join_in(7, 20, "hermes@b", &kb, "PVTI_b"),
             at(owner(21, &approve(&kb, "hermes@b", "PVTI_b")), 7),
         ];
@@ -270,16 +418,21 @@ mod tests {
         assert_eq!(r.chain.links[0].frozen_at, Some(10));
         assert_eq!(r.chain.links[0].comments, 6);
         assert_eq!(
-            (r.chain.links[1].comments, r.chain.links[1].frozen_at),
-            (2, None)
+            (
+                r.chain.links[1].comments,
+                r.chain.links[1].from,
+                r.chain.links[1].frozen_at
+            ),
+            (3, 9, None)
         );
         let ids: Vec<u64> = r.comments.iter().map(|c| c.id).collect();
-        assert_eq!(ids, [1, 2, 10, 20, 21]);
+        assert_eq!(ids, [1, 2, 10, 9, 20, 21]);
         assert_eq!(
             r.notes,
             [
                 "registry-next #9 (comment 12) ignored: comment 10 moved the registry of #2 to #7 already",
                 "registry #2: 3 comment(s) after the move to #7 (comment 10) are not read",
+                "2 owner command(s) in #2 after the move do not count; post them in #7",
             ]
         );
         // the writers go to the last issue, the readers know both
@@ -288,7 +441,7 @@ mod tests {
         assert!(c.is_registry("example-org/app", 2) && c.is_registry("EXAMPLE-ORG/app", 7));
         assert!(!c.is_registry("example-org/app-2", 7));
         assert!(c.registry_unread("example-org/app", 2, 11));
-        assert!(!c.registry_unread("example-org/app", 7, 9));
+        assert!(c.registry_unread("example-org/app", 7, 8));
         assert!(!c.registry_unread("example-org/app", 2, 10));
         assert!(!c.registry_unread("example-org/app", 7, 20));
         assert!(!c.registry_unread("example-org/app", 5, 11), "a ticket");
@@ -310,6 +463,7 @@ mod tests {
         let all = vec![
             join_comment(1, "claude@a", &k, "PVTI_a"),
             owner(2, &approve(&k, "claude@a", "PVTI_a")),
+            from(7, 9, 2),
             owner(10, "/crew registry-next #7"),
             at(owner(30, "/crew role claude@a coordinator"), 7),
             at(owner(40, "/crew reject claude@a"), 7),
@@ -332,25 +486,159 @@ mod tests {
             Some(Role::Coordinator)
         );
         assert!(trust.at("claude@a", 41).is_none());
-        // a comment that the owner put into the next issue before the move counts at the place
-        // of its id, not at the end of the log: here a role change between the approval and the
-        // move
-        let mut early = all.clone();
-        early.retain(|x| x.id != 30);
-        early.push(at(owner(5, "/crew role claude@a coordinator"), 7));
-        let r = read(&c, &early);
-        let ids: Vec<u64> = r.comments.iter().map(|x| x.id).collect();
-        assert_eq!(ids, [1, 2, 10, 5, 40], "issue by issue");
-        let reg = resolve(&c, &r.comments);
-        assert_eq!(
-            reg.agents["claude@a"]
-                .spans
-                .iter()
-                .map(|s| (s.from, s.to))
-                .collect::<Vec<_>>(),
-            [(2, Some(5)), (5, Some(40))],
-            "replayed in the order of the ids"
+    }
+
+    /// The next issue may hold an old log: the registry of another initiative, an abandoned
+    /// registry. Its comments before the back pointer count for nothing, also the commands of
+    /// the root owner there (a maintainer add, a coordinator role, a reject).
+    #[test]
+    fn the_comments_of_the_next_issue_before_its_back_pointer_count_for_nothing() {
+        let mut c = crate::registry::tests::crew_cfg(None);
+        c.owner_id = Some(1);
+        let k = generate_key().unwrap();
+        let root = |issue: u64, id: u64, text: &str| {
+            let mut x = at(owner(id, text), issue);
+            x.author_id = Some(1);
+            x
+        };
+        let mut join = join_comment(1, "claude@a", &k, "PVTI_a");
+        join.author = "dev-a".into();
+        let log = |pointer: u64| {
+            vec![
+                // this board, then the old log of the issue 7, by the root owner
+                join.clone(),
+                root(7, 2, "/crew maintainer add mallory id=666"),
+                root(7, 3, "/crew reject claude@a"),
+                root(7, 4, "/crew approve claude@a role=coordinator"),
+                root(2, 5, &approve(&k, "claude@a", "PVTI_a")),
+                root(7, pointer, "/crew registry-from #2"),
+                root(2, 11, "/crew registry-next #7"),
+            ]
+        };
+        let r = read(&c, &log(10));
+        assert_eq!(r.chain.issues(), [2, 7]);
+        assert_eq!(r.chain.links[1].from, 10);
+        assert!(
+            r.notes.contains(
+                &"registry #7: 3 comment(s) before its `/crew registry-from` (comment 10) are not read"
+                    .to_string()
+            ),
+            "{:?}",
+            r.notes
         );
+        let reg = resolve(&c, &r.comments);
+        assert!(
+            reg.maintainers.members.is_empty(),
+            "no maintainer of the old log"
+        );
+        let a = &reg.agents["claude@a"];
+        assert!(a.approved() && !a.rejected);
+        assert_eq!(a.approval.as_ref().unwrap().role, crate::rules::Role::Dev);
+        assert!(c.registry_unread("example-org/app", 7, 4));
+        // control: with the back pointer as the first comment of the issue, the same commands
+        // are part of the log and count
+        let mut early = log(10);
+        early.retain(|x| x.id != 10);
+        early.push(root(7, 0, "/crew registry-from #2"));
+        let r = read(&c, &early);
+        assert_eq!(r.chain.issues(), [2, 7]);
+        let reg = resolve(&c, &r.comments);
+        assert_eq!(reg.maintainers.members.len(), 1);
+        assert!(reg.agents["claude@a"].rejected);
+    }
+
+    #[test]
+    fn a_next_command_counts_only_when_its_target_points_back() {
+        let c = crate::registry::tests::crew_cfg(None);
+        let by = |issue: u64, id: u64, who: &str, text: &str| {
+            let mut x = at(owner(id, text), issue);
+            x.author = who.into();
+            x
+        };
+        let next = owner(10, "/crew registry-next #7");
+        // control: a back pointer of the owner
+        let r = read(&c, &[next.clone(), from(7, 9, 2)]);
+        assert_eq!(r.chain.issues(), [2, 7]);
+        // the target has comments, but no back pointer
+        let r = read(&c, &[next.clone(), at(owner(9, "hello"), 7)]);
+        assert_eq!(r.chain.issues(), [2]);
+        assert_eq!(
+            r.notes,
+            [
+                "registry-next #7 (comment 10) ignored: #7 holds no valid `/crew registry-from #2` (a comment of an owner that was never edited); `crewboard registry-move` makes a registry issue with it"
+            ]
+        );
+        assert_eq!(c.registry_post().unwrap(), 2, "nothing is frozen");
+        // an empty target, and a back pointer to another issue
+        assert_eq!(
+            read_with(&c, std::slice::from_ref(&next), &[7])
+                .chain
+                .issues(),
+            [2]
+        );
+        assert_eq!(read(&c, &[next.clone(), from(7, 9, 3)]).chain.issues(), [2]);
+        // a back pointer of an account that is no owner
+        let r = read(
+            &c,
+            &[next.clone(), by(7, 9, "dev-a", "/crew registry-from #2")],
+        );
+        assert_eq!(r.chain.issues(), [2]);
+        // an edited back pointer, also by its author
+        let mut edited = from(7, 9, 2);
+        edited.author_id = Some(1);
+        edited.updated_epoch += 60;
+        edited.updated = "2026-10-15T14:09:00Z".into();
+        edited.set_editors(&[("owner-login", 1)]);
+        assert_eq!(read(&c, &[next.clone(), edited]).chain.issues(), [2]);
+        // a target that is not there: the command does not count, the read is no error
+        let r = read(&c, std::slice::from_ref(&next));
+        assert_eq!(r.chain.issues(), [2]);
+        assert_eq!(
+            r.notes,
+            [
+                "registry-next #7 (comment 10) ignored: #7 is not there (the main repo has no such issue)"
+            ]
+        );
+        // a later next-command of the issue is still looked at: the first VALID one wins
+        let r = read(
+            &c,
+            &[next, owner(11, "/crew registry-next #8"), from(8, 9, 2)],
+        );
+        assert_eq!(r.chain.issues(), [2, 8]);
+        assert_eq!(r.chain.links[0].frozen_at, Some(11));
+    }
+
+    #[test]
+    fn a_target_that_cannot_be_read_for_a_moment_is_an_error_of_the_read() {
+        let c = cfg();
+        let r = read_chain(&c, L, |issue, _| {
+            if issue == 7 {
+                Err("HTTP 502")
+            } else {
+                Ok(Some(vec![owner(1, "/crew registry-next #7")]))
+            }
+        });
+        assert_eq!(r.unwrap_err(), "HTTP 502");
+        assert!(c.registry_post().is_err(), "no chain was kept");
+        // control: the same target, not there (404): the read passes
+        let r = read_chain::<&str>(&c, L, |issue, _| {
+            Ok((issue == 2).then(|| vec![owner(1, "/crew registry-next #7")]))
+        });
+        assert_eq!(r.unwrap().chain.issues(), [2]);
+    }
+
+    #[test]
+    fn a_list_with_a_comment_of_another_issue_is_not_the_list_of_the_issue() {
+        let c = cfg();
+        assert_eq!(foreign_comment(&c, 7, &[from(7, 9, 2)]), None);
+        assert_eq!(foreign_comment(&c, 7, &[]), None);
+        assert_eq!(
+            foreign_comment(&c, 7, &[from(7, 9, 2), owner(10, "x")]).unwrap(),
+            "the comments of the registry issue example-org/app#7 hold the comment 10 of example-org/app#2"
+        );
+        let mut other = from(7, 9, 2);
+        other.repo = "example-org/app-2".into();
+        assert!(foreign_comment(&c, 7, &[other]).is_some());
     }
 
     #[test]
@@ -367,6 +655,7 @@ mod tests {
             &[
                 by(1, "dev-a", "/crew registry-next #7"),
                 by(2, "mallory", "/crew registry-next #7"),
+                from(7, 3, 2),
             ],
         );
         assert_eq!(r.chain.issues(), [2]);
@@ -384,8 +673,10 @@ mod tests {
             &c,
             &[
                 owner(1, "/crew registry-next 7"),
+                from(7, 2, 2),
                 at(owner(5, "/crew registry-next #2"), 7),
                 at(owner(6, "/crew registry-next #8"), 7),
+                from(8, 4, 7),
                 at(owner(9, "hello"), 8),
             ],
         );
@@ -408,6 +699,12 @@ mod tests {
             x
         };
         let root = |id: u64, text: &str| by(id, "owner-login", 1, text);
+        // the back pointer of the issue 7, by the root owner
+        let back = {
+            let mut x = from(7, 50, 2);
+            x.author_id = Some(1);
+            x
+        };
         let add = root(1, "/crew maintainer add maint-a id=501");
         let t = add.created_epoch;
         let later = |mut x: Comment, secs: i64| {
@@ -415,21 +712,43 @@ mod tests {
             x.updated_epoch = t + secs;
             x
         };
-        // a maintainer inside its stretch moves the registry
+        // a maintainer inside its stretch moves the registry, also with its own back pointer
         let r = read(
             &c,
             &[
                 add.clone(),
                 later(by(2, "maint-a", 501, "/crew registry-next #7"), 10),
+                back.clone(),
             ],
         );
         assert_eq!(r.chain.issues(), [2, 7]);
+        let own = later(at(by(50, "maint-a", 501, "/crew registry-from #2"), 7), 5);
+        let r = read(
+            &c,
+            &[
+                add.clone(),
+                later(by(2, "maint-a", 501, "/crew registry-next #7"), 10),
+                own.clone(),
+            ],
+        );
+        assert_eq!(r.chain.issues(), [2, 7]);
+        // a back pointer of the maintainer from before its add does not count
+        let r = read(
+            &c,
+            &[
+                add.clone(),
+                later(root(2, "/crew registry-next #7"), 10),
+                later(own, -5),
+            ],
+        );
+        assert_eq!(r.chain.issues(), [2], "a back pointer from before the add");
         // before the add, and after the remove: no move. The remove counts by its time
         let r = read(
             &c,
             &[
                 later(add.clone(), 100),
                 later(by(2, "maint-a", 501, "/crew registry-next #7"), 10),
+                back.clone(),
             ],
         );
         assert_eq!(r.chain.issues(), [2], "before the add");
@@ -439,6 +758,7 @@ mod tests {
                 add.clone(),
                 later(root(2, "/crew maintainer remove maint-a id=501"), 10),
                 later(by(3, "maint-a", 501, "/crew registry-next #7"), 20),
+                back.clone(),
             ],
         );
         assert_eq!(r.chain.issues(), [2], "after the remove");
@@ -448,6 +768,7 @@ mod tests {
             &[
                 add.clone(),
                 later(by(2, "maint-a", 777, "/crew registry-next #7"), 10),
+                back.clone(),
             ],
         );
         assert_eq!(r.chain.issues(), [2], "the user id is the person");
@@ -459,9 +780,12 @@ mod tests {
             x.set_editors(editors);
             x
         };
-        let r = read(&c, &[edited(&[("owner-login", 1), ("dev-a", 9)])]);
+        let r = read(
+            &c,
+            &[edited(&[("owner-login", 1), ("dev-a", 9)]), back.clone()],
+        );
         assert_eq!(r.chain.issues(), [2], "edited by an agent account");
-        let r = read(&c, &[edited(&[("owner-login", 1)])]);
+        let r = read(&c, &[edited(&[("owner-login", 1)]), back.clone()]);
         assert_eq!(r.chain.issues(), [2], "edited by its author");
         assert_eq!(
             r.notes,
@@ -470,7 +794,7 @@ mod tests {
             ]
         );
         // control: the same command, never edited
-        let r = read(&c, &[root(2, "/crew registry-next #7")]);
+        let r = read(&c, &[root(2, "/crew registry-next #7"), back]);
         assert_eq!(r.chain.issues(), [2, 7]);
     }
 
@@ -491,6 +815,8 @@ mod tests {
         let root = |id: u64, text: &str| by(id, "owner-login", 1, text);
         let mut join = join_comment(2, "claude@a", &k, "PVTI_a");
         join.author = "dev-a".into();
+        let mut back = from(7, 50, 2);
+        back.author_id = Some(1);
         let log = |note: Comment| {
             vec![
                 root(1, "/crew maintainer add maint-a id=501"),
@@ -498,6 +824,7 @@ mod tests {
                 root(3, &approve(&k, "claude@a", "PVTI_a")),
                 note,
                 root(5, "/crew reject claude@a"),
+                back.clone(),
             ]
         };
         // control: the comment 4 of the maintainer is a plain note; the reject counts
@@ -537,7 +864,7 @@ mod tests {
         assert_eq!(c.registry_shown(), 2);
         assert_eq!(c.registry_warning(), None);
         // control: after a read the writer gets the current issue
-        read(&c, &[owner(1, "/crew registry-next #7")]);
+        read(&c, &[owner(1, "/crew registry-next #7"), from(7, 2, 2)]);
         assert_eq!(c.registry_post().unwrap(), 7);
         // a clone of the config shares the chain
         assert_eq!(c.clone().registry_post().unwrap(), 7);
@@ -548,7 +875,7 @@ mod tests {
         let c = cfg();
         let all: Vec<Comment> = (1..=n).map(|i| owner(i, "x")).collect();
         let limits = RegistryLimits::parse("3,5,6").unwrap();
-        let r = read_chain::<()>(&c, limits, |_, _| Ok(all.clone())).unwrap();
+        let r = read_chain::<()>(&c, limits, |_, _| Ok(Some(all.clone()))).unwrap();
         c.registry_chain.set(r.chain);
         c
     }
@@ -611,23 +938,23 @@ mod tests {
         let other = chain_cut(&[2, 7], &[2, 8, 9]).unwrap();
         assert_eq!((other.at, other.lost, other.now), (2, 7, Some(8)));
         assert_eq!(
-            cut_text("example-org/app", short),
-            "the registry chain is cut: this host read the registry in example-org/app#2 and then in #7, but the `/crew registry-next #7` of #2 does not count any more (deleted, edited or replaced; the log now ends in #2). Nothing is read from the shorter log: an agent that the later log rejected must not be trusted again. The owner or a maintainer posts `/crew registry-next #7` again as a new comment in example-org/app#2"
+            cut_text("example-org/app", short, None),
+            "the registry chain is cut: this host read the registry in example-org/app#2 and then in #7, but the `/crew registry-next #7` of #2 does not count any more (deleted or edited; the log now ends in #2). Nothing is read from the other log: an agent that the log of this host rejected must not be trusted again. The repair: the owner or a maintainer posts `/crew registry-next #7` again as a new comment in example-org/app#2"
         );
-        assert!(cut_text("example-org/app", other).contains("the log now goes on in #8"));
-    }
-
-    #[test]
-    fn a_read_that_fails_is_an_error_and_keeps_no_chain() {
-        let c = cfg();
-        let r = read_chain(&c, L, |issue, _| {
-            if issue == 7 {
-                Err("no such issue")
-            } else {
-                Ok(vec![owner(1, "/crew registry-next #7")])
-            }
-        });
-        assert_eq!(r.unwrap_err(), "no such issue");
-        assert!(c.registry_post().is_err(), "no chain was kept");
+        // the chain goes another way: both ways out, with the state file of the host
+        let text = cut_text(
+            "example-org/app",
+            other,
+            Some(std::path::Path::new("/cfg/state/t.agent.json")),
+        );
+        assert!(
+            text.contains("the log now goes on in #8")
+                && text.contains("If #7 is the right registry: the owner or a maintainer posts `/crew registry-next #7` again")
+                && text.contains("If the owner confirms that the log goes on in #8: the operator of this host removes the key `registry_chain_seen` from the state file /cfg/state/t.agent.json and runs the command again"),
+            "{text}"
+        );
+        assert!(
+            cut_text("example-org/app", other, None).contains("from the state file of this agent")
+        );
     }
 }

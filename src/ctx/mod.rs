@@ -183,6 +183,9 @@ pub struct Ctx {
     /// The context of an agent command ([`AgentCtx::load`]): [`load_world`] refuses the token of
     /// any login of the maintainer group (`agent-uses-owner-token`).
     pub(crate) agent: bool,
+    /// The state file of the agent of this context, for a refusal that names it
+    /// (`registry-chain-cut`). `None` for a command without an agent.
+    pub(crate) state_file: Option<PathBuf>,
     /// The text of AUTHORITY.md (default branch of the main repo) that the context read when it
     /// loaded: `None` outer = not read (read failed, or forgotten); `Some(None)` = no such file.
     /// [`authority_text`] hands it out, so a command reads the file once.
@@ -250,6 +253,7 @@ impl Ctx {
         Ok(Ctx {
             authority: std::sync::Mutex::new(kept),
             agent: false,
+            state_file: None,
             backend,
             cfg,
             board,
@@ -381,6 +385,7 @@ impl AgentCtx {
         // the check above knows the root owner only; the registry read of `load_world` knows the
         // whole group and checks the token again
         ctx.agent = true;
+        ctx.state_file = Some(ctx.cd.state_path(&ctx.cfg.initiative, &name));
         install_write_cap(&ctx, &agent.item_id);
         Ok(AgentCtx {
             ctx,
@@ -401,6 +406,7 @@ impl AgentCtx {
         let key = load_key(&ctx.cd.key_path(&name))?;
         require_agent(ctx.client(), &ctx.cfg)?;
         ctx.agent = true;
+        ctx.state_file = Some(ctx.cd.state_path(&ctx.cfg.initiative, &name));
         install_write_cap(&ctx, &agent.item_id);
         Ok(AgentCtx {
             ctx,
@@ -514,9 +520,9 @@ pub struct RegistryRead {
 /// Read every registry issue of the chain, the first one first, and keep the chain in `cfg`.
 /// Each issue is read with its own cache entry and ETag (`poll.registry` for the first issue,
 /// `poll.registry_more` for the later ones), and with the editors of the edited comments of
-/// every person that the log so far names as a maintainer. An issue that the log names as the
-/// next one and that is not there is an error: the registry cannot be read, and nothing falls
-/// back to the issue before it.
+/// every person that the log so far names as a maintainer. An issue that a next-command names
+/// and that is not there (HTTP 404) makes that command not count. Any other failed read is the
+/// error of this read. A list that holds a comment of another issue is an error too.
 ///
 /// `poll.registry_chain_seen` is the memory of the chain. A chain that does not reach an
 /// issue of the memory is refused with `registry-chain-cut` (fail closed: the later log may
@@ -527,6 +533,7 @@ pub fn read_registry(
     client: &Client,
     cfg: &BoardConfig,
     poll: &mut crate::state::PollState,
+    state_file: Option<&std::path::Path>,
 ) -> CbResult<RegistryRead> {
     let mut root = crate::base::Named::logins_only(vec![cfg.owner_login.clone()]);
     root.ids.extend(cfg.owner_id);
@@ -534,22 +541,25 @@ pub fn read_registry(
     let read = crate::registry::chain::read_chain(
         cfg,
         registry_limits(),
-        |issue, log| -> CbResult<Vec<Comment>> {
+        |issue, log| -> CbResult<Option<Vec<Comment>>> {
             let cached = if issue == first {
                 poll.registry.as_ref()
             } else {
                 poll.registry_more.get(&issue)
             };
-            let (mut comments, etag) = match feed::issue_comments(
-                client, main, issue, cached, &root,
-            ) {
-                Err(CbError::Network(e)) if issue != first && e.is_not_found() => {
-                    return Err(CbError::config(format!(
-                        "the registry log names {main}#{issue} as the next registry issue, but that issue cannot be read ({e}). The owner edits or deletes the `/crew registry-next` comment (an edited one does not count) and posts the right one as a new comment"
-                    )));
-                }
-                other => other?,
-            };
+            let (mut comments, etag) =
+                match feed::issue_comments(client, main, issue, cached, &root) {
+                    // an issue that a next-command names and that is not there: that command
+                    // does not count. Every other error (network, a 5xx) is the error of the
+                    // read
+                    Err(CbError::Network(e)) if issue != first && e.is_not_found() => {
+                        return Ok(None);
+                    }
+                    other => other?,
+                };
+            if let Some(why) = crate::registry::chain::foreign_comment(cfg, issue, &comments) {
+                return Err(BackendError::Shape(why).into());
+            }
             // the editors of an edited comment of a person that the root owner ever added
             // (spec/security-details#maintainers): one more read only when such a comment exists
             let mut named = crate::registry::maintainer_logins(cfg, log);
@@ -579,7 +589,7 @@ pub fn read_registry(
                     poll.registry_more.insert(issue, entry);
                 }
             }
-            Ok(comments)
+            Ok(Some(comments))
         },
     )?;
     // the memory of the chain (state, not cache): a read that does not reach an issue that
@@ -588,7 +598,7 @@ pub fn read_registry(
     if let Some(cut) = crate::registry::chain::chain_cut(&poll.registry_chain_seen, &issues) {
         return Err(CbError::refused(
             crate::base::ids::REGISTRY_CHAIN_CUT,
-            crate::registry::chain::cut_text(main, cut),
+            crate::registry::chain::cut_text(main, cut, state_file),
         ));
     }
     poll.registry_chain_seen = issues;
@@ -610,7 +620,12 @@ pub fn load_world(
     extra_ids: &[crate::base::ItemId],
     cache: &mut StateCache,
 ) -> CbResult<World> {
-    let RegistryRead { comments, notes } = read_registry(ctx.client(), &ctx.cfg, &mut cache.poll)?;
+    let RegistryRead { comments, notes } = read_registry(
+        ctx.client(),
+        &ctx.cfg,
+        &mut cache.poll,
+        ctx.state_file.as_deref(),
+    )?;
     let mut reg = resolve(&ctx.cfg, &comments);
     reg.notes.extend(notes);
     // every reader of the registry gets the group of its own read, also a long-lived loop

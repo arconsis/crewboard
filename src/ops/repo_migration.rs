@@ -391,7 +391,8 @@ pub fn dry_run(client: &Client, cfg: &BoardConfig) -> CbResult<String> {
     }
     // every registry issue of the chain, each up to its freeze (spec/board#registry-chain)
     let registry =
-        crate::ctx::read_registry(client, cfg, &mut crate::state::PollState::default())?.comments;
+        crate::ctx::read_registry(client, cfg, &mut crate::state::PollState::default(), None)?
+            .comments;
     let chain: Vec<u64> = cfg
         .registry_chain
         .get()
