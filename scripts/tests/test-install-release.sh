@@ -15,6 +15,9 @@
 #   8. curl (the repo is public): no gh call, latest and --version, a bad checksum, a missing
 #      release, no --runtime means no --runtime argument, the script works from a pipe with
 #      `bash -s --`, and the old scripts/install-release.sh (in the repo and alone) still works
+#   9. the build attestation: checked with gh for a public release, with the workflow and the
+#      tag pinned; a gh without a login or without the command gives a warning and installs; a
+#      check that fails installs nothing; --no-attestation and the gh fallback run no check
 # Cases 1 to 7 run the gh fallback (the fake curl answers 404, like a private fork or mirror).
 # Usage: bash test-install-release.sh   Exit 0 only if every case passes. bash 3.2 compatible.
 # INSTALL_RELEASE=<path> runs the cases against another copy of the script (for red proofs).
@@ -76,10 +79,18 @@ FAKE
 
 # Fake gh: the subcommands that install-release.sh uses. Every call is logged.
 # FAKE_GH_AUTH=1: not logged in (every call fails). FAKE_GH_ACCESS=1: no read access to the repo.
+# `attestation verify`: --help exits $FAKE_GH_ATTEST_HELP (default 0, an old gh has no such
+# command); the check exits 4 without a login, like the real gh, else $FAKE_GH_ATTEST (default 0).
 mkdir -p "$T/fakebin"
 cat >"$T/fakebin/gh" <<'EOF'
 #!/bin/bash
 echo "gh $*" >>"$FAKE_GH_LOG"
+if [ "$1 $2" = "attestation verify" ]; then
+  case " $* " in *" --help "*) exit "${FAKE_GH_ATTEST_HELP:-0}" ;; esac
+  [ "${FAKE_GH_AUTH:-0}" = 0 ] || { echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4; }
+  [ "${FAKE_GH_ATTEST:-0}" = 0 ] || { printf 'Loaded digest\n\nError: verifying with issuer "sigstore.dev": no matching attestations\n\n' >&2; exit "$FAKE_GH_ATTEST"; }
+  echo "Verification succeeded!"; exit 0
+fi
 [ "${FAKE_GH_AUTH:-0}" = 0 ] || { echo "You are not logged into any GitHub hosts." >&2; exit 1; }
 case "$1 $2" in
   "auth status") exit 0 ;;
@@ -158,6 +169,7 @@ run() {
   OUT=$(env HOME="$H" TMPDIR="$TD" PATH="$T/fakebin:$PATH" FAKE_GH_DIR="$ASSETS" FAKE_GH_LOG="$T/$c/gh.log" \
     FAKE_CURL_LOG="$T/$c/curl.log" FAKE_CURL_MODE="${CURLMODE:-private}" FAKE_INSTALL_SH="$ROOT/install.sh" \
     FAKE_UNAME_S="${S:-Linux}" FAKE_UNAME_M="${M:-x86_64}" FAKE_GH_AUTH="${AUTH:-0}" FAKE_GH_ACCESS="${ACCESS:-0}" FAKE_SKILL_RC="${SKILL_RC:-0}" \
+    FAKE_GH_ATTEST="${ATTEST:-0}" FAKE_GH_ATTEST_HELP="${ATTEST_HELP:-0}" \
     GH_TOKEN="" GITHUB_TOKEN="" /bin/bash "$SCRIPT" --prefix "$P" "$@" 2>&1)
   RC=$?
 }
@@ -260,7 +272,7 @@ check "skill install fails: says so" "$(has "crewboard skill install finished wi
 CURLMODE=public
 run pub --runtime claude
 check "curl: exits 0" "$RC"
-check "curl: no gh call" "$(ok test ! -s "$T/pub/gh.log")"
+check "curl: gh is called only for the attestation" "$(ok test -z "$(grep -v '^gh attestation verify' "$T/pub/gh.log")")"
 check "curl: the tag came from the latest page" "$(ok grep -q "releases/latest" "$T/pub/curl.log")"
 check "curl: the tarball came from the release download URL" "$(ok grep -q "releases/download/v$VER/crewboard-$VER-x86_64-unknown-linux-gnu.tar.gz" "$T/pub/curl.log")"
 check "curl: SHA256SUMS came from the release download URL" "$(ok grep -q "releases/download/v$VER/SHA256SUMS" "$T/pub/curl.log")"
@@ -269,7 +281,7 @@ check "curl: binary installed and the skill linked" "$(ok test -x "$P/bin/crewbo
 check "curl: prints the upgrade command" "$(has "upgrade: crewboard update"; echo $?)"
 check "curl: the temporary directory is removed" "$(ok test -z "$(/bin/ls -A "$TD")")"
 run pubver --version 0.2.0
-check "curl: --version 0.2.0 asks for the page of the tag v0.2.0" "$(ok test "$RC" -eq 0 && grep -q "releases/tag/v$VER" "$T/pubver/curl.log" && test ! -s "$T/pubver/gh.log")"
+check "curl: --version 0.2.0 asks for the page of the tag v0.2.0" "$(ok test "$RC" -eq 0 && grep -q "releases/tag/v$VER" "$T/pubver/curl.log" && test -z "$(grep -v '^gh attestation verify' "$T/pubver/gh.log")")"
 run pubnort
 check "no --runtime: skill install gets no --runtime argument" "$(ok test "$RC" -eq 0 -a "$(cat "$H/.skill-install.log")" = "$P/bin/crewboard|skill|install")"
 run pubrts --runtime codex --runtime hermes
@@ -288,6 +300,23 @@ awk -v f="crewboard-$VER-x86_64-unknown-linux-gnu.tar.gz" '$2 == f {$1 = "000000
 run pubbad
 check "curl, bad checksum: refused, nothing installed" "$(ok test "$RC" -ne 0 && has "checksum mismatch" && nothing_installed)"
 mkrelease
+
+# 9. the build attestation
+run att
+check "attestation: checked with the release workflow and the tag pinned" "$(ok grep -q -- "--repo arconsis/crewboard --signer-workflow arconsis/crewboard/.github/workflows/release.yml --source-ref refs/tags/v$VER --deny-self-hosted-runners" "$T/att/gh.log")"
+check "attestation: says who built the file" "$(ok test "$RC" -eq 0 && has "ok:   built by arconsis/crewboard/.github/workflows/release.yml at the tag v$VER")"
+AUTH=1 run attlogin
+check "attestation, gh without a login: a warning, and the install goes on" "$(ok test "$RC" -eq 0 -a -x "$P/bin/crewboard" && has "warning: the build attestation was not checked: gh is not logged in")"
+ATTEST_HELP=1 run attold
+check "attestation, a gh without the command: a warning, no check, and the install goes on" "$(ok test "$RC" -eq 0 -a -x "$P/bin/crewboard" && has "gh 2.49 or newer is needed" && test "$(grep -c '^gh attestation' "$T/attold/gh.log")" = 1)"
+ATTEST=1 run attbad
+check "attestation fails: refused with the last line of gh, nothing installed" "$(ok test "$RC" -ne 0 && has "does not verify (gh exited 1: Error: verifying with issuer" && has "Nothing was installed" && nothing_installed)"
+run attoff --no-attestation
+check "--no-attestation: a note and no gh call" "$(ok test "$RC" -eq 0 -a ! -s "$T/attoff/gh.log" && has "not checked (--no-attestation)")"
+run attdry --dry-run
+check "attestation: a dry run checks it too" "$(ok test "$RC" -eq 0 && has "ok:   built by")"
+CURLMODE=private run attpriv
+check "gh fallback (a private fork or mirror): no attestation check, a note" "$(ok test "$RC" -eq 0 && has "a private fork or mirror has no attestation" && ! grep -q '^gh attestation' "$T/attpriv/gh.log")"
 
 # 8b. from a pipe, as in the README: curl ... | bash -s -- --version v0.2.0
 H="$T/pipe/home"; P="$T/pipe/prefix"; TD="$T/pipe/tmp"; rm -rf "${T:?}/pipe"; mkdir -p "$H" "$P" "$TD"; : >"$T/pipe/gh.log"; : >"$T/pipe/curl.log"

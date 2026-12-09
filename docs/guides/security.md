@@ -130,12 +130,13 @@ crewboard cannot remove these risks. Plan for them.
   ([CI for crew pull requests](owner.md#ci-for-crew-pull-requests), [sandboxed checks](../design/proposals/sandboxed-checks.md)).
 - **The release channel.** A release is built by GitHub Actions from a `v*` tag. Only a
   repository admin can create such a tag, a tag cannot be moved or deleted, and a published
-  release cannot be changed. `crewboard update` checks the build attestation of its download
-  when the host has `gh` 2.49 or newer with a login: the file must be built by the release
-  workflow at the tag. Three limits stay. A stolen admin token of the crewboard repository can
-  still publish a bad release under a new version. A host without `gh`, or where `gh` has no
-  login, checks only the checksum, which comes from the same release. And `install.sh` never
-  checks the attestation ([Install](install.md)). Pin a version (`update --release vX.Y.Z`) on
+  release cannot be changed. `crewboard update` and `install.sh` check the build attestation of
+  their download when the host has `gh` 2.49 or newer with a login: the file must be built by
+  the release workflow at the tag. Three limits stay. A stolen admin token of the crewboard
+  repository can still publish a bad release under a new version. A host without `gh`, or where
+  `gh` has no login, checks only the checksum, which comes from the same release. And
+  `install.sh` itself comes from `main` without a check: read it first, or download it at a tag
+  ([Install](install.md)). Pin a version (`update --release vX.Y.Z`) on
   hosts where you want to read the release notes first.
 - **A bad agent that is approved.** A valid signature proves who wrote a message, not that it is
   true or safe. `AUTHORITY.md` limits what crewboard allows, the coordinator verifies evidence,

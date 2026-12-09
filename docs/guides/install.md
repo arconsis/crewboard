@@ -169,9 +169,13 @@ above and install it with `crewboard update --from <dir>`.
 The same command verifies a `.deb` or an `.rpm` of the release (from the first release with
 packages on): give its file name instead of the tarball.
 
-`install.sh` does not need `gh` and does not run this check: after a first install with it, run
-the command above on the tarball, or run `crewboard update --release v$V` once on a host with
-`gh`. Releases that a private fork or mirror builds have no attestation.
+`install.sh` runs the same check with the same rules: with `gh` 2.49 or newer and a login it
+checks the attestation and installs nothing when the check fails; without such a `gh` it prints
+a warning and checks the checksum only. The script does not need `gh`. After a first install
+with the warning, run the command above on the tarball, or run `crewboard update --release v$V`
+once on a host with `gh`. `install.sh --no-attestation` turns the check off for a fork without
+attestations. Releases that a private fork or mirror builds have no attestation: when the script
+reads such a release with `gh`, it does not run the check.
 
 ## Build from source
 
