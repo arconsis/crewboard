@@ -186,7 +186,7 @@ fn a_comment_in_the_frozen_issue_counts_for_nothing_and_status_says_how_many() {
     let notes = v["registry_notes"].to_string();
     assert!(
         notes.contains(&format!(
-            "registry issue #{REGISTRY}: 1 comment(s) after the move to #{NEXT}"
+            "registry #{REGISTRY}: 1 comment(s) after the move to #{NEXT}"
         )) && notes.contains("are not read"),
         "{notes}"
     );
@@ -368,7 +368,7 @@ fn the_refusal_of_github_for_a_full_issue_is_the_same_refusal_and_a_second_move_
     );
     assert!(
         o.stdout.contains(
-            "issue #8 has the label and the title of a registry issue, but it has 1 comment(s): not taken"
+            "#8 has the label and the title of a registry issue, but it has 1 comment(s): not taken"
         ),
         "{}",
         o.all()

@@ -504,7 +504,8 @@ fn registry_limits() -> crate::config::RegistryLimits {
 
 /// The registry log of one read.
 pub struct RegistryRead {
-    /// The comments that count, of every issue of the chain, ascending by id.
+    /// The comments that count, of every issue of the chain, issue by issue (the readers sort
+    /// them by id).
     pub comments: Vec<Comment>,
     /// What the chain ignored (`registry::chain::ChainRead::notes`).
     pub notes: Vec<String>,

@@ -70,7 +70,7 @@ pub fn run(g: &Global) -> CbResult<String> {
             break;
         }
         rep.line(format!(
-            "issue #{} has the label and the title of a registry issue, but it has {} comment(s): not taken",
+            "#{} has the label and the title of a registry issue, but it has {} comment(s): not taken",
             i.number,
             comments.len()
         ));
