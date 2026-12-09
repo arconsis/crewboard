@@ -100,7 +100,11 @@ const GH_EXIT_NO_LOGIN: i32 = 4;
 /// Pure.
 pub fn attestation_verdict(help: Option<i32>, verify: Option<(i32, &str)>) -> Attested {
     match help {
-        None => return Attested::NotChecked("gh is not on the PATH".into()),
+        None => {
+            return Attested::NotChecked(
+                "gh is not on the PATH (the check needs the GitHub CLI 2.49 or newer)".into(),
+            );
+        }
         Some(0) => {}
         Some(_) => {
             return Attested::NotChecked(
@@ -122,7 +126,10 @@ pub fn attestation_verdict(help: Option<i32>, verify: Option<(i32, &str)>) -> At
                 .unwrap_or("no message");
             Attested::Failed(format!("gh exited {rc}: {last}"))
         }
-        None => Attested::Failed("gh did not start or did not finish in 90 s".into()),
+        None => Attested::Failed(format!(
+            "gh did not start or did not finish in {} s",
+            ATTESTATION_TIMEOUT.as_secs()
+        )),
     }
 }
 
@@ -863,7 +870,7 @@ impl Texts {
             },
             verify: format!("verify: SHA256SUMS lists {name} once and the sha256 matches"),
             attest: format!(
-                "verify: the build attestation of {name} (gh attestation verify: the release workflow at the tag v{version}; skipped with a warning when this host has no gh 2.49 or newer)"
+                "verify: the build attestation of {name} (gh attestation verify: the release workflow at the tag v{version}; skipped with a warning when this host has no gh 2.49 or newer with a login)"
             ),
             version: format!(
                 "verify: the unpacked crewboard prints `crewboard {version}` for --version"
@@ -1141,7 +1148,7 @@ fn check_attestation(
         Attested::Failed(why) => Err(CbError::refused(
             ids::UPDATE_ATTESTATION,
             format!(
-                "the build attestation of {name} does not verify ({why}). The file is not proven to be built by {}/.github/workflows/release.yml at the tag v{version}; nothing was changed. If this host cannot reach the attestation service, repair that and run the update again. `--no-attestation` installs with the sha256 check only: use it for a fork without attestations, not to get past this refusal for the main repository",
+                "the build attestation of {name} does not verify ({why}). The file is not proven to be built by {}/.github/workflows/release.yml at the tag v{version}; nothing was changed. If this host cannot reach the attestation service, repair that and run the update again, or check the download on another host and install it with `--from`. `--no-attestation` installs with the sha256 check only: use it for a fork without attestations, not to get past this refusal for the main repository",
                 a.repo
             ),
         )),

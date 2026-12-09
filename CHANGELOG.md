@@ -4,6 +4,12 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- `update`: the texts of the attestation check agree with each other. The help of the command
+  and of `--no-attestation`, the plan line and the guides now all say that the check needs `gh`
+  2.49 or newer with a login. A host that cannot reach the attestation service checks the
+  download on another host and installs it with `--from`; before, the help of
+  `--no-attestation` named the option for that case and the refusal said not to use it.
+
 - Tests: `the_throttle_stops_all_reads_between_two_polls` no longer fails on a host under heavy
   load. The live suite waits for 3500 REST requests before each test (was 2000): a long test
   ran out of requests in the release run of 0.24.3.

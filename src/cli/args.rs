@@ -1099,11 +1099,12 @@ pub enum HostCmd {
     ///
     /// Any: update (or downgrade) this binary from a GitHub release or from a local directory,
     /// then run `skill install` with the new binary. Nothing changes on the host until the
-    /// checksum, the tarball paths and `--version` of the new binary have passed. Keeps no
+    /// checksum, the build attestation of a release (when this host can check it, see
+    /// `--no-attestation`), the tarball paths and `--version` of the new binary have passed. Keeps no
     /// backup: the way back is `--release <old tag>`. Exit codes: 0 (also "already installed" and
     /// "latest is older, not downgrading"), 2 (refused: a binary in a Homebrew Cellar, or one that
     /// a deb or rpm package installed; no release for this platform, release missing or not
-    /// readable, checksum, tarball or version check failed), 3 (a failed step:
+    /// readable, checksum, attestation, tarball or version check failed), 3 (a failed step:
     /// a write or the download), 4 (a token that GitHub refuses), 64 (usage). When the binary is
     /// updated but `skill install` fails, the exit code is that of `skill install` (1: a SKIP,
     /// 3: a failed step).
@@ -1129,12 +1130,13 @@ pub enum HostCmd {
         /// downloaded.
         #[arg(long)]
         check: bool,
-        /// Do not check the build attestation of a release. Without this option, and with `gh`
-        /// 2.49 or newer on the PATH, `update` runs `gh attestation verify` on the download: it
-        /// must be built by the release workflow of the repository at the tag of the release.
-        /// Without such a `gh` the check is skipped with a warning. Use the option for a fork
-        /// without attestations (a private repository has none) or a host that cannot reach
-        /// the attestation service.
+        /// Do not check the build attestation of a release. Without this option, `update` runs
+        /// `gh attestation verify` on the download: the release workflow of the repository
+        /// must have built it at the tag of the release. The check needs `gh` 2.49 or newer on
+        /// the PATH with a login (`gh auth login`, or `GH_TOKEN`); a host without that skips
+        /// the check with a warning. Use the option for a fork without attestations (a private
+        /// repository has none). On a host that cannot reach the attestation service, check
+        /// the download on another host and install it with `--from`.
         #[arg(long, conflicts_with = "from")]
         no_attestation: bool,
     },
