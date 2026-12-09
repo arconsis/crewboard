@@ -9,7 +9,8 @@
 # Settings (optional):
 #   LIVE_SUITE_DIR   where the logs and the pass markers go
 #                    (default ~/.cache/crewboard-it/suite/<commit>)
-#   LIVE_SUITE_MIN   the REST requests that must be left before a test starts (default 2000)
+#   LIVE_SUITE_MIN   the REST requests that must be left before a test starts (default 3500: the
+#                    largest test uses about 2700, and a test that runs out fails with HTTP 403)
 #   CARGO_TARGET_DIR as for cargo
 #
 # Each test gets one log file. A test that passes gets a marker for this commit, so a second run
@@ -35,7 +36,7 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   exit 2
 fi
 DIR=${LIVE_SUITE_DIR:-$HOME/.cache/crewboard-it/suite/$commit}
-MIN=${LIVE_SUITE_MIN:-2000}
+MIN=${LIVE_SUITE_MIN:-3500}
 mkdir -p "$DIR" || exit 2
 
 # the tests: the names given, or every `fn it_` of the file except the helper of the retire watcher

@@ -4,6 +4,10 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Tests: `the_throttle_stops_all_reads_between_two_polls` no longer fails on a host under heavy
+  load. The live suite waits for 3500 REST requests before each test (was 2000): a long test
+  ran out of requests in the release run of 0.24.3.
+
 - Build: a manual start of `build.yml` builds only a tag or a commit of `main`. Before, a person
   with write access could build a side branch in the cache scope of `main`, which CI on `main`
   reads. A release build uses no cache.

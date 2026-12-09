@@ -85,6 +85,7 @@ fn the_throttle_stops_all_reads_between_two_polls() {
     );
     // no lift: the next poll is inside the 60 seconds and reads no marker and no CI
     s.scene(|sc| sc.runs(&[("completed", Some("success"))]));
+    s.hold_throttle(&s.dev);
     let (v, _) = s.poll(&s.dev);
     assert!(LateBoard::ci_events(&v).is_empty(), "{v}");
     assert_eq!((s.ci_reads(), s.count("/pulls?")), (ci, prs));
@@ -114,6 +115,7 @@ fn a_short_ci_is_reported_after_60_seconds_not_after_the_5_minutes_of_the_waits(
     assert!(again(&t).0.is_empty());
     let reads = (t.ci_reads(), t.count("/pulls?"));
     t.scene(|sc| sc.runs(&[("completed", Some("success"))]));
+    t.hold_throttle(&t.dev);
     let (v, _) = t.poll(&t.dev);
     assert!(LateBoard::ci_events(&v).is_empty(), "{v}");
     assert_eq!(

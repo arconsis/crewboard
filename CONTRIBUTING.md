@@ -192,7 +192,7 @@ equal to it.
    run after a stop runs only what has not passed. Tag only when it ends with "every test
    passed". It needs the sandbox and takes about four hours, so CI does not run it. A test
    that fails with `HTTP 403: rate limited` hit the REST budget inside the test: run the
-   suite again after the reset.
+   suite again after the reset. Do not use the same token for other work while the suite runs.
 2. Push the tag. Only a repository admin can create a `v*` tag, and nobody can move or delete
    one (two tag rulesets); a published release cannot be changed (immutable releases). The
    workflow stops when the tag is not a commit of `main`. `.github/workflows/release.yml` calls
