@@ -538,7 +538,7 @@ pub fn read_registry(
             ) {
                 Err(CbError::Network(e)) if issue != first && e.is_not_found() => {
                     return Err(CbError::config(format!(
-                        "the registry log names {main}#{issue} as the next registry issue, but that issue cannot be read ({e}). The owner corrects the `/crew registry-next` comment (an edit by its author counts)"
+                        "the registry log names {main}#{issue} as the next registry issue, but that issue cannot be read ({e}). The owner edits or deletes the `/crew registry-next` comment (an edited one does not count) and posts the right one as a new comment"
                     )));
                 }
                 other => other?,
