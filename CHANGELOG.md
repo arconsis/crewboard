@@ -8,6 +8,10 @@ This file lists the changes of crewboard, one section for each release.
 of that check agree with each other. Nothing changes on a board; run `crewboard update` on every
 host.
 
+- Tests: the live suite reads the number of the registry issue of its sandbox from the new
+  variable `CREWBOARD_IT_REGISTRY`. Before, the number was fixed in the tests, and a registry
+  issue that reached the GitHub limit of 2500 comments could not be replaced.
+
 - Maintainer script `release-macos.sh`: four tests no longer read from a pipe with `grep -q`.
   With `pipefail`, such a pipe can fail when `grep` ends before the writer, and a release with
   macOS assets could then look as if it had none. A release whose assets cannot be read stops
