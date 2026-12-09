@@ -30,7 +30,12 @@ after the move.
 - The repair of a deleted back pointer: the root owner posts
   `/crew registry-from #<prev> since=<comment id>` (the issue then counts from that comment id
   on), then the next-command again as a new comment. The `since=` form of a maintainer does not
-  count. The text of `registry-chain-cut` names both comments in order.
+  count. The text of `registry-chain-cut` names both comments in order. A `since=` back pointer
+  of the root owner replaces the older back pointers of its issue.
+- The memory of the chain (`registry_chain_seen`) also holds the lower bound of each issue. A
+  read with the same issues that reads less of one of them (a back pointer that was posted
+  again without `since=`) is refused with `registry-chain-cut`; the text gives the repair with
+  the remembered comment id. A lower bound passes.
 - Readers read each issue from its back pointer to its next-command. Comments outside that
   part are not read; `status` shows their count as registry notes (also the owner commands
   that landed in a frozen issue) and the chain as `registry.issues` in `--json`. Every

@@ -46,7 +46,8 @@ pub struct Pointer {
 /// (`group`: the group of the log up to and including `prev`) and was never edited. A back
 /// pointer that names another issue is none for `prev`. The form with `since=` sets the lower
 /// bound of the issue below the comment itself, so it brings older comments of the issue into
-/// the log: it counts only from the root owner, and from a maintainer it is a note.
+/// the log: it counts only from the root owner, and from a maintainer it is a note. It also
+/// replaces every older back pointer: the list then starts with it.
 pub fn back_pointers(
     group: &Group,
     target: &[Comment],
@@ -56,6 +57,8 @@ pub fn back_pointers(
     let mut sorted: Vec<&Comment> = target.iter().collect();
     sorted.sort_by_key(|c| c.id);
     let mut out = Vec::new();
+    // the comment of the last `since=` pointer of the root owner
+    let mut since_at = None;
     for c in sorted {
         if !owner_word(group, c) || c.edited() {
             continue;
@@ -77,10 +80,19 @@ pub fn back_pointers(
             }
             continue;
         }
+        if since.is_some() {
+            since_at = Some(c.id);
+        }
         out.push(Pointer {
             at: c.id,
             from: since.map_or(c.id, |s| s.min(c.id)),
         });
+    }
+    // a `since=` pointer of the root owner replaces every older back pointer of the issue: the
+    // root owner repairs with it a pointer that was posted without `since=` and left a part
+    // of the log out. A next-command that is older than it then does not count
+    if let Some(i) = since_at.and_then(|at| out.iter().position(|p| p.at == at)) {
+        out.drain(..i);
     }
     out
 }
@@ -366,16 +378,74 @@ pub fn chain_cut(seen: &[u64], now: &[u64]) -> Option<Cut> {
     })
 }
 
+/// An issue of the chain whose lower bound is higher than the one that this host read before:
+/// a part of its log that counted is not read any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Raised {
+    /// The issue before `issue` in the chain: its back pointer names it.
+    pub prev: u64,
+    pub issue: u64,
+    /// The remembered lower bound, and the lower bound now.
+    pub seen: u64,
+    pub now: u64,
+}
+
+/// The first issue of the chain `now` (`(issue, lower bound)`) whose lower bound is above the
+/// one of the memory `seen` (`(issue, lower bound if remembered)`). The caller made sure that
+/// `now` reaches every issue of `seen` ([`chain_cut`]). An equal bound and a lower one (the
+/// `since=` of the root owner) are fine, and a bound that is not remembered is none.
+pub fn bound_raised(seen: &[(u64, Option<u64>)], now: &[(u64, u64)]) -> Option<Raised> {
+    if seen.first().map(|s| s.0) != now.first().map(|n| n.0) {
+        return None;
+    }
+    (1..seen.len().min(now.len())).find_map(|i| {
+        let ((issue, was), (_, from)) = (seen[i], now[i]);
+        was.filter(|w| from > *w).map(|w| Raised {
+            prev: now[i - 1].0,
+            issue,
+            seen: w,
+            now: from,
+        })
+    })
+}
+
+/// The text of the refusal `registry-chain-cut` for a raised lower bound.
+pub fn raised_text(repo: &str, r: Raised, state_file: Option<&std::path::Path>) -> String {
+    let Raised {
+        prev,
+        issue,
+        seen,
+        now,
+    } = r;
+    let file = state_file.map_or_else(
+        || "the state file of this agent".to_string(),
+        |p| format!("the state file {}", p.display()),
+    );
+    format!(
+        "the registry chain is cut: this host read the registry issue {repo}#{issue} from the comment {seen} on, but its `/crew registry-from #{prev}` now lets it count only from the comment {now} on (the back pointer was deleted or edited and posted again without `since=`). Nothing is read from this log: the part that is left out may hold a reject, and an agent that the log of this host rejected must not be trusted again. Two ways out. The repair, two comments in this order: first the root owner posts `/crew registry-from #{prev} since={seen}` in {repo}#{issue}, then the owner or a maintainer posts `/crew registry-next #{issue}` again as a new comment in {repo}#{prev}. If the owner confirms that #{issue} counts only from the comment {now} on: the operator of this host removes the key `registry_chain_seen` from {file} and runs the command again"
+    )
+}
+
 /// The text of the refusal `registry-chain-cut` for the main repo `repo`. `state_file` is the
-/// state file of this host that holds the memory, when the reader knows it.
-pub fn cut_text(repo: &str, cut: Cut, state_file: Option<&std::path::Path>) -> String {
+/// state file of this host that holds the memory, when the reader knows it. `lost_from` is the
+/// remembered lower bound of the lost issue, if the memory has it.
+pub fn cut_text(
+    repo: &str,
+    cut: Cut,
+    lost_from: Option<u64>,
+    state_file: Option<&std::path::Path>,
+) -> String {
     let (at, lost) = (cut.at, cut.lost);
+    let since = lost_from.map_or_else(
+        || format!("<id of the first comment of #{lost} that must count>"),
+        |f| f.to_string(),
+    );
     let head = format!(
         "the registry chain is cut: this host read the registry in {repo}#{at} and then in #{lost}, but the `/crew registry-next #{lost}` of #{at} does not count any more"
     );
     let closed = "Nothing is read from the other log: an agent that the log of this host rejected must not be trusted again";
     let repost = format!(
-        "the owner or a maintainer posts `/crew registry-next #{lost}` again as a new comment in {repo}#{at}. If the `/crew registry-from #{at}` of #{lost} is gone too (deleted or edited), two comments, in this order: first the root owner posts `/crew registry-from #{at} since=<id of the first comment of #{lost} that must count>` in {repo}#{lost}, then `/crew registry-next #{lost}` as a new comment in {repo}#{at}"
+        "the owner or a maintainer posts `/crew registry-next #{lost}` again as a new comment in {repo}#{at}. If the `/crew registry-from #{at}` of #{lost} is gone too (deleted or edited), two comments, in this order: first the root owner posts `/crew registry-from #{at} since={since}` in {repo}#{lost}, then `/crew registry-next #{lost}` as a new comment in {repo}#{at}"
     );
     match cut.now {
         None => format!(
@@ -762,6 +832,29 @@ mod tests {
         assert!(c.registry_unread("example-org/app", 7, 8));
         assert!(!c.registry_unread("example-org/app", 7, 20));
         assert!(!c.registry_unread("example-org/app", 2, 12));
+        // a pointer without `since=` was posted first (the issue then counts from it on): the
+        // `since=` pointer of the root owner replaces it, with the next-command again
+        let plain = vec![
+            later(by(7, 40, "maint-a", 501, "/crew registry-from #2")),
+            later(by(2, 41, "maint-a", 501, "/crew registry-next #7")),
+        ];
+        let mut only_pointer = plain.clone();
+        only_pointer.push(root(7, 50, "/crew registry-from #2 since=9"));
+        let r = with(only_pointer.clone());
+        assert_eq!(
+            r.chain.issues(),
+            [2],
+            "the next-command of the comment 41 lost its pointer: {:?}",
+            r.notes
+        );
+        only_pointer.push(root(2, 51, "/crew registry-next #7"));
+        let r = with(only_pointer);
+        assert_eq!(r.chain.issues(), [2, 7]);
+        assert_eq!(
+            (r.chain.links[0].frozen_at, r.chain.links[1].from),
+            (Some(51), 9)
+        );
+        assert!(resolve(&c, &r.comments).agents["claude@a"].rejected);
         // a `since=` above the comment itself never drops the comment
         let r = with(vec![
             root(7, 40, "/crew registry-from #2 since=99"),
@@ -1074,6 +1167,34 @@ mod tests {
     }
 
     #[test]
+    fn a_higher_lower_bound_of_a_remembered_issue_is_a_cut() {
+        let seen = [(2, Some(0)), (7, Some(9)), (8, None)];
+        // equal, lower (the `since=` of the root owner), not remembered, a longer chain
+        assert_eq!(bound_raised(&seen, &[(2, 0), (7, 9), (8, 70)]), None);
+        assert_eq!(
+            bound_raised(&seen, &[(2, 0), (7, 4), (8, 70), (9, 90)]),
+            None
+        );
+        assert_eq!(bound_raised(&[], &[(2, 0), (7, 40)]), None);
+        // the memory of another first issue is not the memory of this board
+        assert_eq!(
+            bound_raised(&[(3, Some(0)), (7, Some(9))], &[(2, 0), (7, 40)]),
+            None
+        );
+        // higher: the part of the issue between the two bounds is not read any more
+        let r = bound_raised(&seen, &[(2, 0), (7, 40), (8, 70)]).unwrap();
+        assert_eq!((r.prev, r.issue, r.seen, r.now), (2, 7, 9, 40));
+        assert_eq!(
+            raised_text(
+                "example-org/app",
+                r,
+                Some(std::path::Path::new("/cfg/state/t.agent.json"))
+            ),
+            "the registry chain is cut: this host read the registry issue example-org/app#7 from the comment 9 on, but its `/crew registry-from #2` now lets it count only from the comment 40 on (the back pointer was deleted or edited and posted again without `since=`). Nothing is read from this log: the part that is left out may hold a reject, and an agent that the log of this host rejected must not be trusted again. Two ways out. The repair, two comments in this order: first the root owner posts `/crew registry-from #2 since=9` in example-org/app#7, then the owner or a maintainer posts `/crew registry-next #7` again as a new comment in example-org/app#2. If the owner confirms that #7 counts only from the comment 40 on: the operator of this host removes the key `registry_chain_seen` from the state file /cfg/state/t.agent.json and runs the command again"
+        );
+    }
+
+    #[test]
     fn a_writer_never_gets_the_first_issue_before_the_registry_was_read() {
         let c = cfg();
         // not read: an error, not the first issue
@@ -1162,23 +1283,26 @@ mod tests {
         let other = chain_cut(&[2, 7], &[2, 8, 9]).unwrap();
         assert_eq!((other.at, other.lost, other.now), (2, 7, Some(8)));
         assert_eq!(
-            cut_text("example-org/app", short, None),
+            cut_text("example-org/app", short, None, None),
             "the registry chain is cut: this host read the registry in example-org/app#2 and then in #7, but the `/crew registry-next #7` of #2 does not count any more (deleted or edited; the log now ends in #2). Nothing is read from the other log: an agent that the log of this host rejected must not be trusted again. The repair: the owner or a maintainer posts `/crew registry-next #7` again as a new comment in example-org/app#2. If the `/crew registry-from #2` of #7 is gone too (deleted or edited), two comments, in this order: first the root owner posts `/crew registry-from #2 since=<id of the first comment of #7 that must count>` in example-org/app#7, then `/crew registry-next #7` as a new comment in example-org/app#2"
         );
         // the chain goes another way: both ways out, with the state file of the host
         let text = cut_text(
             "example-org/app",
             other,
+            Some(9),
             Some(std::path::Path::new("/cfg/state/t.agent.json")),
         );
         assert!(
             text.contains("the log now goes on in #8")
+                && text.contains("`/crew registry-from #2 since=9` in example-org/app#7")
                 && text.contains("If #7 is the right registry: the owner or a maintainer posts `/crew registry-next #7` again")
                 && text.contains("If the owner confirms that the log goes on in #8: the operator of this host removes the key `registry_chain_seen` from the state file /cfg/state/t.agent.json and runs the command again"),
             "{text}"
         );
         assert!(
-            cut_text("example-org/app", other, None).contains("from the state file of this agent")
+            cut_text("example-org/app", other, None, None)
+                .contains("from the state file of this agent")
         );
     }
 }

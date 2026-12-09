@@ -355,7 +355,10 @@ does not count. Post the next-command again as a new comment.
 With `since=` the lower bound is that comment id, not the id of the pointer comment (a
 `since=` above the id of the pointer comment is the same as none). This form counts only from
 the root owner. From a maintainer it is no back pointer at all, with a registry note: a
-maintainer must not bring older comments of an issue into the log.
+maintainer must not bring older comments of an issue into the log. A `since=` back pointer of
+the root owner also replaces every older back pointer of its issue to `P`: a next-command that
+is older than it does not count any more, and the owner posts the next-command again. So the
+root owner can correct a back pointer that left a part of the log out.
 
 Why the edit rule: a comment id says when a comment was created, not when it got its text. An
 earlier comment that is edited into a next-command would freeze the issue at that earlier
@@ -451,7 +454,8 @@ The refusal of GitHub itself for a registry post (HTTP 403, "Commenting is disab
 with more than 2500 comments") becomes the same refusal `registry-full`.
 
 **The memory of the chain.** Each agent host remembers the chain that its last read reached, in
-its state file (`registry_chain_seen`). A read whose chain does not reach every issue of the
+its state file (`registry_chain_seen`): each issue with its lower bound, as
+`{"issue": <n>, "from": <comment id>}`. A read whose chain does not reach every issue of the
 memory, in the same order, is refused with `registry-chain-cut`. So a next-command that
 somebody deleted or edited cannot hide the later log from that host: the later log may hold a
 reject or a maintainer remove. A longer chain (a move) updates the memory, and a read without
@@ -466,6 +470,19 @@ next-command is gone and the issue that it named:
   the lost issue is the right registry), or the owner confirms that the other issue is right
   and the operator of the host removes the key `registry_chain_seen` from the state file that
   the text names, then runs the command again. There is no command for this on purpose.
+
+A read with the same issues and a higher lower bound for one of them is refused with
+`registry-chain-cut` too: less of that issue is read than before, and the part that is left
+out may hold a reject. This is what a back pointer does that was deleted and posted again
+without `since=`. The text names the issue, the remembered bound and the bound now, and both
+ways out: the root owner posts `/crew registry-from #<P> since=<remembered bound>` in the issue
+and then the next-command again in `P`; or the owner confirms the new start and the operator
+removes the key `registry_chain_seen` from the state file. An equal bound passes. A lower
+bound passes and is stored: only the `since=` of the root owner lowers a bound. An entry
+without a bound (a plain issue number, from a state file that kept only the issues) is "not
+remembered yet": the read passes and stores the bound. A save of the state file keeps the
+longer chain, a bound that is known, and of two bounds the lower one, so a stale copy of the
+state neither raises nor drops a bound.
 
 A command of the owner keeps no state file, so it has no memory: the owner reads the short log
 and can repair it. A new agent host and a host that lost its state file have no memory either.
@@ -501,8 +518,10 @@ there rejects again. Two effects are real and are shown as registry notes:
   the two were not read before the cut, and they count now. This includes what hosts without
   the memory posted in `P` while the chain was cut. Look at these comments before step 2, and
   delete a comment that must not count.
-- A back pointer without `since=` in step 1 also repairs the chain, but then the lost issue
-  counts only from that new comment on: its older log is gone from the board. Use `since=`.
+- A back pointer without `since=` in step 1 makes the lost issue count only from that new
+  comment on: its older log is left out. A host with the memory refuses that chain (a higher
+  lower bound) and names the `since=` to post. A reader without the memory accepts it. Use
+  `since=`.
 
 **A next-command typed by hand** needs the back pointer in its target first, and it should
 name a fresh issue. `crewboard registry-move` does both; prefer it.
