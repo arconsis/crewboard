@@ -12,15 +12,22 @@
 #              linked into every runtime that is present (`crewboard skill install` decides).
 #   --dry-run  download and verify the release in a temporary directory, print the plan of
 #              `crewboard skill install`, and change nothing else
+#   --no-attestation  do not check the build attestation (for a public fork without attestations)
 #
 # Steps: find the OS and CPU, download the binary tarball and SHA256SUMS from the GitHub release
-# with curl, verify the checksum, install the binary to <prefix>/bin, then run
+# with curl, verify the checksum and the build attestation, install the binary to <prefix>/bin, then run
 # `crewboard skill install` with the new binary (the skill files are inside it). Nothing is
 # installed if a check fails. Run it again for an upgrade (or use `crewboard update`): it is
 # idempotent. No root. bash 3.2 compatible.
 #
+# The build attestation shows that the release workflow of the repo built the tarball at the tag
+# of the release. The check is `gh attestation verify`, with the same rules as `crewboard update`:
+# it needs gh 2.49 or newer with a login. A host without that gets a warning and the checksum
+# only. A check that fails stops the install.
+#
 # If curl gets a 404 (for example on a private fork or mirror), the script uses
-# `gh release download` with your `gh` login, which needs read access to the repo.
+# `gh release download` with your `gh` login, which needs read access to the repo. Such a
+# release has no attestation, so the check is not run then.
 #
 # Upgrade: stop the loops of this host first (docs/guides/upgrade.md). The install replaces the
 # binary that a running wake calls and the skill files that a running agent reads.
@@ -36,12 +43,16 @@ die() { echo "error: $*" >&2; exit 1; }
 usage() {
   cat <<'USAGE'
 Usage: install.sh [--version vX.Y.Z|latest] [--prefix <dir>] [--runtime <name>]... [--dry-run]
+                  [--no-attestation]
   --version  the release tag (default: latest). "0.8.0" and "v0.8.0" are the same.
   --prefix   the binary goes to <prefix>/bin/crewboard (default: ~/.local)
   --runtime  claude, codex, copilot or hermes: link the skill into that runtime even when it is
              not found on this host (repeatable). Without it, every runtime that is present
              gets the link.
   --dry-run  download and verify the release, print the plan, change nothing else
+  --no-attestation  do not check the build attestation of the download. Without this option the
+             script runs `gh attestation verify` when gh 2.49 or newer is present and has a
+             login; a host without that gets a warning. Use it for a fork without attestations.
 From a pipe: curl -fsSL https://raw.githubusercontent.com/arconsis/crewboard/main/install.sh | bash -s -- --version v0.8.0
 USAGE
 }
@@ -53,6 +64,7 @@ main() {
   VERSION=latest
   PREFIX="$HOME/.local"
   DRY=0
+  ATTEST=1
   RUNTIMES=()
 
   while [ $# -gt 0 ]; do
@@ -67,6 +79,7 @@ main() {
         [ $# -ge 2 ] || { echo "--runtime needs a name: claude, codex, copilot or hermes" >&2; exit 2; }
         RUNTIMES+=(--runtime "$2"); shift ;;
       --dry-run) DRY=1 ;;
+      --no-attestation) ATTEST=0 ;;
       -h|--help) usage; exit 0 ;;
       *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -143,6 +156,7 @@ main() {
   got=$(sha "$T/dl/$BIN_TGZ")
   [ "$got" = "$want" ] || die "checksum mismatch for $BIN_TGZ (expected $want, got $got). Nothing was installed."
   echo "ok:   sha256 $BIN_TGZ"
+  attest
 
   # 5. Unpack the binary and check it before anything is installed.
   mkdir -p "$T/bin"
@@ -197,6 +211,42 @@ main() {
   echo "First try: https://github.com/arconsis/crewboard/blob/main/docs/quick-try.md"
   echo "New agent: \`crewboard agent add\`, then \`crewboard doctor --setup\`."
   exit "$SKILL_RC"
+}
+
+# The build attestation of the tarball: the release workflow of the repo must have built it at
+# the tag, on a runner of GitHub. The rules are those of `crewboard update`. A host that cannot
+# check (no gh, a gh without the command, a gh without a login: gh exits 4 then, before it asks
+# GitHub) gets a warning. Every other failure stops the install, because a changed release
+# cannot be told from a network fault.
+attest() {
+  if [ "$ATTEST" -eq 0 ]; then
+    echo "note: the build attestation was not checked (--no-attestation)"; return 0
+  fi
+  if [ "$MODE" = gh ]; then
+    echo "note: the build attestation was not checked: curl cannot read the release, and a private fork or mirror has no attestation"; return 0
+  fi
+  if [ "$WEB" != https://github.com ]; then
+    echo "note: the build attestation was not checked: $WEB is not github.com"; return 0
+  fi
+  local why="" err rc
+  if ! command -v gh >/dev/null 2>&1; then
+    why="gh is not on the PATH (the check needs the GitHub CLI 2.49 or newer)"
+  elif ! gh attestation verify --help >/dev/null 2>&1; then
+    why="this gh has no \`attestation verify\` (gh 2.49 or newer is needed)"
+  else
+    err=$(gh attestation verify "$T/dl/$BIN_TGZ" --repo "$REPO" \
+      --signer-workflow "$REPO/.github/workflows/release.yml" \
+      --source-ref "refs/tags/$TAG" --deny-self-hosted-runners 2>&1 >/dev/null)
+    rc=$?
+    case "$rc" in
+      0) echo "ok:   built by $REPO/.github/workflows/release.yml at the tag $TAG"; return 0 ;;
+      4) why="gh is not logged in (\`gh auth login\`, or set GH_TOKEN)" ;;
+      *)
+        err=$(printf '%s\n' "$err" | awk 'NF {l = $0} END {print l}')
+        die "the build attestation of $BIN_TGZ does not verify (gh exited $rc: ${err:-no message}). The file is not proven to be built by $REPO/.github/workflows/release.yml at the tag $TAG. Nothing was installed. If this host cannot reach the attestation service, repair that and run the script again. --no-attestation installs with the sha256 check only: use it for a fork without attestations, not to get past this refusal for the main repository." ;;
+    esac
+  fi
+  echo "warning: the build attestation was not checked: $why. The sha256 shows that the download is whole, not who built it." >&2
 }
 
 # The fallback for a repo that curl cannot read (a private fork or mirror): gh, its login, read access, and the tag. Sets TAG.

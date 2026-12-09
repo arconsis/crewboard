@@ -4,6 +4,13 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- `install.sh` checks the build attestation of its download, with the rules of `crewboard
+  update`: with `gh` 2.49 or newer and a login, the release workflow must have built the tarball
+  at the tag, and a check that fails installs nothing. A host without such a `gh` gets a warning
+  and the checksum only, as before. `--no-attestation` turns the check off for a fork without
+  attestations. A release that the script reads with `gh` (a private fork or mirror) has no
+  attestation and gets no check. Before, a first install checked only the checksum.
+
 - `update`: the texts of the attestation check agree with each other. The help of the command
   and of `--no-attestation`, the plan line and the guides now all say that the check needs `gh`
   2.49 or newer with a login. A host that cannot reach the attestation service checks the
