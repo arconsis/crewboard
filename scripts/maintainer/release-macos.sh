@@ -23,7 +23,7 @@ FORCE=0
 if [ "${1:-}" = "--force" ]; then FORCE=1; shift; fi
 [ $# -eq 1 ] || die "usage: scripts/maintainer/release-macos.sh [--force] <vX.Y.Z>"
 TAG=$1
-printf '%s\n' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || die "tag '$TAG' is not vX.Y.Z"
+grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' <<<"$TAG" || die "tag '$TAG' is not vX.Y.Z"
 VERSION=${TAG#v}
 [ "$(uname -s)" = Darwin ] || die "run this on a Mac"
 for c in gh git cargo rustup lipo file shasum tar; do command -v "$c" >/dev/null || die "$c not found"; done
@@ -31,7 +31,10 @@ for c in gh git cargo rustup lipo file shasum tar; do command -v "$c" >/dev/null
 
 gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 || die "release $TAG does not exist in $REPO (the release workflow creates it)"
 is_draft=$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)
-if [ "$FORCE" -eq 0 ] && gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | grep -q 'apple-darwin'; then
+# The names are read first and searched then: with pipefail, `grep -q` in a pipe can end before
+# the writer does, the pipe then fails, and the release would look as if it had no macOS assets.
+assets=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name') || die "cannot read the assets of release $TAG"
+if [ "$FORCE" -eq 0 ] && grep -q 'apple-darwin' <<<"$assets"; then
   die "release $TAG already has macOS assets; use --force to replace them"
 fi
 repo_root=$(git rev-parse --show-toplevel) || die "run this inside a clone of the repo"
@@ -64,8 +67,8 @@ for spec in aarch64-apple-darwin:arm64 x86_64-apple-darwin:x86_64; do
   rustc +stable -V
   cargo +stable build --release --locked --target "$target"
   bin="$CARGO_TARGET_DIR/$target/release/crewboard"
-  file "$bin" | grep -q "$arch" || die "$bin is not a $arch binary"
-  lipo -archs "$bin" | grep -qx "$arch" || die "lipo says '$(lipo -archs "$bin")', expected $arch"
+  grep -q "$arch" <<<"$(file "$bin")" || die "$bin is not a $arch binary"
+  grep -qx "$arch" <<<"$(lipo -archs "$bin")" || die "lipo says '$(lipo -archs "$bin")', expected $arch"
   out=""
   if [ "$host" = "$arch" ]; then
     out=$("$bin" --version)
