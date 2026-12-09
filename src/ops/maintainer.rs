@@ -107,8 +107,7 @@ pub fn add(g: &Global, login: &str) -> CbResult<String> {
         ));
     }
     let text = maintainer_text(true, login, id);
-    let (cid, url) =
-        feed::post_comment(ctx.client(), ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
+    let (cid, url, _) = super::registry_post::post_owner_command(&ctx, &text)?;
     Ok(format!(
         "{text} (comment {cid}, {url})\n{login} is a maintainer from now on: one maintainer is enough for each owner act but init, the maintainer list, the coordinator role and a merge of a trust-root path. Give the person Write access to the repos and the board\n"
     ))
@@ -134,8 +133,7 @@ pub fn remove(g: &Global, login: &str) -> CbResult<String> {
     };
     // the remove copies the pinned id of the add
     let text = maintainer_text(false, &m.login, m.id);
-    let (cid, url, created) =
-        feed::post_comment_at(ctx.client(), ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
+    let (cid, url, created) = super::registry_post::post_owner_command(&ctx, &text)?;
     let done = format!(
         "{text} (comment {cid}, {url})\nthe comments of {login} from now on do not count, also a reject or a stop; its past acts stay. Also remove the repo and board access of the person\n"
     );

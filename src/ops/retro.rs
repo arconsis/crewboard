@@ -124,8 +124,8 @@ fn read_comments(ctx: &Ctx, since: Option<i64>) -> CbResult<BTreeMap<TicketRef, 
             by.insert(TicketRef::new(repo.as_str(), issue), comments);
         }
     }
-    // the registry issue holds joins and owner reports, no ticket
-    by.remove(&TicketRef::new(ctx.main_repo(), ctx.cfg.registry_issue));
+    // a registry issue holds joins and owner reports, no ticket
+    by.retain(|t, _| !ctx.cfg.is_registry(&t.repo, t.issue));
     Ok(by)
 }
 

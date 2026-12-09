@@ -18,6 +18,7 @@ mod dir;
 mod init_merge;
 mod keys;
 mod maintainers;
+mod registry_chain;
 
 pub use agent::{AgentConfig, HEADLESS_KEY, LOOP_KEYS, LoopConfig, WakeConfig};
 pub use board::{
@@ -28,6 +29,7 @@ pub use dir::{ConfigDir, JOIN_FIRST};
 pub use init_merge::{INIT_KEYS, merge_init_keys};
 pub use keys::{load_key, load_or_create_key, public_line};
 pub use maintainers::{Group, MaintainerCell, MaintainerList, Member, Standing, epoch_of};
+pub use registry_chain::{Chain, ChainCell, Link, RegistryLimits};
 
 use crate::error::CbError;
 

@@ -72,6 +72,7 @@ const ARGV: &[(&str, &[&str])] = &[
     ("retro", &["retro", "--since", "24h"]),
     ("move", &["move", "7", "In Progress", "--why", "x"]),
     ("maintainer", &["maintainer", "add", "maint-a"]),
+    ("registry-move", &["registry-move"]),
     ("doctor", &["doctor"]),
     ("lock", &["lock", "status", "/nonexistent/lock.d"]),
     ("skill", &["skill", "path"]),

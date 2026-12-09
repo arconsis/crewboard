@@ -1047,6 +1047,7 @@ fn watch_word(
         Classified::Foreign => "foreign".into(),
         Classified::Skip(SkipReason::OwnMessage) => "skip: own message".into(),
         Classified::Skip(SkipReason::NotForMe) => "skip: not for me".into(),
+        Classified::Skip(SkipReason::RegistryMoved) => "skip: registry moved".into(),
     }
 }
 

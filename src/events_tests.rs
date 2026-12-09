@@ -977,3 +977,60 @@ fn a_copy_of_a_valid_message_is_a_replayed_security_event_and_the_original_is_no
     forged.id = 13;
     assert!(copy_map(&[original, forged], &w.cfg, &w.trust).is_empty());
 }
+
+/// After a move of the registry (spec/board#registry-chain) a comment of the frozen issue after
+/// the move is no event of any kind. A comment inside the part that is read is an event as
+/// before, and the next issue is a registry issue: an owner command there reaches every agent.
+#[test]
+fn a_comment_outside_the_read_part_of_a_registry_issue_is_skipped() {
+    use crate::config::{Chain, Link, RegistryLimits};
+    let w = world();
+    let b = AgentName::parse("hermes@b").unwrap();
+    let e = env(&w, &b, Some(Role::Dev));
+    let reject = |id: u64, issue: u64| {
+        let mut c = owner(id, "/crew reject hermes@b");
+        c.issue = issue;
+        c
+    };
+    // control: without a chain the command in the registry issue is an event, and the same
+    // text in the issue 7 is an owner comment of a ticket (not for this agent)
+    let ev = delivered(classify(&reject(60, 2), &e));
+    assert_eq!(ev.class, EventClass::Registry);
+    assert_eq!(
+        classify(&reject(61, 7), &e),
+        Classified::Skip(SkipReason::NotForMe)
+    );
+    // the registry moved from #2 to #7 with the comment 50
+    w.cfg.registry_chain.set(Chain {
+        links: vec![
+            Link {
+                issue: 2,
+                comments: 9,
+                frozen_at: Some(50),
+            },
+            Link {
+                issue: 7,
+                comments: 1,
+                frozen_at: None,
+            },
+        ],
+        limits: RegistryLimits::GITHUB,
+    });
+    let moved = Classified::Skip(SkipReason::RegistryMoved);
+    assert_eq!(classify(&reject(60, 2), &e), moved, "after the move");
+    // a foreign comment with a crew header there is no security event either
+    let mut forged = join_comment(62, "codex@c", &generate_key().unwrap(), "PVTI_c");
+    forged.author = "mallory".into();
+    forged.body = forged.body.replace("Join request.", "x");
+    assert_eq!(classify(&forged, &e), moved);
+    // inside the read part: events as before, in both issues
+    assert_eq!(
+        delivered(classify(&reject(45, 2), &e)).class,
+        EventClass::Registry
+    );
+    let ev = delivered(classify(&reject(61, 7), &e));
+    assert_eq!(
+        (ev.class, ev.kind.as_str()),
+        (EventClass::Registry, "reject")
+    );
+}

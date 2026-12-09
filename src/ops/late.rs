@@ -431,7 +431,7 @@ pub fn late_owner_duty(
         return Ok(None);
     }
     let (repo, issue, re) = match &l.subject {
-        Subject::Agent { .. } => (cfg.main_repo().to_string(), cfg.registry_issue, Re::None),
+        Subject::Agent { .. } => (cfg.main_repo().to_string(), cfg.registry_post()?, Re::None),
         Subject::Ticket { repo, issue, .. } => (repo.clone(), *issue, Re::None),
     };
     send_signed(

@@ -134,6 +134,8 @@ mod fake_queue;
 mod fake_readiness;
 #[path = "component/fake_reassign_stop.rs"]
 mod fake_reassign_stop;
+#[path = "component/fake_registry_chain.rs"]
+mod fake_registry_chain;
 #[path = "component/fake_rejoin.rs"]
 mod fake_rejoin;
 #[path = "component/fake_replay.rs"]

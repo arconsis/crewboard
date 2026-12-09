@@ -1,6 +1,6 @@
 //! Owner commands (spec/board#lifecycle, spec/messages#owner-messages): `/crew
-//! approve|reject|role|profile|pause|resume|stop ...` in the registry issue, and `/crew move
-//! <status>` on a ticket (spec/tickets#owner-move).
+//! approve|reject|role|profile|pause|resume|stop|maintainer|registry-next ...` in the registry
+//! issue, and `/crew move <status>` on a ticket (spec/tickets#owner-move).
 //!
 //! An owner command is the first line of an owner comment (a comment of the
 //! owner's account without a crew header). Parsing is pure. Whether the author may issue
@@ -70,6 +70,17 @@ pub enum OwnerCommand {
         /// `YYYY-MM-DDTHH:MM:SSZ`, checked.
         until: Option<String>,
     },
+    /// `/crew registry-next #<n>` in a registry issue: the registry log goes on in the issue
+    /// `<n>` of the main repo, and this issue is frozen at this comment
+    /// (spec/board#registry-chain). The first valid one of an issue counts.
+    RegistryNext {
+        issue: u64,
+    },
+}
+
+/// The comment of `crewboard registry-move`: the registry log goes on in the issue `issue`.
+pub fn registry_next_text(issue: u64) -> String {
+    format!("/crew registry-next #{issue}")
 }
 
 /// The comment of `crewboard maintainer add|remove`.
@@ -156,6 +167,15 @@ fn bad(m: impl Into<String>) -> Refusal {
 fn name(s: Option<&str>) -> Result<AgentName, Refusal> {
     let s = s.ok_or_else(|| bad("agent name missing"))?;
     AgentName::parse(s).map_err(|e| bad(e.to_string()))
+}
+
+/// The issue number of `/crew registry-next`: `#<n>` or `<n>`, above 0.
+fn issue_number(s: Option<&str>) -> Result<u64, Refusal> {
+    s.map(|t| t.strip_prefix('#').unwrap_or(t))
+        .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|t| t.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+        .ok_or_else(|| bad("`/crew registry-next` needs an issue number: #<n>"))
 }
 
 /// Parse an owner comment. `Ok(None)` if it is not a command (does not start with
@@ -300,6 +320,9 @@ pub fn parse(comment: &str) -> Result<Option<OwnerCommand>, Refusal> {
                 until,
             }
         }
+        "registry-next" => OwnerCommand::RegistryNext {
+            issue: issue_number(toks.next())?,
+        },
         other => return Err(bad(format!("unknown command '/crew {other}'"))),
     };
     if toks.next().is_some() {
@@ -496,6 +519,36 @@ mod tests {
 
     fn n(s: &str) -> AgentName {
         AgentName::parse(s).unwrap()
+    }
+
+    #[test]
+    fn registry_next_names_an_issue_number_and_nothing_else() {
+        for text in [
+            "/crew registry-next #57",
+            "/crew registry-next 57\nwhy: full",
+        ] {
+            assert_eq!(
+                parse(text).unwrap(),
+                Some(OwnerCommand::RegistryNext { issue: 57 }),
+                "{text}"
+            );
+        }
+        assert_eq!(registry_next_text(57), "/crew registry-next #57");
+        for bad in [
+            "/crew registry-next",
+            "/crew registry-next #",
+            "/crew registry-next #0",
+            "/crew registry-next #-3",
+            "/crew registry-next ##5",
+            "/crew registry-next example-org/app#5",
+            "/crew registry-next #5 #6",
+            "/crew registry-next #99999999999999999999999",
+        ] {
+            let e = parse(bad).unwrap_err();
+            assert_eq!(e.rule, ids::OWNER_COMMAND_MALFORMED, "{bad}");
+        }
+        // not at the start of the first line: no command
+        assert_eq!(parse("see /crew registry-next #5").unwrap(), None);
     }
 
     #[test]

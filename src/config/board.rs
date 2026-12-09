@@ -106,6 +106,13 @@ pub struct BoardConfig {
     /// [`BoardConfig::maintainers`].
     #[serde(skip)]
     pub maintainer_list: super::maintainers::MaintainerCell,
+    /// The chain of registry issues of the latest registry read (spec/board#registry-chain). Not
+    /// a key of the initiative file: `ctx::read_registry` sets it. Empty until then: a reader
+    /// knows the first issue only, and a writer gets an error. Use
+    /// [`BoardConfig::is_registry`], [`BoardConfig::registry_post`] and
+    /// [`BoardConfig::registry_shown`].
+    #[serde(skip)]
+    pub registry_chain: super::registry_chain::ChainCell,
 }
 
 /// One entry of `required_tools`: a command, and the agent tags that need it. No tags: every
@@ -418,9 +425,133 @@ impl BoardConfig {
         crate::base::same_repo(self.main_repo(), repo)
     }
 
-    /// Is `(repo, issue)` the registry issue, in any case of the repo name?
+    /// Is `(repo, issue)` a registry issue, in any case of the repo name: the first one
+    /// (`registry_issue`) or a later issue of the chain of the latest registry read
+    /// (spec/board#registry-chain)?
     pub fn is_registry(&self, repo: &str, issue: u64) -> bool {
-        issue == self.registry_issue && self.is_main_repo(repo)
+        self.is_main_repo(repo)
+            && (issue == self.registry_issue
+                || self
+                    .registry_chain
+                    .get()
+                    .is_some_and(|c| c.link(issue).is_some()))
+    }
+
+    /// Is the comment `comment_id` of `(repo, issue)` a comment of a frozen registry issue that
+    /// does not count: one after the move of its issue?
+    pub fn registry_unread(&self, repo: &str, issue: u64, comment_id: u64) -> bool {
+        self.is_main_repo(repo)
+            && self
+                .registry_chain
+                .get()
+                .and_then(|c| c.link(issue).map(|l| !l.reads(comment_id)))
+                .unwrap_or(false)
+    }
+
+    /// The chain of the latest registry read, or the error of a command that did not read the
+    /// registry: it must not guess the current issue.
+    fn chain_read(&self) -> CbResult<std::sync::Arc<super::registry_chain::Chain>> {
+        self.registry_chain.get().ok_or_else(|| {
+            CbError::config(
+                "the registry was not read before a post to it, so the current registry issue is not known; nothing was posted (an error in crewboard: report it)",
+            )
+        })
+    }
+
+    /// The current registry issue (the last issue of the chain) with its comment count, for the
+    /// command that moves the registry. An error when the registry was not read.
+    pub fn registry_current(&self) -> CbResult<super::registry_chain::Link> {
+        let chain = self.chain_read()?;
+        chain.current().cloned().ok_or_else(|| {
+            CbError::config("the registry chain is empty (an error in crewboard: report it)")
+        })
+    }
+
+    /// The issue that takes a new registry post: the current issue of the chain. An error when
+    /// the registry was not read (never the first issue as a fallback: a post into a frozen
+    /// issue is lost). Refused with `registry-full` from the reserve count on: the rest of the
+    /// comments of the issue is for the move.
+    pub fn registry_post(&self) -> CbResult<u64> {
+        let chain = self.chain_read()?;
+        let cur = self.registry_current()?;
+        if cur.comments >= chain.limits.reserve {
+            return Err(CbError::refused(
+                crate::base::ids::REGISTRY_FULL,
+                self.registry_full_text(cur.issue, cur.comments, chain.limits),
+            ));
+        }
+        Ok(cur.issue)
+    }
+
+    /// The text of the refusal `registry-full` for the registry issue `issue` with `comments`
+    /// comments.
+    pub fn registry_full_text(
+        &self,
+        issue: u64,
+        comments: usize,
+        limits: super::registry_chain::RegistryLimits,
+    ) -> String {
+        let at = format!("the registry issue {}#{issue}", self.main_repo());
+        if comments >= limits.full {
+            format!(
+                "{at} is full: it has {comments} comments, and GitHub refuses a comment on an issue with {}. Nothing was posted. The owner deletes one obsolete comment of the issue by hand, then moves the registry to a new issue: `crewboard registry-move`",
+                limits.full
+            )
+        } else {
+            format!(
+                "{at} has {comments} comments; GitHub allows {}, and the last {} are kept for the move. Nothing was posted. The owner or a maintainer moves the registry to a new issue: `crewboard registry-move`",
+                limits.full,
+                limits.full - limits.reserve
+            )
+        }
+    }
+
+    /// The error of a post to the registry issue `issue`: the refusal of GitHub for a full issue
+    /// (HTTP 403, "Commenting is disabled on issues with more than 2500 comments") becomes the
+    /// refusal `registry-full`, which says what the owner does. Any other error stays.
+    pub fn registry_post_error(&self, issue: u64, e: CbError) -> CbError {
+        match &e {
+            CbError::Network(crate::base::BackendError::Http {
+                status: 403,
+                message,
+                ..
+            }) if message.contains("Commenting is disabled on issues with more than") => {
+                let limits = self
+                    .registry_chain
+                    .get()
+                    .map_or(super::registry_chain::RegistryLimits::GITHUB, |c| c.limits);
+                CbError::refused(
+                    crate::base::ids::REGISTRY_FULL,
+                    self.registry_full_text(issue, limits.full, limits),
+                )
+            }
+            _ => e,
+        }
+    }
+
+    /// The warning of `doctor`, `status` and `start` for a registry issue that is near the
+    /// comment limit of GitHub; `None` below the warning count or before a registry read.
+    pub fn registry_warning(&self) -> Option<String> {
+        let chain = self.registry_chain.get()?;
+        let cur = chain.current()?;
+        (cur.comments >= chain.limits.warn).then(|| {
+            format!(
+                "the registry issue {}#{} has {} of {} comments; the owner or a maintainer moves the registry to a new issue: `crewboard registry-move`",
+                self.main_repo(),
+                cur.issue,
+                cur.comments,
+                chain.limits.full
+            )
+        })
+    }
+
+    /// The current registry issue for a link or a reference, never for a post: the last issue
+    /// of the chain, and the first issue before a registry read.
+    pub fn registry_shown(&self) -> u64 {
+        self.registry_chain
+            .get()
+            .and_then(|c| c.current().map(|l| l.issue))
+            .unwrap_or(self.registry_issue)
     }
 
     /// `t` in the spelling of the config, for output: a map keyed by [`crate::base::TicketRef`]

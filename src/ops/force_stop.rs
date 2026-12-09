@@ -24,7 +24,6 @@ use crate::clock::now_ts;
 use crate::config::ConfigDir;
 use crate::ctx::Ctx;
 use crate::error::{CbError, CbResult};
-use crate::feed;
 use crate::protocol::names::{AgentName, Kind, Re, To};
 use crate::registry::Departure;
 use crate::rules::fields::{Field, WriteCtx};
@@ -164,8 +163,7 @@ fn owner_stop(ctx: &Ctx, world: &crate::ctx::World, name: &AgentName) -> CbResul
         "the registry log has the owner's /crew stop already\n".to_string()
     } else {
         let text = format!("/crew stop {name}");
-        let (id, url) =
-            feed::post_comment(ctx.client(), ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
+        let (id, url, _) = super::registry_post::post_owner_command(ctx, &text)?;
         format!(
             "owner command posted: {text} (comment {id}, {url}): the registry log records the stop\n"
         )
@@ -208,7 +206,7 @@ fn coordinator_stop(ac: &AgentCtx, name: &AgentName) -> CbResult<String> {
     crate::ops::say::send_signed(
         ac,
         ac.ctx.main_repo(),
-        ac.ctx.cfg.registry_issue,
+        ac.ctx.cfg.registry_post()?,
         To::Owner,
         Kind::Info,
         Re::None,

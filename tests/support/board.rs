@@ -232,6 +232,8 @@ struct State {
     /// Seconds that GitHub adds to the time stamps of a comment that a POST creates (a wrong
     /// clock on its side). Default: 0.
     post_late: i64,
+    /// An issue with this many comments refuses a new one (HTTP 403), as GitHub does at 2500.
+    comment_limit: Option<usize>,
     /// Every `PATCH` of a comment answers 500 and changes nothing.
     fail_comment_patch: bool,
 }
@@ -354,6 +356,7 @@ fn new_state(base: &str) -> State {
         drop_new_option_on_write: 0,
         flip_after_item_reads: Vec::new(),
         post_late: 0,
+        comment_limit: None,
         fail_comment_patch: false,
     }
 }
@@ -736,6 +739,13 @@ impl FakeBoard {
         });
     }
 
+    /// [`FakeBoard::issue`] with the title `title`.
+    pub fn issue_titled(&self, number: u64, labels: &[&str], title: &str) {
+        self.issue(number, labels);
+        let mut st = self.st.lock().unwrap();
+        st.issues.last_mut().expect("the issue").title = title.to_string();
+    }
+
     /// [`FakeBoard::issue`] with a body (for example with a `Gate:` line).
     pub fn issue_with_body(&self, number: u64, labels: &[&str], body: &str) {
         self.issue(number, labels);
@@ -1076,6 +1086,22 @@ impl FakeBoard {
 
     /// From now on a comment that a POST creates gets `created_at` and `updated_at` `secs` late,
     /// as from a GitHub with a wrong clock.
+    /// From now on an issue with `n` comments refuses a new comment with the HTTP 403 and the
+    /// text of GitHub for an issue with 2500 comments. `None` lifts the limit.
+    pub fn set_comment_limit(&self, n: Option<usize>) {
+        self.st.lock().unwrap().comment_limit = n;
+    }
+
+    /// The open issues of the main repo with the label `label`: `(number, title, locked)`.
+    pub fn issues_labelled(&self, label: &str) -> Vec<(u64, String, bool)> {
+        let st = self.st.lock().unwrap();
+        st.issues
+            .iter()
+            .filter(|i| i.repo == REPO && i.labels.iter().any(|l| l == label))
+            .map(|i| (i.number, i.title.clone(), i.locked))
+            .collect()
+    }
+
     pub fn post_late(&self, secs: i64) {
         self.st.lock().unwrap().post_late = secs;
     }
@@ -1727,6 +1753,19 @@ fn post_issue_comment(st: &mut State, repo: &str, num: &str, body: &str) -> Resp
     let Some(text) = text else {
         return Resp::json(422, r#"{"message":"Validation Failed"}"#);
     };
+    if let Some(limit) = st.comment_limit
+        && st
+            .comments
+            .iter()
+            .filter(|c| c.repo == repo && c.issue == n)
+            .count()
+            >= limit
+    {
+        return Resp::json(
+            403,
+            r#"{"message":"Commenting is disabled on issues with more than 2500 comments"}"#,
+        );
+    }
     let now = now_epoch() + st.post_late;
     let c = Comment {
         id: st.next_comment,

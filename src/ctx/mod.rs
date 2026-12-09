@@ -485,37 +485,117 @@ pub struct World {
     pub registry_comments: Vec<Comment>,
 }
 
-/// Read the registry issue and every agent item by id
-/// (spec/board#item-ids-are-the-source-of-truth), and build the trust table. `extra_ids` are read
-/// as well (for example the agent's own item).
+/// The hidden test variable `warn,reserve,full` (for example `3,5,6`): the comment counts of a
+/// registry issue from which crewboard warns, refuses a post, and takes the issue as full. Not
+/// documented for users; the component tests use it. Only a build with debug assertions (the
+/// builds of `cargo test`) reads it; a release build ignores it.
+const TEST_REGISTRY_LIMITS_ENV: &str = "CREWBOARD_TEST_REGISTRY_LIMITS";
+
+/// The limits of a registry issue: the ones of GitHub, or in a test build the ones of
+/// [`TEST_REGISTRY_LIMITS_ENV`].
+fn registry_limits() -> crate::config::RegistryLimits {
+    if !cfg!(debug_assertions) {
+        return crate::config::RegistryLimits::GITHUB;
+    }
+    crate::agent_env::var(TEST_REGISTRY_LIMITS_ENV)
+        .and_then(|v| crate::config::RegistryLimits::parse(&v))
+        .unwrap_or(crate::config::RegistryLimits::GITHUB)
+}
+
+/// The registry log of one read.
+pub struct RegistryRead {
+    /// The comments that count, of every issue of the chain, ascending by id.
+    pub comments: Vec<Comment>,
+    /// What the chain ignored (`registry::chain::ChainRead::notes`).
+    pub notes: Vec<String>,
+}
+
+/// Read every registry issue of the chain, the first one first, and keep the chain in `cfg`.
+/// Each issue is read with its own cache entry and ETag (`poll.registry` for the first issue,
+/// `poll.registry_more` for the later ones), and with the editors of the edited comments of
+/// every person that the log so far names as a maintainer. An issue that the log names as the
+/// next one and that is not there is an error: the registry cannot be read, and nothing falls
+/// back to the issue before it.
+pub fn read_registry(
+    client: &Client,
+    cfg: &BoardConfig,
+    poll: &mut crate::state::PollState,
+) -> CbResult<RegistryRead> {
+    let mut root = crate::base::Named::logins_only(vec![cfg.owner_login.clone()]);
+    root.ids.extend(cfg.owner_id);
+    let (main, first) = (cfg.main_repo(), cfg.registry_issue);
+    let read = crate::registry::chain::read_chain(
+        cfg,
+        registry_limits(),
+        |issue, log| -> CbResult<Vec<Comment>> {
+            let cached = if issue == first {
+                poll.registry.as_ref()
+            } else {
+                poll.registry_more.get(&issue)
+            };
+            let (mut comments, etag) = match feed::issue_comments(
+                client, main, issue, cached, &root,
+            ) {
+                Err(CbError::Network(e)) if issue != first && e.is_not_found() => {
+                    return Err(CbError::config(format!(
+                        "the registry log names {main}#{issue} as the next registry issue, but that issue cannot be read ({e}). The owner corrects the `/crew registry-next` comment (an edit by its author counts)"
+                    )));
+                }
+                other => other?,
+            };
+            // the editors of an edited comment of a person that the root owner ever added
+            // (spec/security-details#maintainers): one more read only when such a comment exists
+            let mut named = crate::registry::maintainer_logins(cfg, log);
+            let here = crate::registry::maintainer_logins(cfg, &comments);
+            for l in here.logins {
+                if !crate::base::Login::of(&l).is_one_of(&named.logins) {
+                    named.logins.push(l);
+                }
+            }
+            for id in here.ids {
+                if !named.ids.contains(&id) {
+                    named.ids.push(id);
+                }
+            }
+            if named.logins.len() > 1 {
+                feed::resolve_owner_edits(client, &mut comments, &named)?;
+            }
+            if let Some(e) = etag {
+                let entry = crate::state::CachedComments {
+                    etag: e,
+                    comments: comments.clone(),
+                    with_ids: true,
+                };
+                if issue == first {
+                    poll.registry = Some(entry);
+                } else {
+                    poll.registry_more.insert(issue, entry);
+                }
+            }
+            Ok(comments)
+        },
+    )?;
+    poll.registry_more
+        .retain(|issue, _| read.chain.link(*issue).is_some());
+    cfg.registry_chain.set(read.chain);
+    Ok(RegistryRead {
+        comments: read.comments,
+        notes: read.notes,
+    })
+}
+
+/// Read the registry (every issue of the chain, spec/board#registry-chain) and every agent item
+/// by id (spec/board#item-ids-are-the-source-of-truth), and build the trust table. `extra_ids` are
+/// read as well (for example the agent's own item). After it the board config knows the chain:
+/// [`BoardConfig::registry_post`] gives the current registry issue.
 pub fn load_world(
     ctx: &Ctx,
     extra_ids: &[crate::base::ItemId],
     cache: &mut StateCache,
 ) -> CbResult<World> {
-    let mut root = crate::base::Named::logins_only(vec![ctx.cfg.owner_login.clone()]);
-    root.ids.extend(ctx.cfg.owner_id);
-    let (mut comments, etag) = feed::issue_comments(
-        ctx.client(),
-        ctx.main_repo(),
-        ctx.cfg.registry_issue,
-        cache.poll.registry.as_ref(),
-        &root,
-    )?;
-    // the editors of an edited comment of a person that the root owner ever added
-    // (spec/security-details#maintainers): one more read only when such a comment exists
-    let named = crate::registry::maintainer_logins(&ctx.cfg, &comments);
-    if named.logins.len() > 1 {
-        feed::resolve_owner_edits(ctx.client(), &mut comments, &named)?;
-    }
-    if let Some(e) = etag {
-        cache.poll.registry = Some(crate::state::CachedComments {
-            etag: e,
-            comments: comments.clone(),
-            with_ids: true,
-        });
-    }
+    let RegistryRead { comments, notes } = read_registry(ctx.client(), &ctx.cfg, &mut cache.poll)?;
     let mut reg = resolve(&ctx.cfg, &comments);
+    reg.notes.extend(notes);
     // every reader of the registry gets the group of its own read, also a long-lived loop
     ctx.cfg.maintainer_list.set(reg.maintainers.clone());
     if ctx.agent {
@@ -555,7 +635,7 @@ pub fn load_world(
                     join.item_id,
                     e.name,
                     ctx.main_repo(),
-                    ctx.cfg.registry_issue
+                    ctx.cfg.registry_shown()
                 ),
             ));
         }

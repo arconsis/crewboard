@@ -24,7 +24,6 @@ use crate::clock::now_ts;
 use crate::comments::Comment;
 use crate::ctx::{registry_late_msgs, registry_msgs};
 use crate::error::{CbError, CbResult};
-use crate::feed;
 use crate::late::liveness::reassignable_parsed;
 use crate::owner_cmd::{self, OwnerCommand, Verb};
 use crate::protocol::names::{Kind, Re, To};
@@ -70,12 +69,14 @@ pub fn owner_paused(cmds: &[(u64, OwnerCommand)], me: &str) -> bool {
 
 /// Owner commands for `me` that no ack of `me` answers yet. The acks are read from the verified
 /// registry messages and from `late`, the ones that fail only the replay window
-/// (`ctx::registry_late_msgs`): an ack that GitHub stamped late was posted all the same.
+/// (`ctx::registry_late_msgs`): an ack that GitHub stamped late was posted all the same. An ack
+/// answers the command whose comment id it names, in any registry issue of the chain
+/// (`is_registry`): the ack of a command of a frozen issue is in the current issue.
 pub fn pending_commands(
     cmds: &[(u64, OwnerCommand)],
     registry_msgs: &[VMsg],
     late: &[VMsg],
-    registry_issue: u64,
+    is_registry: impl Fn(u64) -> bool,
     me: &str,
 ) -> Vec<(u64, Verb)> {
     cmds.iter()
@@ -87,11 +88,8 @@ pub fn pending_commands(
             !registry_msgs.iter().chain(late).any(|m| {
                 m.kind == Some(Kind::Ack)
                     && matches!(&m.sender, Sender::Agent { name, .. } if name == me)
-                    && m.re
-                        == Re::Comment {
-                            issue: registry_issue,
-                            comment: *id,
-                        }
+                    && matches!(m.re, Re::Comment { issue, comment }
+                        if comment == *id && is_registry(issue))
             })
         })
         .collect()
@@ -116,7 +114,7 @@ fn notice(ac: &AgentCtx, world: &World, text: &str) -> CbResult<()> {
     send_signed(
         ac,
         ac.ctx.main_repo(),
-        ac.ctx.cfg.registry_issue,
+        ac.ctx.cfg.registry_post()?,
         if me_coordinator {
             To::Owner
         } else {
@@ -403,11 +401,12 @@ pub fn apply_owner_commands(
     let msgs = registry_msgs(ac, world);
     let late = registry_late_msgs(ac, world);
     let cmds = owner_commands(&world.registry_comments, &ac.ctx.cfg);
+    let cfg = &ac.ctx.cfg;
     let pending = pending_commands(
         &cmds,
         &msgs,
         &late,
-        ac.ctx.cfg.registry_issue,
+        |issue| cfg.is_registry(cfg.main_repo(), issue),
         ac.name.as_str(),
     );
     let mut lines = Vec::new();
@@ -442,14 +441,21 @@ pub fn apply_owner_commands(
             ),
             Err(e) => return Err(e),
         };
+        // the ack goes to the current registry issue and names the issue of the command, which
+        // may be a frozen one
+        let command_issue = world
+            .registry_comments
+            .iter()
+            .find(|c| c.id == id)
+            .map_or_else(|| cfg.registry_shown(), |c| c.issue);
         send_signed(
             ac,
             ac.ctx.main_repo(),
-            ac.ctx.cfg.registry_issue,
+            cfg.registry_post()?,
             To::Owner,
             Kind::Ack,
             Re::Comment {
-                issue: ac.ctx.cfg.registry_issue,
+                issue: command_issue,
                 comment: id,
             },
             &answer,
@@ -481,8 +487,7 @@ pub fn run_owner(g: &Global, verb: Verb, agent: &str) -> CbResult<String> {
         ));
     }
     let text = format!("/crew {} {name}", verb.word());
-    let (id, url) =
-        feed::post_comment(ctx.client(), ctx.main_repo(), ctx.cfg.registry_issue, &text)?;
+    let (id, url, _) = super::registry_post::post_owner_command(&ctx, &text)?;
     Ok(format!(
         "owner command posted: {text} (comment {id}, {url})\n{name} applies it at its next `watch` or `poll` and answers with a signed ack\n"
     ))
@@ -565,12 +570,14 @@ mod tests {
             },
             body: String::new(),
         };
-        let p = pending_commands(&c, &[], &[], 2, "a@x");
+        // the registry issues of the chain: the first one and the current one
+        let reg = |issue: u64| issue == 2 || issue == 7;
+        let p = pending_commands(&c, &[], &[], reg, "a@x");
         assert_eq!(p, vec![(10, Verb::Pause), (30, Verb::Resume)]);
         // an ack of a@x for 10 leaves 30; an ack of b@x for 30 or in another issue counts for nothing
         let acks = vec![ack(100, "a@x", 10), ack(101, "b@x", 30)];
         assert_eq!(
-            pending_commands(&c, &acks, &[], 2, "a@x"),
+            pending_commands(&c, &acks, &[], reg, "a@x"),
             vec![(30, Verb::Resume)]
         );
         let mut wrong_issue = ack(102, "a@x", 30);
@@ -579,22 +586,38 @@ mod tests {
             comment: 30,
         };
         assert_eq!(
-            pending_commands(&c, &[wrong_issue], &[], 2, "a@x").len(),
+            pending_commands(&c, &[wrong_issue], &[], reg, "a@x").len(),
             2,
             "an ack in another issue answers nothing"
         );
         // both acked: nothing is pending
         let all = vec![ack(100, "a@x", 10), ack(103, "a@x", 30)];
-        assert!(pending_commands(&c, &all, &[], 2, "a@x").is_empty());
+        assert!(pending_commands(&c, &all, &[], reg, "a@x").is_empty());
         // an ack that fails only the replay window answers its command too
         assert_eq!(
-            pending_commands(&c, &[ack(100, "a@x", 10)], &[ack(103, "a@x", 30)], 2, "a@x"),
+            pending_commands(
+                &c,
+                &[ack(100, "a@x", 10)],
+                &[ack(103, "a@x", 30)],
+                reg,
+                "a@x"
+            ),
+            Vec::new()
+        );
+        // an ack in the current issue of the chain answers a command of the frozen issue
+        let mut moved = ack(105, "a@x", 30);
+        moved.re = Re::Comment {
+            issue: 7,
+            comment: 30,
+        };
+        assert_eq!(
+            pending_commands(&c, &[ack(100, "a@x", 10), moved], &[], reg, "a@x"),
             Vec::new()
         );
         // the ack must be from the agent itself and kind=ack
         let mut not_ack = ack(104, "a@x", 10);
         not_ack.kind = Some(Kind::Info);
-        assert_eq!(pending_commands(&c, &[not_ack], &[], 2, "a@x").len(), 2);
+        assert_eq!(pending_commands(&c, &[not_ack], &[], reg, "a@x").len(), 2);
     }
 
     #[test]

@@ -494,7 +494,7 @@ fn field_mismatches(
             ));
         }
     }
-    let (repo, issue) = (cfg.main_repo(), cfg.registry_issue);
+    let (repo, issue) = (cfg.main_repo(), cfg.registry_shown());
     let url = format!("https://github.com/{repo}/issues/{issue}");
     for a in &board.agents {
         let log = fold_agent(reg, &a.name);

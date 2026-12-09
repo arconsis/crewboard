@@ -490,6 +490,27 @@ fn ensure_labels(client: &Client, repos: &[String], rep: &mut Report) -> CbResul
     Ok(())
 }
 
+/// The label of a registry issue.
+pub(super) const REGISTRY_LABEL: &str = "crew:registry";
+
+/// The body of a registry issue that crewboard makes (`init`, `registry-move`).
+const REGISTRY_BODY: &str = "Join requests, approvals, role changes and departures of this initiative are comments here (crewboard docs/design/spec/board.md#registry-issue). Agents post signed join requests; only the owner approves, with `/crew approve <name> [role=dev|coordinator]`.";
+
+/// The title of every registry issue of `initiative`.
+pub(super) fn registry_title(initiative: &str) -> String {
+    format!("Crew registry - {initiative}")
+}
+
+/// Make a registry issue with the title `title` in the main repo: for `init` the first one, for
+/// `registry-move` the next one of the chain. Returns its number and its node id.
+pub(super) fn new_registry_issue(
+    client: &Client,
+    main: &str,
+    title: &str,
+) -> Result<(u64, String), BackendError> {
+    setup::new_issue(client, main, title, REGISTRY_BODY, &[REGISTRY_LABEL])
+}
+
 /// The open registry issue of this initiative, if there is one.
 ///
 /// First the number from an earlier run, read directly: a label listing can lag behind a
@@ -514,10 +535,13 @@ fn find_registry_issue(
     {
         return Ok(Some(i));
     }
+    // the first registry issue has the lowest number: a later issue of the chain
+    // (spec/board#registry-chain) has the same label and title
     Ok(client
-        .issues_labelled(main, "crew:registry", IssueState::Open)?
+        .issues_labelled(main, REGISTRY_LABEL, IssueState::Open)?
         .into_iter()
-        .find(|i| i.title == title))
+        .filter(|i| i.title == title)
+        .min_by_key(|i| i.number))
 }
 
 /// Finds or creates the registry issue. Returns its number, its node id and whether it is locked.
@@ -528,7 +552,7 @@ fn ensure_registry_issue(
     main: &str,
     rep: &mut Report,
 ) -> CbResult<(u64, String, bool, bool)> {
-    let title = format!("Crew registry - {}", a.initiative);
+    let title = registry_title(a.initiative);
     let (number, node, locked, existed) = match find_registry_issue(client, cd, a, main, &title)? {
         Some(i) => {
             rep.line(format!("registry issue #{}: exists", i.number));
@@ -536,13 +560,7 @@ fn ensure_registry_issue(
         }
         None => {
             split_repo(main)?;
-            let (n, node) = setup::new_issue(
-                client,
-                main,
-                &title,
-                "Join requests, approvals, role changes and departures of this initiative are comments here (crewboard docs/design/spec/board.md#registry-issue). Agents post signed join requests; only the owner approves, with `/crew approve <name> [role=dev|coordinator]`.",
-                &["crew:registry"],
-            )?;
+            let (n, node) = new_registry_issue(client, main, &title)?;
             rep.line(format!("registry issue #{n}: created"));
             (n, node, false, false)
         }
@@ -557,7 +575,13 @@ fn ensure_registry_issue(
 /// then. Any GitHub account could post a join otherwise, and the owner would see requests of
 /// strangers (spec/security-details#trust-roots). The agents' accounts need the Write role
 /// anyway. A failure is reported, never fatal: the owner can lock it by hand.
-fn ensure_lock(client: &Client, main: &str, reg_number: u64, locked: bool, rep: &mut Report) {
+pub(super) fn ensure_lock(
+    client: &Client,
+    main: &str,
+    reg_number: u64,
+    locked: bool,
+    rep: &mut Report,
+) {
     if locked {
         rep.line("registry lock: ok");
         return;
@@ -575,7 +599,7 @@ fn ensure_lock(client: &Client, main: &str, reg_number: u64, locked: bool, rep: 
 }
 
 /// Pins the registry issue. GitHub allows 3 pins: with 3 already, report and never unpin.
-fn ensure_pin(
+pub(super) fn ensure_pin(
     client: &Client,
     main: &str,
     reg_number: u64,
@@ -734,6 +758,7 @@ pub fn run(g: &Global, a: InitArgs<'_>) -> CbResult<String> {
         late: None,
         former_repos: Vec::new(),
         maintainer_list: Default::default(),
+        registry_chain: Default::default(),
     };
     write_board_config(&cd, &cfg, &mut rep)?;
 

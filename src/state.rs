@@ -165,6 +165,10 @@ pub struct PollState {
     /// The registry issue comments with the ETag of the answer (a 304 needs the body).
     #[serde(default)]
     pub registry: Option<CachedComments>,
+    /// The same for every later registry issue of the chain (spec/board#registry-chain), by
+    /// issue number. `registry` stays the first issue (`registry_issue` of the board config).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub registry_more: BTreeMap<u64, CachedComments>,
     /// The own event cursor of a headless config dir (spec/agents#headless-coordinator): `poll` and
     /// `watch` read and move this one and never write the `Cursor` field of the shared agent item.
     #[serde(default)]

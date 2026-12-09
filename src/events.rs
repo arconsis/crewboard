@@ -157,6 +157,9 @@ impl SecurityEvent {
 pub enum SkipReason {
     OwnMessage,
     NotForMe,
+    /// A comment of a frozen registry issue after the move of the issue
+    /// (spec/board#registry-chain).
+    RegistryMoved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -516,6 +519,11 @@ pub fn is_foreign(c: &Comment, cfg: &BoardConfig, trust: &Trust) -> bool {
 }
 
 pub fn classify(c: &Comment, env: &FilterEnv<'_>) -> Classified {
+    // a comment of a frozen registry issue after its move counts for nothing: no event, no
+    // security event (`status` shows how many there are)
+    if env.cfg.registry_unread(&c.repo, c.issue, c.id) {
+        return Classified::Skip(SkipReason::RegistryMoved);
+    }
     if is_foreign(c, env.cfg, env.trust) {
         // A foreign comment that wears a crew header is an impersonation attempt (a security
         // event, routed to the coordinator and the owner); any other foreign comment is only

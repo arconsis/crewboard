@@ -136,7 +136,8 @@ pub(super) fn verdict(c: &Command) -> ScopeVerdict {
         | Command::Crew(CrewCmd::Join { .. })
         | Command::Crew(CrewCmd::Approve { .. })
         | Command::Crew(CrewCmd::Move { .. })
-        | Command::Crew(CrewCmd::Maintainer { .. }) => Deny(headless::DENY_OWNER),
+        | Command::Crew(CrewCmd::Maintainer { .. })
+        | Command::Crew(CrewCmd::RegistryMove { .. }) => Deny(headless::DENY_OWNER),
         // a path of `--body-file` would make the command read a file of this host and publish
         // it; the text of a headless dir comes from `--body` or from standard input
         Command::Dev(DevCmd::Say {
@@ -363,6 +364,7 @@ mod tests {
         (&["move", "7", "Ready"], D),
         (&["maintainer", "add", "maint-a"], D),
         (&["maintainer", "list"], D),
+        (&["registry-move"], D),
         (&["doctor"], A),
         // the host lock changes files of the host, not the board
         (&["lock", "status", "/x/lock.d"], A),

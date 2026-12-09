@@ -1443,6 +1443,10 @@ fn check_board_side(
             for c in crate::registry::maintainer_conflicts(&ctx.cfg, &w.reg) {
                 rep.warnings.push(format!("warning: {c}"));
             }
+            // the registry issue near the comment limit of GitHub (spec/board#registry-chain)
+            if let Some(full) = ctx.cfg.registry_warning() {
+                rep.warnings.push(format!("warning: {full}"));
+            }
             tags = Some(super::profile::caps_of(w.items.get(&agent.item_id)).declared);
             judge_registry(&w, &agent.name, &agent.item_id, cfg, &join_cmd, account)
         }
