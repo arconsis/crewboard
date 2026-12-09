@@ -2,7 +2,10 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.24.3 (2026-12-09)
+
+`crewboard update` now checks who built a release, not only that the download is whole. The
+release also updates `serde`. Nothing changes on a board; run `crewboard update` on every host.
 
 Security:
 
