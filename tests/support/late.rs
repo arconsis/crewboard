@@ -436,6 +436,25 @@ impl LateBoard {
         c.save(&p).unwrap();
     }
 
+    /// Set both throttles of `who` to this moment. The last poll must have written both: the call
+    /// panics if one is missing. A test of "the next poll is inside the throttle" calls it before
+    /// that poll, so a slow host (a poll that took longer than 60 s) does not change the result.
+    pub fn hold_throttle(&self, who: &Agent) {
+        let cd = ConfigDir(who.dir.clone());
+        let p = cd.state_path("fake", &AgentName::parse(&who.name).unwrap());
+        let mut c = StateCache::load(&p);
+        assert!(
+            c.late.late_checked.is_some() && c.late.late_ci_checked.is_some(),
+            "the poll before did not write both throttles: {:?} {:?}",
+            c.late.late_checked,
+            c.late.late_ci_checked
+        );
+        let now = now_epoch();
+        c.late.late_checked = Some(now);
+        c.late.late_ci_checked = Some(now);
+        c.save(&p).unwrap();
+    }
+
     pub fn lift_throttle(&self, who: &Agent) {
         let cd = ConfigDir(who.dir.clone());
         let p = cd.state_path("fake", &AgentName::parse(&who.name).unwrap());
