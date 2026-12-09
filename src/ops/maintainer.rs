@@ -109,7 +109,7 @@ pub fn add(g: &Global, login: &str) -> CbResult<String> {
     let text = maintainer_text(true, login, id);
     let (cid, url, _) = super::registry_post::post_owner_command(&ctx, &text)?;
     Ok(format!(
-        "{text} (comment {cid}, {url})\n{login} is a maintainer from now on: one maintainer is enough for each owner act but init, the maintainer list, the coordinator role and a merge of a trust-root path. Give the person Write access to the repos and the board\n"
+        "{text} (comment {cid}, {url})\n{login} is a maintainer from now on: one maintainer is enough for each owner act but init, the maintainer list, the coordinator role, the move of the registry and a merge of a trust-root path. Give the person Write access to the repos and the board\n"
     ))
 }
 

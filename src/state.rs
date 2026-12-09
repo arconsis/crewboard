@@ -18,8 +18,8 @@
 //! earlier note is then not seen (spec/security-details#deleted-notes).
 //!
 //! A fourth part is the memory of the registry chain: `registry_chain_seen` ([`PollState`]), the
-//! registry issues that this host read, each with its lower bound (spec/board#registry-chain).
-//! A read that reaches fewer issues, or that reads less of an issue, is refused
+//! registry issues that this host read, each with its lower bound and its freeze
+//! (spec/board#registry-chain). A read whose chain differs in one of them is refused
 //! (`registry-chain-cut`). A lost file loses the memory: the next read stores the chain it
 //! finds.
 //!
@@ -37,8 +37,9 @@
 //! the result atomically. `posted_notes` is merged too (`NoteState::merge_disk`): a note that
 //! a concurrent writer recorded stays, a note that it forgot stays forgotten. So are
 //! `notes_recheck` and `notes_too_large` (a union; a mark that this copy cleared stays cleared).
-//! `registry_chain_seen` keeps the longer chain when the other one is its start, and the lower
-//! one of two lower bounds of an issue.
+//! `registry_chain_seen` is the one of this copy when the file did not change since the load;
+//! else the longer chain when one is the start of the other, and else the chain of the file
+//! (`merge_chain_seen`).
 //! Every other key is cache: the copy that saves last wins, and a lost value costs one read.
 
 use crate::base::ignore::best_effort_output;
@@ -181,9 +182,13 @@ pub struct PollState {
     /// (spec/board#registry-chain). State, not cache: a later read that does not reach every one
     /// of them again is refused (`registry-chain-cut`), so a deleted or edited
     /// `/crew registry-next` cannot hide the later log from this host. Each issue has the lower
-    /// bound that the read saw: a read with a higher one is refused too. Empty: no memory yet.
+    /// bound and the freeze that the read saw: a read with another one is refused too. Empty:
+    /// no memory yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub registry_chain_seen: Vec<SeenLink>,
+    /// [`Self::registry_chain_seen`] as the file held it at the load.
+    #[serde(skip)]
+    pub registry_chain_loaded: LoadedChain,
     /// The own event cursor of a headless config dir (spec/agents#headless-coordinator): `poll` and
     /// `watch` read and move this one and never write the `Cursor` field of the shared agent item.
     #[serde(default)]
@@ -205,73 +210,63 @@ fn is_zero(n: &i64) -> bool {
     *n == 0
 }
 
-/// One registry issue of the chain memory ([`PollState::registry_chain_seen`]).
+pub use crate::base::SeenLink;
+
+/// The chain memory as [`StateCache::load`] read it from the file. It is never written and
+/// never compares: a save uses it to see whether the file changed since the load.
+#[derive(Debug, Clone, Default)]
+pub struct LoadedChain(Vec<SeenLink>);
+
+impl PartialEq for LoadedChain {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for LoadedChain {}
+
+/// Is the chain memory `a` the start of `b`: the same issues, and no value that both hold
+/// differs? The last link of `a` is its current issue, so `b` may hold a freeze for it.
+fn chain_starts(a: &[SeenLink], b: &[SeenLink]) -> bool {
+    let same = |x: Option<u64>, y: Option<u64>| x.is_none() || y.is_none() || x == y;
+    a.len() <= b.len()
+        && a.iter().zip(b).enumerate().all(|(i, (x, y))| {
+            x.issue == y.issue
+                && same(x.from, y.from)
+                && (i + 1 == a.len() || same(x.frozen_at, y.frozen_at))
+        })
+}
+
+/// The chain memory that a save writes. `mine` is the memory of the copy that saves, `loaded`
+/// is what that copy read from the file, and `disk` is the file now.
 ///
-/// In the file: `{"issue": 7, "from": 9}`, or the plain number `7` when the lower bound is not
-/// remembered yet (a file of a crewboard that kept only the issues).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(from = "SeenRepr", into = "SeenRepr")]
-pub struct SeenLink {
-    pub issue: u64,
-    /// The lower bound of the issue that the read saw: the first comment id of it that counts
-    /// (0 for the first issue). `None`: not remembered yet; the next read stores it.
-    pub from: Option<u64>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(untagged)]
-enum SeenRepr {
-    Issue(u64),
-    Link { issue: u64, from: u64 },
-}
-
-impl From<SeenRepr> for SeenLink {
-    fn from(r: SeenRepr) -> Self {
-        match r {
-            SeenRepr::Issue(issue) => SeenLink { issue, from: None },
-            SeenRepr::Link { issue, from } => SeenLink {
-                issue,
-                from: Some(from),
-            },
-        }
-    }
-}
-
-impl From<SeenLink> for SeenRepr {
-    fn from(l: SeenLink) -> Self {
-        match l.from {
-            Some(from) => SeenRepr::Link {
-                issue: l.issue,
-                from,
-            },
-            None => SeenRepr::Issue(l.issue),
-        }
-    }
-}
-
-/// The chain memory that a save writes: `mine` (the copy that saves) with `disk` (the file
-/// now). The longer chain stays when the other one is its start: a copy from before a move
-/// must not bring the shorter chain back. A chain that goes another way is the one of `mine`.
-/// For an issue that both have at the same place, the lower bound that is known stays, and of
-/// two bounds the lower one: a read accepts only an equal or a lower bound, so a higher one is
-/// the older one. So a stale copy neither raises a bound nor drops it.
-fn merge_chain_seen(mine: Vec<SeenLink>, disk: Vec<SeenLink>) -> Vec<SeenLink> {
-    let issues = |v: &[SeenLink]| v.iter().map(|l| l.issue).collect::<Vec<u64>>();
-    let (a, b) = (issues(&mine), issues(&disk));
-    let (mut out, other) = if b.len() > a.len() && b.starts_with(&a) {
-        (disk, mine)
-    } else if a.starts_with(&b) {
-        (mine, disk)
-    } else {
+/// - The file did not change since the load: `mine` (its read was checked against `loaded`).
+/// - The file has no memory now, and it had one at the load: the operator removed the key (the
+///   way out of `registry-chain-cut`). It stays removed; the next read stores a chain.
+/// - Another process wrote a memory meanwhile. When one chain is the start of the other, the
+///   longer one stays, with the higher `read_to` for the same current issue. Else the chain of
+///   the file stays: a stale copy never overwrites a different chain.
+fn merge_chain_seen(
+    mine: Vec<SeenLink>,
+    loaded: &[SeenLink],
+    disk: Vec<SeenLink>,
+) -> Vec<SeenLink> {
+    if disk == loaded {
         return mine;
-    };
-    for (l, o) in out.iter_mut().zip(other) {
-        l.from = match (l.from, o.from) {
-            (Some(x), Some(y)) => Some(x.min(y)),
-            (x, y) => x.or(y),
-        };
     }
-    out
+    if disk.is_empty() || mine.is_empty() {
+        return disk;
+    }
+    if chain_starts(&disk, &mine) {
+        let mut out = mine;
+        if out.len() == disk.len()
+            && let (Some(l), Some(d)) = (out.last_mut(), disk.last())
+        {
+            l.read_to = l.read_to.max(d.read_to);
+        }
+        return out;
+    }
+    disk
 }
 
 /// What the unread check of a headless config dir showed for one ticket.
@@ -1115,6 +1110,8 @@ impl StateCache {
                         s.liveness.deferred_loaded = s.liveness.deferred.clone();
                         s.notes.loaded();
                         s.tick.normalize_feed_keys();
+                        s.poll.registry_chain_loaded =
+                            LoadedChain(s.poll.registry_chain_seen.clone());
                         return s;
                     }
                     Err(e) => {
@@ -1191,8 +1188,10 @@ impl StateCache {
             .merge_disk(&disk.signatures, crate::clock::now_epoch());
         out.poll.registry_chain_seen = merge_chain_seen(
             std::mem::take(&mut out.poll.registry_chain_seen),
+            &self.poll.registry_chain_loaded.0,
             disk.poll.registry_chain_seen,
         );
+        out.poll.registry_chain_loaded = LoadedChain(out.poll.registry_chain_seen.clone());
         // the later model run wins; inside one run a message that one command showed stays
         // shown. A mark of an earlier run that an old copy brings back does not count, and it
         // is dropped here.
@@ -1276,6 +1275,7 @@ impl StateCache {
         })?;
         self.notes = merged.notes;
         self.notes.loaded();
+        self.poll.registry_chain_loaded = merged.poll.registry_chain_loaded;
         Ok(())
     }
 }
@@ -2429,99 +2429,101 @@ mod tests {
         assert_eq!(StateCache::load(&p).notes.ids(), [20].into());
     }
 
-    /// The memory of the registry chain only grows in the file: a copy that was loaded before a
-    /// move does not bring the shorter chain back, and a chain that goes another way is not
-    /// taken from the file.
-    #[test]
-    fn a_save_keeps_the_longer_registry_chain_of_the_file() {
-        let issues = |s: &StateCache| -> Vec<u64> {
-            s.poll.registry_chain_seen.iter().map(|l| l.issue).collect()
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let p = dir.path().join("s.json");
-        let mut old = StateCache::default();
-        old.poll.registry_chain_seen = seen(&[(2, Some(0))]);
-        old.save(&p).unwrap();
-        // a copy from before the move, and a command that read the moved registry meanwhile
-        let mut stale = StateCache::load(&p);
-        let mut moved = StateCache::load(&p);
-        moved.poll.registry_chain_seen = seen(&[(2, Some(0)), (7, Some(9))]);
-        moved.save(&p).unwrap();
-        stale.save(&p).unwrap();
-        assert_eq!(
-            StateCache::load(&p).poll.registry_chain_seen,
-            seen(&[(2, Some(0)), (7, Some(9))])
-        );
-        // control: the copy that saves has the longer chain, or a chain that goes another way
-        let mut longer = StateCache::load(&p);
-        longer.poll.registry_chain_seen = seen(&[(2, Some(0)), (7, Some(9)), (9, Some(30))]);
-        longer.save(&p).unwrap();
-        assert_eq!(issues(&StateCache::load(&p)), [2, 7, 9]);
-        let mut other = StateCache::default();
-        other.poll.registry_chain_seen = seen(&[(3, Some(0))]);
-        other.save(&p).unwrap();
-        assert_eq!(issues(&StateCache::load(&p)), [3]);
-        // an older file without the key is an empty memory
-        let none: StateCache = serde_json::from_str("{}").unwrap();
-        assert!(none.poll.registry_chain_seen.is_empty());
-    }
-
-    fn seen(links: &[(u64, Option<u64>)]) -> Vec<SeenLink> {
+    /// `(issue, lower bound, freeze)` of each link of a chain memory.
+    fn seen(links: &[(u64, Option<u64>, Option<u64>)]) -> Vec<SeenLink> {
         links
             .iter()
-            .map(|(issue, from)| SeenLink {
+            .map(|(issue, from, frozen_at)| SeenLink {
                 issue: *issue,
                 from: *from,
+                frozen_at: *frozen_at,
+                read_to: None,
             })
             .collect()
     }
 
-    /// The lower bound of an issue in the chain memory: a save keeps the bound that is known,
-    /// and of two bounds the lower one. A stale copy neither raises a bound nor drops it.
+    /// The memory of the registry chain is state: a save must not let a stale copy change it.
     #[test]
-    fn a_save_never_raises_or_drops_a_lower_bound_of_the_chain_memory() {
+    fn a_save_keeps_the_chain_memory_of_the_file_against_a_stale_copy() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("s.json");
-        // a file of a crewboard that kept only the issues: the bounds are not remembered
-        std::fs::write(&p, r#"{"registry_chain_seen":[2,7]}"#).unwrap();
-        let mut first = StateCache::load(&p);
-        assert_eq!(
-            first.poll.registry_chain_seen,
-            seen(&[(2, None), (7, None)])
-        );
-        let mut stale_without = StateCache::load(&p);
-        // a read stores the bounds, in the form with the bound
-        first.poll.registry_chain_seen = seen(&[(2, Some(0)), (7, Some(40))]);
+        let on_disk = || StateCache::load(&p).poll.registry_chain_seen;
+        let one = seen(&[(2, Some(0), None)]);
+        let two = seen(&[(2, Some(0), Some(10)), (7, Some(9), None)]);
+        let three = seen(&[
+            (2, Some(0), Some(10)),
+            (7, Some(9), Some(40)),
+            (8, Some(39), None),
+        ]);
+        // the first read stores the memory
+        let mut first = StateCache::default();
+        first.poll.registry_chain_seen = one.clone();
         first.save(&p).unwrap();
-        let v: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(on_disk(), one);
+        // a copy from before a move does not bring the shorter chain back
+        let mut stale = StateCache::load(&p);
+        let mut moved = StateCache::load(&p);
+        moved.poll.registry_chain_seen = two.clone();
+        moved.save(&p).unwrap();
+        stale.save(&p).unwrap();
+        assert_eq!(on_disk(), two);
+        // two processes read at once: the longer chain stays, whoever saves last
+        let mut a = StateCache::load(&p);
+        let mut b = StateCache::load(&p);
+        let mut read = two.clone();
+        read[1].read_to = Some(30);
+        a.poll.registry_chain_seen = read;
+        a.save(&p).unwrap();
+        b.poll.registry_chain_seen = three.clone();
+        b.save(&p).unwrap();
+        assert_eq!(on_disk(), three);
+        a.save(&p).unwrap();
+        assert_eq!(on_disk(), three);
+        // a stale copy never overwrites a different chain of the file
+        let mut stale = StateCache::load(&p);
+        let other = seen(&[(2, Some(0), Some(10)), (9, Some(50), None)]);
+        std::fs::write(
+            &p,
+            serde_json::json!({ "registry_chain_seen": other }).to_string(),
+        )
+        .unwrap();
+        stale.save(&p).unwrap();
+        assert_eq!(on_disk(), other);
+        // the operator removed the key (the way out of `registry-chain-cut`): a stale copy does
+        // not bring it back, and the next read stores a chain again
+        let mut stale = StateCache::load(&p);
+        std::fs::write(&p, "{}").unwrap();
+        stale.save(&p).unwrap();
+        assert!(on_disk().is_empty());
+        let mut fresh = StateCache::load(&p);
+        fresh.poll.registry_chain_seen = one.clone();
+        fresh.save(&p).unwrap();
+        assert_eq!(on_disk(), one);
+        // the same copy saves twice
+        fresh.poll.registry_chain_seen = two.clone();
+        fresh.save(&p).unwrap();
+        assert_eq!(on_disk(), two);
+    }
+
+    /// The forms of the key in the file: the full one, and the two earlier ones.
+    #[test]
+    fn the_chain_memory_reads_its_earlier_forms() {
+        let s: StateCache = serde_json::from_str(
+            r#"{"registry_chain_seen":[2,{"issue":7,"from":9},{"issue":8,"from":20,"frozen_at":80,"read_to":77}]}"#,
+        )
+        .unwrap();
+        let mut want = seen(&[(2, None, None), (7, Some(9), None), (8, Some(20), Some(80))]);
+        want[2].read_to = Some(77);
+        assert_eq!(s.poll.registry_chain_seen, want);
         assert_eq!(
-            v["registry_chain_seen"],
-            serde_json::json!([{"issue": 2, "from": 0}, {"issue": 7, "from": 40}])
+            serde_json::to_value(&want).unwrap(),
+            serde_json::json!([
+                {"issue": 2},
+                {"issue": 7, "from": 9},
+                {"issue": 8, "from": 20, "frozen_at": 80, "read_to": 77}
+            ])
         );
-        // a stale copy without bounds does not drop them
-        let mut stale_high = StateCache::load(&p);
-        stale_without.save(&p).unwrap();
-        assert_eq!(
-            StateCache::load(&p).poll.registry_chain_seen,
-            seen(&[(2, Some(0)), (7, Some(40))])
-        );
-        // a read with a lower bound (the `since=` of the root owner) lowers the memory
-        let mut lower = StateCache::load(&p);
-        lower.poll.registry_chain_seen = seen(&[(2, Some(0)), (7, Some(9))]);
-        lower.save(&p).unwrap();
-        // a stale copy with the higher bound does not raise it, also with a longer chain
-        stale_high.save(&p).unwrap();
-        assert_eq!(
-            StateCache::load(&p).poll.registry_chain_seen,
-            seen(&[(2, Some(0)), (7, Some(9))])
-        );
-        let mut longer = stale_without.clone();
-        longer.poll.registry_chain_seen = seen(&[(2, Some(0)), (7, Some(40)), (9, Some(50))]);
-        longer.save(&p).unwrap();
-        assert_eq!(
-            StateCache::load(&p).poll.registry_chain_seen,
-            seen(&[(2, Some(0)), (7, Some(9)), (9, Some(50))])
-        );
+        let none: StateCache = serde_json::from_str("{}").unwrap();
+        assert!(none.poll.registry_chain_seen.is_empty());
     }
 }

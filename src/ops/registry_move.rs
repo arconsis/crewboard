@@ -1,6 +1,6 @@
 //! `crewboard registry-move` (spec/board#registry-chain).
 //!
-//! GitHub refuses a comment on an issue with 2500 comments. The owner or a maintainer moves the
+//! GitHub refuses a comment on an issue with 2500 comments. The root owner moves the
 //! registry to a new issue in one step:
 //!
 //! 1. make the next registry issue in the main repo (label and title as `init` does);
@@ -12,25 +12,32 @@
 //! 5. say in the body of the old issue that it moved, and move the pin.
 //!
 //! `registry_issue` of the board config stays the first issue. The command closes nothing and
-//! deletes nothing. A second run after a failure takes the issue of the first run: an open
-//! issue with the label that holds the back pointer of the current issue and nothing after it
-//! (or, when the first run stopped before the back pointer, an open issue with the label and
-//! the title and no comment).
+//! deletes nothing but its own next-command when another move was faster. Only the root owner
+//! runs it: a link of the chain counts only from the root owner.
 //!
-//! An issue with the label that holds a valid back pointer to an issue of the chain, and that
-//! the chain does not reach, is a registry issue that the chain lost (its next-command was
-//! deleted or edited). The move stops with `registry-chain-cut` before it makes anything: a new
-//! issue next to the lost one would leave the log of the lost one out for ever.
+//! A second run after a failure takes the issue of the first run: an open issue with the label
+//! that holds the back pointer of the current issue and nothing else (or, when the first run
+//! stopped before the back pointer, an open issue with the label and the title and no
+//! comment). A run that finds the move done checks the body line and the pin again.
+//!
+//! An issue with the label that holds a valid back pointer to an issue of the chain and more
+//! than that, and that the chain does not reach, may be a registry issue that the chain lost
+//! (its next-command was deleted or edited). The move stops with `registry-chain-cut` before it
+//! makes anything: a new issue next to a lost one would leave the log of the lost one out for
+//! ever. An issue that holds only a back pointer never was a part of the log (the left-over of
+//! a run that failed, or of a move that lost a race): it does not stop the move.
 
 use super::init::{
-    REGISTRY_LABEL, Report, ensure_lock, mark_moved, new_registry_issue, registry_title,
+    REGISTRY_LABEL, Report, ensure_lock, finish_move, mark_moved, new_registry_issue,
+    registry_title,
 };
-use super::{Backend, Ctx, Global, load_world, require_maintainer, resolve_board_config};
+use super::{Backend, Ctx, Global, load_world, resolve_board_config};
 use crate::backend::record::{IssueState, IssueSummary, Record};
 use crate::base::{BackendError, ids};
+use crate::ctx::require_root_owner;
 use crate::error::{CbError, CbResult};
 use crate::owner_cmd::{registry_from_text, registry_next_text};
-use crate::registry::chain::back_pointer_in;
+use crate::registry::chain::back_pointers;
 use crate::state::StateCache;
 
 /// The issue of an earlier run that this run takes, and whether it holds the back pointer.
@@ -40,11 +47,11 @@ struct LeftOver {
 }
 
 /// Look at every issue with the registry label that is not in the chain (open or closed, with
-/// any title). `Ok(Some)`: the issue of an earlier run. `Err`: an issue that the chain lost.
-/// `labelled` are the issues with the label, `comments_of` reads the comments of one.
+/// any title). `Ok(Some)`: the issue of an earlier run. `Err`: an issue with a log that the
+/// chain does not reach. `labelled` are the issues with the label, `comments_of` reads the
+/// comments of one.
 fn left_over(
     ctx: &Ctx,
-    log: &[crate::comments::Comment],
     chain: &[u64],
     current: u64,
     labelled: Vec<IssueSummary>,
@@ -62,29 +69,29 @@ fn left_over(
         let comments = comments_of(i.number)?;
         let points = chain
             .iter()
-            .find_map(|p| back_pointer_in(&ctx.cfg, log, &comments, *p).map(|ptr| (*p, ptr.at)));
+            .find(|p| !back_pointers(&ctx.cfg, &comments, **p, &mut Vec::new()).is_empty());
         let n = i.number;
         match points {
-            // the issue of an earlier run: it points to the current issue and has no log
-            Some((p, at)) if p == current && i.open && comments.iter().all(|c| c.id <= at) => {
-                found = found.or(Some(LeftOver {
-                    issue: i,
-                    has_pointer: true,
-                }));
+            // only a back pointer and nothing else: the issue never held a part of the log.
+            // An open one that points to the current issue is the issue of an earlier run
+            Some(p) if comments.len() == 1 => {
+                if *p == current && i.open {
+                    found = found.or(Some(LeftOver {
+                        issue: i,
+                        has_pointer: true,
+                    }));
+                }
             }
-            Some((p, _)) if p == current => {
+            Some(p) => {
+                let where_now = if *p == current {
+                    format!("no `/crew registry-next #{n}` in #{p} counts")
+                } else {
+                    format!("the registry of #{p} goes on in another issue")
+                };
                 return Err(CbError::refused(
                     ids::REGISTRY_CHAIN_CUT,
                     format!(
-                        "{main}#{n} is a registry issue that the chain lost: it holds `/crew registry-from #{p}` and a log (or it is closed), but no `/crew registry-next #{n}` in #{p} counts (deleted or edited). The repair: post `/crew registry-next #{n}` as a new comment in {main}#{p}; no new issue is needed. If #{n} must not be the registry, remove the label `{REGISTRY_LABEL}` from it, then run `crewboard registry-move` again. Nothing was made or posted"
-                    ),
-                ));
-            }
-            Some((p, _)) => {
-                return Err(CbError::refused(
-                    ids::REGISTRY_CHAIN_CUT,
-                    format!(
-                        "{main}#{n} holds `/crew registry-from #{p}`, but the registry of #{p} went on in another issue and the chain does not reach #{n}. A host that read #{n} as the registry refuses the chain of today. The move stays blocked while #{n} has the label `{REGISTRY_LABEL}`: if the chain of today is right, the owner removes that label from #{n}, then `crewboard registry-move` runs again. Nothing was made or posted"
+                        "{main}#{n} is an issue with the label `{REGISTRY_LABEL}` and a back pointer (`/crew registry-from #{p}` of the root owner) that the registry chain does not reach: {where_now}. It holds more than the back pointer, so it may be a registry issue that the chain lost (a `/crew registry-next` that was deleted or edited), or an issue that never was in the chain. Read its comments before any repair. If it was the registry, repair the chain first: a host that read it names the exact comments in its `registry-chain-cut` refusal. If it never was, or if the chain of today is right, the owner removes the label `{REGISTRY_LABEL}` from #{n}. The move stays blocked while #{n} has the label. Then run `crewboard registry-move` again. Nothing was made or posted"
                     ),
                 ));
             }
@@ -103,9 +110,10 @@ fn left_over(
 
 pub fn run(g: &Global) -> CbResult<String> {
     let cfg = resolve_board_config(g)?;
-    let ctx = Ctx::load(Backend::owner()?, cfg, g.dir()?)?;
-    let world = load_world(&ctx, &[], &mut StateCache::default())?;
-    require_maintainer(&ctx, "moves the registry to a new issue")?;
+    let backend = Backend::owner()?;
+    require_root_owner(backend.client(), &cfg, "moves the registry to a new issue")?;
+    let ctx = Ctx::load(backend, cfg, g.dir()?)?;
+    load_world(&ctx, &[], &mut StateCache::default())?;
     let chain = ctx.cfg.registry_chain.get().ok_or_else(|| {
         CbError::config("the registry chain was not read (an error in crewboard: report it)")
     })?;
@@ -116,17 +124,27 @@ pub fn run(g: &Global) -> CbResult<String> {
     let named = ctx.cfg.maintainers().named_set();
     let earlier = left_over(
         &ctx,
-        &world.registry_comments,
         &chain.issues(),
         cur.issue,
         client.issues_labelled(&main, REGISTRY_LABEL, IssueState::All)?,
         |n| Ok(crate::feed::issue_comments(client, &main, n, None, &named)?.0),
     )?;
     if cur.comments < chain.limits.warn {
-        return Ok(format!(
-            "nothing to do: the registry issue {main}#{} has {} of {} comments; a move is useful from {} comments on\n",
+        println!(
+            "nothing to do: the registry issue {main}#{} has {} of {} comments; a move is useful from {} comments on",
             cur.issue, cur.comments, chain.limits.full, chain.limits.warn
-        ));
+        );
+        // a run that stopped after the next-command left the body line and the pin undone
+        if let [.., before, _] = chain.links.as_slice() {
+            finish_move(
+                client,
+                &main,
+                before.issue,
+                cur.issue,
+                &mut Report::default(),
+            );
+        }
+        return Ok(String::new());
     }
     // a full issue cannot take the command: say how to make room, before anything is made
     if cur.comments >= chain.limits.full {
@@ -190,10 +208,24 @@ pub fn run(g: &Global) -> CbResult<String> {
         &mut crate::state::PollState::default(),
         None,
     )?;
-    if ctx.cfg.registry_shown() != next {
+    let shown = ctx.cfg.registry_shown();
+    if shown != next && shown != cur.issue {
+        // another move was faster: this command is in the frozen issue, after the freeze
+        let deleted = match crate::feed::delete_comment(client, &main, id) {
+            Ok(()) => format!("The comment {id} of this run in #{} is deleted", cur.issue),
+            Err(e) => format!(
+                "The comment {id} of this run in #{} could NOT be deleted ({e}): delete it yourself",
+                cur.issue
+            ),
+        };
         return Err(CbError::config(format!(
-            "the command is posted, but the registry chain still ends in {main}#{}: `crewboard status` shows the registry note that says why",
-            ctx.cfg.registry_shown()
+            "another move was faster: the registry of {main}#{} goes on in #{shown}, not in #{next}. {deleted}. #{next} is a left-over of this run and holds only its back pointer: remove its label `{REGISTRY_LABEL}` or close it",
+            cur.issue
+        )));
+    }
+    if shown != next {
+        return Err(CbError::config(format!(
+            "the command is posted, but the registry chain still ends in {main}#{shown}: `crewboard status` shows the registry note that says why"
         )));
     }
     // 5. the old issue says that it moved, and the pin moves (best effort)

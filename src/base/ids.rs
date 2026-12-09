@@ -169,7 +169,7 @@ catalog! {
         COORDINATOR_NEEDS_ROOT_OWNER = "coordinator-needs-root-owner" :
             "Only the root owner (`owner_id`, else `owner_login`) approves the coordinator role; another maintainer cannot.";
         MAINTAINER_NEEDS_ROOT_OWNER = "maintainer-needs-root-owner" :
-            "Only the root owner (`owner_id`, else `owner_login`) adds or removes a maintainer.";
+            "Only the root owner (`owner_id`, else `owner_login`) adds or removes a maintainer and moves the registry to a new issue.";
         OWNER_ID_MISMATCH = "owner-id-mismatch" :
             "The token has the login of the root owner, but another GitHub user id than the pinned `owner_id`.";
         OWNER_ID_UNREADABLE = "owner-id-unreadable" :

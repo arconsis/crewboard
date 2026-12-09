@@ -913,3 +913,52 @@ fn init_finds_the_registry_issue_on_a_later_page_of_the_issue_list() {
         "no second registry"
     );
 }
+
+/// The first registry issue is the lowest issue with the label and the title, in any state. A
+/// closed first issue must not make `init` take a later issue of the registry chain as
+/// `registry_issue`: that issue would be read from its first comment on.
+#[test]
+fn init_takes_a_closed_first_registry_issue_and_not_a_later_issue_of_the_chain() {
+    let fake = FakeBoard::new();
+    let owner = tempfile::tempdir().unwrap();
+    let o = init(&fake, owner.path(), "fake", &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    let reg: u64 = o
+        .stdout
+        .split("registry issue #")
+        .nth(1)
+        .and_then(|r| r.split(':').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("{}", o.stdout));
+    // the registry moved to a later issue, and somebody closed the first one
+    let title = "Crew registry - fake";
+    fake.issue_titled(reg + 50, &["crew:registry"], title);
+    fake.close_and_rename(reg, title);
+    // a config dir that does not remember the issue
+    let other = tempfile::tempdir().unwrap();
+    let o = init(&fake, other.path(), "fake", &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stdout.contains(&format!(
+            "registry issue #{reg}: exists, and it is CLOSED. It stays the registry issue"
+        )),
+        "{}",
+        o.all()
+    );
+    assert!(
+        !o.stdout.contains(&format!("registry issue #{}", reg + 50))
+            && !o.stdout.contains(": created\nregistry"),
+        "{}",
+        o.all()
+    );
+    let toml = std::fs::read_dir(other.path())
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .find(|t| t.contains("registry_issue"))
+        .expect("the board config of the second run");
+    assert!(
+        toml.contains(&format!("registry_issue = {reg}\n")),
+        "{toml}"
+    );
+}

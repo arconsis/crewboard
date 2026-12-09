@@ -320,58 +320,63 @@ It is an identity key ([Board config refresh](agents.md#board-config-refresh)): 
 change it, and an agent still refuses a config that names another registry issue. The protocol
 version does not change.
 
-**Two owner commands make one link.** Both count like every other owner command: a headerless
-comment of the root owner or of a maintainer inside its stretch
-([Maintainers](security-details.md#maintainers)). One rule is stricter for both: a comment
-that was edited does not count, also when only its author edited it.
+**Two commands of the root owner make one link.**
 
-- `/crew registry-next #<n>` in a registry issue `P` is the next-command: the log goes on in
-  the issue `<n>` of the main repo, and `P` is frozen at this comment.
-- `/crew registry-from #<P>` in the issue `<n>` is the back pointer: this issue goes on the log
-  of `P`, and it counts from this comment on.
-- `/crew registry-from #<P> since=<comment id>` is the back pointer for a repair, from the root
-  owner only: the issue counts from the comment with that id on (see "A lost back pointer"
-  below).
+- `/crew registry-next #<n> [at=<comment id>]` in a registry issue `P` is the next-command: the
+  log goes on in the issue `<n>` of the main repo, and `P` is frozen. Without `at=` it is
+  frozen at the comment of the command. With `at=` it is frozen at that comment id.
+- `/crew registry-from #<P> [since=<comment id>]` in the issue `<n>` is the back pointer: this
+  issue goes on the log of `P`. Without `since=` it counts from the comment of the command on.
+  With `since=` it counts from that comment id on.
 
-The exact forms: `/crew registry-next #<n>` and `/crew registry-from #<P> [since=<comment id>]`.
 `<n>` and `<P>` are issue numbers above 0, with or without `#`. `<comment id>` is a number
 above 0. Any other word after them makes the command malformed.
 
-A next-command counts only when its target holds a valid back pointer to the issue of the
-next-command, and that back pointer is older than the next-command (a smaller comment id): the
-pointer exists first, as `crewboard registry-move` does it. The owner who writes the back
-pointer is judged with the maintainer group of the log up to and including `P`. A next-command
-takes the first valid back pointer of its target that is older than it. That back pointer sets
-the lower bound of the target: every comment of the target with a smaller comment id counts
-for nothing. So a target that holds an old log (the registry of another initiative of the same
-repo, an abandoned registry) brings nothing of it into this board: no maintainer, no approval,
-no reject. A back pointer that names another issue than `P` is no back pointer for this link.
+Both count only when all of this is true:
 
-Why the order rule: a back pointer that comes later must not make an old next-command count.
-The issue would be frozen at that old comment, and the log after it (a reject, a remove of a
-maintainer) would stop counting. A next-command whose target holds only a newer back pointer
-does not count. Post the next-command again as a new comment.
+- The comment is of the root owner: the pinned user id (`owner_id`) when the board has one,
+  else the login `owner_login`. A link command of a maintainer never counts, inside or outside
+  its stretch. Each one is a registry note in `status`.
+- The comment has no crew header.
+- The comment was never edited, also not by its author.
 
-With `since=` the lower bound is that comment id, not the id of the pointer comment (a
-`since=` above the id of the pointer comment is the same as none). This form counts only from
-the root owner. From a maintainer it is no back pointer at all, with a registry note: a
-maintainer must not bring older comments of an issue into the log. A `since=` back pointer of
-the root owner also replaces every older back pointer of its issue to `P`: a next-command that
-is older than it does not count any more, and the owner posts the next-command again. So the
-root owner can correct a back pointer that left a part of the log out.
+Why the root owner only: the chain decides which comments are the registry log, and the
+maintainer group comes from that log. A link of a maintainer would let the group decide about
+its own source. The maintainer group is no input of the chain.
 
 Why the edit rule: a comment id says when a comment was created, not when it got its text. An
 earlier comment that is edited into a next-command would freeze the issue at that earlier
 comment, and every later comment of the issue would stop counting. To correct a command, post
 it again as a new comment.
 
-**Which next-command wins.** The first next-command of an issue that counts. These do not
-count, each with a registry note in `status` that says why:
+**When a next-command counts.** Its target must hold a valid back pointer to the issue of the
+next-command, and that back pointer must be older than the next-command (a smaller comment
+id): the pointer exists first, as `crewboard registry-move` does it. A back pointer that comes
+later never makes an old next-command count. A next-command takes the first valid back pointer
+of its target that is older than it.
 
-- an edited one;
+The back pointer sets the lower bound of the target: every comment of the target with a
+smaller comment id counts for nothing. So a target that holds an old log (the registry of
+another initiative of the same repo, an abandoned registry) brings nothing of it into this
+board. A back pointer that names another issue than `P` is no back pointer for this link.
+
+`at=` and `since=` are the repair forms. They restore the freeze and the lower bound of a link
+whose command comment was deleted or edited:
+
+- `at=` must be smaller than the id of its command comment, and not below the lower bound of
+  its issue. Else the command does not count.
+- `since=` above the id of its command comment is the same as none.
+- A `since=` back pointer replaces every older back pointer of its issue to `P`. A next-command
+  that is older than it does not count any more; the owner posts the next-command again.
+
+**Which next-command wins.** The first next-command of an issue that counts. A next-command
+after it is never read. These do not count, each with a registry note in `status` that says
+why:
+
+- one that is not of the root owner, and an edited one;
 - one that names its own issue or an earlier issue of the chain (a cycle);
-- one whose target holds no valid back pointer;
-- one whose target holds only a back pointer that is newer than the next-command;
+- one with an `at=` that is not allowed;
+- one whose target holds no valid back pointer, or only a newer one;
 - one whose target is not there (HTTP 404);
 - every one after the first that counts.
 
@@ -381,9 +386,9 @@ error of the whole read: an issue that cannot be read for a moment is never take
 that is not there. A read that returns a comment of another issue is an error too.
 
 **Readers.** A reader starts at the first issue. An issue with a next-command that counts is
-frozen at that comment: a comment of that issue with a larger comment id counts for nothing (no
+frozen: a comment of that issue with a comment id above the freeze counts for nothing (no
 join, no owner command, no marker, no event). The reader then reads the next issue from its
-back pointer on, in the same way. The registry log is the comments that count, of every issue
+lower bound on, in the same way. The registry log is the comments that count, of every issue
 of the chain, replayed in the order of the comment ids. GitHub comment ids rise with time across
 all issues, so the order is the order in time, and a trust span
 ([Trust at signing time](identity.md#trust-at-signing-time)) covers a comment by its id as
@@ -393,13 +398,11 @@ before. `status` shows what is not read as registry notes, and the chain in `--j
 - `registry #<n>: <k> comment(s) after the move to #<m> (comment <id>) are not read`;
 - `registry #<n>: <k> comment(s) before its `/crew registry-from` (comment <id>) are not read`
   (with `since=`, the text names the `since=` id and the pointer comment);
-- `<k> owner command(s) in #<n> before its back pointer do not count`, when the comments
-  before the lower bound hold `/crew` commands of an owner;
-- `<k> owner command(s) in #<n> after the move do not count; post them in #<current>`, when
-  the comments after the move hold `/crew` commands of an owner;
-- a note that `<k>` comment(s) of `#<n>` between the next-command that does not count and the
-  one that counts now count, after a repair with a second next-command (see "A lost back
-  pointer").
+- the number of `/crew` command comments before the lower bound of an issue, and after its
+  freeze (with the issue to post them in);
+- a note when the root owner moved a freeze: an earlier next-command to the same issue does
+  not count any more, and the new one freezes the issue later. The note gives the number of
+  comments that count now and the command with `at=` that restores the old freeze.
 
 **Writers.** Every post to the registry goes to the last issue of the chain: joins, owner
 commands, markers, late notes, reports and acks. An ack of an owner command of a frozen issue
@@ -409,17 +412,25 @@ there; crewboard never takes the first issue as a fallback.
 
 A move can come between the read of a command and its post. An owner command of the CLI
 (`approve`, `pause`, `resume`, `stop`, `maintainer`, `agent profile set --agent`) reads the
-chain again after its post. When its comment is in an issue that is frozen before it, the CLI
-posts the same text once more in the issue that is current now and says so in one line. A
-second comment that does not count is an error that names both comments. A signed post of an
-agent has no such second read: a message that races a move is not read, and the agent sends
-it again.
+chain again after its post:
 
-**The move.** `crewboard registry-move` does the move, with the token of the owner or of a
-maintainer, in this order:
+- Its comment counts: done.
+- Its comment is in an issue that is frozen before it: the CLI posts the same text once more
+  in the issue that is current now, deletes the first comment (so no stale owner command
+  stays in a frozen issue) and says so in one line. A second comment that does not count is
+  an error that names both comments.
+- The issue of its comment is not in the chain any more: an error that says so.
+- The chain cannot be read again: a warning that names the comment, and the command goes on.
+  So `maintainer remove` still writes `until=` into the add comment.
+
+A signed post of an agent has no such second read: a message that races a move is not read,
+and the agent sends it again.
+
+**The move.** `crewboard registry-move` does the move. Only the root owner runs it
+(`maintainer-needs-root-owner` for another token). The order:
 
 1. It looks at every issue of the main repo with the label `crew:registry` that is not in the
-   chain, open or closed, with any title (see "A lost issue" below).
+   chain, open or closed, with any title (see "An issue that the chain does not reach" below).
 2. It makes the next issue (label `crew:registry`, the same title).
 3. It posts the back pointer `/crew registry-from #<current>` as the first comment there.
 4. It locks the new issue.
@@ -431,10 +442,14 @@ maintainer, in this order:
    one.
 
 A second run after a failure takes the issue of the first run: an open issue with the label
-that holds the back pointer of the current issue and no comment after it. When the first run
-stopped before the back pointer, it is an open issue with the label and the title and no
-comment. Below the warning count the command does nothing. It closes nothing and deletes
-nothing.
+that holds the back pointer of the current issue and nothing else. When the first run stopped
+before the back pointer, it is an open issue with the label and the title and no comment.
+Below the warning count the command makes nothing; when the chain has a move already, it does
+step 6 again (a run that stopped after step 5 left it undone). It closes nothing.
+
+Two moves at once: the first next-command wins. The slower run reads the chain, sees that the
+registry goes on in another issue, deletes its own next-command and stops with an error. The
+error names its left-over issue: remove its label or close it.
 
 **The reserve.** The next-command needs one free comment. The comment count is known, because
 every read of the registry reads all comments of the current issue.
@@ -454,87 +469,79 @@ The refusal of GitHub itself for a registry post (HTTP 403, "Commenting is disab
 with more than 2500 comments") becomes the same refusal `registry-full`.
 
 **The memory of the chain.** Each agent host remembers the chain that its last read reached, in
-its state file (`registry_chain_seen`): each issue with its lower bound, as
-`{"issue": <n>, "from": <comment id>}`. A read whose chain does not reach every issue of the
-memory, in the same order, is refused with `registry-chain-cut`. So a next-command that
-somebody deleted or edited cannot hide the later log from that host: the later log may hold a
-reject or a maintainer remove. A longer chain (a move) updates the memory, and a read without
-a memory stores the chain that it finds. The text of the refusal names the issue whose
-next-command is gone and the issue that it named:
+its state file (`registry_chain_seen`). The memory holds for each issue its lower bound and its
+freeze: `{"issue": <n>, "from": <comment id>, "frozen_at": <comment id>}`. The current issue
+has no `frozen_at`; it has `read_to`, the highest comment id of it that the host read as a part
+of the log.
 
-- The chain now ends there: the owner posts `/crew registry-next #<n>` with the lost issue
-  again, as a new comment in the issue that lost it. The lost issue keeps its back pointer, so
-  the command counts, and the comments of both issues count again. When the back pointer is
-  gone too, the repair is two comments (see "A lost back pointer").
-- The chain now goes on in another issue: either the owner posts the lost command again (when
-  the lost issue is the right registry), or the owner confirms that the other issue is right
-  and the operator of the host removes the key `registry_chain_seen` from the state file that
-  the text names, then runs the command again. There is no command for this on purpose.
+A read passes only when the chain is the remembered chain, or the remembered chain with a
+move:
 
-A read with the same issues and a higher lower bound for one of them is refused with
-`registry-chain-cut` too: less of that issue is read than before, and the part that is left
-out may hold a reject. This is what a back pointer does that was deleted and posted again
-without `since=`. The text names the issue, the remembered bound and the bound now, and both
-ways out: the root owner posts `/crew registry-from #<P> since=<remembered bound>` in the issue
-and then the next-command again in `P`; or the owner confirms the new start and the operator
-removes the key `registry_chain_seen` from the state file. An equal bound passes. A lower
-bound passes and is stored: only the `since=` of the root owner lowers a bound. An entry
-without a bound (a plain issue number, from a state file that kept only the issues) is "not
-remembered yet": the read passes and stores the bound. A save of the state file keeps the
-longer chain, a bound that is known, and of two bounds the lower one, so a stale copy of the
-state neither raises nor drops a bound.
+- Every frozen issue of the memory is in the chain at the same place, with the same lower
+  bound and the same freeze.
+- The current issue of the memory is in the chain at the same place, with the same lower
+  bound. It may be frozen now, but not below `read_to`: a freeze below it would take comments
+  back that the host read.
 
-A command of the owner keeps no state file, so it has no memory: the owner reads the short log
-and can repair it. A new agent host and a host that lost its state file have no memory either.
-A crewboard older than the chain memory drops the key when it saves the state file.
+Anything else is refused with `registry-chain-cut`, and nothing is read: the part of the log
+that the host does not see any more may hold a reject or a maintainer remove. A move updates
+the memory, and a read without a memory stores the chain that it finds. A value that the
+memory does not hold is not compared, and the next read stores it. So the earlier forms of the
+key stay readable: a plain issue number, and `{issue, from}`.
 
-**A lost issue.** `crewboard registry-move` does not make a new issue next to a registry issue
-that the chain lost. An issue with the label `crew:registry` that is not in the chain and holds
-a valid back pointer to an issue of the chain is such an issue, unless it is the open left-over
-of an earlier run (step 1 of the move). The move is refused with `registry-chain-cut` before
-it makes anything, and the text says the repair: post the next-command to it again, or remove
-the label when the issue must not be the registry. The check reads the back pointer, not the
-title and not the open state.
+The text of the refusal gives the repair with the numbers of the memory, all by the root
+owner:
 
-The move stays blocked while such an issue has the label. An issue that points back to an
-issue of the chain that went on elsewhere is a dead branch: when the chain of today is right,
-the owner removes the label from the dead branch, then the move runs.
+| What changed | The repair in the text |
+|---|---|
+| No next-command to the remembered issue `X` counts in `P` any more. | `/crew registry-next #X at=<freeze>` as a new comment in `P`. If the back pointer of `X` is gone too: `/crew registry-from #P since=<lower bound>` in `X` before that. If another next-command of `P` counts now: delete that comment first, because a next-command after the one that counts is never read. |
+| `X` counts from another comment (its back pointer was deleted or edited and posted again). | `/crew registry-from #P since=<lower bound>` in `X`, then `/crew registry-next #X at=<freeze>` in `P`. No deletion is needed: the `since=` pointer replaces the older ones. |
+| `P` is frozen at another comment. | Delete the next-command that counts now, then `/crew registry-next #X at=<freeze>` in `P`. |
+| The current issue is frozen below a comment that the host read. | Delete the next-command that counts now, then post it again without `at=`, or with an `at=` that is not below `read_to`. |
 
-**A lost back pointer.** A back pointer that somebody deleted or edited cuts the chain in the
-same way as a lost next-command: the next-command has no valid target, the chain ends in the
-old issue `P`, and a host with the memory refuses with `registry-chain-cut`. The repair is two
-comments, in this order:
+Each text also names the way out by hand: when the owner confirms that the chain of today is
+right, the operator of the host removes the key `registry_chain_seen` from the state file that
+the text names, then runs the command again. There is no command for this on purpose.
 
-1. The root owner posts `/crew registry-from #<P> since=<comment id>` in the lost issue.
-   `<comment id>` is the id of the first comment of the lost issue that must count: usually
-   the id of the first comment that is left there. A maintainer cannot do this step.
-2. The owner or a maintainer posts `/crew registry-next #<lost issue>` again, as a new comment
-   in `P`. The old next-command is older than the new back pointer, so it does not count.
+A save of the state file keeps the memory safe against a stale copy of the state:
 
-After step 2 the log of the lost issue counts again from the `since=` comment on: a reject
-there rejects again. Two effects are real and are shown as registry notes:
+- The file did not change since the copy was loaded: the memory of the copy is written.
+- The file has no memory now, and it had one at the load: the operator removed the key. It
+  stays removed, and the next read stores a chain.
+- Another process wrote a memory meanwhile: the longer chain stays when one is the start of
+  the other. Else the chain of the file stays.
 
-- `P` is now frozen at the new next-command, not at the old one. The comments of `P` between
-  the two were not read before the cut, and they count now. This includes what hosts without
-  the memory posted in `P` while the chain was cut. Look at these comments before step 2, and
-  delete a comment that must not count.
-- A back pointer without `since=` in step 1 makes the lost issue count only from that new
-  comment on: its older log is left out. A host with the memory refuses that chain (a higher
-  lower bound) and names the `since=` to post. A reader without the memory accepts it. Use
-  `since=`.
+A command of the owner keeps no state file, so it has no memory: the owner reads the chain of
+today and can repair it. A new agent host and a host that lost its state file have no memory
+either. A crewboard older than the chain memory drops the key when it saves the state file.
 
-**A next-command typed by hand** needs the back pointer in its target first, and it should
-name a fresh issue. `crewboard registry-move` does both; prefer it.
+**An issue that the chain does not reach.** `crewboard registry-move` looks at each issue with
+the label `crew:registry` that is not in the chain and holds a valid back pointer to an issue
+of the chain:
+
+- It holds only the back pointer: it never held a part of the log (the left-over of a run that
+  failed, or of a move that lost a race). An open one that points to the current issue is
+  taken for the move. Any other is ignored.
+- It holds more: it may be a registry issue that the chain lost, or an issue that never was in
+  the chain. The move is refused with `registry-chain-cut` before it makes anything: a new
+  issue next to a lost one would leave the log of the lost one out for ever. The text tells
+  the owner to read the comments of the issue before any repair. If it was the registry, the
+  owner repairs the chain (a host with the memory names the exact comments). If not, the owner
+  removes the label. The move stays blocked while the issue has the label.
+
+The check reads the back pointer, not the title and not the open state.
+
+**Link commands typed by hand** are for a repair. `crewboard registry-move` makes a fresh issue
+and posts both commands in the right order; prefer it.
+
+**`init`.** The registry issue of `init` is the issue with the label and the title that has
+the lowest number, in any state. A closed first issue stays the first issue, with a report
+line: an open later issue of the chain as `registry_issue` would be read from its first
+comment on, without its back pointer.
 
 **Versions.** A crewboard older than this rule does not follow the chain: it reads and posts in
 the first issue only, and the readers of the chain ignore its posts after the move. Update
 crewboard on every host before the move ([Upgrade](../../guides/upgrade.md)).
-
-**Cost.** Every read of the registry reads every issue of the chain. A frozen issue with 2500
-comments costs 25 requests for each read. An owner command of the CLI reads the chain twice.
-
-See [registry/chain.rs](../../../src/registry/chain.rs) and `read_registry` in
-[ctx/mod.rs](../../../src/ctx/mod.rs).
 
 ### Lifecycle
 
@@ -559,7 +566,7 @@ See [registry/chain.rs](../../../src/registry/chain.rs) and `read_registry` in
 | `/crew approve <name> [role=dev\|coordinator] [key=<fingerprint>] [item=<id>] [login=<account>]` | owner, as an owner comment in the registry issue | crewboard sets `State = approved`, sets Role, adds the name as an option of the `Agent` field. Key and account are frozen. `crewboard approve` writes `key=`, `item=` and `login=`; an approval without `login=` binds the account of the join. On a board with `crew_login` a join of the owner's account is not approved (`approve-owner-account`). |
 | `/crew reject <name>` | owner, as an owner comment in the registry issue | The registry marks the agent rejected. Its trust ends: crewboard no longer delivers its messages (security event `unknown-sender`, see [Signature](messages.md#signature)), `approve` refuses it (`agent-rejected`), and a later join or approval of that name is ignored. crewboard does not change the item `State`. `status` shows the agent as `REJECTED` (text) and `"rejected": true` (`--json`). |
 | `/crew maintainer add <login> id=<user id>`, `/crew maintainer remove <login> id=<user id>` | root owner only, as an owner comment in the registry issue | The add puts a person into the maintainer group. The remove ends the power of the person at the time of the comment. Only a comment of the root owner that nobody else edited counts; the same comment of anybody else is a registry note. `crewboard maintainer add` reads the user id and posts it. `crewboard maintainer remove` copies the pinned id into the remove comment and appends `until=<time of the remove>` to the add comment; only `maintainer remove` writes `until=` ([Maintainers](security-details.md#maintainers)). The item fields do not change. |
-| `/crew registry-next #<n>`, `/crew registry-from #<prev> [since=<comment id>]` | owner, as owner comments: the first in the current registry issue, the second in the next one | The registry log goes on in the issue `<n>` of the main repo, from its `registry-from` comment on, and the current issue is frozen at the `registry-next` comment ([Registry chain](#registry-chain)). `crewboard registry-move` makes the issue and posts both. No item field changes. |
+| `/crew registry-next #<n> [at=<comment id>]`, `/crew registry-from #<prev> [since=<comment id>]` | root owner only, as owner comments: the first in the current registry issue, the second in the next one | The registry log goes on in the issue `<n>` of the main repo, from its lower bound on, and the current issue is frozen ([Registry chain](#registry-chain)). `crewboard registry-move` makes the issue and posts both. No item field changes. |
 | `start` | agent | `approved` or `paused` -> `active`. Starts heartbeats. |
 | take a ticket | agent (dev) | Writes no State. The agent must be `active`: `agent-paused` for a paused agent, `agent-not-active` for every other State (the message names `crewboard start`). Doing = ticket. Refused with `take-agent-busy` while another ticket of the agent is In Progress, whatever the State is ([Status flow and writers](tickets.md#status-flow-and-writers)). |
 | `done` / `block` / `ask` | agent (dev) | Write no State. Doing is set to `idle` only when the agent has no other In Progress ticket. `Doing` is a display text. |

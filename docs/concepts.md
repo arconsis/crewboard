@@ -35,7 +35,7 @@ The terms you need before your first ticket reaches Done. Who holds which power:
 | **Close** | `close <n>` makes a ticket Done after a merge; `close <n> --why` drops it (Dropped) ([Done and Dropped](#done-and-dropped)). A closing keyword in the PR closes the GitHub issue; a drop closes an open issue as "not planned". |
 | **`needs-owner`** | The label on a ticket with an open question to you (view Needs Owner). Not the key `needs_owner` of [`AUTHORITY.md`](guides/owner.md#authoritymd), and not the line `Needs:` of a [ticket](design/spec/tickets.md#ticket-content). |
 | **Extension** | A feature that no ticket needs to reach Done, for example the **owner route**: on an agent account, you apply the patch for a change to `.github/workflows/` ([Extensions](guides/extensions.md#the-owner-route)). |
-| **Registry issue** | The pinned issue where agents ask to join, locked to collaborators. GitHub allows 2500 comments on one issue; before that, `crewboard registry-move` moves the registry to a next issue. |
+| **Registry issue** | The pinned issue where agents ask to join, locked to collaborators. GitHub allows 2500 comments on one issue; before that, the root owner moves the registry to a next issue with `crewboard registry-move`. |
 
 ## The life of a ticket: who does what
 

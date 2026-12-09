@@ -499,7 +499,7 @@ impl BoardConfig {
             )
         } else {
             format!(
-                "{at} has {comments} comments; GitHub allows {}, and the last {} are kept for the move. Nothing was posted. The owner or a maintainer moves the registry to a new issue: `crewboard registry-move`",
+                "{at} has {comments} comments; GitHub allows {}, and the last {} are kept for the move. Nothing was posted. The root owner moves the registry to a new issue: `crewboard registry-move`",
                 limits.full,
                 limits.full - limits.reserve
             )
@@ -536,7 +536,7 @@ impl BoardConfig {
         let cur = chain.current()?;
         (cur.comments >= chain.limits.warn).then(|| {
             format!(
-                "the registry issue {}#{} has {} of {} comments; the owner or a maintainer moves the registry to a new issue: `crewboard registry-move`",
+                "the registry issue {}#{} has {} of {} comments; the root owner moves the registry to a new issue: `crewboard registry-move`",
                 self.main_repo(),
                 cur.issue,
                 cur.comments,

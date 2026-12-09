@@ -35,47 +35,99 @@ pub(super) fn liveness_event(ac: &AgentCtx, kind: &str, body: String) -> Event {
     }
 }
 
+/// What the chain says about a comment after its post.
+enum AfterPost {
+    Counts,
+    /// The issue is frozen before the comment: a move came in between.
+    Frozen,
+    /// The issue of the comment is not in the chain any more.
+    Gone,
+    /// The chain could not be read again.
+    Unknown(String),
+}
+
 /// Post an owner command (a comment without a header) to the current registry issue
 /// ([`BoardConfig::registry_post`]: an error before a registry read, a refusal in the reserve).
 /// Returns `(comment id, url, created_at)`.
 ///
 /// A move of the registry can come between the read of this command and its post: the comment
 /// is then in an issue that is frozen before it, and it counts for nothing. So the chain is
-/// read again after the post. A comment that does not count is posted once more in the issue
-/// that is current now, with one line in the output. A second one that does not count is an
-/// error that names both comments.
+/// read again after the post.
+///
+/// - The comment counts: done.
+/// - The issue is frozen before the comment: the command is posted once more in the issue that
+///   is current now, with one line in the output, and the first comment is deleted, so no
+///   stale owner command stays in a frozen issue. A second comment that does not count is an
+///   error that names both comments.
+/// - The issue of the comment is not in the chain any more: an error that says so.
+/// - The chain cannot be read again: a warning that names the comment, and the command goes
+///   on. The comment is posted, and what the caller does after it (the `until=` of a
+///   maintainer remove) must not be lost because of a read.
 pub(super) fn post_owner_command(ctx: &Ctx, text: &str) -> CbResult<(u64, String, Option<i64>)> {
     let (main, client) = (ctx.main_repo(), ctx.client());
     let post = |issue: u64| {
         crate::feed::post_comment_at(client, main, issue, text)
             .map_err(|e| ctx.cfg.registry_post_error(issue, e))
     };
-    let reread = || {
-        crate::ctx::read_registry(
+    let after = |issue: u64, id: u64| {
+        let read = crate::ctx::read_registry(
             client,
             &ctx.cfg,
             &mut crate::state::PollState::default(),
             None,
-        )
-        .map(|_| ())
+        );
+        match (read, ctx.cfg.registry_chain.get()) {
+            (Err(e), _) => AfterPost::Unknown(e.to_string()),
+            (Ok(_), Some(c)) if c.link(issue).is_none() => AfterPost::Gone,
+            (Ok(_), _) if ctx.cfg.registry_unread(main, issue, id) => AfterPost::Frozen,
+            (Ok(_), _) => AfterPost::Counts,
+        }
+    };
+    let unknown = |issue: u64, id: u64, e: &str| {
+        eprintln!(
+            "warning: the comment {id} is posted in {main}#{issue}, but the registry could not be read again after the post ({e}). If the registry moved at that moment, the comment does not count: check `crewboard status`, and run the command again if a registry note names the comment"
+        );
+    };
+    let gone = |issue: u64, id: u64| {
+        crate::error::CbError::config(format!(
+            "the comment {id} is posted in {main}#{issue}, but #{issue} is not an issue of the registry chain any more, so the comment does not count. `crewboard status` shows the chain and its notes. Run the command again when the chain is right"
+        ))
     };
     let first_issue = ctx.cfg.registry_post()?;
     let first = post(first_issue)?;
-    reread()?;
-    if !ctx.cfg.registry_unread(main, first_issue, first.0) {
-        return Ok(first);
+    match after(first_issue, first.0) {
+        AfterPost::Counts => return Ok(first),
+        AfterPost::Unknown(e) => {
+            unknown(first_issue, first.0, &e);
+            return Ok(first);
+        }
+        AfterPost::Gone => return Err(gone(first_issue, first.0)),
+        AfterPost::Frozen => {}
     }
     let second_issue = ctx.cfg.registry_post()?;
     let second = post(second_issue)?;
-    reread()?;
-    if ctx.cfg.registry_unread(main, second_issue, second.0) {
-        return Err(crate::error::CbError::config(format!(
-            "the registry moved twice while this command ran: the comment {} in {main}#{first_issue} and the comment {} in #{second_issue} do not count. Run the command again",
-            first.0, second.0
-        )));
+    let remove_first = || {
+        if let Err(e) = crate::feed::delete_comment(client, main, first.0) {
+            println!(
+                "the stale comment {} in #{first_issue} could NOT be deleted ({e}). Delete it yourself: it does not count, but nobody should read it as a command",
+                first.0
+            );
+        }
+    };
+    match after(second_issue, second.0) {
+        AfterPost::Counts => {}
+        AfterPost::Unknown(e) => unknown(second_issue, second.0, &e),
+        AfterPost::Gone => return Err(gone(second_issue, second.0)),
+        AfterPost::Frozen => {
+            return Err(crate::error::CbError::config(format!(
+                "the registry moved twice while this command ran: the comment {} in {main}#{first_issue} and the comment {} in #{second_issue} do not count. Delete both comments, then run the command again",
+                first.0, second.0
+            )));
+        }
     }
+    remove_first();
     println!(
-        "the registry moved to #{second_issue} while this command ran: the comment {} in #{first_issue} does not count, and the command was posted again in #{second_issue}",
+        "the registry moved to #{second_issue} while this command ran: the comment {} in #{first_issue} did not count and is deleted, and the command was posted again in #{second_issue}",
         first.0
     );
     Ok(second)

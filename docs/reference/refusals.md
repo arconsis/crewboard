@@ -60,7 +60,7 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `owner-token-in-agent-dir` | An agent dir has no token of its own, so crewboard would use the owner's login. |
 | `owner-command-not-owner` | An owner command was run with a token that is not the root owner's or a maintainer's. |
 | `coordinator-needs-root-owner` | Only the root owner (`owner_id`, else `owner_login`) approves the coordinator role; another maintainer cannot. |
-| `maintainer-needs-root-owner` | Only the root owner (`owner_id`, else `owner_login`) adds or removes a maintainer. |
+| `maintainer-needs-root-owner` | Only the root owner (`owner_id`, else `owner_login`) adds or removes a maintainer and moves the registry to a new issue. |
 | `owner-id-mismatch` | The token has the login of the root owner, but another GitHub user id than the pinned `owner_id`. |
 | `owner-id-unreadable` | The board pins the user id of the root owner (`owner_id`), and GitHub names no user id for the token. |
 | `maintainer-login-refused` | The login cannot be a maintainer: it is unknown, not a user, the root owner, the shared agent account, the account of an agent, or a maintainer already. |

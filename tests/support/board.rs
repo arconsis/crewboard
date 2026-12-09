@@ -239,6 +239,12 @@ struct State {
     before_post: Vec<(u64, Vec<(u64, String)>)>,
     /// Every `PATCH` of a comment answers 500 and changes nothing.
     fail_comment_patch: bool,
+    /// `(issue, comment)`: the comment is deleted just before the next comment that the CLI
+    /// posts in `issue`.
+    delete_before_post: Vec<(u64, u64)>,
+    /// After the next comment that the CLI posts, every list of the comments of an issue
+    /// answers 500 (`.0`: armed, `.1`: failing now).
+    fail_lists_after_post: (bool, bool),
 }
 
 /// GitHub's limit of options per single-select field, and its error text (seen on the sandbox
@@ -362,6 +368,8 @@ fn new_state(base: &str) -> State {
         comment_limit: None,
         before_post: Vec::new(),
         fail_comment_patch: false,
+        delete_before_post: Vec::new(),
+        fail_lists_after_post: (false, false),
     }
 }
 
@@ -1105,6 +1113,22 @@ impl FakeBoard {
         ));
     }
 
+    /// The comment `comment` is deleted just before the next comment that the CLI posts in
+    /// `issue` (somebody with Write access was faster).
+    pub fn delete_before_next_post(&self, issue: u64, comment: u64) {
+        self.st
+            .lock()
+            .unwrap()
+            .delete_before_post
+            .push((issue, comment));
+    }
+
+    /// After the next comment that the CLI posts, every list of the comments of an issue
+    /// answers 500.
+    pub fn fail_comment_lists_after_next_post(&self) {
+        self.st.lock().unwrap().fail_lists_after_post = (true, false);
+    }
+
     /// The body of the issue `number` of the main repo.
     pub fn issue_body(&self, number: u64) -> String {
         let st = self.st.lock().unwrap();
@@ -1754,6 +1778,9 @@ fn comment_json(st: &State, c: &Comment) -> Value {
 /// ([`FakeBoard::flood_comments`]) names a next page on every page: the comments on the first,
 /// none after it.
 fn get_issue_comments(st: &State, repo: &str, num: &str, query: &str) -> Resp {
+    if st.fail_lists_after_post.1 {
+        return Resp::json(500, r#"{"message":"Server Error"}"#);
+    }
     let n: u64 = num.parse().unwrap_or(0);
     let page: u64 = query
         .split('&')
@@ -1789,6 +1816,14 @@ fn post_issue_comment(st: &mut State, repo: &str, num: &str, body: &str) -> Resp
     let Some(text) = text else {
         return Resp::json(422, r#"{"message":"Validation Failed"}"#);
     };
+    if let Some(i) = st
+        .delete_before_post
+        .iter()
+        .position(|(issue, _)| *issue == n)
+    {
+        let (_, gone) = st.delete_before_post.remove(i);
+        st.comments.retain(|c| c.id != gone);
+    }
     if let Some(i) = st.before_post.iter().position(|(issue, _)| *issue == n) {
         let (_, others) = st.before_post.remove(i);
         let now = now_epoch();
@@ -1834,6 +1869,9 @@ fn post_issue_comment(st: &mut State, repo: &str, num: &str, body: &str) -> Resp
     st.next_comment += 1;
     let v = comment_json(st, &c);
     st.comments.push(c);
+    if st.fail_lists_after_post.0 {
+        st.fail_lists_after_post = (false, true);
+    }
     Resp::json(201, &v.to_string())
 }
 

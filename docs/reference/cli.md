@@ -1361,7 +1361,7 @@ Options:
 ```text
 Add, remove or list the maintainers of the board.
 
-Root owner: share the owner powers with more people. `add` posts `/crew maintainer add <login> id=<user id>` in the registry issue and pins the GitHub user id; `remove` posts `/crew maintainer remove`: the comments of the person from then on do not count, the past acts stay. Only the token of the root owner (`owner_login`) runs `add` and `remove` (`maintainer-needs-root-owner`). A maintainer may do every owner act but `init`, this command, the coordinator role and a merge of a trust-root path. `list` only reads.
+Root owner: share the owner powers with more people. `add` posts `/crew maintainer add <login> id=<user id>` in the registry issue and pins the GitHub user id; `remove` posts `/crew maintainer remove`: the comments of the person from then on do not count, the past acts stay. Only the token of the root owner (`owner_login`) runs `add` and `remove` (`maintainer-needs-root-owner`). A maintainer may do every owner act but `init`, this command, the coordinator role, `registry-move` and a merge of a trust-root path. `list` only reads.
 
 Usage: crewboard maintainer [OPTIONS] <COMMAND>
 
@@ -1440,7 +1440,7 @@ Options:
 ```text
 Move the registry to a new issue before the old one is full.
 
-Owner or a maintainer: GitHub refuses a comment on an issue with 2500 comments. This command makes the next registry issue in the main repo (label, title and lock as `init` does), posts `/crew registry-from #<old>` as its first comment, and posts `/crew registry-next #<n>` in the current registry issue. That comment freezes the current issue: every crewboard reads the new issue from then on, and later comments of the old issue are not read. Then it notes the move in the body of the old issue and moves the pin. `registry_issue` in `.crewboard.toml` does not change. Update crewboard on every host first: an older version does not follow the move. Below 2000 comments the command does nothing. `doctor`, `status` and `start` warn from 2000 comments on; from 2480 on every other registry post is refused (`registry-full`). The command closes and deletes nothing, and it is safe to run again after a failure.
+Root owner only: GitHub refuses a comment on an issue with 2500 comments. This command makes the next registry issue in the main repo (label, title and lock as `init` does), posts `/crew registry-from #<old>` as its first comment, and posts `/crew registry-next #<n>` in the current registry issue. That comment freezes the current issue: every crewboard reads the new issue from then on, and later comments of the old issue are not read. Then it notes the move in the body of the old issue and moves the pin. `registry_issue` in `.crewboard.toml` does not change. Update crewboard on every host first: an older version does not follow the move. Below 2000 comments the command does nothing. `doctor`, `status` and `start` warn from 2000 comments on; from 2480 on every other registry post is refused (`registry-full`). The command closes and deletes nothing, and it is safe to run again after a failure.
 
 Usage: crewboard registry-move [OPTIONS]
 
