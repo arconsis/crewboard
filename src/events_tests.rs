@@ -979,7 +979,7 @@ fn a_copy_of_a_valid_message_is_a_replayed_security_event_and_the_original_is_no
 }
 
 /// After a move of the registry (spec/board#registry-chain) a comment of the frozen issue after
-/// the move is no event of any kind. A comment inside the part that is read is an event as
+/// the move, and a comment of the next issue before its back pointer, are no event of any kind. A comment inside the part that is read is an event as
 /// before, and the next issue is a registry issue: an owner command there reaches every agent.
 #[test]
 fn a_comment_outside_the_read_part_of_a_registry_issue_is_skipped() {
@@ -1006,11 +1006,13 @@ fn a_comment_outside_the_read_part_of_a_registry_issue_is_skipped() {
             Link {
                 issue: 2,
                 comments: 9,
+                from: 0,
                 frozen_at: Some(50),
             },
             Link {
                 issue: 7,
                 comments: 1,
+                from: 49,
                 frozen_at: None,
             },
         ],
@@ -1018,6 +1020,11 @@ fn a_comment_outside_the_read_part_of_a_registry_issue_is_skipped() {
     });
     let moved = Classified::Skip(SkipReason::RegistryMoved);
     assert_eq!(classify(&reject(60, 2), &e), moved, "after the move");
+    assert_eq!(
+        classify(&reject(40, 7), &e),
+        moved,
+        "before the back pointer"
+    );
     // a foreign comment with a crew header there is no security event either
     let mut forged = join_comment(62, "codex@c", &generate_key().unwrap(), "PVTI_c");
     forged.author = "mallory".into();

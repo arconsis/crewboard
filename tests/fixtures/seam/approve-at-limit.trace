@@ -8,6 +8,7 @@ GET /users/fake-owner
 POST /graphql query organization doc=2858863472a25949 vars=[l,n]
 POST /graphql query node doc=9239b09d4cfebaf1 vars=[after,f,p] p=PVT_fake f=Agent
 POST /repos/fake-owner/fake-repo/issues/1/comments body=[body]
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
 GET /users/fake-owner
 POST /graphql query organization doc=2858863472a25949 vars=[l,n]
 POST /graphql mutation updateProjectV2Field doc=a91fa4004a1ae039 vars=[f,o] f=PVTF_Agent

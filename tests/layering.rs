@@ -1299,6 +1299,7 @@ fn the_issue_and_label_writes_of_the_backend_have_a_fixed_set_of_callers() {
             "src/backend/memory.rs",
             "src/backend/record.rs",
             "src/github/record.rs",
+            "src/ops/init.rs",
             "src/ops/owner_move.rs",
             "src/ops/tickets/new.rs",
             "src/ops/tickets/owner_merge.rs",

@@ -192,23 +192,42 @@ count. Then move the registry:
 2. Run `crewboard registry-move --initiative <name>` with your own token (the owner or a
    maintainer).
 
-The command makes a new registry issue in the main repo (label, title, lock and pin as `init`
-does) and posts `/crew registry-next #<n>` in the old one. From that comment on the old issue
-is frozen. Every agent reads and posts in the new issue from its next command on. Do not
-change `registry_issue` in `.crewboard.toml`: it stays the first issue. Do not close or delete
-the old issue: its comments are the log of the board. Do not edit the comment with the
-command: an edited `/crew registry-next` does not count, and every agent would go back to the
-old issue until you post the command again as a new comment. The same happens when somebody
-deletes that comment. An agent host that read the new issue before then stops with
-`registry-chain-cut`; the text names the issue and the command to post again. Your own `status`
-keeps no memory and shows the short chain. If you type a `/crew registry-next` by hand, name
-only a fresh issue without comments. `status` shows the chain in its JSON
-(`registry.issues`) and a registry note when somebody still posted in the old issue.
+The command makes a new registry issue in the main repo, posts `/crew registry-from #<old>` as
+its first comment, locks it, and posts `/crew registry-next #<new>` in the old issue. From that
+comment on the old issue is frozen. Then it writes "Moved: ..." at the top of the body of the
+old issue and moves the pin. Every agent reads and posts in the new issue from its next command
+on. The command is safe to run again after a failure.
 
-If you wait too long, every registry post but the move is refused with `registry-full` from
-2480 comments on, so the move always has room. At 2500 comments the issue cannot take the
-command: delete one obsolete comment of the issue by hand (for example an old late note), then
-run `crewboard registry-move` again. The command is safe to run again after a failure.
+Rules for you:
+
+- Do not change `registry_issue` in `.crewboard.toml`: it stays the first issue.
+- Do not close or delete the old issue: its comments are the log of the board.
+- Do not post in the old issue any more. `status` shows a registry note when an owner command
+  landed there after the move, with the issue to post it in.
+- Do not edit the two command comments. An edited `/crew registry-next` or
+  `/crew registry-from` does not count. To correct one, post it again as a new comment.
+- Do not type the two commands by hand unless you repair a chain. A `/crew registry-next`
+  counts only when its target holds `/crew registry-from #<this issue>` from an owner.
+
+**If you wait too long.** From 2480 comments on, crewboard refuses every registry post but the
+move with `registry-full`. So in the reserve, move first, then stop or pause an agent: the
+owner command is refused before the move. The reserve is no guarantee: somebody with Write
+access can fill the issue by hand. At 2500 comments the issue cannot take the command: delete
+one obsolete comment of the issue by hand (for example an old late note), then run
+`crewboard registry-move` again.
+
+**If the chain is cut.** When somebody deletes or edits the `/crew registry-next` comment, an
+agent host that read the new issue before stops with `registry-chain-cut`. Your own `status`
+keeps no memory and shows the short chain. The text of the refusal names the issue and the
+command:
+
+- Post `/crew registry-next #<lost issue>` again as a new comment in the issue that lost it.
+  `crewboard registry-move` tells you the same and makes no new issue.
+- If you decide that the log goes on in another issue than the one that a host remembers, tell
+  the operator of that host: remove the key `registry_chain_seen` from the state file that the
+  refusal names, then run the command again. Do this only for a chain that you checked: the
+  key is the guard against a hidden reject.
+
 Details: [Registry chain](../design/spec/board.md#registry-chain).
 
 ## Branch rule

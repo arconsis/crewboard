@@ -316,34 +316,61 @@ GitHub refuses a comment on an issue with 2500 comments. A registry issue that i
 `join`, `approve` and every other registry post. So the registry can go on in a next issue.
 
 **The first issue.** `registry_issue` in `.crewboard.toml` is the first registry issue for ever.
-It is an identity key ([Board config refresh](agents.md#board-config-refresh)): a move does not change it, and
-an agent still refuses a config that names another registry issue. The protocol version does
-not change.
+It is an identity key ([Board config refresh](agents.md#board-config-refresh)): a move does not
+change it, and an agent still refuses a config that names another registry issue. The protocol
+version does not change.
 
-**The next-command.** The owner command `/crew registry-next #<n>` in a registry issue names
-the next registry issue: the issue `<n>` of the main repo. It counts like every other owner
-command: a headerless comment of the root owner or of a maintainer inside its stretch
-([Maintainers](security-details.md#maintainers)). One rule is stricter: a next-command that was
-edited does not count, also when only its author edited it. A comment id says when a comment
-was created, not when it got its text. An earlier comment that is edited into a next-command
-would freeze the issue at that earlier comment, and every later comment of the issue would
-stop counting. To correct a command, post it again as a new comment. The first valid
-next-command of an issue counts. A later one in the same issue is ignored. A command that
-names its own issue or an earlier issue of the chain (a cycle) is ignored. Each ignored
-command is a registry note in `status`.
+**Two owner commands make one link.** Both count like every other owner command: a headerless
+comment of the root owner or of a maintainer inside its stretch
+([Maintainers](security-details.md#maintainers)). One rule is stricter for both: a comment
+that was edited does not count, also when only its author edited it.
 
-**Readers.** A reader starts at the first issue. An issue with a valid next-command is frozen
-at that comment: a comment of that issue with a larger comment id counts for nothing (no
-join, no owner command, no marker, no event). The reader then reads the next issue in the
-same way. The registry log is the comments that count, of every issue of the chain, replayed in
-the order of the comment ids. GitHub comment ids rise with time across all issues, so the order
-is the order in time, and a trust span
+- `/crew registry-next #<n>` in a registry issue `P` is the next-command: the log goes on in
+  the issue `<n>` of the main repo, and `P` is frozen at this comment.
+- `/crew registry-from #<P>` in the issue `<n>` is the back pointer: this issue goes on the log
+  of `P`, and it counts from this comment on.
+
+A next-command counts only when its target holds a valid back pointer to the issue of the
+next-command. The owner who writes the back pointer is judged with the maintainer group of the
+log up to and including `P`. The first valid back pointer of the target is its lower bound:
+every comment of the target with a smaller comment id counts for nothing. So a target that
+holds an old log (the registry of another initiative of the same repo, an abandoned registry)
+brings nothing of it into this board: no maintainer, no approval, no reject. A back pointer
+that names another issue than `P` is no back pointer for this link.
+
+Why the edit rule: a comment id says when a comment was created, not when it got its text. An
+earlier comment that is edited into a next-command would freeze the issue at that earlier
+comment, and every later comment of the issue would stop counting. To correct a command, post
+it again as a new comment.
+
+**Which next-command wins.** The first next-command of an issue that counts. These do not
+count, each with a registry note in `status` that says why:
+
+- an edited one;
+- one that names its own issue or an earlier issue of the chain (a cycle);
+- one whose target holds no valid back pointer;
+- one whose target is not there (HTTP 404);
+- every one after the first that counts.
+
+A later next-command of the same issue is still looked at when an earlier one does not count.
+A target that cannot be read for another reason (the network, an error of the server) is an
+error of the whole read: an issue that cannot be read for a moment is never taken as an issue
+that is not there. A read that returns a comment of another issue is an error too.
+
+**Readers.** A reader starts at the first issue. An issue with a next-command that counts is
+frozen at that comment: a comment of that issue with a larger comment id counts for nothing (no
+join, no owner command, no marker, no event). The reader then reads the next issue from its
+back pointer on, in the same way. The registry log is the comments that count, of every issue
+of the chain, replayed in the order of the comment ids. GitHub comment ids rise with time across
+all issues, so the order is the order in time, and a trust span
 ([Trust at signing time](identity.md#trust-at-signing-time)) covers a comment by its id as
-before. A comment that was put into the next issue before the move counts at the place of its
-id. `status` shows how many comments of an issue are not read, as a
-registry note (`registry #<n>: <k> comment(s) after the move to #<m> (comment <id>) are not
-read`), and the chain in `--json` (`registry.issues`). A next issue that cannot be read is
-an error of every command that reads the registry: nothing falls back to the issue before it.
+before. `status` shows what is not read as registry notes, and the chain in `--json`
+(`registry.issues`):
+
+- `registry #<n>: <k> comment(s) after the move to #<m> (comment <id>) are not read`;
+- `registry #<n>: <k> comment(s) before its `/crew registry-from` (comment <id>) are not read`;
+- `<k> owner command(s) in #<n> after the move do not count; post them in #<current>`, when
+  the comments after the move hold `/crew` commands of an owner.
 
 **Writers.** Every post to the registry goes to the last issue of the chain: joins, owner
 commands, markers, late notes, reports and acks. An ack of an owner command of a frozen issue
@@ -351,12 +378,34 @@ is in the current issue and names the frozen issue in its `re`. `say` to any reg
 of the chain posts in the current one. A command must read the registry before it posts
 there; crewboard never takes the first issue as a fallback.
 
-**The move.** `crewboard registry-move` does the move in one step, with the token of the owner
-or of a maintainer. It makes the next issue in the main repo (label `crew:registry`, the same
-title, locked, pinned when a pin slot is free), then posts the next-command in the current
-issue. A second run after a failure between the two steps finds the open issue with the label
-and the title that is not in the chain and has no comment, and posts the command. Below the warning count the
-command does nothing. It closes nothing and deletes nothing.
+A move can come between the read of a command and its post. An owner command of the CLI
+(`approve`, `pause`, `resume`, `stop`, `maintainer`, `agent profile set --agent`) reads the
+chain again after its post. When its comment is in an issue that is frozen before it, the CLI
+posts the same text once more in the issue that is current now and says so in one line. A
+second comment that does not count is an error that names both comments. A signed post of an
+agent has no such second read: a message that races a move is not read, and the agent sends
+it again.
+
+**The move.** `crewboard registry-move` does the move, with the token of the owner or of a
+maintainer, in this order:
+
+1. It looks at every issue of the main repo with the label `crew:registry` that is not in the
+   chain, open or closed, with any title (see "A lost issue" below).
+2. It makes the next issue (label `crew:registry`, the same title).
+3. It posts the back pointer `/crew registry-from #<current>` as the first comment there.
+4. It locks the new issue.
+5. It posts the next-command in the current issue, and reads the chain again: the chain must
+   now end in the new issue.
+6. Best effort, each with a report line: it writes "Moved: the registry goes on in #<n>.
+   Comments here no longer count." as the first line of the body of the old issue (the title
+   stays, because `init` finds the first issue by it), unpins the old issue and pins the new
+   one.
+
+A second run after a failure takes the issue of the first run: an open issue with the label
+that holds the back pointer of the current issue and no comment after it. When the first run
+stopped before the back pointer, it is an open issue with the label and the title and no
+comment. Below the warning count the command does nothing. It closes nothing and deletes
+nothing.
 
 **The reserve.** The next-command needs one free comment. The comment count is known, because
 every read of the registry reads all comments of the current issue.
@@ -364,37 +413,54 @@ every read of the registry reads all comments of the current issue.
 | Comments in the current issue | Effect |
 |---|---|
 | 2000 or more | `doctor`, `status` and `start` print one warning line with the count and the command. |
-| 2480 or more | Every registry post but the next-command is refused with `registry-full`. The text names the count and `crewboard registry-move`. |
+| 2480 or more | crewboard refuses every registry post but the next-command with `registry-full`. The text names the count and `crewboard registry-move`. |
 | 2500 | The issue cannot take the next-command. `crewboard registry-move` is refused with `registry-full`: the owner deletes one obsolete comment of the issue by hand, then runs the command again. |
+
+The reserve is a rule of crewboard, not of GitHub. An account with Write access can post
+comments by hand or with another tool past 2480 and fill the issue. Then the last row
+applies: delete one comment by hand, then move. In the reserve, move the registry first and
+post a `stop` or a `pause` after it: the owner command is refused before the move.
 
 The refusal of GitHub itself for a registry post (HTTP 403, "Commenting is disabled on issues
 with more than 2500 comments") becomes the same refusal `registry-full`.
 
 **The memory of the chain.** Each agent host remembers the chain that its last read reached, in
-its state file (`registry_chain_seen`). A read whose chain no longer reaches an issue of the
+its state file (`registry_chain_seen`). A read whose chain does not reach every issue of the
 memory, in the same order, is refused with `registry-chain-cut`. So a next-command that
 somebody deleted or edited cannot hide the later log from that host: the later log may hold a
-reject or a maintainer remove. The text names the issue whose next-command is gone and the
-issue that it named. The repair is the owner's: post `/crew registry-next #<n>` with the lost
-issue again, as a new comment in the issue that lost it. The comments of both issues then count
-again. A longer chain (a move) updates the memory, and a read without a memory stores the chain
-that it finds. A command of the owner keeps no state file, so it has no memory: the owner
-reads the short log and can repair it, and a new agent host or a host that lost its state file
-has no memory either. While a chain is cut, `crewboard registry-move` does not make a new
-issue next to the lost one: an open issue with the label and the title that has comments and
-that the chain does not reach is refused with `registry-chain-cut`, and the text says the same
-repair.
+reject or a maintainer remove. A longer chain (a move) updates the memory, and a read without
+a memory stores the chain that it finds. The text of the refusal names the issue whose
+next-command is gone and the issue that it named:
 
-**A next-command typed by hand** must name a fresh issue without comments. A comment that is in
-the next issue before the move counts at the place of its comment id.
-`crewboard registry-move` makes such an issue; prefer it.
+- The chain now ends there: the owner posts `/crew registry-next #<n>` with the lost issue
+  again, as a new comment in the issue that lost it. The lost issue keeps its back pointer, so
+  the command counts, and the comments of both issues count again.
+- The chain now goes on in another issue: either the owner posts the lost command again (when
+  the lost issue is the right registry), or the owner confirms that the other issue is right
+  and the operator of the host removes the key `registry_chain_seen` from the state file that
+  the text names, then runs the command again. There is no command for this on purpose.
+
+A command of the owner keeps no state file, so it has no memory: the owner reads the short log
+and can repair it. A new agent host and a host that lost its state file have no memory either.
+A crewboard older than the chain memory drops the key when it saves the state file.
+
+**A lost issue.** `crewboard registry-move` does not make a new issue next to a registry issue
+that the chain lost. An issue with the label `crew:registry` that is not in the chain and holds
+a valid back pointer to an issue of the chain is such an issue, unless it is the open left-over
+of an earlier run (step 1 of the move). The move is refused with `registry-chain-cut` before
+it makes anything, and the text says the repair: post the next-command to it again, or remove
+the label when the issue must not be the registry. The check reads the back pointer, not the
+title and not the open state.
+
+**A next-command typed by hand** needs the back pointer in its target first, and it should
+name a fresh issue. `crewboard registry-move` does both; prefer it.
 
 **Versions.** A crewboard older than this rule does not follow the chain: it reads and posts in
 the first issue only, and the readers of the chain ignore its posts after the move. Update
 crewboard on every host before the move ([Upgrade](../../guides/upgrade.md)).
 
 **Cost.** Every read of the registry reads every issue of the chain. A frozen issue with 2500
-comments costs 25 requests for each read.
+comments costs 25 requests for each read. An owner command of the CLI reads the chain twice.
 
 See [registry/chain.rs](../../../src/registry/chain.rs) and `read_registry` in
 [ctx/mod.rs](../../../src/ctx/mod.rs).
@@ -422,7 +488,7 @@ See [registry/chain.rs](../../../src/registry/chain.rs) and `read_registry` in
 | `/crew approve <name> [role=dev\|coordinator] [key=<fingerprint>] [item=<id>] [login=<account>]` | owner, as an owner comment in the registry issue | crewboard sets `State = approved`, sets Role, adds the name as an option of the `Agent` field. Key and account are frozen. `crewboard approve` writes `key=`, `item=` and `login=`; an approval without `login=` binds the account of the join. On a board with `crew_login` a join of the owner's account is not approved (`approve-owner-account`). |
 | `/crew reject <name>` | owner, as an owner comment in the registry issue | The registry marks the agent rejected. Its trust ends: crewboard no longer delivers its messages (security event `unknown-sender`, see [Signature](messages.md#signature)), `approve` refuses it (`agent-rejected`), and a later join or approval of that name is ignored. crewboard does not change the item `State`. `status` shows the agent as `REJECTED` (text) and `"rejected": true` (`--json`). |
 | `/crew maintainer add <login> id=<user id>`, `/crew maintainer remove <login> id=<user id>` | root owner only, as an owner comment in the registry issue | The add puts a person into the maintainer group. The remove ends the power of the person at the time of the comment. Only a comment of the root owner that nobody else edited counts; the same comment of anybody else is a registry note. `crewboard maintainer add` reads the user id and posts it. `crewboard maintainer remove` copies the pinned id into the remove comment and appends `until=<time of the remove>` to the add comment; only `maintainer remove` writes `until=` ([Maintainers](security-details.md#maintainers)). The item fields do not change. |
-| `/crew registry-next #<n>` | owner, as an owner comment in the current registry issue | The registry log goes on in the issue `<n>` of the main repo, and this issue is frozen at the comment ([Registry chain](#registry-chain)). `crewboard registry-move` makes the issue and posts the command. No item field changes. |
+| `/crew registry-next #<n>`, `/crew registry-from #<prev>` | owner, as owner comments: the first in the current registry issue, the second in the next one | The registry log goes on in the issue `<n>` of the main repo, from its `registry-from` comment on, and the current issue is frozen at the `registry-next` comment ([Registry chain](#registry-chain)). `crewboard registry-move` makes the issue and posts both. No item field changes. |
 | `start` | agent | `approved` or `paused` -> `active`. Starts heartbeats. |
 | take a ticket | agent (dev) | Writes no State. The agent must be `active`: `agent-paused` for a paused agent, `agent-not-active` for every other State (the message names `crewboard start`). Doing = ticket. Refused with `take-agent-busy` while another ticket of the agent is In Progress, whatever the State is ([Status flow and writers](tickets.md#status-flow-and-writers)). |
 | `done` / `block` / `ask` | agent (dev) | Write no State. Doing is set to `idle` only when the agent has no other In Progress ticket. `Doing` is a display text. |

@@ -116,7 +116,12 @@ fn the_owner_moves_the_registry_and_readers_and_writers_follow() {
     let v = status_json(&fake, d, NEAR);
     assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY, NEXT]));
     assert_eq!(v["registry"]["current"], NEXT);
-    assert_eq!(v["registry"]["comments"], 0);
+    // (the one comment of the new issue is its back pointer)
+    assert_eq!(
+        bodies(&fake, NEXT),
+        [format!("/crew registry-from #{REGISTRY}")]
+    );
+    assert_eq!(v["registry"]["comments"], 1);
     assert_eq!(v["registry"]["warning"], Value::Null);
     // a second run does nothing: no second issue, no second command
     let o = ok(owner(&fake, d, NEAR, &["registry-move"]));
@@ -135,7 +140,7 @@ fn the_owner_moves_the_registry_and_readers_and_writers_follow() {
         5,
         "nothing in the frozen issue"
     );
-    assert_eq!(fake.comments_of(NEXT).len(), 1);
+    assert_eq!(fake.comments_of(NEXT).len(), 2);
     // an owner command goes to the current issue; the agent applies it and acks it there, once
     ok(owner(&fake, d, NEAR, &["pause", "--agent", &b.name]));
     assert_eq!(
@@ -187,7 +192,10 @@ fn a_comment_in_the_frozen_issue_counts_for_nothing_and_status_says_how_many() {
     assert!(
         notes.contains(&format!(
             "registry #{REGISTRY}: 1 comment(s) after the move to #{NEXT}"
-        )) && notes.contains("are not read"),
+        )) && notes.contains("are not read")
+            && notes.contains(&format!(
+                "1 owner command(s) in #{REGISTRY} after the move do not count; post them in #{NEXT}"
+            )),
         "{notes}"
     );
     // and it is no event for an agent
@@ -210,6 +218,8 @@ fn a_next_command_of_an_account_that_is_no_owner_moves_nothing() {
     let dir = fake.owner_dir();
     let d = dir.path();
     let t = crewboard::clock::now_epoch() - 20;
+    // the issue 77 points back, so only the author of the next-command is wrong
+    fake.owner_comment(77, &format!("/crew registry-from #{REGISTRY}"));
     fake.comment_at(REGISTRY, "dev-x", "/crew registry-next #77", t, t);
     let v = status_json(&fake, d, NEAR);
     assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY]));
@@ -217,6 +227,7 @@ fn a_next_command_of_an_account_that_is_no_owner_moves_nothing() {
     ok(say(&fake, &b, NEAR, REGISTRY, "still here"));
     assert_eq!(fake.comments_of(REGISTRY).len(), 6);
     // control: the same text by the owner moves the registry
+    fake.owner_comment(NEXT, &format!("/crew registry-from #{REGISTRY}"));
     fake.owner_comment(REGISTRY, &format!("/crew registry-next #{NEXT}"));
     let v = status_json(&fake, d, NEAR);
     assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY, NEXT]));
@@ -273,7 +284,11 @@ fn in_the_reserve_every_registry_post_but_the_move_is_refused() {
     ok(say(&fake, &b, reserve, REGISTRY, "a note"));
     // (the number of the new issue: `doctor --setup` made an issue of its own before)
     let next = fake.issues_labelled("crew:registry")[0].0;
-    assert_eq!(fake.comments_of(next).len(), 1);
+    assert_eq!(
+        fake.comments_of(next).len(),
+        2,
+        "the back pointer and the note"
+    );
 }
 
 #[test]
@@ -446,10 +461,17 @@ fn a_deleted_next_command_is_refused_by_a_host_that_read_the_chain_until_the_own
     );
     assert!(
         o.stderr.contains(&format!(
-            "post `/crew registry-next #{NEXT}` again as a new comment"
+            "post `/crew registry-next #{NEXT}` as a new comment"
         )),
         "{}",
         o.all()
+    );
+    // the guard reads the back pointer, not the title or the state: an account with Write that
+    // closes and renames the lost issue does not get a new issue made next to it
+    fake.close_and_rename(NEXT, "old stuff");
+    refused(
+        owner(&fake, d, NEAR, &["registry-move"]),
+        "registry-chain-cut",
     );
     assert_eq!(
         fake.issues_labelled("crew:registry").len(),
@@ -463,7 +485,10 @@ fn a_deleted_next_command_is_refused_by_a_host_that_read_the_chain_until_the_own
     assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY, NEXT]));
     ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
     ok(say(&fake, &b, NEAR, REGISTRY, "a note"));
-    assert_eq!(bodies(&fake, NEXT).len(), 2, "the note is in the new issue");
+    assert!(
+        bodies(&fake, NEXT).last().unwrap().contains("a note"),
+        "the note is in the new issue"
+    );
 }
 
 /// An edited next-command never counts, so an edit by its author cuts the chain like a
@@ -495,4 +520,185 @@ fn an_edited_next_command_cuts_the_chain_and_a_new_comment_repairs_it() {
     );
     fake.owner_comment_now(REGISTRY, &format!("/crew registry-next #{NEXT}"));
     ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+}
+
+/// The next issue may hold an old log. Only the comments from the back pointer on count: a
+/// reject of the root owner from before it does nothing to this board. A target without a
+/// back pointer moves nothing.
+#[test]
+fn the_old_log_of_a_next_issue_counts_for_nothing_and_a_target_without_a_back_pointer_moves_nothing()
+ {
+    let (fake, _c, b) = crew();
+    let dir = fake.owner_dir();
+    let d = dir.path();
+    let rejected = |fake: &FakeBoard| {
+        let v = status_json(fake, d, NEAR);
+        let a = v["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == b.name.as_str())
+            .unwrap()
+            .clone();
+        (a["rejected"] == true, v)
+    };
+    // the issue 20 holds an old log of the root owner: a reject of the dev agent
+    fake.owner_comment(20, &format!("/crew reject {}", b.name));
+    // a next-command to it without a back pointer moves nothing, and status says why
+    let first = fake.owner_comment(REGISTRY, "/crew registry-next #20");
+    let (r, v) = rejected(&fake);
+    assert!(!r, "{v}");
+    assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY]));
+    assert!(
+        v["registry_notes"].to_string().contains(&format!(
+            "registry-next #20 (comment {first}) ignored: #20 holds no valid `/crew registry-from #{REGISTRY}`"
+        )),
+        "{v}"
+    );
+    ok(say(&fake, &b, NEAR, REGISTRY, "still the first issue"));
+    // with the back pointer the same next-command counts; the old reject before it does not
+    fake.owner_comment_now(20, &format!("/crew registry-from #{REGISTRY}"));
+    let (r, v) = rejected(&fake);
+    assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY, 20]));
+    assert!(!r, "the old log does not count: {v}");
+    assert!(
+        v["registry_notes"]
+            .to_string()
+            .contains("registry #20: 1 comment(s) before its `/crew registry-from`"),
+        "{v}"
+    );
+    // control: the same reject after the back pointer counts
+    fake.owner_comment_now(20, &format!("/crew reject {}", b.name));
+    assert!(rejected(&fake).0);
+}
+
+/// An owner command that races a move: the registry moves between the read of the command and
+/// its post. The comment is in the frozen issue after the move, so the command posts it again
+/// in the new issue and says so. The agent gets it once.
+#[test]
+fn an_owner_command_that_lands_after_a_move_is_posted_again_in_the_new_issue() {
+    let (fake, _c, b) = crew();
+    let dir = fake.owner_dir();
+    let d = dir.path();
+    let pause = format!("/crew pause {}", b.name);
+    // control: without a move the command is posted once, and nothing is said
+    let o = ok(owner(&fake, d, NEAR, &["resume", "--agent", &b.name]));
+    assert!(!o.stdout.contains("posted again"), "{}", o.all());
+    assert_eq!(fake.comments_of(REGISTRY).len(), 5);
+    // the move lands just before the post of the pause
+    fake.before_next_post(
+        REGISTRY,
+        &[
+            (30, &format!("/crew registry-from #{REGISTRY}")),
+            (REGISTRY, "/crew registry-next #30"),
+        ],
+    );
+    let o = ok(owner(&fake, d, NEAR, &["pause", "--agent", &b.name]));
+    assert!(
+        o.stdout
+            .contains("the registry moved to #30 while this command ran")
+            && o.stdout.contains("the command was posted again in #30"),
+        "{}",
+        o.all()
+    );
+    assert_eq!(
+        bodies(&fake, REGISTRY).last().unwrap(),
+        &pause,
+        "the lost one"
+    );
+    assert_eq!(
+        bodies(&fake, 30).last().unwrap(),
+        &pause,
+        "the one that counts"
+    );
+    // the agent applies the pause once
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    let acks = bodies(&fake, 30)
+        .iter()
+        .filter(|t| t.contains("applied: /crew pause"))
+        .count();
+    assert_eq!(acks, 1, "{:?}", bodies(&fake, 30));
+}
+
+/// After the move the old issue says in its body that it moved, and the pin is on the new one.
+#[test]
+fn the_old_issue_says_that_it_moved_and_the_pin_moves() {
+    let (fake, _c, _b) = crew();
+    let dir = fake.owner_dir();
+    let d = dir.path();
+    let title = format!("Crew registry - {INITIATIVE}");
+    fake.issue_titled(REGISTRY, &["crew:registry"], &title);
+    fake.pin(REGISTRY);
+    let o = ok(owner(&fake, d, NEAR, &["registry-move"]));
+    let next = fake
+        .issues_labelled("crew:registry")
+        .into_iter()
+        .map(|i| i.0)
+        .max()
+        .unwrap();
+    assert_eq!(
+        fake.issue_body(REGISTRY),
+        format!("Moved: the registry goes on in #{next}. Comments here no longer count.\n\n"),
+        "{}",
+        o.all()
+    );
+    assert_eq!(fake.pins(), [next], "{}", o.all());
+    assert!(
+        o.stdout
+            .contains(&format!("registry pin: #{REGISTRY} unpinned"))
+            && o.stdout.contains("registry pin: pinned"),
+        "{}",
+        o.all()
+    );
+    no_unhandled(&fake);
+}
+
+/// The chain goes another way than the one that a host remembers (the owner named another
+/// issue after a cut). The refusal names both ways out and the state file; without the key the
+/// host follows the chain of today.
+#[test]
+fn a_host_that_remembers_another_chain_is_told_both_ways_out_and_follows_after_the_key_is_removed()
+{
+    let (fake, _c, b) = crew();
+    let dir = fake.owner_dir();
+    let d = dir.path();
+    ok(owner(&fake, d, NEAR, &["registry-move"]));
+    let command = fake.comments_of(REGISTRY).last().unwrap().0;
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    // the next-command is deleted, and the owner names another issue
+    fake.delete_comment(command);
+    fake.owner_comment_now(40, &format!("/crew registry-from #{REGISTRY}"));
+    fake.owner_comment_now(REGISTRY, "/crew registry-next #40");
+    let o = refused(
+        run(&fake, &b.dir, NEAR, &["poll", "--quiet"]),
+        "registry-chain-cut",
+    );
+    let state = std::fs::read_dir(b.dir.join("state"))
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| p.extension().is_some_and(|x| x == "json"))
+        .expect("the state file of the agent");
+    assert!(
+        o.stderr.contains("the log now goes on in #40")
+            && o.stderr
+                .contains(&format!("If #{NEXT} is the right registry"))
+            && o.stderr.contains(&format!(
+                "removes the key `registry_chain_seen` from the state file {}",
+                state.display()
+            )),
+        "{}",
+        o.all()
+    );
+    // the operator removes the key: the host follows the chain of today
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&state).unwrap()).unwrap();
+    assert_eq!(
+        v["registry_chain_seen"],
+        serde_json::json!([REGISTRY, NEXT])
+    );
+    v.as_object_mut().unwrap().remove("registry_chain_seen");
+    std::fs::write(&state, v.to_string()).unwrap();
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&state).unwrap()).unwrap();
+    assert_eq!(v["registry_chain_seen"], serde_json::json!([REGISTRY, 40]));
 }

@@ -15,31 +15,42 @@ older crewboard reads and posts in the first registry issue only, and nobody rea
 after the move.
 
 - New owner command `crewboard registry-move`: it makes the next registry issue in the main
-  repo (label, title, lock and pin as `init` does) and posts the new owner command
-  `/crew registry-next #<n>` in the current registry issue. That comment freezes the old issue.
-  Every reader then reads the old issue up to that comment and goes on in the new issue, and
-  every registry post goes to the new issue. `registry_issue` in `.crewboard.toml` stays the
-  first issue: no config key and no protocol version changes. A next-command counts only from
-  the owner or a maintainer, like every owner command, and only when nobody edited it (also
-  not its author: an earlier comment that is edited into a next-command must not set the log
-  back). Comments in a frozen issue after the
-  move are not read; `status` shows their count as a registry note and the chain as
-  `registry.issues` in `--json`.
-- New refusal `registry-full`: from 2480 comments on, every registry post but the move is
-  refused, so the move always has room. At 2500 comments the text tells the owner to delete one
-  obsolete comment by hand and to run `registry-move` again. The refusal of GitHub for a full
-  issue (HTTP 403) on a registry post becomes the same refusal. Before, the raw error of GitHub
-  was all an agent got.
+  repo, posts the back pointer `/crew registry-from #<old>` as its first comment, locks it, and
+  posts `/crew registry-next #<new>` in the current registry issue. That comment freezes the old
+  issue. Then it writes "Moved: ..." at the top of the body of the old issue and moves the pin.
+  `registry_issue` in `.crewboard.toml` stays the first issue: no config key and no protocol
+  version changes. A second run after a failure goes on with the issue of the first run.
+- Two new owner commands make a link of the chain: `/crew registry-next #<n>` and
+  `/crew registry-from #<prev>`. Both count only from the owner or a maintainer, and only when
+  nobody edited them (also not the author: an earlier comment that is edited into a
+  next-command must not set the log back). A next-command counts only when its target holds
+  the back pointer, and the target counts only from the back pointer on: an old log in the
+  target brings nothing into the board.
+- Readers read each issue from its back pointer to its next-command. Comments outside that
+  part are not read; `status` shows their count as registry notes (also the owner commands
+  that landed in a frozen issue) and the chain as `registry.issues` in `--json`. Every
+  registry post goes to the last issue of the chain.
+- An owner command of the CLI reads the chain again after its post. When a move came in
+  between, it posts the command once more in the new issue and says so.
+- New refusal `registry-full`: from 2480 comments on, crewboard refuses every registry post
+  but the move. At 2500 comments the text tells the owner to delete one obsolete comment by
+  hand and to run `registry-move` again. The refusal of GitHub for a full issue (HTTP 403) on
+  a registry post becomes the same refusal. Before, the raw error of GitHub was all an agent
+  got. The reserve is a rule of crewboard: an account with Write access can still fill the
+  issue by hand.
 - New refusal `registry-chain-cut`: each agent host remembers the registry chain that it read
   (`registry_chain_seen` in its state file). When a `/crew registry-next` comment is deleted or
-  edited, a read on that host is refused and nothing is taken from the shorter log, which may
-  lack a reject. The owner posts the command again as a new comment. A command of the owner
-  keeps no memory, so the owner can always read and repair. `registry-move` gives the same
-  refusal when an issue with comments looks like a registry issue that the chain lost.
+  edited, a read on that host is refused and nothing is taken from the other log, which may
+  lack a reject. The owner posts the command again as a new comment; when the owner chose
+  another issue on purpose, the operator of the host removes the key from the state file that
+  the text names. A command of the owner keeps no memory, so the owner can always read and
+  repair. `registry-move` gives the same refusal for a registry issue that the chain lost
+  (found by its label and its back pointer, also when it is closed or renamed). An older
+  crewboard that saves the state file erases this memory.
 - `doctor`, `status` and `start` print one warning line from 2000 comments on, with the count
   and the command.
 - The state file of an agent keeps the comments of each later registry issue under
-  `poll.registry_more` (the first issue stays under `poll.registry`). An older crewboard ignores
+  the key `registry_more` (the first issue stays under `registry`). An older crewboard ignores
   the new key.
 
 ## v0.24.4 (2026-12-09)

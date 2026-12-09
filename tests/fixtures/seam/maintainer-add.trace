@@ -5,3 +5,4 @@ GET /repos/fake-owner/fake-repo/contents/AUTHORITY.md
 GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
 GET /users/maint-a
 POST /repos/fake-owner/fake-repo/issues/1/comments body=[body]
+GET /repos/fake-owner/fake-repo/issues/1/comments?per_page=100
