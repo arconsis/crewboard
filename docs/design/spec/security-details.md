@@ -498,6 +498,34 @@ from the owner (commands) or from the account of the agent (its signed markers).
 is ignored. The registry is read by comment id order. See
 [registry.rs](../../../src/registry.rs) and [Registry issue](board.md#registry-issue).
 
+**The registry chain.** The registry can go on in a next issue
+([Registry chain](board.md#registry-chain)). The pointer to the next issue is inside the trusted
+log: the owner command `/crew registry-next #<n>`, which counts only from the root owner or from
+a maintainer inside its stretch, and only when nobody edited it. So an agent account, or a
+person who is not an owner, cannot move the registry: its next-command is ignored like every
+other owner command of it. A comment in a frozen issue after the move counts for nothing. A
+comment that somebody put into the next issue before the move counts at the place of its
+comment id, by the rules of every registry comment; `crewboard registry-move` takes an issue of
+an earlier run only when it has no comment. The first issue stays
+the identity of the board (`registry_issue`), so a changed config cannot point an agent at
+another log.
+
+Three limits remain, and they are the limits of every owner command:
+
+- An account with Write access can edit or delete the next-command comment, and the owner can
+  edit it by mistake. The command then stops counting, every reader goes back to the frozen issue, and the log of the later issues
+  is not read until the owner posts the command again (also a reject or a maintainer remove
+  that was posted there). `status` then shows one registry issue only. This is the rule for
+  [edited owner comments](#edited-owner-comments) and for deleted comments, with a larger
+  effect. Keep the Write access of the repo tight.
+- A maintainer can post a next-command. It freezes the issue from that comment on, and the
+  maintainer chooses the next issue. It cannot set the log back: an edited next-command never
+  counts, so an earlier comment that is edited into one freezes nothing, and the later comments
+  of the root owner (a reject, a maintainer remove, a role change) still count. Add only
+  persons as maintainers that you trust with the registry.
+- A crewboard older than the chain reads the first issue only. After a move it does not see
+  later rejects. Update every host before the move.
+
 The registry is as safe as the GitHub accounts that can write to it. `init` locks the
 conversation of the registry issue, so only collaborators can comment. On a public repo without
 that lock, any GitHub user can post a join request: it shows in `status` and in `approve` with

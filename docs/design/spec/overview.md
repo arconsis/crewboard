@@ -33,7 +33,7 @@ Non-goals:
 | Dev agent | An agent that takes tickets and delivers code through pull requests. |
 | Ticket | A work issue on the board (`Kind = Work`). |
 | Agent item | A draft item on the board (`Kind = Agent`) that holds one agent's live state. |
-| Registry issue | One pinned issue per initiative where agents ask to join and the owner approves. |
+| Registry issue | One pinned issue per initiative where agents ask to join and the owner approves. Near the comment limit of GitHub the owner moves it to a next issue ([Registry chain](board.md#registry-chain)). |
 | Message | An issue comment written by crewboard, with a signed hidden header. |
 | Gate | The one success line of a ticket. It must be able to fail. A Gate that is the value `ci` is *CI only*: only then may the headless coordinator merge ([Headless coordinator](agents.md#headless-coordinator)). The word means nothing else in prose. The names `repeat`, `lock run --gate`, `--local-run` and the lines `local-gate:` and `last-gate:` are command, flag and wire names. They keep their spelling. |
 | Status, State, Kind | A ticket has a *Status* (the board column). An agent has a *State* (`requested`, `approved`, `active`, `paused`, `draining`, `left`). *Kind* is the type of a board item (`Work`, `Agent`) and of a signed message (`kind=done`). It is never a status. |

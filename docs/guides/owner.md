@@ -179,6 +179,34 @@ There is no command to bind a replacement item to the old identity. A board `Sta
 `stop --force`, or `/crew stop` alone does not end a trust span. Before deleting such an
 item, wait for the signed left marker or post `/crew reject <agent>`.
 
+## Move the registry before it is full
+
+GitHub refuses a comment on an issue with 2500 comments. The registry issue gets a comment for
+each join, approval, owner command, late note and report, so a busy crew reaches the limit.
+From 2000 comments on, `crewboard status`, `doctor` and `start` print one warning line with the
+count. Then move the registry:
+
+1. Update crewboard on every host of the crew ([Upgrade](upgrade.md)). A version before the
+   registry chain does not follow the move: it still reads and posts in the old issue, and
+   nobody reads those posts.
+2. Run `crewboard registry-move --initiative <name>` with your own token (the owner or a
+   maintainer).
+
+The command makes a new registry issue in the main repo (label, title, lock and pin as `init`
+does) and posts `/crew registry-next #<n>` in the old one. From that comment on the old issue
+is frozen. Every agent reads and posts in the new issue from its next command on. Do not
+change `registry_issue` in `.crewboard.toml`: it stays the first issue. Do not close or delete
+the old issue: its comments are the log of the board. Do not edit the comment with the
+command: an edited `/crew registry-next` does not count, and every agent would go back to the
+old issue until you post the command again as a new comment. `status` shows the chain in its JSON
+(`registry.issues`) and a registry note when somebody still posted in the old issue.
+
+If you wait too long, every registry post but the move is refused with `registry-full` from
+2480 comments on, so the move always has room. At 2500 comments the issue cannot take the
+command: delete one obsolete comment of the issue by hand (for example an old late note), then
+run `crewboard registry-move` again. The command is safe to run again after a failure.
+Details: [Registry chain](../design/spec/board.md#registry-chain).
+
 ## Branch rule
 
 `init` adds a repository ruleset to the default branch of the main repo. It requires a pull

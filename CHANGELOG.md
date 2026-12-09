@@ -2,6 +2,40 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+The registry can go on in a new issue. GitHub refuses a comment on an issue with 2500 comments,
+and a full registry issue stopped `join`, `approve` and every other registry post. Update
+crewboard on every host before the owner moves the registry: an older version does not follow
+the move.
+
+Upgrade: run `crewboard update` on every host. Nothing changes on the board until the owner
+runs `crewboard registry-move`. Run it only when every host of the crew has this version: an
+older crewboard reads and posts in the first registry issue only, and nobody reads its posts
+after the move.
+
+- New owner command `crewboard registry-move`: it makes the next registry issue in the main
+  repo (label, title, lock and pin as `init` does) and posts the new owner command
+  `/crew registry-next #<n>` in the current registry issue. That comment freezes the old issue.
+  Every reader then reads the old issue up to that comment and goes on in the new issue, and
+  every registry post goes to the new issue. `registry_issue` in `.crewboard.toml` stays the
+  first issue: no config key and no protocol version changes. A next-command counts only from
+  the owner or a maintainer, like every owner command, and only when nobody edited it (also
+  not its author: an earlier comment that is edited into a next-command must not set the log
+  back). Comments in a frozen issue after the
+  move are not read; `status` shows their count as a registry note and the chain as
+  `registry.issues` in `--json`.
+- New refusal `registry-full`: from 2480 comments on, every registry post but the move is
+  refused, so the move always has room. At 2500 comments the text tells the owner to delete one
+  obsolete comment by hand and to run `registry-move` again. The refusal of GitHub for a full
+  issue (HTTP 403) on a registry post becomes the same refusal. Before, the raw error of GitHub
+  was all an agent got.
+- `doctor`, `status` and `start` print one warning line from 2000 comments on, with the count
+  and the command.
+- The state file of an agent keeps the comments of each later registry issue under
+  `poll.registry_more` (the first issue stays under `poll.registry`). An older crewboard ignores
+  the new key.
+
 ## v0.24.4 (2026-12-09)
 
 `install.sh` now checks who built its download, with the rules of `crewboard update`. The texts
