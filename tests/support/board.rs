@@ -235,8 +235,8 @@ struct State {
     /// An issue with this many comments refuses a new one (HTTP 403), as GitHub does at 2500.
     comment_limit: Option<usize>,
     /// `(issue, comments)`: owner comments `(issue, body)` that land just before the next
-    /// comment that the CLI posts in `issue` (somebody else was faster).
-    before_post: Option<(u64, Vec<(u64, String)>)>,
+    /// comment that the CLI posts in `issue` (somebody else was faster). Each entry fires once.
+    before_post: Vec<(u64, Vec<(u64, String)>)>,
     /// Every `PATCH` of a comment answers 500 and changes nothing.
     fail_comment_patch: bool,
 }
@@ -360,7 +360,7 @@ fn new_state(base: &str) -> State {
         flip_after_item_reads: Vec::new(),
         post_late: 0,
         comment_limit: None,
-        before_post: None,
+        before_post: Vec::new(),
         fail_comment_patch: false,
     }
 }
@@ -1099,7 +1099,7 @@ impl FakeBoard {
     /// The next comment that the CLI posts in `issue` comes too late: the owner comments
     /// `others` (`(issue, body)`, created now) land just before it.
     pub fn before_next_post(&self, issue: u64, others: &[(u64, &str)]) {
-        self.st.lock().unwrap().before_post = Some((
+        self.st.lock().unwrap().before_post.push((
             issue,
             others.iter().map(|(n, b)| (*n, b.to_string())).collect(),
         ));
@@ -1789,7 +1789,8 @@ fn post_issue_comment(st: &mut State, repo: &str, num: &str, body: &str) -> Resp
     let Some(text) = text else {
         return Resp::json(422, r#"{"message":"Validation Failed"}"#);
     };
-    if let Some((_, others)) = st.before_post.take_if(|(issue, _)| *issue == n) {
+    if let Some(i) = st.before_post.iter().position(|(issue, _)| *issue == n) {
+        let (_, others) = st.before_post.remove(i);
         let now = now_epoch();
         for (issue, body) in others {
             let id = st.next_comment;

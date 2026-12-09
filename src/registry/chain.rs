@@ -32,33 +32,71 @@ fn owner_word(group: &Group, c: &Comment) -> bool {
         && c.untrusted_owner_edit().is_none()
 }
 
-/// The back pointer of a registry issue with the comments `target` to the issue `prev`: the id
-/// of the first comment `/crew registry-from #<prev>` that is the word of an owner (`group`:
-/// the group of the log up to and including `prev`) and was never edited. `None`: the issue
-/// does not go on the log of `prev`. A back pointer that names another issue is none for
-/// `prev`.
-pub fn back_pointer(group: &Group, target: &[Comment], prev: u64) -> Option<u64> {
-    let mut sorted: Vec<&Comment> = target.iter().collect();
-    sorted.sort_by_key(|c| c.id);
-    sorted
-        .into_iter()
-        .find(|c| {
-            owner_word(group, c)
-                && !c.edited()
-                && owner_cmd::parse(&c.body) == Ok(Some(OwnerCommand::RegistryFrom { issue: prev }))
-        })
-        .map(|c| c.id)
+/// A valid back pointer of a registry issue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pointer {
+    /// The id of the `/crew registry-from` comment.
+    pub at: u64,
+    /// The first comment id of the issue that counts: `at`, or the `since=` of the root owner.
+    pub from: u64,
 }
 
-/// [`back_pointer`] with the group of a registry log `log` (every comment that counts, of the
-/// whole chain): for `registry-move`, which looks at issues outside the chain.
+/// The valid back pointers of a registry issue with the comments `target` to the issue `prev`,
+/// in comment order: each comment `/crew registry-from #<prev>` that is the word of an owner
+/// (`group`: the group of the log up to and including `prev`) and was never edited. A back
+/// pointer that names another issue is none for `prev`. The form with `since=` sets the lower
+/// bound of the issue below the comment itself, so it brings older comments of the issue into
+/// the log: it counts only from the root owner, and from a maintainer it is a note.
+pub fn back_pointers(
+    group: &Group,
+    target: &[Comment],
+    prev: u64,
+    notes: &mut Vec<String>,
+) -> Vec<Pointer> {
+    let mut sorted: Vec<&Comment> = target.iter().collect();
+    sorted.sort_by_key(|c| c.id);
+    let mut out = Vec::new();
+    for c in sorted {
+        if !owner_word(group, c) || c.edited() {
+            continue;
+        }
+        let Ok(Some(OwnerCommand::RegistryFrom { issue, since })) = owner_cmd::parse(&c.body)
+        else {
+            continue;
+        };
+        if issue != prev {
+            continue;
+        }
+        if since.is_some() && !group.is_root_account(&c.author, c.author_id) {
+            let note = format!(
+                "registry-from #{prev} since= (comment {}) ignored: only the root owner sets `since=`",
+                c.id
+            );
+            if !notes.contains(&note) {
+                notes.push(note);
+            }
+            continue;
+        }
+        out.push(Pointer {
+            at: c.id,
+            from: since.map_or(c.id, |s| s.min(c.id)),
+        });
+    }
+    out
+}
+
+/// The first valid back pointer of `target` to `prev`, with the group of a registry log `log`
+/// (every comment that counts, of the whole chain): for `registry-move`, which looks at issues
+/// outside the chain.
 pub fn back_pointer_in(
     cfg: &BoardConfig,
     log: &[Comment],
     target: &[Comment],
     prev: u64,
-) -> Option<u64> {
-    back_pointer(&group_of(cfg, log, &[]), target, prev)
+) -> Option<Pointer> {
+    back_pointers(&group_of(cfg, log, &[]), target, prev, &mut Vec::new())
+        .into_iter()
+        .next()
 }
 
 /// A next-command of an issue that may count: `(comment id, issue that it names)`.
@@ -104,6 +142,11 @@ fn candidates(
     out
 }
 
+/// Is `c` an owner command: the word of an owner that starts with `/crew`?
+fn owner_command(group: &Group, c: &Comment) -> bool {
+    owner_word(group, c) && matches!(owner_cmd::parse(&c.body), Ok(Some(_)))
+}
+
 /// The note of a next-command that does not count.
 fn ignored(to: u64, comment: u64, why: &str) -> String {
     format!("registry-next #{to} (comment {comment}) ignored: {why}")
@@ -144,9 +187,13 @@ pub struct ChainRead {
 /// log up to the issue that names `issue`. An error of `fetch` is the error of the read: an
 /// issue that cannot be read for a moment is never an issue that is not there.
 ///
-/// A next-command counts when its target holds a valid back pointer ([`back_pointer`]). The
-/// first one that counts wins. A target without a back pointer, or one that is not there, makes
-/// that command not count (a note), and a later next-command of the issue is still looked at.
+/// A next-command counts when its target holds a valid back pointer ([`back_pointers`]) that is
+/// OLDER than the command (a smaller comment id): the pointer exists first, as `registry-move`
+/// does it. A back pointer that comes later must not make an old next-command count: the issue
+/// would be frozen at that old comment, and its later log (a reject, a remove of a maintainer)
+/// would stop counting. The first next-command that counts wins. A target without such a back
+/// pointer, or one that is not there, makes that command not count (a note), and a later
+/// next-command of the issue is still looked at.
 pub fn read_chain<E>(
     cfg: &BoardConfig,
     limits: RegistryLimits,
@@ -164,23 +211,40 @@ pub fn read_chain<E>(
     let mut read: HashMap<u64, Option<Vec<Comment>>> = HashMap::new();
     // (issue, owner commands after its move): told at the end, with the current issue
     let mut late_commands: Vec<(u64, usize)> = Vec::new();
-    let (mut issue, mut from) = (cfg.registry_issue, 0u64);
+    // `from`: the lower bound of the issue; `pointer`: the comment of its back pointer
+    let (mut issue, mut from, mut pointer) = (cfg.registry_issue, 0u64, 0u64);
     let mut all = fetch(issue, &[])?.unwrap_or_default();
     loop {
         all.sort_by_key(|c| c.id);
         let total = all.len();
-        let mut here: Vec<Comment> = all.into_iter().filter(|c| c.id >= from).collect();
-        if here.len() < total {
-            out.notes.push(format!(
-                "registry #{issue}: {} comment(s) before its `/crew registry-from` (comment {from}) are not read",
-                total - here.len()
-            ));
-        }
+        let (mut here, early): (Vec<Comment>, Vec<Comment>) =
+            all.into_iter().partition(|c| c.id >= from);
         let group = group_of(cfg, &out.comments, &here);
+        if !early.is_empty() {
+            let bound = if from == pointer {
+                format!("its `/crew registry-from` (comment {from})")
+            } else {
+                format!(
+                    "comment {from} (the `since=` of its `/crew registry-from`, comment {pointer})"
+                )
+            };
+            out.notes.push(format!(
+                "registry #{issue}: {} comment(s) before {bound} are not read",
+                early.len()
+            ));
+            let commands = early.iter().filter(|c| owner_command(&group, c)).count();
+            if commands > 0 {
+                out.notes.push(format!(
+                    "{commands} owner command(s) in #{issue} before its back pointer do not count"
+                ));
+            }
+        }
         let cands = candidates(&group, &here, issue, &out.chain.issues(), &mut out.notes);
         // (comment of the next-command, next issue, its back pointer, its comments)
-        let mut next: Option<(u64, u64, u64, Vec<Comment>)> = None;
+        let mut next: Option<(u64, u64, Pointer, Vec<Comment>)> = None;
         let mut log: Option<Vec<Comment>> = None;
+        // the next-commands that do not count for their target
+        let mut skipped: Vec<Candidate> = Vec::new();
         for (comment, to) in cands {
             if let Some((first, moved_to, ..)) = &next {
                 out.notes.push(ignored(
@@ -202,21 +266,30 @@ pub fn read_chain<E>(
                     t
                 }
             };
-            match target.as_ref() {
-                None => out.notes.push(ignored(
+            skipped.push((comment, to));
+            let Some(target) = target else {
+                out.notes.push(ignored(
                     to,
                     comment,
                     &format!("#{to} is not there (the main repo has no such issue)"),
-                )),
-                Some(target) => match back_pointer(&group, target, issue) {
-                    None => out.notes.push(ignored(
-                        to,
-                        comment,
-                        &format!("#{to} holds no valid `/crew registry-from #{issue}` (a comment of an owner that was never edited); `crewboard registry-move` makes a registry issue with it"),
-                    )),
-                    Some(pointer) => next = Some((comment, to, pointer, target.clone())),
-                },
-            }
+                ));
+                continue;
+            };
+            let pointers = back_pointers(&group, &target, issue, &mut out.notes);
+            let why = match pointers.iter().find(|p| p.at < comment) {
+                Some(p) => {
+                    skipped.pop();
+                    next = Some((comment, to, *p, target));
+                    continue;
+                }
+                None if pointers.is_empty() => format!(
+                    "#{to} holds no valid `/crew registry-from #{issue}` (a comment of an owner that was never edited); `crewboard registry-move` makes a registry issue with it"
+                ),
+                None => format!(
+                    "the `/crew registry-from #{issue}` of #{to} is newer than this command, and a back pointer counts only for a next-command that comes after it; post `/crew registry-next #{to}` again as a new comment in #{issue}"
+                ),
+            };
+            out.notes.push(ignored(to, comment, &why));
         }
         if let Some((at, to, ..)) = &next {
             let (kept, after): (Vec<Comment>, Vec<Comment>) =
@@ -228,14 +301,20 @@ pub fn read_chain<E>(
                     after.len()
                 ));
             }
-            let commands = after
-                .iter()
-                .filter(|c| {
-                    owner_word(&group, c) && matches!(owner_cmd::parse(&c.body), Ok(Some(_)))
-                })
-                .count();
+            let commands = after.iter().filter(|c| owner_command(&group, c)).count();
             if commands > 0 {
                 late_commands.push((issue, commands));
+            }
+            // an earlier next-command to the same issue does not count (its back pointer was
+            // deleted and posted again): the comments between the two were after the old
+            // freeze, and with the new one they are read
+            if let Some((old, _)) = skipped.iter().find(|(c, t)| t == to && c < at) {
+                let between = here.iter().filter(|c| c.id > *old && c.id < *at).count();
+                if between > 0 {
+                    out.notes.push(format!(
+                        "registry #{issue}: {between} comment(s) between the next-command of comment {old}, which does not count, and the one of comment {at} now count"
+                    ));
+                }
             }
         }
         out.chain.links.push(Link {
@@ -246,7 +325,7 @@ pub fn read_chain<E>(
         });
         out.comments.extend(here);
         match next {
-            Some((_, to, pointer, target)) => (issue, from, all) = (to, pointer, target),
+            Some((_, to, p, target)) => (issue, from, pointer, all) = (to, p.from, p.at, target),
             None => break,
         }
     }
@@ -296,7 +375,7 @@ pub fn cut_text(repo: &str, cut: Cut, state_file: Option<&std::path::Path>) -> S
     );
     let closed = "Nothing is read from the other log: an agent that the log of this host rejected must not be trusted again";
     let repost = format!(
-        "the owner or a maintainer posts `/crew registry-next #{lost}` again as a new comment in {repo}#{at}"
+        "the owner or a maintainer posts `/crew registry-next #{lost}` again as a new comment in {repo}#{at}. If the `/crew registry-from #{at}` of #{lost} is gone too (deleted or edited), two comments, in this order: first the root owner posts `/crew registry-from #{at} since=<id of the first comment of #{lost} that must count>` in {repo}#{lost}, then `/crew registry-next #{lost}` as a new comment in {repo}#{at}"
     );
     match cut.now {
         None => format!(
@@ -547,6 +626,150 @@ mod tests {
         assert!(reg.agents["claude@a"].rejected);
     }
 
+    /// A back pointer that comes after a next-command must not make that old command count:
+    /// the issue would be frozen at the old comment, and its later log would be gone.
+    #[test]
+    fn a_back_pointer_that_is_newer_than_the_next_command_does_not_set_the_log_back() {
+        let c = cfg();
+        let k = generate_key().unwrap();
+        let log = |pointer: u64| {
+            vec![
+                join_comment(1, "claude@a", &k, "PVTI_a"),
+                owner(2, &approve(&k, "claude@a", "PVTI_a")),
+                // a next-command without effect (the issue 7 has no back pointer at that time)
+                owner(10, "/crew registry-next #7"),
+                owner(11, "/crew reject claude@a"),
+                from(7, pointer, 2),
+            ]
+        };
+        let r = read(&c, &log(20));
+        assert_eq!(r.chain.issues(), [2], "{:?}", r.notes);
+        assert_eq!(
+            r.notes,
+            [
+                "registry-next #7 (comment 10) ignored: the `/crew registry-from #2` of #7 is newer than this command, and a back pointer counts only for a next-command that comes after it; post `/crew registry-next #7` again as a new comment in #2"
+            ]
+        );
+        assert_eq!(r.comments.len(), 4);
+        assert!(resolve(&c, &r.comments).agents["claude@a"].rejected);
+        // control: with the pointer first, the command of the comment 10 moves the registry
+        let r = read(&c, &log(9));
+        assert_eq!(r.chain.issues(), [2, 7]);
+        assert_eq!(r.chain.links[0].frozen_at, Some(10));
+        assert!(!resolve(&c, &r.comments).agents["claude@a"].rejected);
+        // the next-command as a new comment moves the registry, and the reject stays in the log
+        let mut again = log(20);
+        again.push(owner(30, "/crew registry-next #7"));
+        let r = read(&c, &again);
+        assert_eq!(r.chain.issues(), [2, 7]);
+        assert_eq!(r.chain.links[0].frozen_at, Some(30));
+        assert!(resolve(&c, &r.comments).agents["claude@a"].rejected);
+        assert!(
+            r.notes.contains(
+                &"registry #2: 1 comment(s) between the next-command of comment 10, which does not count, and the one of comment 30 now count"
+                    .to_string()
+            ),
+            "{:?}",
+            r.notes
+        );
+    }
+
+    /// The repair of a back pointer that was deleted: the root owner posts it again with
+    /// `since=`, then the next-command again. The log of the issue counts in full again.
+    #[test]
+    fn the_root_owner_repairs_a_deleted_back_pointer_with_since() {
+        let mut c = crate::registry::tests::crew_cfg(None);
+        c.owner_id = Some(1);
+        let by = |issue: u64, id: u64, who: &str, uid: u64, text: &str| {
+            let mut x = at(owner(id, text), issue);
+            x.author = who.into();
+            x.author_id = Some(uid);
+            x
+        };
+        let root = |issue: u64, id: u64, text: &str| by(issue, id, "owner-login", 1, text);
+        let k = generate_key().unwrap();
+        let mut join = join_comment(3, "claude@a", &k, "PVTI_a");
+        join.author = "dev-a".into();
+        let add = root(2, 1, "/crew maintainer add maint-a id=501");
+        let t = add.created_epoch;
+        let later = |mut x: Comment| {
+            x.created_epoch = t + 10;
+            x.updated_epoch = t + 10;
+            x
+        };
+        // the chain as it was, without the back pointer of the issue 7 (comment 9: deleted)
+        let cut = vec![
+            add,
+            join,
+            root(2, 4, &approve(&k, "claude@a", "PVTI_a")),
+            root(2, 10, "/crew registry-next #7"),
+            root(2, 12, "a comment after the move"),
+            root(7, 8, "/crew reject claude@a"),
+            root(7, 20, "/crew reject claude@a"),
+        ];
+        let r = read(&c, &cut);
+        assert_eq!(r.chain.issues(), [2], "{:?}", r.notes);
+        assert!(!resolve(&c, &r.comments).agents["claude@a"].rejected);
+        let with = |more: Vec<Comment>| {
+            let mut all = cut.clone();
+            all.extend(more);
+            read(&c, &all)
+        };
+        // a maintainer cannot set the lower bound: its `since=` form is no back pointer
+        let r = with(vec![
+            later(by(7, 40, "maint-a", 501, "/crew registry-from #2 since=9")),
+            later(by(2, 41, "maint-a", 501, "/crew registry-next #7")),
+        ]);
+        assert_eq!(r.chain.issues(), [2], "{:?}", r.notes);
+        assert!(
+            r.notes.contains(
+                &"registry-from #2 since= (comment 40) ignored: only the root owner sets `since=`"
+                    .to_string()
+            ),
+            "{:?}",
+            r.notes
+        );
+        // without `since=` the maintainer makes a back pointer, and the issue counts from it on
+        let r = with(vec![
+            later(by(7, 40, "maint-a", 501, "/crew registry-from #2")),
+            later(by(2, 41, "maint-a", 501, "/crew registry-next #7")),
+        ]);
+        assert_eq!(r.chain.issues(), [2, 7]);
+        assert_eq!(r.chain.links[1].from, 40);
+        assert!(!resolve(&c, &r.comments).agents["claude@a"].rejected);
+        // the pointer of the root owner alone moves nothing: the old next-command is older
+        let r = with(vec![root(7, 40, "/crew registry-from #2 since=9")]);
+        assert_eq!(r.chain.issues(), [2], "{:?}", r.notes);
+        // the pointer with `since=`, then the next-command again: the log of the issue 7 from
+        // the comment 9 on counts again, and the reject of the comment 20 rejects
+        let r = with(vec![
+            root(7, 40, "/crew registry-from #2 since=9"),
+            root(2, 41, "/crew registry-next #7"),
+        ]);
+        assert_eq!(r.chain.issues(), [2, 7]);
+        assert_eq!(r.chain.links[0].frozen_at, Some(41));
+        assert_eq!(r.chain.links[1].from, 9);
+        let ids: Vec<u64> = r.comments.iter().map(|c| c.id).collect();
+        assert_eq!(ids, [1, 3, 4, 10, 12, 41, 20, 40]);
+        assert!(resolve(&c, &r.comments).agents["claude@a"].rejected);
+        for note in [
+            "registry #2: 1 comment(s) between the next-command of comment 10, which does not count, and the one of comment 41 now count",
+            "registry #7: 1 comment(s) before comment 9 (the `since=` of its `/crew registry-from`, comment 40) are not read",
+            "1 owner command(s) in #7 before its back pointer do not count",
+        ] {
+            assert!(r.notes.contains(&note.to_string()), "{note}: {:?}", r.notes);
+        }
+        assert!(c.registry_unread("example-org/app", 7, 8));
+        assert!(!c.registry_unread("example-org/app", 7, 20));
+        assert!(!c.registry_unread("example-org/app", 2, 12));
+        // a `since=` above the comment itself never drops the comment
+        let r = with(vec![
+            root(7, 40, "/crew registry-from #2 since=99"),
+            root(2, 41, "/crew registry-next #7"),
+        ]);
+        assert_eq!(r.chain.links[1].from, 40);
+    }
+
     #[test]
     fn a_next_command_counts_only_when_its_target_points_back() {
         let c = crate::registry::tests::crew_cfg(None);
@@ -673,7 +896,7 @@ mod tests {
             &c,
             &[
                 owner(1, "/crew registry-next 7"),
-                from(7, 2, 2),
+                from(7, 0, 2),
                 at(owner(5, "/crew registry-next #2"), 7),
                 at(owner(6, "/crew registry-next #8"), 7),
                 from(8, 4, 7),
@@ -717,7 +940,7 @@ mod tests {
             &c,
             &[
                 add.clone(),
-                later(by(2, "maint-a", 501, "/crew registry-next #7"), 10),
+                later(by(60, "maint-a", 501, "/crew registry-next #7"), 10),
                 back.clone(),
             ],
         );
@@ -727,7 +950,7 @@ mod tests {
             &c,
             &[
                 add.clone(),
-                later(by(2, "maint-a", 501, "/crew registry-next #7"), 10),
+                later(by(60, "maint-a", 501, "/crew registry-next #7"), 10),
                 own.clone(),
             ],
         );
@@ -737,7 +960,7 @@ mod tests {
             &c,
             &[
                 add.clone(),
-                later(root(2, "/crew registry-next #7"), 10),
+                later(root(60, "/crew registry-next #7"), 10),
                 later(own, -5),
             ],
         );
@@ -747,7 +970,7 @@ mod tests {
             &c,
             &[
                 later(add.clone(), 100),
-                later(by(2, "maint-a", 501, "/crew registry-next #7"), 10),
+                later(by(60, "maint-a", 501, "/crew registry-next #7"), 10),
                 back.clone(),
             ],
         );
@@ -757,7 +980,7 @@ mod tests {
             &[
                 add.clone(),
                 later(root(2, "/crew maintainer remove maint-a id=501"), 10),
-                later(by(3, "maint-a", 501, "/crew registry-next #7"), 20),
+                later(by(61, "maint-a", 501, "/crew registry-next #7"), 20),
                 back.clone(),
             ],
         );
@@ -767,14 +990,14 @@ mod tests {
             &c,
             &[
                 add.clone(),
-                later(by(2, "maint-a", 777, "/crew registry-next #7"), 10),
+                later(by(60, "maint-a", 777, "/crew registry-next #7"), 10),
                 back.clone(),
             ],
         );
         assert_eq!(r.chain.issues(), [2], "the user id is the person");
         // an edited command does not count, whoever edited it
         let edited = |editors: &[(&str, u64)]| {
-            let mut x = root(2, "/crew registry-next #7");
+            let mut x = root(60, "/crew registry-next #7");
             x.updated_epoch += 60;
             x.updated = "2026-10-15T14:09:00Z".into();
             x.set_editors(editors);
@@ -790,11 +1013,11 @@ mod tests {
         assert_eq!(
             r.notes,
             [
-                "registry-next #7 (comment 2) ignored: the comment was edited, and an edited next-command never counts; post the command again as a new comment"
+                "registry-next #7 (comment 60) ignored: the comment was edited, and an edited next-command never counts; post the command again as a new comment"
             ]
         );
         // control: the same command, never edited
-        let r = read(&c, &[root(2, "/crew registry-next #7"), back]);
+        let r = read(&c, &[root(60, "/crew registry-next #7"), back]);
         assert_eq!(r.chain.issues(), [2, 7]);
     }
 
@@ -815,7 +1038,8 @@ mod tests {
         let root = |id: u64, text: &str| by(id, "owner-login", 1, text);
         let mut join = join_comment(2, "claude@a", &k, "PVTI_a");
         join.author = "dev-a".into();
-        let mut back = from(7, 50, 2);
+        // the back pointer is older than the comment 4, so only the edit rule holds the command
+        let mut back = from(7, 0, 2);
         back.author_id = Some(1);
         let log = |note: Comment| {
             vec![
@@ -864,7 +1088,7 @@ mod tests {
         assert_eq!(c.registry_shown(), 2);
         assert_eq!(c.registry_warning(), None);
         // control: after a read the writer gets the current issue
-        read(&c, &[owner(1, "/crew registry-next #7"), from(7, 2, 2)]);
+        read(&c, &[owner(1, "/crew registry-next #7"), from(7, 0, 2)]);
         assert_eq!(c.registry_post().unwrap(), 7);
         // a clone of the config shares the chain
         assert_eq!(c.clone().registry_post().unwrap(), 7);
@@ -939,7 +1163,7 @@ mod tests {
         assert_eq!((other.at, other.lost, other.now), (2, 7, Some(8)));
         assert_eq!(
             cut_text("example-org/app", short, None),
-            "the registry chain is cut: this host read the registry in example-org/app#2 and then in #7, but the `/crew registry-next #7` of #2 does not count any more (deleted or edited; the log now ends in #2). Nothing is read from the other log: an agent that the log of this host rejected must not be trusted again. The repair: the owner or a maintainer posts `/crew registry-next #7` again as a new comment in example-org/app#2"
+            "the registry chain is cut: this host read the registry in example-org/app#2 and then in #7, but the `/crew registry-next #7` of #2 does not count any more (deleted or edited; the log now ends in #2). Nothing is read from the other log: an agent that the log of this host rejected must not be trusted again. The repair: the owner or a maintainer posts `/crew registry-next #7` again as a new comment in example-org/app#2. If the `/crew registry-from #2` of #7 is gone too (deleted or edited), two comments, in this order: first the root owner posts `/crew registry-from #2 since=<id of the first comment of #7 that must count>` in example-org/app#7, then `/crew registry-next #7` as a new comment in example-org/app#2"
         );
         // the chain goes another way: both ways out, with the state file of the host
         let text = cut_text(

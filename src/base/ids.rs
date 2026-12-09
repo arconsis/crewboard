@@ -257,7 +257,7 @@ catalog! {
         REGISTRY_FULL = "registry-full" :
             "The current registry issue is at the comment limit of GitHub (2500) or in the reserve before it. The owner moves the registry to a new issue with `crewboard registry-move`.";
         REGISTRY_CHAIN_CUT = "registry-chain-cut" :
-            "The registry chain no longer reaches a registry issue that this host read before: a `/crew registry-next` comment was deleted, edited or replaced. The owner posts the command again as a new comment.";
+            "The registry chain no longer reaches a registry issue that this host read before: a `/crew registry-next` comment, or the `/crew registry-from` comment that it needs, was deleted, edited or replaced. The owner posts the command again as a new comment; after a lost `/crew registry-from`, the root owner first posts that one again with `since=`.";
         OWNER_COMMAND_MALFORMED = "owner-command-malformed" :
             "An owner command (`/crew ...`) cannot be read.";
         OWNER_COMMAND_BAD_ROLE = "owner-command-bad-role" :

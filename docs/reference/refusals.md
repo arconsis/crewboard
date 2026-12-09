@@ -112,7 +112,7 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `wake-write-cap` | This wake made the board writes that `max_writes_per_wake` of AUTHORITY.md allows; only a question to the owner on the own ticket (`ask`) still goes out. |
 | `unattended-budget` | The unattended coordinator has no verdict or message left for the day or for the ticket, or the count could not be read. |
 | `registry-full` | The current registry issue is at the comment limit of GitHub (2500) or in the reserve before it. The owner moves the registry to a new issue with `crewboard registry-move`. |
-| `registry-chain-cut` | The registry chain no longer reaches a registry issue that this host read before: a `/crew registry-next` comment was deleted, edited or replaced. The owner posts the command again as a new comment. |
+| `registry-chain-cut` | The registry chain no longer reaches a registry issue that this host read before: a `/crew registry-next` comment, or the `/crew registry-from` comment that it needs, was deleted, edited or replaced. The owner posts the command again as a new comment; after a lost `/crew registry-from`, the root owner first posts that one again with `since=`. |
 | `owner-command-malformed` | An owner command (`/crew ...`) cannot be read. |
 | `owner-command-bad-role` | The role in an owner command is not `coordinator` or `dev`. |
 
