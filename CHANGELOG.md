@@ -15,6 +15,8 @@ Security:
   `update-attestation`, and nothing changes. A host without such a `gh`, or where `gh` has no login, gets a
   warning and the sha256 check. `--no-attestation` turns the check off (a fork without attestations).
 - Release: `release.yml` stops when the tag is not a commit of `main`.
+- Build: serde 1.0.230. Its authors withdrew 1.0.229 from crates.io, and the advisory check of
+  CI fails for a withdrawn version.
 
 ## v0.24.2 (2026-12-09)
 
