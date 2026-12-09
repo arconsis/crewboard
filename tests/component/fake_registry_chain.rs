@@ -1205,3 +1205,140 @@ fn a_move_that_loses_a_race_names_its_left_over_and_does_not_block_a_later_move(
         serde_json::json!([REGISTRY, 30, NEXT + 1])
     );
 }
+
+/// Two hosts with different memories and one repair. The dev agent read the moved registry.
+/// The coordinator first reads while the chain is cut, so it reads a comment of the old issue
+/// after the old freeze. The repair of the root owner (`at=`) is right for the dev agent, and
+/// the text for the coordinator does not ask the root owner to change it: the operator of that
+/// host removes its memory key.
+#[test]
+fn a_host_that_read_while_the_chain_was_cut_is_told_to_drop_its_memory_after_the_repair() {
+    let (fake, c, b) = crew();
+    let dir = fake.owner_dir();
+    let d = dir.path();
+    ok(owner(&fake, d, NEAR, &["registry-move"]));
+    let command = fake.comments_of(REGISTRY).last().unwrap().0;
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    // the chain is cut, and a comment lands in the old issue
+    fake.delete_comment(command);
+    let stale = fake.owner_comment_now(REGISTRY, "a comment while the chain is cut");
+    // the coordinator has no memory yet: it reads the short chain and remembers it
+    ok(run(&fake, &c.dir, NEAR, &["poll", "--quiet"]));
+    assert_eq!(
+        chain_memory(&c),
+        serde_json::json!([{"issue": REGISTRY, "from": 0, "read_to": stale}])
+    );
+    let o = refused(
+        run(&fake, &b.dir, NEAR, &["poll", "--quiet"]),
+        "registry-chain-cut",
+    );
+    assert!(
+        o.stderr.contains(&format!(
+            "post `/crew registry-next #{NEXT} at={command}` as a new comment in {REPO}#{REGISTRY}"
+        )),
+        "{}",
+        o.all()
+    );
+    // the one repair, as the text of the dev agent says
+    let repair = fake.owner_comment_now(
+        REGISTRY,
+        &format!("/crew registry-next #{NEXT} at={command}"),
+    );
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    // the coordinator read a comment after that freeze: it refuses, and its text does not ask
+    // for another command
+    let o = refused(
+        run(&fake, &c.dir, NEAR, &["poll", "--quiet"]),
+        "registry-chain-cut",
+    );
+    let state = state_file(&c);
+    assert!(
+        o.stderr.contains(&format!(
+            "this host read comments of the registry issue {REPO}#{REGISTRY} up to the comment {stale}, and the log now freezes #{REGISTRY} at the comment {command} (the `/crew registry-next #{NEXT}` of the comment {repair})"
+        )) && o.stderr.contains(&format!(
+            "If the root owner set that freeze on purpose (the repair of a cut chain does: it restores the old freeze, and this host read #{REGISTRY} while the chain was cut): the operator of this host removes the key `registry_chain_seen` from the state file {}",
+            state.display()
+        )) && o.stderr.contains("Only if the freeze is wrong, the root owner corrects it"),
+        "{}",
+        o.all()
+    );
+    // the operator of that host removes the key: both hosts read the same chain
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&state).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("registry_chain_seen");
+    std::fs::write(&state, v.to_string()).unwrap();
+    ok(run(&fake, &c.dir, NEAR, &["poll", "--quiet"]));
+    assert_eq!(chain_memory(&c)[0], chain_memory(&b)[0]);
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+}
+
+/// The chain gets shorter while `registry-move` runs (an earlier link is gone): that is no
+/// faster move. The command of this run stays, and the refusal gives the repair.
+#[test]
+fn a_move_whose_chain_got_shorter_is_refused_with_the_repair_and_keeps_its_command() {
+    let (fake, _c, _b) = crew();
+    let dir = fake.owner_dir();
+    let d = dir.path();
+    ok(owner(&fake, d, NEAR, &["registry-move"]));
+    let first = fake.comments_of(REGISTRY).last().unwrap().0;
+    // somebody deletes the first next-command just before the next-command of the second move
+    fake.delete_before_next_post(NEXT, first);
+    let o = refused(
+        owner(&fake, d, "1,8,9", &["registry-move"]),
+        "registry-chain-cut",
+    );
+    let made = NEXT + 1;
+    assert!(
+        o.stderr.contains(&format!(
+            "the chain does not reach #{NEXT} any more"
+        )) && o.stderr.contains(&format!(
+            "post `/crew registry-next #{NEXT} at={first}` as a new comment in {REPO}#{REGISTRY}"
+        )) && !o.stderr.contains("another move was faster"),
+        "{}",
+        o.all()
+    );
+    assert_eq!(
+        bodies(&fake, NEXT).last().unwrap(),
+        &format!("/crew registry-next #{made}"),
+        "the command of this run stays"
+    );
+    // the repair of the text makes the whole chain count, with the second move
+    fake.owner_comment_now(REGISTRY, &format!("/crew registry-next #{NEXT} at={first}"));
+    let v = status_json(&fake, d, NEAR);
+    assert_eq!(
+        v["registry"]["issues"],
+        serde_json::json!([REGISTRY, NEXT, made])
+    );
+}
+
+/// The registry moves while an owner command runs, and the second post fails: the error names
+/// the first copy in the frozen issue, which does not count.
+#[test]
+fn an_owner_command_whose_second_post_fails_names_the_stale_first_copy() {
+    let (fake, _c, b) = crew();
+    let dir = fake.owner_dir();
+    let d = dir.path();
+    fake.before_next_post(
+        REGISTRY,
+        &[
+            (30, &format!("/crew registry-from #{REGISTRY}")),
+            (REGISTRY, "/crew registry-next #30"),
+        ],
+    );
+    fake.fail_posts_in(30);
+    let o = owner(&fake, d, NEAR, &["pause", "--agent", &b.name]);
+    assert_ne!(o.code, 0, "{}", o.all());
+    let pause = format!("/crew pause {}", b.name);
+    let first = fake
+        .comments_of(REGISTRY)
+        .into_iter()
+        .find(|c| c.2 == pause)
+        .expect("the first copy")
+        .0;
+    assert!(
+        o.stderr.contains(&format!(
+            "the comment {first} in the frozen issue {REPO}#{REGISTRY} does not count, and the post in the current issue failed"
+        )) && o.stderr.contains(&format!("Delete the comment {first} yourself")),
+        "{}",
+        o.all()
+    );
+}

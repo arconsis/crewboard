@@ -497,7 +497,12 @@ owner:
 | No next-command to the remembered issue `X` counts in `P` any more. | `/crew registry-next #X at=<freeze>` as a new comment in `P`. If the back pointer of `X` is gone too: `/crew registry-from #P since=<lower bound>` in `X` before that. If another next-command of `P` counts now: delete that comment first, because a next-command after the one that counts is never read. |
 | `X` counts from another comment (its back pointer was deleted or edited and posted again). | `/crew registry-from #P since=<lower bound>` in `X`, then `/crew registry-next #X at=<freeze>` in `P`. No deletion is needed: the `since=` pointer replaces the older ones. |
 | `P` is frozen at another comment. | Delete the next-command that counts now, then `/crew registry-next #X at=<freeze>` in `P`. |
-| The current issue is frozen below a comment that the host read. | Delete the next-command that counts now, then post it again without `at=`, or with an `at=` that is not below `read_to`. |
+| The current issue of the memory is frozen below a comment that the host read (`read_to`). | No repair by default. This is what a host sees that first read while the chain was cut: it read comments after the old freeze, and the right repair of the root owner restores that freeze. When the root owner set the freeze on purpose, the operator of this host removes the memory key. Only when the freeze is wrong, the root owner deletes the next-command and posts it again. |
+
+A next-command of a repair needs one free comment in the old issue. When that issue is full
+(2500 comments), the root owner deletes one obsolete comment of it first; the texts say so. A
+memory in an earlier form does not hold the freeze: the text then gives the next-command
+without `at=` and says that this host does not know the old freeze.
 
 Each text also names the way out by hand: when the owner confirms that the chain of today is
 right, the operator of the host removes the key `registry_chain_seen` from the state file that
@@ -509,11 +514,15 @@ A save of the state file keeps the memory safe against a stale copy of the state
 - The file has no memory now, and it had one at the load: the operator removed the key. It
   stays removed, and the next read stores a chain.
 - Another process wrote a memory meanwhile: the longer chain stays when one is the start of
-  the other. Else the chain of the file stays.
+  the other. Else the chain of the file stays. The chain of the file also stays when the copy
+  freezes the current issue of the file below its `read_to`.
+
+After a save, the copy holds the memory of the file, so a second save of the same copy writes
+nothing older.
 
 A command of the owner keeps no state file, so it has no memory: the owner reads the chain of
-today and can repair it. A new agent host and a host that lost its state file have no memory
-either. A crewboard older than the chain memory drops the key when it saves the state file.
+today and can repair it. `doctor`, `selftest` and `join` read without the memory too, also in
+an agent dir. A new agent host and a host that lost its state file have no memory either. A crewboard older than the chain memory drops the key when it saves the state file.
 
 **An issue that the chain does not reach.** `crewboard registry-move` looks at each issue with
 the label `crew:registry` that is not in the chain and holds a valid back pointer to an issue
@@ -537,7 +546,10 @@ and posts both commands in the right order; prefer it.
 **`init`.** The registry issue of `init` is the issue with the label and the title that has
 the lowest number, in any state. A closed first issue stays the first issue, with a report
 line: an open later issue of the chain as `registry_issue` would be read from its first
-comment on, without its back pointer.
+comment on, without its back pointer. `init` finds the issue by its title. An account with
+Write access that edits the title of the first registry issue makes an `init` in a fresh
+config dir take another issue or make a new one, as before the registry chain. The agents then
+refuse the changed `registry_issue`, because it is an identity key.
 
 **Versions.** A crewboard older than this rule does not follow the chain: it reads and posts in
 the first issue only, and the readers of the chain ignore its posts after the move. Update

@@ -52,8 +52,9 @@ after the move.
   nothing is taken from the log, which may lack a reject. The text gives the repair with the
   remembered comment ids (`since=`, `at=`, and the comment to delete first when a wrong
   next-command counts). When the owner chose the chain of today on purpose, the operator of
-  the host removes the key from the state file that the text names. A command of the owner
-  keeps no memory, so the owner can always read and repair. `registry-move` gives the same
+  the host removes the key from the state file that the text names (also a host that first
+  read while the chain was cut, after the repair). A command of the owner keeps no memory, so
+  the owner can always read and repair. `registry-move` gives the same
   refusal for an issue with the label, a back pointer and more comments that the chain does
   not reach. An older crewboard that saves the state file erases this memory.
 - `init` takes the lowest issue with the registry label and title in any state as the registry
