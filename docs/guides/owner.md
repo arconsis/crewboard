@@ -236,6 +236,13 @@ the refusal names the issue and the command:
   the new command they count. Delete one that must not count. `status` shows their number as a
   registry note after the repair. Do not leave out `since=`: without it the lost issue counts
   only from your new comment on.
+- If the refusal says that an issue now counts "only from the comment <id> on", somebody
+  posted its `/crew registry-from` again without `since=`, and the older log of that issue is
+  left out. The text gives the two comments with the number in them: you, the root owner, post
+  `/crew registry-from #<old issue> since=<remembered id>` in that issue, then
+  `/crew registry-next #<that issue>` again as a new comment in the old issue. If you want the
+  new start on purpose, the operator of the host removes the key `registry_chain_seen`, as in
+  the next point.
 - If you decide that the log goes on in another issue than the one that a host remembers, tell
   the operator of that host: remove the key `registry_chain_seen` from the state file that the
   refusal names, then run the command again. Do this only for a chain that you checked: the

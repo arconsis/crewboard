@@ -539,16 +539,21 @@ What is left:
   effect. Keep the Write access of the repo tight.
 - **A deleted or edited back pointer.** It cuts the chain in the same way, with the same guard
   and the same limits. The repair is two new comments: the back pointer with `since=` from the
-  root owner, then the next-command. Two effects of a repair stay. First, the old issue is then
+  root owner, then the next-command. One effect of a repair stays: the old issue is then
   frozen at the new next-command, so its comments between the old and the new next-command
-  count (a registry note gives their number): an owner command that somebody posted there
-  while the chain was cut takes effect. Second, a repair with a back pointer without `since=`
-  (the only form that a maintainer has) makes the lost issue count from the new comment on, so
-  the log of that issue before it is gone, and the memory of the hosts does not see this: the
-  chain has the same issues. A maintainer that made the move can delete its own back pointer
-  and do this. `status` shows the note "comment(s) before its `/crew registry-from` are not
-  read" with the number; an owner who sees a number above 0 there after a repair posts the
-  pointer again with `since=`, then the next-command again.
+  count (a registry note gives their number). An owner command that somebody posted there
+  while the chain was cut takes effect.
+- **A back pointer that is posted again without `since=`.** This is the only form that a
+  maintainer has. The issue then counts from the new comment on, and its log before that is
+  left out, with the same issues in the chain. A maintainer that made the move can delete its
+  own back pointer and do this. An agent host that read the chain before refuses it: the
+  memory holds the lower bound of each issue, and a higher bound is `registry-chain-cut` with
+  the repair (`since=<remembered bound>` from the root owner). A reader without that memory (a
+  command of the owner, a new host, a host that lost its state file, a host whose state file
+  holds the issues only until its next read) accepts the shorter log. `status` shows the note
+  "comment(s) before its `/crew registry-from` are not read" with the number; an owner who
+  sees a number above 0 there that the move did not make posts the pointer again with
+  `since=`, then the next-command again.
 - **A lost issue without its label.** `crewboard registry-move` finds a registry issue that
   the chain lost by the label `crew:registry` and its back pointer, also when it is closed or
   renamed. An account with Write access that also removes the label (or deletes the back

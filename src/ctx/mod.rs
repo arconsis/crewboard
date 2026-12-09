@@ -526,7 +526,8 @@ pub struct RegistryRead {
 ///
 /// `poll.registry_chain_seen` is the memory of the chain. A chain that does not reach an
 /// issue of the memory is refused with `registry-chain-cut` (fail closed: the later log may
-/// hold a reject). A longer chain updates the memory, and a read without a memory stores it. A
+/// hold a reject). So is a chain with the same issues that reads less of one of them (a
+/// higher lower bound). A longer chain updates the memory, and a read without a memory stores it. A
 /// command of the owner reads with an empty state, so it has no memory and can repair the
 /// chain.
 pub fn read_registry(
@@ -594,14 +595,39 @@ pub fn read_registry(
     )?;
     // the memory of the chain (state, not cache): a read that does not reach an issue that
     // this host read before is refused, and the memory and the chain of the config stay
-    let issues = read.chain.issues();
-    if let Some(cut) = crate::registry::chain::chain_cut(&poll.registry_chain_seen, &issues) {
+    use crate::registry::chain::{bound_raised, chain_cut, cut_text, raised_text};
+    let seen = &poll.registry_chain_seen;
+    let seen_issues: Vec<u64> = seen.iter().map(|l| l.issue).collect();
+    if let Some(cut) = chain_cut(&seen_issues, &read.chain.issues()) {
         return Err(CbError::refused(
             crate::base::ids::REGISTRY_CHAIN_CUT,
-            crate::registry::chain::cut_text(main, cut, state_file),
+            cut_text(
+                main,
+                cut,
+                seen.iter()
+                    .find(|l| l.issue == cut.lost)
+                    .and_then(|l| l.from),
+                state_file,
+            ),
         ));
     }
-    poll.registry_chain_seen = issues;
+    // the same issues, but less of one of them: a back pointer that was posted again without
+    // `since=` leaves the log before it out
+    let bounds: Vec<(u64, u64)> = read.chain.links.iter().map(|l| (l.issue, l.from)).collect();
+    let seen_bounds: Vec<(u64, Option<u64>)> = seen.iter().map(|l| (l.issue, l.from)).collect();
+    if let Some(raised) = bound_raised(&seen_bounds, &bounds) {
+        return Err(CbError::refused(
+            crate::base::ids::REGISTRY_CHAIN_CUT,
+            raised_text(main, raised, state_file),
+        ));
+    }
+    poll.registry_chain_seen = bounds
+        .into_iter()
+        .map(|(issue, from)| crate::state::SeenLink {
+            issue,
+            from: Some(from),
+        })
+        .collect();
     poll.registry_more
         .retain(|issue, _| read.chain.link(*issue).is_some());
     cfg.registry_chain.set(read.chain);

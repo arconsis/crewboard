@@ -10,7 +10,7 @@
 //! The tests set the hidden variable `CREWBOARD_TEST_REGISTRY_LIMITS` (`warn,reserve,full`), so a
 //! registry with a few comments is near the limit.
 
-use crate::support::board::{Agent, FakeBoard, INITIATIVE, OWNER, Out, REGISTRY};
+use crate::support::board::{Agent, FakeBoard, INITIATIVE, OWNER, Out, REGISTRY, REPO};
 use crate::support::cli::{crew, no_unhandled};
 use crewboard::rules::Role;
 use serde_json::Value;
@@ -713,7 +713,7 @@ fn a_deleted_back_pointer_is_repaired_by_the_root_owner_with_since_and_a_new_nex
     );
     assert!(
         o.stderr.contains(&format!(
-            "first the root owner posts `/crew registry-from #{REGISTRY} since=<id of the first comment of #{NEXT} that must count>`"
+            "first the root owner posts `/crew registry-from #{REGISTRY} since={pointer}`"
         )) && o.stderr.contains(&format!(
             "then `/crew registry-next #{NEXT}` as a new comment"
         )),
@@ -829,13 +829,167 @@ fn a_host_that_remembers_another_chain_is_told_both_ways_out_and_follows_after_t
     );
     // the operator removes the key: the host follows the chain of today
     let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&state).unwrap()).unwrap();
-    assert_eq!(
-        v["registry_chain_seen"],
-        serde_json::json!([REGISTRY, NEXT])
-    );
+    let seen: Vec<u64> = v["registry_chain_seen"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["issue"].as_u64().unwrap())
+        .collect();
+    assert_eq!(seen, [REGISTRY, NEXT]);
     v.as_object_mut().unwrap().remove("registry_chain_seen");
     std::fs::write(&state, v.to_string()).unwrap();
     ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
     let v: Value = serde_json::from_str(&std::fs::read_to_string(&state).unwrap()).unwrap();
-    assert_eq!(v["registry_chain_seen"], serde_json::json!([REGISTRY, 40]));
+    assert_eq!(v["registry_chain_seen"][1]["issue"], 40);
+}
+
+/// The state file of the agent `who`.
+fn state_file(who: &Agent) -> std::path::PathBuf {
+    std::fs::read_dir(who.dir.join("state"))
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| p.extension().is_some_and(|x| x == "json"))
+        .expect("the state file of the agent")
+}
+
+fn chain_memory(who: &Agent) -> Value {
+    let v: Value =
+        serde_json::from_str(&std::fs::read_to_string(state_file(who)).unwrap()).unwrap();
+    v["registry_chain_seen"].clone()
+}
+
+/// The memory of the chain holds the lower bound of each issue. A back pointer that is deleted
+/// and posted again without `since=` (the only form of a maintainer) leaves the log of the
+/// issue before it out, with the same issues in the chain: a host with the memory refuses. The
+/// root owner repairs it with `since=<remembered bound>`.
+#[test]
+fn a_back_pointer_that_is_posted_again_without_since_is_refused_by_a_host_with_the_memory() {
+    let (fake, c, b) = crew();
+    let dir = fake.owner_dir();
+    let d = dir.path();
+    let t = crewboard::clock::now_epoch();
+    fake.set_user_id("maint-a", 501);
+    fake.comment_at(
+        REGISTRY,
+        OWNER,
+        "/crew maintainer add maint-a id=501",
+        t - 60,
+        t - 60,
+    );
+    ok(owner(&fake, d, NEAR, &["registry-move"]));
+    let pointer = fake.comments_of(NEXT)[0].0;
+    fake.owner_comment_now(NEXT, &format!("/crew reject {}", c.name));
+    let rejected = |fake: &FakeBoard| {
+        let v = status_json(fake, d, NEAR);
+        let a = v["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == c.name.as_str())
+            .unwrap()
+            .clone();
+        (a["rejected"] == true, v)
+    };
+    assert!(rejected(&fake).0, "control: the reject counts");
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    assert_eq!(
+        chain_memory(&b),
+        serde_json::json!([{"issue": REGISTRY, "from": 0}, {"issue": NEXT, "from": pointer}])
+    );
+    // the pointer is deleted, and the maintainer posts both commands again, without `since=`
+    fake.delete_comment(pointer);
+    let again = fake.comment_at(
+        NEXT,
+        "maint-a",
+        &format!("/crew registry-from #{REGISTRY}"),
+        t,
+        t,
+    );
+    fake.comment_at(
+        REGISTRY,
+        "maint-a",
+        &format!("/crew registry-next #{NEXT}"),
+        t,
+        t,
+    );
+    // a reader without the memory has the same issues and no reject
+    let (r, v) = rejected(&fake);
+    assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY, NEXT]));
+    assert!(!r, "the reject is before the new back pointer: {v}");
+    // the host with the memory refuses, with the numbers and the repair
+    let o = refused(
+        run(&fake, &b.dir, NEAR, &["poll", "--quiet"]),
+        "registry-chain-cut",
+    );
+    let state = state_file(&b);
+    assert!(
+        o.stderr.contains(&format!(
+            "this host read the registry issue {REPO}#{NEXT} from the comment {pointer} on, but its `/crew registry-from #{REGISTRY}` now lets it count only from the comment {again} on"
+        )) && o.stderr.contains(&format!(
+            "first the root owner posts `/crew registry-from #{REGISTRY} since={pointer}` in {REPO}#{NEXT}, then the owner or a maintainer posts `/crew registry-next #{NEXT}` again as a new comment in {REPO}#{REGISTRY}"
+        )) && o.stderr.contains(&format!(
+            "removes the key `registry_chain_seen` from the state file {}",
+            state.display()
+        )),
+        "{}",
+        o.all()
+    );
+    refused(
+        say(&fake, &b, NEAR, REGISTRY, "a note"),
+        "registry-chain-cut",
+    );
+    // a `since=` of the maintainer repairs nothing
+    fake.comment_at(
+        NEXT,
+        "maint-a",
+        &format!("/crew registry-from #{REGISTRY} since={pointer}"),
+        t,
+        t,
+    );
+    fake.comment_at(
+        REGISTRY,
+        "maint-a",
+        &format!("/crew registry-next #{NEXT}"),
+        t,
+        t,
+    );
+    refused(
+        run(&fake, &b.dir, NEAR, &["poll", "--quiet"]),
+        "registry-chain-cut",
+    );
+    // the repair of the root owner, with the number of the text
+    fake.owner_comment_now(
+        NEXT,
+        &format!("/crew registry-from #{REGISTRY} since={pointer}"),
+    );
+    fake.owner_comment_now(REGISTRY, &format!("/crew registry-next #{NEXT}"));
+    let (r, v) = rejected(&fake);
+    assert!(r, "the reject counts again: {v}");
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    assert_eq!(chain_memory(&b)[1]["from"], pointer);
+    // a lower bound (the root owner again, with a smaller `since=`) passes and is remembered
+    fake.owner_comment_now(NEXT, &format!("/crew registry-from #{REGISTRY} since=1"));
+    fake.owner_comment_now(REGISTRY, &format!("/crew registry-next #{NEXT}"));
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    assert_eq!(chain_memory(&b)[1]["from"], 1);
+}
+
+/// A state file of a crewboard that kept only the issues of the chain: the read passes and
+/// stores the lower bounds.
+#[test]
+fn a_chain_memory_without_lower_bounds_passes_and_gets_them() {
+    let (fake, _c, b) = crew();
+    let dir = fake.owner_dir();
+    ok(owner(&fake, dir.path(), NEAR, &["registry-move"]));
+    let pointer = fake.comments_of(NEXT)[0].0;
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    let state = state_file(&b);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&state).unwrap()).unwrap();
+    v["registry_chain_seen"] = serde_json::json!([REGISTRY, NEXT]);
+    std::fs::write(&state, v.to_string()).unwrap();
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    assert_eq!(
+        chain_memory(&b),
+        serde_json::json!([{"issue": REGISTRY, "from": 0}, {"issue": NEXT, "from": pointer}])
+    );
 }
