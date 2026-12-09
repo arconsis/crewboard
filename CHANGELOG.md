@@ -2,6 +2,12 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+- Build: a manual start of `build.yml` builds only a tag or a commit of `main`. Before, a person
+  with write access could build a side branch in the cache scope of `main`, which CI on `main`
+  reads. A release build uses no cache.
+
 ## v0.24.3 (2026-12-09)
 
 `crewboard update` now checks who built a release, not only that the download is whole. The
