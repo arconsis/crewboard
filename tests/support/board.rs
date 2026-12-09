@@ -245,6 +245,8 @@ struct State {
     /// After the next comment that the CLI posts, every list of the comments of an issue
     /// answers 500 (`.0`: armed, `.1`: failing now).
     fail_lists_after_post: (bool, bool),
+    /// Every comment that the CLI posts in this issue answers 500.
+    fail_posts_in: Option<u64>,
 }
 
 /// GitHub's limit of options per single-select field, and its error text (seen on the sandbox
@@ -370,6 +372,7 @@ fn new_state(base: &str) -> State {
         fail_comment_patch: false,
         delete_before_post: Vec::new(),
         fail_lists_after_post: (false, false),
+        fail_posts_in: None,
     }
 }
 
@@ -1123,6 +1126,11 @@ impl FakeBoard {
             .push((issue, comment));
     }
 
+    /// Every comment that the CLI posts in `issue` answers 500.
+    pub fn fail_posts_in(&self, issue: u64) {
+        self.st.lock().unwrap().fail_posts_in = Some(issue);
+    }
+
     /// After the next comment that the CLI posts, every list of the comments of an issue
     /// answers 500.
     pub fn fail_comment_lists_after_next_post(&self) {
@@ -1816,6 +1824,9 @@ fn post_issue_comment(st: &mut State, repo: &str, num: &str, body: &str) -> Resp
     let Some(text) = text else {
         return Resp::json(422, r#"{"message":"Validation Failed"}"#);
     };
+    if st.fail_posts_in == Some(n) {
+        return Resp::json(500, r#"{"message":"Server Error"}"#);
+    }
     if let Some(i) = st
         .delete_before_post
         .iter()

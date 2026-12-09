@@ -243,6 +243,19 @@ to another issue):
    that counts is never read, so a new one has no effect while the wrong one is there.
 2. Post the commands of the text.
 
+A host says that it read comments of the old issue "up to the comment <id>" and that the log
+now freezes the issue below that:
+
+1. Do not change your command when you set that freeze on purpose. A repair with `at=` does:
+   the host first read while the chain was cut, so it read comments after the old freeze.
+2. Tell the operator of that host to remove the key `registry_chain_seen` from the state file
+   that the text names, then to run the command again.
+3. Only when the freeze is wrong, delete the `/crew registry-next` comment that the text names
+   and post the command again.
+
+A full old issue (2500 comments) cannot take the new `/crew registry-next`: delete one obsolete
+comment of it first.
+
 Without the text of a refusal (no host has a memory), find the two ids yourself: `at=` is the
 id of the last comment of the old issue that was a part of the log (the old next-command, when
 you know its id), and `since=` is the id of the first comment of the new issue that must

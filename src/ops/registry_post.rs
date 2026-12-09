@@ -104,8 +104,15 @@ pub(super) fn post_owner_command(ctx: &Ctx, text: &str) -> CbResult<(u64, String
         AfterPost::Gone => return Err(gone(first_issue, first.0)),
         AfterPost::Frozen => {}
     }
-    let second_issue = ctx.cfg.registry_post()?;
-    let second = post(second_issue)?;
+    // the first copy stays in the frozen issue when the second post does not happen: say so
+    let stale = |e: crate::error::CbError| {
+        crate::error::CbError::config(format!(
+            "the registry moved while this command ran: the comment {} in the frozen issue {main}#{first_issue} does not count, and the post in the current issue failed ({e}). Delete the comment {} yourself, then run the command again",
+            first.0, first.0
+        ))
+    };
+    let second_issue = ctx.cfg.registry_post().map_err(stale)?;
+    let second = post(second_issue).map_err(stale)?;
     let remove_first = || {
         if let Err(e) = crate::feed::delete_comment(client, main, first.0) {
             println!(

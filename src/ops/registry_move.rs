@@ -209,6 +209,23 @@ pub fn run(g: &Global) -> CbResult<String> {
         None,
     )?;
     let shown = ctx.cfg.registry_shown();
+    let now = ctx.cfg.registry_chain.get();
+    // an earlier link of the chain is gone: the chain is shorter, and the command of this run
+    // stays (it is right when the chain is repaired)
+    if let Some(now) = now.as_deref().filter(|n| n.link(cur.issue).is_none()) {
+        let memory = crate::registry::chain::memory_of(&chain, &[]);
+        let why = crate::registry::chain::chain_cut(&memory, now).map_or_else(
+            || format!("the registry chain now ends in {main}#{shown}"),
+            |cut| crate::registry::chain::cut_text(&main, cut, None),
+        );
+        return Err(CbError::refused(
+            ids::REGISTRY_CHAIN_CUT,
+            format!(
+                "the next-command is posted in #{} (comment {id}) and #{next} is made, but the chain does not reach #{} any more. For the chain that this command read: {why}. After the repair, run `crewboard registry-move` again",
+                cur.issue, cur.issue
+            ),
+        ));
+    }
     if shown != next && shown != cur.issue {
         // another move was faster: this command is in the frozen issue, after the freeze
         let deleted = match crate::feed::delete_comment(client, &main, id) {

@@ -245,7 +245,8 @@ fn chain_starts(a: &[SeenLink], b: &[SeenLink]) -> bool {
 ///   way out of `registry-chain-cut`). It stays removed; the next read stores a chain.
 /// - Another process wrote a memory meanwhile. When one chain is the start of the other, the
 ///   longer one stays, with the higher `read_to` for the same current issue. Else the chain of
-///   the file stays: a stale copy never overwrites a different chain.
+///   the file stays: a stale copy never overwrites a different chain. The chain of the file
+///   also stays when `mine` freezes the current issue of the file below its `read_to`.
 fn merge_chain_seen(
     mine: Vec<SeenLink>,
     loaded: &[SeenLink],
@@ -258,6 +259,14 @@ fn merge_chain_seen(
         return disk;
     }
     if chain_starts(&disk, &mine) {
+        // the file holds a comment of its current issue that `mine` freezes away: the read of
+        // `mine` did not see that memory, so the guard of the file stays
+        if let (Some(d), Some(m)) = (disk.last(), mine.get(disk.len() - 1))
+            && let (Some(r), Some(z)) = (d.read_to, m.frozen_at)
+            && z < r
+        {
+            return disk;
+        }
         let mut out = mine;
         if out.len() == disk.len()
             && let (Some(l), Some(d)) = (out.last_mut(), disk.last())
@@ -1275,6 +1284,9 @@ impl StateCache {
         })?;
         self.notes = merged.notes;
         self.notes.loaded();
+        // the memory of the chain is the one of the file now: a second save of this copy must
+        // not write a stale memory back
+        self.poll.registry_chain_seen = merged.poll.registry_chain_seen;
         self.poll.registry_chain_loaded = merged.poll.registry_chain_loaded;
         Ok(())
     }
@@ -2503,6 +2515,69 @@ mod tests {
         fresh.poll.registry_chain_seen = two.clone();
         fresh.save(&p).unwrap();
         assert_eq!(on_disk(), two);
+    }
+
+    /// A copy that saves twice without a registry read between (a tick does) must not write
+    /// its stale memory with the second save.
+    #[test]
+    fn a_second_save_of_a_stale_copy_does_not_bring_its_memory_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        let on_disk = || StateCache::load(&p).poll.registry_chain_seen;
+        let one = seen(&[(2, Some(0), None)]);
+        let two = seen(&[(2, Some(0), Some(10)), (7, Some(9), None)]);
+        let mut first = StateCache::default();
+        first.poll.registry_chain_seen = one.clone();
+        first.save(&p).unwrap();
+        // another process stores the move between the load and the two saves
+        let mut stale = StateCache::load(&p);
+        let mut moved = StateCache::load(&p);
+        moved.poll.registry_chain_seen = two.clone();
+        moved.save(&p).unwrap();
+        stale.save(&p).unwrap();
+        assert_eq!(on_disk(), two);
+        stale.save(&p).unwrap();
+        assert_eq!(on_disk(), two, "the second save");
+        assert_eq!(stale.poll.registry_chain_seen, two);
+        // the operator removes the key between the load and the two saves
+        let mut stale = StateCache::load(&p);
+        std::fs::write(&p, "{}").unwrap();
+        stale.save(&p).unwrap();
+        assert!(on_disk().is_empty());
+        stale.save(&p).unwrap();
+        assert!(on_disk().is_empty(), "the second save");
+    }
+
+    /// A racing copy must not remove the guard of the file: the file holds a comment of its
+    /// current issue (`read_to`), and the copy freezes that issue below it.
+    #[test]
+    fn a_save_keeps_the_file_when_the_copy_freezes_an_issue_below_what_the_file_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        let on_disk = || StateCache::load(&p).poll.registry_chain_seen;
+        let mut first = StateCache::default();
+        first.poll.registry_chain_seen = seen(&[(2, Some(0), None)]);
+        first.save(&p).unwrap();
+        let mut racing = StateCache::load(&p);
+        let mut reader = StateCache::load(&p);
+        let mut read = seen(&[(2, Some(0), None)]);
+        read[0].read_to = Some(30);
+        reader.poll.registry_chain_seen = read.clone();
+        reader.save(&p).unwrap();
+        // the racing copy read a chain that freezes the issue 2 at the comment 10
+        racing.poll.registry_chain_seen = seen(&[(2, Some(0), Some(10)), (7, Some(9), None)]);
+        racing.save(&p).unwrap();
+        assert_eq!(on_disk(), read);
+        // control: a freeze that is not below what the file read
+        let mut later = StateCache::load(&p);
+        let mut other = StateCache::load(&p);
+        other.poll.registry_chain_seen = read.clone();
+        other.poll.registry_chain_seen[0].read_to = Some(31);
+        other.save(&p).unwrap();
+        let moved = seen(&[(2, Some(0), Some(40)), (7, Some(39), None)]);
+        later.poll.registry_chain_seen = moved.clone();
+        later.save(&p).unwrap();
+        assert_eq!(on_disk(), moved);
     }
 
     /// The forms of the key in the file: the full one, and the two earlier ones.

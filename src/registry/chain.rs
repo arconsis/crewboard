@@ -524,6 +524,21 @@ pub fn cut_text(repo: &str, cut: Cut, state_file: Option<&std::path::Path>) -> S
         "the operator of this host removes the key `registry_chain_seen` from {file} and runs the command again"
     );
     let at_of = |z: Option<u64>| z.map_or_else(String::new, |z| format!(" at={z}"));
+    // a memory in an earlier form does not hold the freeze
+    let unknown = |z: Option<u64>, issue: u64| {
+        if z.is_some() {
+            String::new()
+        } else {
+            format!(
+                " (this host does not remember where #{issue} was frozen: add `at=<the comment id of the old freeze>` when you know it, or the comments of #{issue} up to the new command count)"
+            )
+        }
+    };
+    let slot = |issue: u64| {
+        format!(
+            "If {repo}#{issue} is full (2500 comments), delete one obsolete comment of it first"
+        )
+    };
     match cut {
         Cut::Lost {
             at,
@@ -552,7 +567,9 @@ pub fn cut_text(repo: &str, cut: Cut, state_file: Option<&std::path::Path>) -> S
                 ),
             };
             format!(
-                "the registry chain is cut: this host read the registry in {repo}#{at} and then in #{lost}, but no `/crew registry-next #{lost}` of #{at} counts any more ({state}). {closed}. Two ways out. The repair, by the root owner: {first}post {next} as a new comment in {repo}#{at}. If the `/crew registry-from #{at}` of #{lost} is gone too (deleted or edited), post `/crew registry-from #{at} since={since}` in {repo}#{lost} before that. {other}: {by_hand}"
+                "the registry chain is cut: this host read the registry in {repo}#{at} and then in #{lost}, but no `/crew registry-next #{lost}` of #{at} counts any more ({state}). {closed}. Two ways out. The repair, by the root owner: {first}post {next} as a new comment in {repo}#{at}{}. If the `/crew registry-from #{at}` of #{lost} is gone too (deleted or edited), post `/crew registry-from #{at} since={since}` in {repo}#{lost} before that. {}. {other}: {by_hand}",
+                unknown(frozen_at, at),
+                slot(at)
             )
         }
         Cut::From {
@@ -562,8 +579,10 @@ pub fn cut_text(repo: &str, cut: Cut, state_file: Option<&std::path::Path>) -> S
             now,
             frozen_at,
         } => format!(
-            "the registry chain is cut: this host read the registry issue {repo}#{issue} from the comment {seen} on, but its `/crew registry-from #{prev}` now lets it count from the comment {now} on (the back pointer was deleted or edited and posted again). {closed}. Two ways out. The repair, by the root owner, two comments in this order: first `/crew registry-from #{prev} since={seen}` in {repo}#{issue}, then `/crew registry-next #{issue}{}` as a new comment in {repo}#{prev}. If the owner confirms that #{issue} counts from the comment {now} on: {by_hand}",
-            at_of(frozen_at)
+            "the registry chain is cut: this host read the registry issue {repo}#{issue} from the comment {seen} on, but its `/crew registry-from #{prev}` now lets it count from the comment {now} on (the back pointer was deleted, edited or replaced). {closed}. Two ways out. The repair, by the root owner, two comments in this order: first `/crew registry-from #{prev} since={seen}` in {repo}#{issue}, then `/crew registry-next #{issue}{}` as a new comment in {repo}#{prev}{}. {}. If the owner confirms that #{issue} counts from the comment {now} on: {by_hand}",
+            at_of(frozen_at),
+            unknown(frozen_at, prev),
+            slot(prev)
         ),
         Cut::Freeze {
             issue,
@@ -574,6 +593,9 @@ pub fn cut_text(repo: &str, cut: Cut, state_file: Option<&std::path::Path>) -> S
         } => format!(
             "the registry chain is cut: this host read the registry issue {repo}#{issue} up to the comment {seen}, where it was frozen, but #{issue} is now frozen at the comment {now} (by the `/crew registry-next #{next}` of the comment {command}). {closed}. Two ways out. The repair, by the root owner: first delete the comment {command} of {repo}#{issue} (a next-command after the one that counts is never read), then post `/crew registry-next #{next} at={seen}` as a new comment in {repo}#{issue}. If the owner confirms that #{issue} is frozen at the comment {now}: {by_hand}"
         ),
+        // the freeze may be the right one: a host that read while the chain was cut read
+        // comments after the old freeze, and the repair of the root owner restores that freeze.
+        // So the text does not ask the root owner to change the command
         Cut::Below {
             issue,
             next,
@@ -581,7 +603,7 @@ pub fn cut_text(repo: &str, cut: Cut, state_file: Option<&std::path::Path>) -> S
             now,
             command,
         } => format!(
-            "the registry chain is cut: this host read the registry issue {repo}#{issue} up to the comment {read_to}, but #{issue} is now frozen at the comment {now} (by the `/crew registry-next #{next}` of the comment {command}), so comments that this host read do not count any more. {closed}. Two ways out. The repair, by the root owner: first delete the comment {command} of {repo}#{issue}, then post `/crew registry-next #{next}` as a new comment in {repo}#{issue} (without `at=`, or with an `at=` that is not below {read_to}). If the owner confirms that #{issue} is frozen at the comment {now}: {by_hand}"
+            "the registry chain is cut: this host read comments of the registry issue {repo}#{issue} up to the comment {read_to}, and the log now freezes #{issue} at the comment {now} (the `/crew registry-next #{next}` of the comment {command}), so comments that this host read do not count any more. {closed}. If the root owner set that freeze on purpose (the repair of a cut chain does: it restores the old freeze, and this host read #{issue} while the chain was cut): {by_hand}. Only if the freeze is wrong, the root owner corrects it: delete the comment {command} of {repo}#{issue}, then post `/crew registry-next #{next}` again as a new comment there"
         ),
     }
 }
@@ -1395,7 +1417,7 @@ mod tests {
         assert_eq!(
             cut_text("example-org/app", cut, file),
             format!(
-                "the registry chain is cut: this host read the registry in example-org/app#2 and then in #7, but no `/crew registry-next #7` of #2 counts any more (deleted or edited; the log now ends in #2). Nothing is read from this log: the part that this host does not see any more may hold a reject, and an agent that the log of this host rejected must not be trusted again. Two ways out. The repair, by the root owner: post `/crew registry-next #7 at=10` as a new comment in example-org/app#2. If the `/crew registry-from #2` of #7 is gone too (deleted or edited), post `/crew registry-from #2 since=9` in example-org/app#7 before that. If the owner confirms that the log ends in #2: {by_hand}"
+                "the registry chain is cut: this host read the registry in example-org/app#2 and then in #7, but no `/crew registry-next #7` of #2 counts any more (deleted or edited; the log now ends in #2). Nothing is read from this log: the part that this host does not see any more may hold a reject, and an agent that the log of this host rejected must not be trusted again. Two ways out. The repair, by the root owner: post `/crew registry-next #7 at=10` as a new comment in example-org/app#2. If the `/crew registry-from #2` of #7 is gone too (deleted or edited), post `/crew registry-from #2 since=9` in example-org/app#7 before that. If example-org/app#2 is full (2500 comments), delete one obsolete comment of it first. If the owner confirms that the log ends in #2: {by_hand}"
             )
         );
         // the chain goes another way: the wrong command must go first
@@ -1430,7 +1452,7 @@ mod tests {
             );
             let text = cut_text("example-org/app", cut, file);
             assert!(
-                text.contains(&format!("now lets it count from the comment {now} on"))
+                text.contains(&format!("now lets it count from the comment {now} on (the back pointer was deleted, edited or replaced)"))
                     && text.contains("first `/crew registry-from #2 since=9` in example-org/app#7, then `/crew registry-next #7 at=10` as a new comment in example-org/app#2")
                     && text.ends_with(by_hand),
                 "{text}"
@@ -1471,7 +1493,26 @@ mod tests {
         );
         let text = cut_text("example-org/app", cut, file);
         assert!(
-            text.contains("first delete the comment 31 of example-org/app#7, then post `/crew registry-next #8` as a new comment in example-org/app#7 (without `at=`, or with an `at=` that is not below 25)"),
+            text.contains("this host read comments of the registry issue example-org/app#7 up to the comment 25, and the log now freezes #7 at the comment 20")
+                && text.contains(&format!("If the root owner set that freeze on purpose (the repair of a cut chain does: it restores the old freeze, and this host read #7 while the chain was cut): {by_hand}. Only if the freeze is wrong, the root owner corrects it"))
+                && !text.contains("Two ways out"),
+            "{text}"
+        );
+        // a memory in an earlier form does not hold the freeze: the text says so
+        let cut = chain_cut(
+            &[
+                SeenLink {
+                    frozen_at: None,
+                    ..memory[0]
+                },
+                memory[1],
+            ],
+            &chain(&[(2, 0, None, None)]),
+        )
+        .unwrap();
+        let text = cut_text("example-org/app", cut, file);
+        assert!(
+            text.contains("post `/crew registry-next #7` as a new comment in example-org/app#2 (this host does not remember where #2 was frozen: add `at=<the comment id of the old freeze>` when you know it"),
             "{text}"
         );
     }
