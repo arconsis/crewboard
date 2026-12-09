@@ -216,13 +216,26 @@ access can fill the issue by hand. At 2500 comments the issue cannot take the co
 one obsolete comment of the issue by hand (for example an old late note), then run
 `crewboard registry-move` again.
 
-**If the chain is cut.** When somebody deletes or edits the `/crew registry-next` comment, an
-agent host that read the new issue before stops with `registry-chain-cut`. Your own `status`
-keeps no memory and shows the short chain. The text of the refusal names the issue and the
-command:
+**If the chain is cut.** When somebody deletes or edits the `/crew registry-next` comment or
+the `/crew registry-from` comment, an agent host that read the new issue before stops with
+`registry-chain-cut`. Your own `status` keeps no memory and shows the short chain. The text of
+the refusal names the issue and the command:
 
 - Post `/crew registry-next #<lost issue>` again as a new comment in the issue that lost it.
   `crewboard registry-move` tells you the same and makes no new issue.
+- If the `/crew registry-from` comment of the lost issue is gone (deleted or edited), the
+  repair is two comments, in this order:
+  1. You, the root owner, post `/crew registry-from #<old issue> since=<comment id>` in the
+     lost issue. `<comment id>` is the id of the first comment of the lost issue that must
+     count (the number at the end of the link of that comment). A maintainer cannot do this
+     step.
+  2. Post `/crew registry-next #<lost issue>` again as a new comment in the old issue. The old
+     command does not count for a newer `/crew registry-from`.
+
+  Before step 2, read the comments of the old issue after the old `/crew registry-next`: with
+  the new command they count. Delete one that must not count. `status` shows their number as a
+  registry note after the repair. Do not leave out `since=`: without it the lost issue counts
+  only from your new comment on.
 - If you decide that the log goes on in another issue than the one that a host remembers, tell
   the operator of that host: remove the key `registry_chain_seen` from the state file that the
   refusal names, then run the command again. Do this only for a chain that you checked: the

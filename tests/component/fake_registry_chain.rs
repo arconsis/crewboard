@@ -556,8 +556,19 @@ fn the_old_log_of_a_next_issue_counts_for_nothing_and_a_target_without_a_back_po
         "{v}"
     );
     ok(say(&fake, &b, NEAR, REGISTRY, "still the first issue"));
-    // with the back pointer the same next-command counts; the old reject before it does not
+    // a back pointer that comes later does not make the old next-command count: the first
+    // issue is not frozen at that old comment
     fake.owner_comment_now(20, &format!("/crew registry-from #{REGISTRY}"));
+    let (_, v) = rejected(&fake);
+    assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY]));
+    assert!(
+        v["registry_notes"].to_string().contains(&format!(
+            "registry-next #20 (comment {first}) ignored: the `/crew registry-from #{REGISTRY}` of #20 is newer than this command"
+        )),
+        "{v}"
+    );
+    // the next-command as a new comment counts; the old reject before the pointer does not
+    fake.owner_comment_now(REGISTRY, "/crew registry-next #20");
     let (r, v) = rejected(&fake);
     assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY, 20]));
     assert!(!r, "the old log does not count: {v}");
@@ -619,6 +630,132 @@ fn an_owner_command_that_lands_after_a_move_is_posted_again_in_the_new_issue() {
         .filter(|t| t.contains("applied: /crew pause"))
         .count();
     assert_eq!(acks, 1, "{:?}", bodies(&fake, 30));
+}
+
+/// The registry moves a second time while the command is posted again: the command stops with
+/// an error that names both comments, and it does not post a third time.
+#[test]
+fn an_owner_command_stops_when_the_registry_moves_twice_while_it_runs() {
+    let (fake, _c, b) = crew();
+    let dir = fake.owner_dir();
+    let d = dir.path();
+    fake.before_next_post(
+        REGISTRY,
+        &[
+            (30, &format!("/crew registry-from #{REGISTRY}")),
+            (REGISTRY, "/crew registry-next #30"),
+        ],
+    );
+    fake.before_next_post(
+        30,
+        &[
+            (31, "/crew registry-from #30"),
+            (30, "/crew registry-next #31"),
+        ],
+    );
+    let o = owner(&fake, d, NEAR, &["pause", "--agent", &b.name]);
+    assert_ne!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stderr
+            .contains("the registry moved twice while this command ran"),
+        "{}",
+        o.all()
+    );
+    let pause = format!("/crew pause {}", b.name);
+    let posted = |issue: u64| bodies(&fake, issue).iter().filter(|t| **t == pause).count();
+    assert_eq!(
+        (posted(REGISTRY), posted(30), posted(31)),
+        (1, 1, 0),
+        "two posts, both in a frozen issue, and no third one"
+    );
+    // the pause counts for nothing: the agent goes on
+    let v = status_json(&fake, d, NEAR);
+    assert_eq!(
+        v["registry"]["issues"],
+        serde_json::json!([REGISTRY, 30, 31])
+    );
+}
+
+/// A deleted back pointer cuts the chain like a deleted next-command. The repair is two
+/// comments in order: the root owner posts the back pointer again with `since=`, then the
+/// next-command again. The log of the issue then counts in full again.
+#[test]
+fn a_deleted_back_pointer_is_repaired_by_the_root_owner_with_since_and_a_new_next_command() {
+    let (fake, c, b) = crew();
+    let dir = fake.owner_dir();
+    let d = dir.path();
+    ok(owner(&fake, d, NEAR, &["registry-move"]));
+    let pointer = fake.comments_of(NEXT)[0].0;
+    // the later log: the owner rejects the coordinator in the new issue
+    fake.owner_comment_now(NEXT, &format!("/crew reject {}", c.name));
+    let rejected = |fake: &FakeBoard| {
+        let v = status_json(fake, d, NEAR);
+        let a = v["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == c.name.as_str())
+            .unwrap()
+            .clone();
+        (a["rejected"] == true, v)
+    };
+    assert!(rejected(&fake).0, "control: the reject counts");
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    // an account with Write access deletes the back pointer: the next-command has no target
+    fake.delete_comment(pointer);
+    let (r, v) = rejected(&fake);
+    assert!(!r, "a host without the memory reads the short log: {v}");
+    assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY]));
+    // a host with the memory refuses, and the text names both comments of the repair
+    let o = refused(
+        run(&fake, &b.dir, NEAR, &["poll", "--quiet"]),
+        "registry-chain-cut",
+    );
+    assert!(
+        o.stderr.contains(&format!(
+            "first the root owner posts `/crew registry-from #{REGISTRY} since=<id of the first comment of #{NEXT} that must count>`"
+        )) && o.stderr.contains(&format!(
+            "then `/crew registry-next #{NEXT}` as a new comment"
+        )),
+        "{}",
+        o.all()
+    );
+    // a comment in the first issue while the chain is cut
+    fake.owner_comment_now(REGISTRY, "a comment while the chain is cut");
+    // step 1 alone moves nothing: the old next-command is older than the new back pointer
+    fake.owner_comment_now(
+        NEXT,
+        &format!("/crew registry-from #{REGISTRY} since={pointer}"),
+    );
+    let (r, v) = rejected(&fake);
+    assert!(!r, "{v}");
+    assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY]));
+    let o = ok(owner(&fake, d, NEAR, &["status"]));
+    assert!(
+        o.all().contains(&format!(
+            "post `/crew registry-next #{NEXT}` again as a new comment in #{REGISTRY}"
+        )),
+        "{}",
+        o.all()
+    );
+    refused(
+        run(&fake, &b.dir, NEAR, &["poll", "--quiet"]),
+        "registry-chain-cut",
+    );
+    // step 2: the next-command again. The reject of the issue rejects again
+    fake.owner_comment_now(REGISTRY, &format!("/crew registry-next #{NEXT}"));
+    let (r, v) = rejected(&fake);
+    assert!(r, "the log of the issue counts in full again: {v}");
+    assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY, NEXT]));
+    let o = ok(owner(&fake, d, NEAR, &["status"]));
+    assert!(
+        o.all()
+            .contains("comment(s) between the next-command of comment")
+            && o.all().contains("now count"),
+        "the comments between the two next-commands are named: {}",
+        o.all()
+    );
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
 }
 
 /// After the move the old issue says in its body that it moved, and the pin is on the new one.

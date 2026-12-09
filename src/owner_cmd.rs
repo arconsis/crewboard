@@ -76,11 +76,14 @@ pub enum OwnerCommand {
     RegistryNext {
         issue: u64,
     },
-    /// `/crew registry-from #<prev>` in a new registry issue: the back pointer. The issue goes
-    /// on the registry log of the issue `<prev>`, and it counts from this comment on
-    /// (spec/board#registry-chain). A `registry-next` counts only when its target holds one.
+    /// `/crew registry-from #<prev> [since=<comment id>]` in a new registry issue: the back
+    /// pointer. The issue goes on the registry log of the issue `<prev>`, and it counts from
+    /// this comment on (spec/board#registry-chain). A `registry-next` counts only when its
+    /// target holds one. With `since=` the issue counts from that comment id on: the repair of
+    /// a back pointer that was deleted, for the root owner only.
     RegistryFrom {
         issue: u64,
+        since: Option<u64>,
     },
 }
 
@@ -182,13 +185,26 @@ fn name(s: Option<&str>) -> Result<AgentName, Refusal> {
 }
 
 /// `/crew registry-next #<n>` or `/crew registry-from #<n>` (`verb` is one of the two).
-fn registry_link(verb: &str, issue: Option<&str>) -> Result<OwnerCommand, Refusal> {
-    let issue = issue_number(issue, verb)?;
-    Ok(if verb == "registry-next" {
-        OwnerCommand::RegistryNext { issue }
-    } else {
-        OwnerCommand::RegistryFrom { issue }
-    })
+fn registry_link(
+    verb: &str,
+    toks: &mut std::str::SplitWhitespace<'_>,
+) -> Result<OwnerCommand, Refusal> {
+    let issue = issue_number(toks.next(), verb)?;
+    if verb == "registry-next" {
+        return Ok(OwnerCommand::RegistryNext { issue });
+    }
+    let mut since = None;
+    if let Some(v) = toks.clone().next().and_then(|t| t.strip_prefix("since=")) {
+        toks.next();
+        since = Some(
+            Some(v)
+                .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|n| *n > 0)
+                .ok_or_else(|| bad("`since=` needs a comment id: since=<number>"))?,
+        );
+    }
+    Ok(OwnerCommand::RegistryFrom { issue, since })
 }
 
 /// The issue number of `/crew registry-next` and `/crew registry-from`: `#<n>` or `<n>`,
@@ -343,7 +359,7 @@ pub fn parse(comment: &str) -> Result<Option<OwnerCommand>, Refusal> {
                 until,
             }
         }
-        v @ ("registry-next" | "registry-from") => registry_link(v, toks.next())?,
+        v @ ("registry-next" | "registry-from") => registry_link(v, &mut toks)?,
         other => return Err(bad(format!("unknown command '/crew {other}'"))),
     };
     if toks.next().is_some() {
@@ -557,12 +573,29 @@ mod tests {
         assert_eq!(registry_next_text(57), "/crew registry-next #57");
         assert_eq!(
             parse(&registry_from_text(2)).unwrap(),
-            Some(OwnerCommand::RegistryFrom { issue: 2 })
+            Some(OwnerCommand::RegistryFrom {
+                issue: 2,
+                since: None
+            })
+        );
+        assert_eq!(
+            parse("/crew registry-from #2 since=1234").unwrap(),
+            Some(OwnerCommand::RegistryFrom {
+                issue: 2,
+                since: Some(1234)
+            })
         );
         for bad in [
             "/crew registry-from",
             "/crew registry-from #0",
             "/crew registry-from #2 x",
+            "/crew registry-from #2 since=",
+            "/crew registry-from #2 since=0",
+            "/crew registry-from #2 since=#5",
+            "/crew registry-from #2 since=5 since=6",
+            "/crew registry-from #2 since=5 x",
+            "/crew registry-from since=5 #2",
+            "/crew registry-next #2 since=5",
         ] {
             assert_eq!(
                 parse(bad).unwrap_err().rule,

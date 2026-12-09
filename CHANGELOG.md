@@ -24,8 +24,13 @@ after the move.
   `/crew registry-from #<prev>`. Both count only from the owner or a maintainer, and only when
   nobody edited them (also not the author: an earlier comment that is edited into a
   next-command must not set the log back). A next-command counts only when its target holds
-  the back pointer, and the target counts only from the back pointer on: an old log in the
-  target brings nothing into the board.
+  a back pointer that is older than the next-command, and the target counts only from the back
+  pointer on: an old log in the target brings nothing into the board, and a back pointer that
+  comes later cannot freeze an issue at an old next-command.
+- The repair of a deleted back pointer: the root owner posts
+  `/crew registry-from #<prev> since=<comment id>` (the issue then counts from that comment id
+  on), then the next-command again as a new comment. The `since=` form of a maintainer does not
+  count. The text of `registry-chain-cut` names both comments in order.
 - Readers read each issue from its back pointer to its next-command. Comments outside that
   part are not read; `status` shows their count as registry notes (also the owner commands
   that landed in a frozen issue) and the chain as `registry.issues` in `--json`. Every

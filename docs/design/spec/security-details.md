@@ -510,9 +510,17 @@ maintainer inside its stretch, and only when nobody edited it. What follows:
   back pointer on, and a back pointer is a new comment: every older comment of that issue
   counts for nothing, also the commands of the root owner there (a maintainer add, a
   coordinator role, a reject of another log).
+- A maintainer cannot bring the older comments of an issue into the log with `since=`. The
+  form `/crew registry-from #<old> since=<comment id>` sets the lower bound of the issue below
+  the pointer comment, so it counts only from the root owner (by the pinned user id, when the
+  board has one). From a maintainer it is no back pointer. The root owner can use it, on
+  purpose: it is the repair of a back pointer that was deleted, and the root owner is the
+  trust root of the log.
 - A maintainer cannot set the log back. An edited next-command never counts, so an earlier
   comment that is edited into one freezes nothing, and the later comments of the root owner
-  still count.
+  still count. A back pointer that is posted later does not make an old next-command count
+  either: a back pointer counts only for a next-command with a larger comment id. So an old
+  next-command without effect cannot freeze its issue afterwards.
 - A comment in a frozen issue after the move counts for nothing.
 - The first issue stays the identity of the board (`registry_issue`), so a changed config
   cannot point an agent at another log.
@@ -529,6 +537,18 @@ What is left:
   shows one registry issue only. This is the rule for
   [edited owner comments](#edited-owner-comments) and for deleted comments, with a larger
   effect. Keep the Write access of the repo tight.
+- **A deleted or edited back pointer.** It cuts the chain in the same way, with the same guard
+  and the same limits. The repair is two new comments: the back pointer with `since=` from the
+  root owner, then the next-command. Two effects of a repair stay. First, the old issue is then
+  frozen at the new next-command, so its comments between the old and the new next-command
+  count (a registry note gives their number): an owner command that somebody posted there
+  while the chain was cut takes effect. Second, a repair with a back pointer without `since=`
+  (the only form that a maintainer has) makes the lost issue count from the new comment on, so
+  the log of that issue before it is gone, and the memory of the hosts does not see this: the
+  chain has the same issues. A maintainer that made the move can delete its own back pointer
+  and do this. `status` shows the note "comment(s) before its `/crew registry-from` are not
+  read" with the number; an owner who sees a number above 0 there after a repair posts the
+  pointer again with `since=`, then the next-command again.
 - **A lost issue without its label.** `crewboard registry-move` finds a registry issue that
   the chain lost by the label `crew:registry` and its back pointer, also when it is closed or
   renamed. An account with Write access that also removes the label (or deletes the back

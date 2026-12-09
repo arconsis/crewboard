@@ -62,7 +62,7 @@ fn left_over(
         let comments = comments_of(i.number)?;
         let points = chain
             .iter()
-            .find_map(|p| back_pointer_in(&ctx.cfg, log, &comments, *p).map(|at| (*p, at)));
+            .find_map(|p| back_pointer_in(&ctx.cfg, log, &comments, *p).map(|ptr| (*p, ptr.at)));
         let n = i.number;
         match points {
             // the issue of an earlier run: it points to the current issue and has no log
@@ -84,7 +84,7 @@ fn left_over(
                 return Err(CbError::refused(
                     ids::REGISTRY_CHAIN_CUT,
                     format!(
-                        "{main}#{n} holds `/crew registry-from #{p}`, but the registry of #{p} went on in another issue and the chain does not reach #{n}. A host that read #{n} as the registry refuses the chain of today. If the chain of today is right, remove the label `{REGISTRY_LABEL}` from #{n}, then run `crewboard registry-move` again. Nothing was made or posted"
+                        "{main}#{n} holds `/crew registry-from #{p}`, but the registry of #{p} went on in another issue and the chain does not reach #{n}. A host that read #{n} as the registry refuses the chain of today. The move stays blocked while #{n} has the label `{REGISTRY_LABEL}`: if the chain of today is right, the owner removes that label from #{n}, then `crewboard registry-move` runs again. Nothing was made or posted"
                     ),
                 ));
             }
