@@ -48,8 +48,8 @@ pub fn run(g: &Global) -> CbResult<String> {
     let mut rep = Report::default();
     // 1. the next issue: the one that an earlier run made and did not name yet, else a new one
     let title = registry_title(&ctx.cfg.initiative);
-    // (an issue with comments is not taken: a comment from before the move would count at the
-    // place of its id, and anybody with Write access can make such an issue)
+    // (an issue with comments is never taken: a comment from before the move would count at
+    // the place of its id, and anybody with Write access can make such an issue)
     let mut candidates: Vec<_> = client
         .issues_labelled(&main, REGISTRY_LABEL, IssueState::Open)?
         .into_iter()
@@ -65,15 +65,22 @@ pub fn run(g: &Global) -> CbResult<String> {
             None,
             &crate::base::Named::default(),
         )?;
-        if comments.is_empty() {
-            left_over = Some(i);
-            break;
+        if !comments.is_empty() {
+            // an issue that looks like a registry issue with a log, and that the chain does
+            // not reach: most likely the next-command to it was deleted or edited. A new issue
+            // would leave its log out for ever, so the move stops and the owner decides
+            return Err(CbError::refused(
+                ids::REGISTRY_CHAIN_CUT,
+                format!(
+                    "{main}#{n} has the label and the title of a registry issue and {k} comment(s), but the registry chain ends in #{cur} and does not reach it. If #{n} was the registry before (the `/crew registry-next #{n}` comment in #{cur} was deleted or edited), post `/crew registry-next #{n}` again as a new comment in {main}#{cur}: no new issue is needed. If #{n} is not a registry issue of this board, close it or change its title, then run `crewboard registry-move` again. Nothing was made or posted",
+                    n = i.number,
+                    k = comments.len(),
+                    cur = cur.issue
+                ),
+            ));
         }
-        rep.line(format!(
-            "#{} has the label and the title of a registry issue, but it has {} comment(s): not taken",
-            i.number,
-            comments.len()
-        ));
+        // the lowest number without a comment: the issue of an earlier run
+        left_over = left_over.or(Some(i));
     }
     let (next, node, locked) = match left_over {
         Some(i) => {

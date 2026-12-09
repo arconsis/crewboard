@@ -517,6 +517,12 @@ pub struct RegistryRead {
 /// every person that the log so far names as a maintainer. An issue that the log names as the
 /// next one and that is not there is an error: the registry cannot be read, and nothing falls
 /// back to the issue before it.
+///
+/// `poll.registry_chain_seen` is the memory of the chain. A chain that does not reach an
+/// issue of the memory is refused with `registry-chain-cut` (fail closed: the later log may
+/// hold a reject). A longer chain updates the memory, and a read without a memory stores it. A
+/// command of the owner reads with an empty state, so it has no memory and can repair the
+/// chain.
 pub fn read_registry(
     client: &Client,
     cfg: &BoardConfig,
@@ -576,6 +582,16 @@ pub fn read_registry(
             Ok(comments)
         },
     )?;
+    // the memory of the chain (state, not cache): a read that does not reach an issue that
+    // this host read before is refused, and the memory and the chain of the config stay
+    let issues = read.chain.issues();
+    if let Some(cut) = crate::registry::chain::chain_cut(&poll.registry_chain_seen, &issues) {
+        return Err(CbError::refused(
+            crate::base::ids::REGISTRY_CHAIN_CUT,
+            crate::registry::chain::cut_text(main, cut),
+        ));
+    }
+    poll.registry_chain_seen = issues;
     poll.registry_more
         .retain(|issue, _| read.chain.link(*issue).is_some());
     cfg.registry_chain.set(read.chain);

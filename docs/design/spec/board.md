@@ -370,6 +370,25 @@ every read of the registry reads all comments of the current issue.
 The refusal of GitHub itself for a registry post (HTTP 403, "Commenting is disabled on issues
 with more than 2500 comments") becomes the same refusal `registry-full`.
 
+**The memory of the chain.** Each agent host remembers the chain that its last read reached, in
+its state file (`registry_chain_seen`). A read whose chain no longer reaches an issue of the
+memory, in the same order, is refused with `registry-chain-cut`. So a next-command that
+somebody deleted or edited cannot hide the later log from that host: the later log may hold a
+reject or a maintainer remove. The text names the issue whose next-command is gone and the
+issue that it named. The repair is the owner's: post `/crew registry-next #<n>` with the lost
+issue again, as a new comment in the issue that lost it. The comments of both issues then count
+again. A longer chain (a move) updates the memory, and a read without a memory stores the chain
+that it finds. A command of the owner keeps no state file, so it has no memory: the owner
+reads the short log and can repair it, and a new agent host or a host that lost its state file
+has no memory either. While a chain is cut, `crewboard registry-move` does not make a new
+issue next to the lost one: an open issue with the label and the title that has comments and
+that the chain does not reach is refused with `registry-chain-cut`, and the text says the same
+repair.
+
+**A next-command typed by hand** must name a fresh issue without comments. A comment that is in
+the next issue before the move counts at the place of its comment id.
+`crewboard registry-move` makes such an issue; prefer it.
+
 **Versions.** A crewboard older than this rule does not follow the chain: it reads and posts in
 the first issue only, and the readers of the chain ignore its posts after the move. Update
 crewboard on every host before the move ([Upgrade](../../guides/upgrade.md)).

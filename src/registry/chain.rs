@@ -140,6 +140,48 @@ pub fn read_chain<E>(
     }
 }
 
+/// Where a chain that a read resolved (`now`) leaves the chain that this host read before
+/// (`seen`): the issue whose next-command is gone, the issue that it named, and the issue that
+/// the log names there now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cut {
+    /// The last issue that both chains reach.
+    pub at: u64,
+    /// The next issue of the remembered chain.
+    pub lost: u64,
+    /// The next issue of the chain now; `None`: the chain ends at `at`.
+    pub now: Option<u64>,
+}
+
+/// The cut between the remembered chain `seen` and the chain `now`, if `now` does not reach
+/// every issue of `seen` in the same order. A longer chain (a move) and an equal chain are no
+/// cut. A memory that starts at another first issue is the memory of another board config:
+/// no cut (the caller stores the new chain).
+pub fn chain_cut(seen: &[u64], now: &[u64]) -> Option<Cut> {
+    if seen.first() != now.first() {
+        return None;
+    }
+    let i = seen.iter().zip(now).take_while(|(a, b)| a == b).count();
+    (i < seen.len()).then(|| Cut {
+        at: seen[i - 1],
+        lost: seen[i],
+        now: now.get(i).copied(),
+    })
+}
+
+/// The text of the refusal `registry-chain-cut` for the main repo `repo`.
+pub fn cut_text(repo: &str, cut: Cut) -> String {
+    let now = match cut.now {
+        Some(n) => format!("the log now goes on in #{n}"),
+        None => format!("the log now ends in #{}", cut.at),
+    };
+    format!(
+        "the registry chain is cut: this host read the registry in {repo}#{at} and then in #{lost}, but the `/crew registry-next #{lost}` of #{at} does not count any more (deleted, edited or replaced; {now}). Nothing is read from the shorter log: an agent that the later log rejected must not be trusted again. The owner or a maintainer posts `/crew registry-next #{lost}` again as a new comment in {repo}#{at}",
+        at = cut.at,
+        lost = cut.lost
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,6 +593,28 @@ mod tests {
             "{}",
             r.message
         );
+    }
+
+    #[test]
+    fn a_chain_that_no_longer_reaches_a_remembered_issue_is_a_cut() {
+        // no cut: no memory, the same chain, a longer chain (a move)
+        assert_eq!(chain_cut(&[], &[2]), None);
+        assert_eq!(chain_cut(&[2, 7], &[2, 7]), None);
+        assert_eq!(chain_cut(&[2, 7], &[2, 7, 9]), None);
+        // the memory of another first issue is not the memory of this board
+        assert_eq!(chain_cut(&[3, 7], &[2]), None);
+        // a cut: the chain is shorter, or it goes another way
+        let short = chain_cut(&[2, 7, 9], &[2]).unwrap();
+        assert_eq!((short.at, short.lost, short.now), (2, 7, None));
+        let later = chain_cut(&[2, 7, 9], &[2, 7]).unwrap();
+        assert_eq!((later.at, later.lost, later.now), (7, 9, None));
+        let other = chain_cut(&[2, 7], &[2, 8, 9]).unwrap();
+        assert_eq!((other.at, other.lost, other.now), (2, 7, Some(8)));
+        assert_eq!(
+            cut_text("example-org/app", short),
+            "the registry chain is cut: this host read the registry in example-org/app#2 and then in #7, but the `/crew registry-next #7` of #2 does not count any more (deleted, edited or replaced; the log now ends in #2). Nothing is read from the shorter log: an agent that the later log rejected must not be trusted again. The owner or a maintainer posts `/crew registry-next #7` again as a new comment in example-org/app#2"
+        );
+        assert!(cut_text("example-org/app", other).contains("the log now goes on in #8"));
     }
 
     #[test]
