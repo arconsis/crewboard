@@ -105,10 +105,11 @@ Use the lowest tier that can prove your change.
    `tests/it_user_board.rs` talk to a real sandbox project that you provide. CI does not run them.
    They are `#[ignore]`d and run only with `CREWBOARD_IT=1` and
    `-- --ignored`. Without them plain `cargo test` lists them as ignored. `tests/it_sandbox.rs` also
-   needs four variables, and skips with a message when one is unset or bad:
+   needs five variables, and skips with a message when one is unset or bad:
    `CREWBOARD_IT_OWNER` (login of the org or user that owns the project), `CREWBOARD_IT_PROJECT`
    (the project number), `CREWBOARD_IT_REPO` and `CREWBOARD_IT_REPO2` (two repos, each `owner/name`;
-   repo 1 holds the registry issue). `tests/it_user_board.rs` needs `CREWBOARD_IT_USER=1` and
+   repo 1 holds the registry issue), and `CREWBOARD_IT_REGISTRY` (the number of that issue, the
+   `registry_issue` of the `.crewboard.toml` of repo 1). `tests/it_user_board.rs` needs `CREWBOARD_IT_USER=1` and
    `CREWBOARD_IT_CREW_LOGIN`. Recorded fixtures and unit tests use the placeholder `example-org`. Rules:
    - The `.crewboard.toml` of repo 1 must have `insecure_one_account = true`. The suite runs the
      owner and the agents with one token and writes the agent copy of the board with this key.
@@ -123,6 +124,7 @@ Use the lowest tier that can prove your change.
      ```sh
      CREWBOARD_IT=1 CREWBOARD_IT_OWNER=<owner> CREWBOARD_IT_PROJECT=<n> \
        CREWBOARD_IT_REPO=<owner>/<repo> CREWBOARD_IT_REPO2=<owner>/<repo2> \
+       CREWBOARD_IT_REGISTRY=<issue> \
        cargo test --test it_sandbox -- --ignored --test-threads=1
      ```
 
@@ -138,6 +140,12 @@ Use the lowest tier that can prove your change.
      when the field is full. If `approve` still refuses with `agent-field-full`, run
      `crewboard status --initiative sandbox` as the owner, retire the agents it lists as running,
      or clear the `Agent` field of the leftover items.
+
+   GitHub allows 2500 comments on one issue, and each run adds comments to the registry issue.
+   When `join` in the setup fails with "Commenting is disabled on issues with more than 2500
+   comments", make a new registry issue in repo 1 (label `crew:registry`, the same title, locked),
+   close the full one, and put the new number in the `.crewboard.toml` of repo 1 and in
+   `CREWBOARD_IT_REGISTRY`.
 3. **Shell tests.** `scripts/tests/test-install-release.sh` tests the release installer
    (`install.sh`) with fakes. It runs on macOS bash 3.2, so use no `declare -A` and no `mapfile`.
    The commands of the binary (`monitor`, `wake`, `hook`, `lock`, `repeat`, the agent commands)

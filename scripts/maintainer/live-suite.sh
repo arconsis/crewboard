@@ -5,7 +5,7 @@
 # Usage: scripts/maintainer/live-suite.sh [test name ...]
 #   No name: every test of tests/it_sandbox.rs. A name: only that test (repeatable).
 # Needs: the variables of CONTRIBUTING.md (CREWBOARD_IT_OWNER, CREWBOARD_IT_PROJECT,
-#   CREWBOARD_IT_REPO, CREWBOARD_IT_REPO2), a logged-in `gh`, and the sandbox board.
+#   CREWBOARD_IT_REPO, CREWBOARD_IT_REPO2, CREWBOARD_IT_REGISTRY), a logged-in `gh`, and the sandbox board.
 # Settings (optional):
 #   LIVE_SUITE_DIR   where the logs and the pass markers go
 #                    (default ~/.cache/crewboard-it/suite/<commit>)
@@ -23,7 +23,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$ROOT" || exit 2
 
-for v in CREWBOARD_IT_OWNER CREWBOARD_IT_PROJECT CREWBOARD_IT_REPO CREWBOARD_IT_REPO2; do
+for v in CREWBOARD_IT_OWNER CREWBOARD_IT_PROJECT CREWBOARD_IT_REPO CREWBOARD_IT_REPO2 CREWBOARD_IT_REGISTRY; do
   if [ -z "${!v:-}" ]; then
     echo "live-suite: $v is not set (see CONTRIBUTING.md, Test tiers)" >&2
     exit 2

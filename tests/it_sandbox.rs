@@ -1,8 +1,9 @@
 //! Integration tests against a sandbox (spec/overview#tests): a GitHub project and two repos
-//! that the owner of the run provides. Four environment variables name them:
+//! that the owner of the run provides. Five environment variables name them:
 //! `CREWBOARD_IT_OWNER` (login of the org or user that owns the project),
 //! `CREWBOARD_IT_PROJECT` (project number), `CREWBOARD_IT_REPO` and `CREWBOARD_IT_REPO2`
-//! (both `owner/name`; repo 1 holds the registry issue). Without all four the tests skip.
+//! (both `owner/name`; repo 1 holds the registry issue), and `CREWBOARD_IT_REGISTRY` (the
+//! number of that issue). Without all five the tests skip.
 //!
 //! They talk to GitHub, so each of them is `#[ignore]`d: a plain `cargo test` stays offline
 //! and reports them as ignored, never as ok. Run them with
@@ -47,17 +48,20 @@ struct Sandbox {
     project: u64,
     repo: String,
     repo2: String,
+    /// The number of the registry issue in repo 1 (`registry_issue` of its `.crewboard.toml`).
+    registry: u64,
 }
 
-const IT_VARS: [&str; 4] = [
+const IT_VARS: [&str; 5] = [
     "CREWBOARD_IT_OWNER",
     "CREWBOARD_IT_PROJECT",
     "CREWBOARD_IT_REPO",
     "CREWBOARD_IT_REPO2",
+    "CREWBOARD_IT_REGISTRY",
 ];
 
 impl Sandbox {
-    /// Read the four variables through `get`. The error names every missing or bad one.
+    /// Read the five variables through `get`. The error names every missing or bad one.
     fn from_vars(get: impl Fn(&str) -> Option<String>) -> Result<Sandbox, String> {
         let val = |k: &str| get(k).filter(|v| !v.trim().is_empty());
         let missing: Vec<&str> = IT_VARS
@@ -76,6 +80,13 @@ impl Sandbox {
             .trim()
             .parse::<u64>()
             .map_err(|_| "CREWBOARD_IT_PROJECT must be a project number".to_string())?;
+        let registry = val("CREWBOARD_IT_REGISTRY")
+            .unwrap()
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| "CREWBOARD_IT_REGISTRY must be an issue number".to_string())?;
         for k in ["CREWBOARD_IT_REPO", "CREWBOARD_IT_REPO2"] {
             let v = val(k).unwrap();
             if v.split('/').count() != 2 || v.split('/').any(str::is_empty) {
@@ -87,6 +98,7 @@ impl Sandbox {
             project,
             repo: val("CREWBOARD_IT_REPO").unwrap().trim().to_string(),
             repo2: val("CREWBOARD_IT_REPO2").unwrap().trim().to_string(),
+            registry,
         })
     }
 }
@@ -120,8 +132,8 @@ impl std::fmt::Display for Repo {
 /// The board config of the sandbox for the given owner login.
 fn board_config(sb: &Sandbox, owner_login: &str) -> String {
     format!(
-        "initiative = \"sandbox\"\nproject_owner = \"{}\"\nproject_number = {}\nrepos = [\"{}\", \"{}\"]\nowner_login = \"{owner_login}\"\nregistry_issue = 2\ninsecure_one_account = true\n",
-        sb.owner, sb.project, sb.repo, sb.repo2
+        "initiative = \"sandbox\"\nproject_owner = \"{}\"\nproject_number = {}\nrepos = [\"{}\", \"{}\"]\nowner_login = \"{owner_login}\"\nregistry_issue = {}\ninsecure_one_account = true\n",
+        sb.owner, sb.project, sb.repo, sb.repo2, sb.registry
     )
 }
 
@@ -155,6 +167,7 @@ fn placeholder() -> Sandbox {
         project: 7,
         repo: "example-org/app".into(),
         repo2: "example-org/app-2".into(),
+        registry: 3,
     }
 }
 
@@ -166,6 +179,7 @@ fn sandbox_variables_are_read_and_checked() {
                 "CREWBOARD_IT_OWNER" => "example-org",
                 "CREWBOARD_IT_PROJECT" => "7",
                 "CREWBOARD_IT_REPO" => "example-org/app",
+                "CREWBOARD_IT_REGISTRY" => "3",
                 _ => "example-org/app-2",
             }
             .to_string(),
@@ -199,6 +213,17 @@ fn sandbox_variables_are_read_and_checked() {
     })
     .unwrap_err();
     assert!(e.contains("project number"), "{e}");
+    for bad in ["x", "0"] {
+        let e = Sandbox::from_vars(|k| {
+            if k == "CREWBOARD_IT_REGISTRY" {
+                Some(bad.into())
+            } else {
+                all(k)
+            }
+        })
+        .unwrap_err();
+        assert!(e.contains("issue number"), "{e}");
+    }
     let e = Sandbox::from_vars(|k| {
         if k == "CREWBOARD_IT_REPO" {
             Some("noslash".into())
@@ -217,6 +242,7 @@ fn board_and_authority_text_take_the_owner_login_as_given() {
     assert!(b.contains("owner_login = \"some-owner\"\n"));
     assert!(b.contains("project_owner = \"example-org\"\n"));
     assert!(b.contains("project_number = 7\n"));
+    assert!(b.contains("registry_issue = 3\n"));
     assert!(BoardConfig::parse(&b).is_ok());
     assert!(merge_authority_text("some-owner").contains("\nowner: some-owner\n"));
     assert!(!b.contains("{owner_login}"));
@@ -697,8 +723,13 @@ fn retire_leftovers(owner: &Path) -> Result<(), String> {
                 .is_some_and(|(_, r)| r.starts_with(|c: char| c.is_ascii_digit()))
         };
         if made_by_a_run && is_finished_now(a, now, &ours) {
-            feed::post_comment(ctx.client(), &REPO, 2, &format!("/crew reject {name}"))
-                .map_err(|e| e.to_string())?;
+            feed::post_comment(
+                ctx.client(),
+                &REPO,
+                sandbox().registry,
+                &format!("/crew reject {name}"),
+            )
+            .map_err(|e| e.to_string())?;
             if let Some(item) = a["item_id"].as_str() {
                 let _ = ctx
                     .board
@@ -783,8 +814,13 @@ fn retire_names(names: &[String], still_ours: &dyn Fn() -> bool) -> Result<(), S
             if !still_ours() {
                 return Ok(());
             }
-            feed::post_comment(ctx.client(), &REPO, 2, &format!("/crew reject {name}"))
-                .map_err(|e| e.to_string())?;
+            feed::post_comment(
+                ctx.client(),
+                &REPO,
+                sandbox().registry,
+                &format!("/crew reject {name}"),
+            )
+            .map_err(|e| e.to_string())?;
             if let Some(item) = a["item_id"].as_str() {
                 let _ = ctx
                     .board
@@ -1441,7 +1477,12 @@ fn setup_coordinator() {
                 ));
             }
             if a["role"] == "coordinator" && a["rejected"] == false && name != c_name() {
-                feed::post_comment(ctx.client(), &REPO, 2, &format!("/crew reject {name}"))
+                feed::post_comment(
+                ctx.client(),
+                &REPO,
+                sandbox().registry,
+                &format!("/crew reject {name}"),
+            )
                     .map_err(|e| e.to_string())?;
                 if let Some(item) = a["item_id"].as_str() {
                     let _ = ctx.board.write_state(ctx.client(), &ItemId::from(item), State::Left);
@@ -1709,7 +1750,7 @@ fn registry_comments(c: &Cleanup) -> Vec<crewboard::comments::Comment> {
     feed::issue_comments(
         &c.client,
         &REPO,
-        2,
+        sandbox().registry,
         None,
         &crewboard::feed::Named::logins_only(vec![owner_login().to_string()]),
     )
@@ -1835,7 +1876,8 @@ fn it_heartbeat_pause_resume_stop_and_the_owner_commands() {
     assert_eq!(field_of(&xi, Field::State).as_deref(), Some("paused"));
     let acks = |c: &Cleanup, id: u64| {
         count_registry(c, |b| {
-            b.contains(&format!("kind=ack re=#2/c-{id} ")) && b.contains(&format!("from={x} "))
+            b.contains(&format!("kind=ack re=#{}/c-{id} ", sandbox().registry))
+                && b.contains(&format!("from={x} "))
         })
     };
     assert_eq!(acks(&c, pause_id), 1);
@@ -2192,7 +2234,7 @@ fn it_a_late_agent_causes_no_traffic_and_wakes_nobody_but_a_real_message_does() 
             &c_dir,
             &[
                 "say",
-                &format!("{REPO}#2"),
+                &format!("{REPO}#{}", sandbox().registry),
                 "--to",
                 &x,
                 "--kind",
