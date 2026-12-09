@@ -256,6 +256,8 @@ catalog! {
             "The unattended coordinator has no verdict or message left for the day or for the ticket, or the count could not be read.";
         REGISTRY_FULL = "registry-full" :
             "The current registry issue is at the comment limit of GitHub (2500) or in the reserve before it. The owner moves the registry to a new issue with `crewboard registry-move`.";
+        REGISTRY_CHAIN_CUT = "registry-chain-cut" :
+            "The registry chain no longer reaches a registry issue that this host read before: a `/crew registry-next` comment was deleted, edited or replaced. The owner posts the command again as a new comment.";
         OWNER_COMMAND_MALFORMED = "owner-command-malformed" :
             "An owner command (`/crew ...`) cannot be read.";
         OWNER_COMMAND_BAD_ROLE = "owner-command-bad-role" :

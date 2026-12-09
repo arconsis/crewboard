@@ -30,6 +30,12 @@ after the move.
   obsolete comment by hand and to run `registry-move` again. The refusal of GitHub for a full
   issue (HTTP 403) on a registry post becomes the same refusal. Before, the raw error of GitHub
   was all an agent got.
+- New refusal `registry-chain-cut`: each agent host remembers the registry chain that it read
+  (`registry_chain_seen` in its state file). When a `/crew registry-next` comment is deleted or
+  edited, a read on that host is refused and nothing is taken from the shorter log, which may
+  lack a reject. The owner posts the command again as a new comment. A command of the owner
+  keeps no memory, so the owner can always read and repair. `registry-move` gives the same
+  refusal when an issue with comments looks like a registry issue that the chain lost.
 - `doctor`, `status` and `start` print one warning line from 2000 comments on, with the count
   and the command.
 - The state file of an agent keeps the comments of each later registry issue under

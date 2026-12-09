@@ -513,7 +513,10 @@ another log.
 Three limits remain, and they are the limits of every owner command:
 
 - An account with Write access can edit or delete the next-command comment, and the owner can
-  edit it by mistake. The command then stops counting, every reader goes back to the frozen issue, and the log of the later issues
+  edit it by mistake. An agent host that read the chain before refuses the shorter log
+  (`registry-chain-cut`, the memory of the chain in its state file), so a rejected agent is not
+  trusted again there. A reader without that memory (a command of the owner, a new host, a host
+  that lost its state file) has no such guard: for it the command then stops counting, every reader goes back to the frozen issue, and the log of the later issues
   is not read until the owner posts the command again (also a reject or a maintainer remove
   that was posted there). `status` then shows one registry issue only. This is the rule for
   [edited owner comments](#edited-owner-comments) and for deleted comments, with a larger

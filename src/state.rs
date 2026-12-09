@@ -17,6 +17,11 @@
 //! the signed notes that this agent posted on tickets. A lost file loses it: a deletion of an
 //! earlier note is then not seen (spec/security-details#deleted-notes).
 //!
+//! A fourth part is the memory of the registry chain: `registry_chain_seen` ([`PollState`]), the
+//! registry issues that this host read (spec/board#registry-chain). A read that reaches fewer
+//! issues is refused (`registry-chain-cut`). A lost file loses the memory: the next read stores
+//! the chain it finds.
+//!
 //! Only a cache (rebuilt by the next `watch` or read from GitHub): `etags`, `registry`, `polls`,
 //! `last_ok`, `last_cursor` (statistics and ETags), the ticket index and snapshots, the
 //! late-work memory (`late_*`), `liveness` (the last finding per agent, only to avoid
@@ -31,6 +36,7 @@
 //! the result atomically. `posted_notes` is merged too (`NoteState::merge_disk`): a note that
 //! a concurrent writer recorded stays, a note that it forgot stays forgotten. So are
 //! `notes_recheck` and `notes_too_large` (a union; a mark that this copy cleared stays cleared).
+//! `registry_chain_seen` keeps the longer chain when the other one is its start.
 //! Every other key is cache: the copy that saves last wins, and a lost value costs one read.
 
 use crate::base::ignore::best_effort_output;
@@ -169,6 +175,12 @@ pub struct PollState {
     /// issue number. `registry` stays the first issue (`registry_issue` of the board config).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub registry_more: BTreeMap<u64, CachedComments>,
+    /// The registry issues that the last read of this host reached, the first one first
+    /// (spec/board#registry-chain). State, not cache: a later read that does not reach every one
+    /// of them again is refused (`registry-chain-cut`), so a deleted or edited
+    /// `/crew registry-next` cannot hide the later log from this host. Empty: no memory yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registry_chain_seen: Vec<u64>,
     /// The own event cursor of a headless config dir (spec/agents#headless-coordinator): `poll` and
     /// `watch` read and move this one and never write the `Cursor` field of the shared agent item.
     #[serde(default)]
@@ -1105,6 +1117,16 @@ impl StateCache {
         out.tick.merge_unattended(&disk.tick);
         out.signatures
             .merge_disk(&disk.signatures, crate::clock::now_epoch());
+        // the memory of the registry chain only grows: a copy that was loaded before a move
+        // must not bring the shorter chain back
+        if disk.poll.registry_chain_seen.len() > out.poll.registry_chain_seen.len()
+            && disk
+                .poll
+                .registry_chain_seen
+                .starts_with(&out.poll.registry_chain_seen)
+        {
+            out.poll.registry_chain_seen = disk.poll.registry_chain_seen;
+        }
         // the later model run wins; inside one run a message that one command showed stays
         // shown. A mark of an earlier run that an old copy brings back does not count, and it
         // is dropped here.
@@ -2339,5 +2361,36 @@ mod tests {
         assert_eq!(stale.notes.ids(), [20].into());
         stale.save(&p).unwrap();
         assert_eq!(StateCache::load(&p).notes.ids(), [20].into());
+    }
+
+    /// The memory of the registry chain only grows in the file: a copy that was loaded before a
+    /// move does not bring the shorter chain back, and a chain that goes another way is not
+    /// taken from the file.
+    #[test]
+    fn a_save_keeps_the_longer_registry_chain_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        let mut old = StateCache::default();
+        old.poll.registry_chain_seen = vec![2];
+        old.save(&p).unwrap();
+        // a copy from before the move, and a command that read the moved registry meanwhile
+        let mut stale = StateCache::load(&p);
+        let mut moved = StateCache::load(&p);
+        moved.poll.registry_chain_seen = vec![2, 7];
+        moved.save(&p).unwrap();
+        stale.save(&p).unwrap();
+        assert_eq!(StateCache::load(&p).poll.registry_chain_seen, [2, 7]);
+        // control: the copy that saves has the longer chain, or a chain that goes another way
+        let mut longer = StateCache::load(&p);
+        longer.poll.registry_chain_seen = vec![2, 7, 9];
+        longer.save(&p).unwrap();
+        assert_eq!(StateCache::load(&p).poll.registry_chain_seen, [2, 7, 9]);
+        let mut other = StateCache::default();
+        other.poll.registry_chain_seen = vec![3];
+        other.save(&p).unwrap();
+        assert_eq!(StateCache::load(&p).poll.registry_chain_seen, [3]);
+        // an older file without the key is an empty memory
+        let none: StateCache = serde_json::from_str("{}").unwrap();
+        assert!(none.poll.registry_chain_seen.is_empty());
     }
 }

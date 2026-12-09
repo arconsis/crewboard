@@ -345,15 +345,6 @@ fn the_refusal_of_github_for_a_full_issue_is_the_same_refusal_and_a_second_move_
         4,
         "the command was not posted"
     );
-    // an open issue with the label and the title that has a comment already is not taken:
-    // somebody else may have made it and put comments there before the move
-    fake.issue_titled(
-        8,
-        &["crew:registry"],
-        &format!("Crew registry - {INITIATIVE}"),
-    );
-    let t = crewboard::clock::now_epoch() - 20;
-    fake.comment_at(8, "dev-x", "/crew reject hermes@fake-b", t, t);
     // room again: the second run takes the issue of the first run and posts the command
     fake.set_comment_limit(None);
     let o = ok(owner(&fake, d, "1,2499,2500", &["registry-move"]));
@@ -366,17 +357,10 @@ fn the_refusal_of_github_for_a_full_issue_is_the_same_refusal_and_a_second_move_
         "{}",
         o.all()
     );
-    assert!(
-        o.stdout.contains(
-            "#8 has the label and the title of a registry issue, but it has 1 comment(s): not taken"
-        ),
-        "{}",
-        o.all()
-    );
     assert_eq!(
         fake.issues_labelled("crew:registry").len(),
-        2,
-        "no third issue"
+        1,
+        "no second issue"
     );
     let v = status_json(&fake, d, NEAR);
     assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY, NEXT]));
@@ -396,4 +380,119 @@ fn only_the_owner_or_a_maintainer_moves_the_registry() {
     // control: the owner
     ok(owner(&fake, dir.path(), "1,8,9", &["registry-move"]));
     assert_eq!(fake.comments_of(REGISTRY).len(), 3);
+}
+
+/// The memory of the chain (spec/board#registry-chain): a host that read the moved registry
+/// refuses a read that does not reach the new issue. A deleted next-command must not hide the
+/// later log, which holds a reject here. The owner has no state file, so the owner still reads
+/// and repairs.
+#[test]
+fn a_deleted_next_command_is_refused_by_a_host_that_read_the_chain_until_the_owner_repairs_it() {
+    let (fake, c, b) = crew();
+    let dir = fake.owner_dir();
+    let d = dir.path();
+    ok(owner(&fake, d, NEAR, &["registry-move"]));
+    let command = fake.comments_of(REGISTRY).last().unwrap().0;
+    // the later log: the owner rejects the coordinator in the new issue
+    fake.owner_comment_now(NEXT, &format!("/crew reject {}", c.name));
+    let rejected = |fake: &FakeBoard| {
+        let v = status_json(fake, d, NEAR);
+        let a = v["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == c.name.as_str())
+            .unwrap()
+            .clone();
+        (a["rejected"] == true, v)
+    };
+    assert!(rejected(&fake).0, "control: the reject counts");
+    // the dev agent reads the moved registry: its state file remembers the chain
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    // an account with Write access deletes the next-command
+    fake.delete_comment(command);
+    // the agent refuses the shorter log, for a read and for a post
+    let o = refused(
+        run(&fake, &b.dir, NEAR, &["poll", "--quiet"]),
+        "registry-chain-cut",
+    );
+    assert!(
+        o.stderr.contains(&format!(
+            "the `/crew registry-next #{NEXT}` of #{REGISTRY} does not count any more"
+        )) && o.stderr.contains(&format!(
+            "posts `/crew registry-next #{NEXT}` again as a new comment"
+        )),
+        "{}",
+        o.all()
+    );
+    let before = fake.comments_of(REGISTRY).len();
+    refused(
+        say(&fake, &b, NEAR, REGISTRY, "a note"),
+        "registry-chain-cut",
+    );
+    assert_eq!(
+        fake.comments_of(REGISTRY).len(),
+        before,
+        "nothing was posted"
+    );
+    // the owner has no memory: the owner reads the short log (the reject is hidden there), and
+    // the move does not make a new issue next to the one that the chain lost
+    let (r, v) = rejected(&fake);
+    assert!(!r, "{v}");
+    assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY]));
+    let o = refused(
+        owner(&fake, d, NEAR, &["registry-move"]),
+        "registry-chain-cut",
+    );
+    assert!(
+        o.stderr.contains(&format!(
+            "post `/crew registry-next #{NEXT}` again as a new comment"
+        )),
+        "{}",
+        o.all()
+    );
+    assert_eq!(
+        fake.issues_labelled("crew:registry").len(),
+        1,
+        "no new issue"
+    );
+    // the repair: the owner posts the command again as a new comment
+    fake.owner_comment_now(REGISTRY, &format!("/crew registry-next #{NEXT}"));
+    let (r, v) = rejected(&fake);
+    assert!(r, "the full log is read again: {v}");
+    assert_eq!(v["registry"]["issues"], serde_json::json!([REGISTRY, NEXT]));
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    ok(say(&fake, &b, NEAR, REGISTRY, "a note"));
+    assert_eq!(bodies(&fake, NEXT).len(), 2, "the note is in the new issue");
+}
+
+/// An edited next-command never counts, so an edit by its author cuts the chain like a
+/// deletion: a host with the memory refuses, and a new comment with the command repairs it.
+#[test]
+fn an_edited_next_command_cuts_the_chain_and_a_new_comment_repairs_it() {
+    let (fake, _c, b) = crew();
+    let dir = fake.owner_dir();
+    let d = dir.path();
+    ok(owner(&fake, d, NEAR, &["registry-move"]));
+    let command = fake.comments_of(REGISTRY).last().unwrap().0;
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    // control: the agent reads the chain again and again
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
+    fake.edit_comment(
+        command,
+        &format!("/crew registry-next #{NEXT}\nwhy: the old one is full"),
+    );
+    refused(
+        run(&fake, &b.dir, NEAR, &["poll", "--quiet"]),
+        "registry-chain-cut",
+    );
+    let v = status_json(&fake, d, NEAR);
+    assert!(
+        v["registry_notes"]
+            .to_string()
+            .contains("an edited next-command never counts"),
+        "{v}"
+    );
+    fake.owner_comment_now(REGISTRY, &format!("/crew registry-next #{NEXT}"));
+    ok(run(&fake, &b.dir, NEAR, &["poll", "--quiet"]));
 }

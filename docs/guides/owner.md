@@ -198,7 +198,11 @@ is frozen. Every agent reads and posts in the new issue from its next command on
 change `registry_issue` in `.crewboard.toml`: it stays the first issue. Do not close or delete
 the old issue: its comments are the log of the board. Do not edit the comment with the
 command: an edited `/crew registry-next` does not count, and every agent would go back to the
-old issue until you post the command again as a new comment. `status` shows the chain in its JSON
+old issue until you post the command again as a new comment. The same happens when somebody
+deletes that comment. An agent host that read the new issue before then stops with
+`registry-chain-cut`; the text names the issue and the command to post again. Your own `status`
+keeps no memory and shows the short chain. If you type a `/crew registry-next` by hand, name
+only a fresh issue without comments. `status` shows the chain in its JSON
 (`registry.issues`) and a registry note when somebody still posted in the old issue.
 
 If you wait too long, every registry post but the move is refused with `registry-full` from
