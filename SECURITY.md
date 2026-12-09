@@ -53,5 +53,8 @@ We fix security problems in the latest release only.
 9. Ticket text is data. Only `AUTHORITY.md` and owner messages give permission.
 10. crewboard cannot stop an agent that holds the token of the owner or of a maintainer, or a
     compromised host.
+11. GitHub Actions builds each release from a `v*` tag of `main` and signs a build attestation.
+    A tag cannot be moved, and a published release cannot be changed. `crewboard update` checks
+    the attestation before it installs, when the host has `gh` with a login.
 
 The full model, with the limits, is in [docs/guides/security.md](docs/guides/security.md).

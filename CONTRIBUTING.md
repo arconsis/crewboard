@@ -190,7 +190,9 @@ equal to it.
    `scripts/maintainer/live-suite.sh` (see "Sandbox integration tests"). It runs each test alone,
    keeps a log per test and a pass marker per commit, and waits for the REST budget, so a second
    run after a stop runs only what has not passed. Tag only when it ends with "every test
-   passed". It needs the sandbox and takes about two hours, so CI does not run it.
+   passed". It needs the sandbox and takes about four hours, so CI does not run it. A test
+   that fails with `HTTP 403: rate limited` hit the REST budget inside the test: run the
+   suite again after the reset.
 2. Push the tag. Only a repository admin can create a `v*` tag, and nobody can move or delete
    one (two tag rulesets); a published release cannot be changed (immutable releases). The
    workflow stops when the tag is not a commit of `main`. `.github/workflows/release.yml` calls
@@ -311,6 +313,24 @@ until the license file is current. Fix it like this:
 For an Actions update, the PR's own CI must be green. Read the release notes of every major
 version between the old and the new one, and look for breaking changes in the inputs and
 outputs that `.github/workflows/` uses. Merge only after that check.
+
+## Workflow rules of the repository
+
+The repository settings limit what a workflow can do. A change of `.github/workflows/` must
+follow them, or the run does not start.
+
+- **Allowed actions.** Only actions that GitHub owns (`actions/*`, `github/*`),
+  `Swatinem/rust-cache` and `EmbarkStudios/cargo-deny-action`. A maintainer with admin rights
+  must add any other action to the list first. Ask in the pull request, and say why a shell step
+  does not do the work.
+- **Pin by commit.** Write each `uses:` line with the full commit sha and the version as a
+  comment (`actions/checkout@<40 hex digits> # v7.0.1`). A tag or a branch is refused.
+- **Manual builds.** A manual start of `build.yml` builds only a tag or a commit of `main`. To
+  build a branch, open a pull request that changes `build.yml`.
+- **Code scanning.** CodeQL (default setup) scans Rust, Python and the workflows on each pull
+  request and on `main`. Fix a real finding in the same pull request. For a false finding, a
+  maintainer dismisses the alert with a written reason, for example "test fixture".
+- **Release tags.** See step 2 of "Release process".
 
 ## Writing style
 
