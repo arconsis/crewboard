@@ -2,7 +2,7 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.25.0 (2026-12-09)
 
 The registry can go on in a new issue. GitHub refuses a comment on an issue with 2500 comments,
 and a full registry issue stopped `join`, `approve` and every other registry post. Update
