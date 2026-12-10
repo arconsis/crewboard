@@ -121,13 +121,24 @@ fn a_bad_command_line_prints_the_one_line_on_stdout_and_exits_64() {
 fn the_retry_notice_of_watch_goes_to_the_log_and_not_to_stderr() {
     let (fake, _c, b) = crew();
     let _ = fake.poll_json(&b);
-    // three failures of one read: the client gives up (exit 3 inside watch), watch retries once
-    for _ in 0..3 {
-        fake.fail_once("GET", "comments", "");
-    }
+    // One read fails with an error that the client does not try again (the 400 of the fake):
+    // that cycle of watch fails, and watch tries again after its interval. The second cycle is
+    // good, and then the timeout ends the watch with "no events".
+    const TWO_POLLS: &[&str] = &["--timeout", "2s", "--interval", "1s"];
+    fake.fail_once("GET", "comments", "");
     let log = b.dir.join("monitor.log");
     let log_arg = log.to_string_lossy().into_owned();
-    let o = monitor(&fake, &b.dir, &["--max-cycles", "1", "--log", &log_arg]);
+    let mut args = vec![
+        "monitor",
+        "--pause",
+        "0",
+        "--max-cycles",
+        "1",
+        "--log",
+        &log_arg,
+    ];
+    args.extend_from_slice(TWO_POLLS);
+    let o = fake.run(&b.dir, &args);
     assert_eq!((o.code, o.stdout.as_str()), (0, ""), "{}", o.all());
     assert!(
         !o.stderr.contains("crewboard: transient error ("),
@@ -137,14 +148,48 @@ fn the_retry_notice_of_watch_goes_to_the_log_and_not_to_stderr() {
     let text = std::fs::read_to_string(&log).unwrap();
     assert!(text.contains("crewboard: transient error ("), "{text}");
     // the plain `watch` keeps the notice on stderr
-    for _ in 0..3 {
-        fake.fail_once("GET", "comments", "");
-    }
-    let o = fake.run(&b.dir, &["watch", "--timeout", "5s", "--interval", "10s"]);
+    fake.fail_once("GET", "comments", "");
+    let mut args = vec!["watch"];
+    args.extend_from_slice(TWO_POLLS);
+    let o = fake.run(&b.dir, &args);
     assert_eq!(o.code, 1, "{}", o.all());
     assert!(
         o.stderr.contains("crewboard: transient error ("),
         "{}",
         o.all()
     );
+}
+
+/// A watcher that cannot see events never returns 1: when the last cycle before the timeout
+/// failed, the watch ends with exit 3 and the error, not with "no events: timeout".
+#[test]
+fn a_watch_whose_last_cycle_failed_ends_with_exit_3_not_with_no_events() {
+    let (fake, _c, b) = crew();
+    let _ = fake.poll_json(&b);
+    // the timeout is shorter than the interval: the one cycle is also the last one
+    fake.fail_once("GET", "comments", "");
+    let o = fake.run(&b.dir, &["watch", "--timeout", "5s", "--interval", "10s"]);
+    assert_eq!(o.code, 3, "{}", o.all());
+    assert!(!o.stdout.contains("no events"), "{}", o.all());
+    assert!(
+        o.stderr.contains("fake: injected failure") && o.stderr.contains("cursor="),
+        "{}",
+        o.all()
+    );
+    // it did not say "retrying": there was no time for one more cycle
+    assert!(!o.stderr.contains("retrying"), "{}", o.all());
+    // the twin: the same watch with a good cycle is "no events", exit 1
+    let o = fake.run(&b.dir, &["watch", "--timeout", "5s", "--interval", "10s"]);
+    assert_eq!(o.code, 1, "{}", o.all());
+    assert!(o.stdout.contains("no events: timeout"), "{}", o.all());
+    // the monitor reports that exit 3 at once: a 400 does not end by itself
+    fake.fail_once("GET", "comments", "");
+    let o = monitor(&fake, &b.dir, &[]);
+    assert_eq!(o.code, 3, "{}", o.all());
+    assert!(
+        o.stdout.starts_with("crewboard-watch: exit 3: ") && o.stdout.lines().count() == 1,
+        "{}",
+        o.all()
+    );
+    assert!(!o.stderr.contains("crewboard monitor: "), "{}", o.all());
 }

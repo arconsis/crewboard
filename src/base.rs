@@ -159,10 +159,49 @@ pub enum BackendError {
 /// that is longer is an error, never a cut list.
 pub const MAX_PAGES: usize = 50;
 
+/// The start of the message of a rate limit error: `rate limited; retry after <N> s (<limit>)`.
+pub const RATE_LIMITED: &str = "rate limited; retry after ";
+
 impl BackendError {
     /// HTTP 404: the thing asked for is not there (or the token may not see it).
     pub fn is_not_found(&self) -> bool {
         matches!(self, BackendError::Http { status: 404, .. })
+    }
+
+    /// A failure that may go away by itself: a transport error (connect, send, timeout, reset)
+    /// or HTTP 500, 502, 503, 504. An auth error, a 4xx, a GraphQL error or a bad shape is
+    /// never transient. A transient error does not say whether the request was applied.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            BackendError::Network(_) => true,
+            BackendError::Http { status, .. } => matches!(status, 500 | 502..=504),
+            _ => false,
+        }
+    }
+
+    /// The error of a rate limit answer that the client did not wait out.
+    pub fn rate_limited(status: u16, wait: u64, what: &str) -> BackendError {
+        BackendError::Http {
+            status,
+            message: format!("{RATE_LIMITED}{wait} s ({what})"),
+            accepted_permissions: None,
+        }
+    }
+
+    /// The seconds that a rate limit error asks to wait before the next request. `None`: the
+    /// error is no rate limit error.
+    pub fn rate_limit_wait(&self) -> Option<u64> {
+        let BackendError::Http {
+            status: 403 | 429,
+            message,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let rest = message.strip_prefix(RATE_LIMITED)?;
+        let digits = rest.split(' ').next()?;
+        digits.parse().ok()
     }
 }
 

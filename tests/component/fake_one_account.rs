@@ -231,7 +231,8 @@ fn a_crew_board_ignores_the_flag_on_join() {
 fn a_join_on_a_trial_board_that_fails_after_the_early_save_leaves_no_consent_on_disk() {
     let fake = FakeBoard::new();
     fake.set_file(REPO, FILE, FakeBoard::board_toml());
-    // the registration comment of the join fails once
+    // the registration comment of the join fails once, with an error that the CLI does not try
+    // again (a 400); the 500 is the last test of this file
     fake.fail_once("POST", "/comments", "");
     let dir = tempfile::tempdir().unwrap();
     let args = [
@@ -355,4 +356,47 @@ fn a_crew_board_ignores_the_flag_and_the_key() {
     let o = fake.run(&a.dir, &["poll", "--quiet"]);
     assert!(!o.stderr.contains(OWNER_TOKEN), "{}", o.all());
     assert_ne!(o.code, 2, "{}", o.all());
+}
+
+/// The same fault as a 500: a transient failure. The registration is posted again after a look
+/// for it, so the first `join` succeeds, with one registration comment.
+#[test]
+fn a_500_on_the_registration_comment_of_a_join_heals_and_posts_it_once() {
+    let fake = FakeBoard::new();
+    fake.set_file(REPO, FILE, FakeBoard::board_toml());
+    fake.fail_once_500("POST", "/comments", "");
+    let dir = tempfile::tempdir().unwrap();
+    let o = fake.run(
+        dir.path(),
+        &[
+            "join",
+            "--agent",
+            "hermes@fake-b",
+            "--runtime",
+            "codex",
+            "--model",
+            "it",
+            "--repo",
+            REPO,
+            "--insecure-one-account",
+        ],
+    );
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stderr
+            .contains("transient failure posting a comment, attempt 1 of 3"),
+        "{}",
+        o.all()
+    );
+    let bodies: Vec<String> = fake
+        .comments_of(crate::support::board::REGISTRY)
+        .into_iter()
+        .map(|c| c.2)
+        .filter(|b| b.contains("hermes@fake-b"))
+        .collect();
+    assert!(!bodies.is_empty(), "{}", o.all());
+    let mut unique = bodies.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), bodies.len(), "no comment twice: {bodies:?}");
 }

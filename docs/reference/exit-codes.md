@@ -39,6 +39,23 @@ agent. `--help` and `--version` return 0.
 an error it prints one line on standard output and returns the code of that error (2, 3, 4, or
 64 for a bad option).
 
+`monitor` does not end on the first 3, when the failure can end by itself: a network error,
+HTTP 500, 502, 503 or 504, or a rate limit. It runs `watch` again after 60 s, then after
+120 s, 240 s, 480 s and 900 s: 5 retries. The waits alone are 30 minutes, and each run of
+`watch` adds its own time, so a failure that stays is reported after at least 30 minutes.
+Each retry prints one line on standard error and nothing on standard output, so the model
+does not wake. A cycle without an error starts the waits again. Only the sixth such 3 in a row
+is the error line and the exit 3.
+
+- A rate limit error names its wait. `monitor` waits at least that long and sends no request
+  before it. A limit that ends after the waits that are left is the error line at once.
+- Every other 3 is the error line at once: HTTP 403 or 404 (the access or the repo is gone),
+  a GraphQL error, an answer of a wrong shape. The codes 2, 4 and 64 end the loop at once too.
+- `--max-cycles` counts only cycles without events. A retry is not such a cycle.
+- `watch` and `poll` alone do not wait like this. `watch` tries a failed cycle again two
+  times and then returns 3; it returns 3 at once for a rate limit, and also when its timeout
+  comes after a cycle that failed. `poll` returns 3 after the retries of the client.
+
 These commands return 1 for a fault or a skip. These are exceptions, not the "no" answer:
 
 | Command | 1 means |

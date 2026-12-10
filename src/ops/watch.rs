@@ -901,9 +901,12 @@ pub fn poll(ac: &AgentCtx, opts: PollOpts, out: &mut dyn Write) -> Result<Exit, 
     }
 }
 
-/// `watch`: cycles until there are events or the timeout is over. A transient network
-/// error is retried twice (a line for each retry goes to `notice`); then it is exit 3 with the
-/// status line. A rule refusal is exit 2 at once.
+/// `watch`: cycles until there are events or the timeout is over. A GitHub or network error
+/// is retried twice (a line for each retry goes to `notice`); then it is exit 3 with the
+/// status line. A rate limit error is exit 3 at once: it names its wait, and a cycle before
+/// that time only sends requests that GitHub refuses. A timeout after a cycle that failed is
+/// exit 3 too, never "no events": a watcher that cannot see events never returns 1. A rule
+/// refusal is exit 2 at once.
 #[allow(
     clippy::disallowed_methods,
     reason = "real elapsed time of the watch loop, which runs for real"
@@ -920,21 +923,28 @@ pub fn watch(
     let start = std::time::Instant::now();
     let mut consecutive_errors = 0;
     loop {
-        match cycle(ac, &mut cache, opts, out) {
+        // the error of this cycle, when it failed and may be tried again
+        let failed = match cycle(ac, &mut cache, opts, out) {
             Ok(c) if c.exit == Exit::Ok => return Ok(Exit::Ok),
-            Ok(_) => consecutive_errors = 0,
+            Ok(_) => {
+                consecutive_errors = 0;
+                None
+            }
             Err(CbError::Network(e))
-                if !matches!(e, BackendError::Auth(_)) && consecutive_errors < 2 =>
+                if !matches!(e, BackendError::Auth(_))
+                    && e.rate_limit_wait().is_none()
+                    && consecutive_errors < 2 =>
             {
                 consecutive_errors += 1;
-                best_effort_output(writeln!(
-                    notice,
-                    "crewboard: transient error ({e}); retrying"
-                ));
+                Some(CbError::Network(e))
             }
             Err(e) => return Err((e, error_line(&cache))),
-        }
+        };
         if start.elapsed() + interval > timeout {
+            // no time for one more cycle: the last one failed, so this is no "no events"
+            if let Some(e) = failed {
+                return Err((e, error_line(&cache)));
+            }
             let line = if opts.json {
                 json!({"status":"no-events","events":[],"security":[],"polls":cache.poll.polls,
                        "last_ok":cache.poll.last_ok,"cursor":cache.last_cursor_hint(),"timeout":true})
@@ -949,6 +959,12 @@ pub fn watch(
             writeln!(out, "{line}").ok();
             out.flush().ok();
             return Ok(Exit::NoEvents);
+        }
+        if let Some(e) = &failed {
+            best_effort_output(writeln!(
+                notice,
+                "crewboard: transient error ({e}); retrying"
+            ));
         }
         // an edit of AUTHORITY.md by the owner reaches the next cycle
         ac.ctx.forget_authority();
