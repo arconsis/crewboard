@@ -143,7 +143,7 @@ pub fn check_field_write(item: Item, field: Field, ctx: &WriteCtx) -> Verdict {
             require(
                 !ctx.approved,
                 ids::KEY_FROZEN,
-                "the Key is frozen after approval: an agent name keeps its key. For another key, join under a new agent name (`crewboard join --agent <new name>`), and the owner approves that name",
+                "the Key is frozen after approval: an agent name keeps its key. For another key, join again with a new `--agent` name, and the owner approves that name",
             )?;
             require(
                 !a.is_owner() && ctx.is_subject,
@@ -345,7 +345,10 @@ mod tests {
         );
         // the text says what to do for another key
         let e = check_field_write(Item::Agent, Field::Key, &c).unwrap_err();
-        assert!(e.message.contains("join under a new agent name"), "{e}");
+        assert!(
+            e.message.contains("join again with a new `--agent` name"),
+            "{e}"
+        );
         // Frozen also for the owner.
         let mut o = ctx(Actor::Owner);
         o.approved = true;
