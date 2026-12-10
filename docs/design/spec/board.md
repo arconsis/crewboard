@@ -97,9 +97,10 @@ minimum. A value that is not a release number (`X.Y.Z`, no `v`, no suffix) is a 
 that names the key.
 
 - A binary that is older refuses every agent command with `version-too-old` (exit 2), before
-  any write. The text has both versions and the fix `crewboard update`. `join` is refused the
-  same way. Versions compare as numbers, as in `crewboard update`: a build of `main`
-  (`X.Y.Z-dev`) is older than the release `X.Y.Z`.
+  any write. The text has both versions and says that the person who runs the host runs
+  `crewboard update`: an agent stops and does not update itself. `join` is refused the same
+  way. Versions compare as numbers, as in `crewboard update`. A build of `main` has the number
+  of the last release, so it counts as that release.
 - An owner command (`status`, `approve`, `audit`, `registry-move` and the others) prints one
   line `warning: crewboard <version> is older than <min>, the min_version of .crewboard.toml`
   and goes on, so the owner can still see and repair the crew. `update`, `doctor`, `--version`

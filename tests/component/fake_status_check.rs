@@ -251,6 +251,12 @@ fn an_agent_that_left_as_the_log_says_is_no_problem() {
     );
     healthy(&check(&fake, &c.dir));
 
+    // the item of a left agent is gone: still no problem
+    let (fake, c, b) = crew();
+    run_ok(&fake, &b, &["stop"]);
+    fake.delete_item(&b.item_id);
+    healthy(&check(&fake, &c.dir));
+
     // control: a left agent whose State was set back is a problem
     let (fake, c, b) = crew();
     run_ok(&fake, &b, &["stop"]);
@@ -262,4 +268,58 @@ fn an_agent_that_left_as_the_log_says_is_no_problem() {
         o.all()
     );
     no_unhandled(&fake);
+}
+
+#[test]
+fn an_agent_below_the_minimum_is_told_to_update_not_to_start_again() {
+    let (fake, _c, b) = crew();
+    let owner = tempfile::tempdir().unwrap();
+    std::fs::write(
+        ConfigDir(owner.path().to_path_buf()).board_config_path(INITIATIVE),
+        format!("min_version = \"0.0.2\"\n{}", FakeBoard::board_toml()),
+    )
+    .unwrap();
+    // control: no agent reports a version, so the minimum names nobody
+    healthy(&check(&fake, owner.path()));
+    // the last start of the agent ran 0.0.1, and it is dead since (every command is refused)
+    fake.set_item(
+        &b.item_id,
+        "Capabilities",
+        "arch:arm64 os:linux crewboard:0.0.1",
+    );
+    let old = now_epoch() - 4 * 3600;
+    fake.set_item(&b.item_id, "Heartbeat", &format_ts(old));
+    fake.age_item(&b.item_id, 4 * 3600);
+    let o = check(&fake, owner.path());
+    let lines = unhealthy(&o);
+    assert_eq!(lines.len(), 1, "{}", o.all());
+    assert!(
+        lines[0].starts_with(&format!(
+            "agent {} runs crewboard 0.0.1, below min_version 0.0.2",
+            b.name
+        )) && lines[0].contains("crewboard update")
+            && !lines[0].contains("is dead"),
+        "{}",
+        lines[0]
+    );
+    let o = fake.run(owner.path(), &["status", "--json", "--check"]);
+    assert_eq!(kinds(&json(&o)), ["agent-version-too-old"]);
+}
+
+#[test]
+fn an_agent_with_an_unreachable_toolchain_is_named() {
+    let (fake, c, b) = crew();
+    fake.set_item(
+        &b.item_id,
+        "Capabilities",
+        "arch:arm64 os:linux toolchain:unreachable",
+    );
+    let o = check(&fake, &c.dir);
+    let lines = unhealthy(&o);
+    assert_eq!(lines.len(), 1, "{}", o.all());
+    assert!(
+        lines[0].starts_with(&format!("agent {} cannot run the build tools", b.name)),
+        "{}",
+        lines[0]
+    );
 }

@@ -110,6 +110,10 @@ On a build without Unix process control, `lock`, `wake` and `repeat --lock` refu
 `status --check` and `doctor --setup` are checks: a finding is a refusal (2), with its lines on
 standard output. They do not return 1, because 1 means "nothing is wrong". A job that runs
 `status --check` reads 2 as "the crew needs a person" and 3 as "GitHub is down, try again".
+Exit 2 of `status --check` is `status-check-failed` when the problems are on standard output.
+A rule can also refuse the read itself (for example `registry-chain-cut`): then standard output
+is empty and standard error names that rule (`refused [rule=<id>]`). A script that must tell
+the two apart reads the rule id.
 
 ## Three exceptions that scripts rely on
 

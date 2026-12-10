@@ -374,7 +374,7 @@ impl BoardConfig {
             && !super::version::is_release(v)
         {
             return Err(CbError::config(format!(
-                "{INITIATIVE_FILE}: min_version {v:?} is not a release of crewboard: use X.Y.Z, for example \"0.25.0\""
+                "{INITIATIVE_FILE}: min_version {v:?} is not a release of crewboard: use X.Y.Z, for example \"0.26.0\""
             )));
         }
         if let Some(st) = &self.stale {

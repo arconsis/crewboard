@@ -280,7 +280,7 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 |---|---|
 | `setup-incomplete` | A setup check of `doctor --setup` failed. |
 | `status-check-failed` | `status --check` found at least one problem on the board. Each line of its output names one. |
-| `version-too-old` | This crewboard is older than `min_version` of the board config, so it does not act as an agent on the board. Run `crewboard update` on the host. |
+| `version-too-old` | This crewboard is older than `min_version` of the board config, so it does not act as an agent on the board. The person who runs the host runs `crewboard update`; an agent stops and does not update itself. |
 | `repo-empty-no-pr` | The repo has no commit, so no pull request can be opened. |
 | `report-status-coordinator-only` | `report-status` is a coordinator command. |
 | `report-status-readback` | The status update was created, but it does not read back as written. |

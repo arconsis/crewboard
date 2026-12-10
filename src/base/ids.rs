@@ -537,7 +537,7 @@ catalog! {
         STATUS_CHECK_FAILED = "status-check-failed" :
             "`status --check` found at least one problem on the board. Each line of its output names one.";
         VERSION_TOO_OLD = "version-too-old" :
-            "This crewboard is older than `min_version` of the board config, so it does not act as an agent on the board. Run `crewboard update` on the host.";
+            "This crewboard is older than `min_version` of the board config, so it does not act as an agent on the board. The person who runs the host runs `crewboard update`; an agent stops and does not update itself.";
         REPO_EMPTY_NO_PR = "repo-empty-no-pr" :
             "The repo has no commit, so no pull request can be opened.";
         REPORT_STATUS_COORDINATOR_ONLY = "report-status-coordinator-only" :

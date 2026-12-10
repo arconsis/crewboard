@@ -604,7 +604,8 @@ fn read_extras(snap: &Snapshot) -> CbResult<Extras> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
     /// A stable word for scripts: `agent-late`, `agent-dead`, `agent-untrusted`,
-    /// `trust-problem`, `registry-foreign-comments`, `owner-answers-overdue`,
+    /// `agent-version-too-old`, `agent-toolchain-unreachable`, `trust-problem`,
+    /// `agent-options-near-limit`, `registry-foreign-comments`, `owner-answers-overdue`,
     /// `registry-near-limit` or `version-too-old`.
     pub kind: &'static str,
     /// One line: what is wrong, and the fix or the command that shows more.
@@ -624,15 +625,44 @@ impl Problem {
     }
 }
 
-/// The agents that `status` marks: late, dead, or approved but not trusted. An agent that does
-/// not run (liveness `-`) is not late. Pure.
-pub fn agent_problems(rows: &[AgentRow]) -> Vec<Problem> {
+/// The agents that `status` marks: late, dead, approved but not trusted, or with an unreachable
+/// toolchain; and the agents whose last `join` or `start` ran a crewboard below `min` (the
+/// `min_version` of the board). An agent that does not run (liveness `-`) is not late. An agent
+/// below the minimum is refused at every command, so it goes late and dead: the line names the
+/// update, not a restart. Pure.
+pub fn agent_problems(rows: &[AgentRow], min: Option<&str>) -> Vec<Problem> {
     let mut out = Vec::new();
     for r in rows {
         let seen = r.heartbeat_age.map_or("no heartbeat".to_string(), |a| {
             format!("last heartbeat {} ago", fmt_age(a))
         });
+        let below = r.approved
+            && r.liveness != "-"
+            && min
+                .zip(version_of(r))
+                .is_some_and(|(min, v)| crate::config::version::is_older(&v, min) == Some(true));
+        if below {
+            out.push(Problem::new(
+                "agent-version-too-old",
+                format!(
+                    "agent {} runs crewboard {}, below min_version {}: the person who runs its host runs `crewboard update` there, then starts the agent again",
+                    r.name,
+                    version_of(r).unwrap_or_default(),
+                    min.unwrap_or_default()
+                ),
+            ));
+        }
+        if toolchain_unreachable(r) && r.approved && r.liveness != "-" {
+            out.push(Problem::new(
+                "agent-toolchain-unreachable",
+                format!(
+                    "agent {} cannot run the build tools of the repo (toolchain unreachable at its last `start`): fix the tools or the PATH on its host and start it again; `crewboard doctor --setup` as that agent names the tool",
+                    r.name
+                ),
+            ));
+        }
         match r.liveness.as_str() {
+            _ if below => {}
             "late" => out.push(Problem::new(
                 "agent-late",
                 format!(
@@ -666,13 +696,13 @@ pub fn agent_problems(rows: &[AgentRow]) -> Vec<Problem> {
 /// No read of GitHub.
 fn problems(snap: &Snapshot) -> Vec<Problem> {
     let cfg = &snap.ctx.cfg;
-    // An agent that left as the log says (a signed left marker, and the State `left`) stays
-    // UNTRUSTED with a trust problem line in `status` for ever. It is no problem of the crew:
-    // the judgement of `audit`, which has no finding for it.
+    // An agent that left as the log says (a signed left marker, and the State `left` or no
+    // readable item any more) stays UNTRUSTED with a trust problem line in `status` for ever.
+    // It is no problem of the crew: the judgement of `audit`, which has no finding for it.
     let gone: BTreeSet<&str> =
         snap.rows
             .iter()
-            .filter(|r| r.state.as_deref() == Some("left"))
+            .filter(|r| matches!(r.state.as_deref(), Some("left") | None))
             .filter(|r| {
                 snap.world.reg.agents.get(&r.name).is_some_and(|e| {
                     matches!(e.departure, Some(crate::registry::Departure::Left(_)))
@@ -686,7 +716,16 @@ fn problems(snap: &Snapshot) -> Vec<Problem> {
         .filter(|r| !gone.contains(r.name.as_str()))
         .cloned()
         .collect();
-    let mut out = agent_problems(&here);
+    let mut out = agent_problems(&here, cfg.min_version.as_deref());
+    // spec/board#option-limit: the options came with the board load
+    let options = snap
+        .ctx
+        .board
+        .has_field(Field::Agent)
+        .map_or(0, |f| f.options.len());
+    if let Some(w) = crate::rules::options::agent_options_warning(options) {
+        out.push(Problem::new("agent-options-near-limit", w));
+    }
     for p in &snap.world.trust.problems {
         // a trust problem starts with the name of its agent (`registry::build_trust`)
         if !gone
@@ -1386,7 +1425,7 @@ mod tests {
             with("stopped@x", "-", true),
             with("odd@x", "alive", false),
         ];
-        let found = agent_problems(&rows);
+        let found = agent_problems(&rows, None);
         let kinds: Vec<&str> = found.iter().map(|p| p.kind).collect();
         assert_eq!(kinds, ["agent-late", "agent-dead", "agent-untrusted"]);
         assert!(
@@ -1414,7 +1453,43 @@ mod tests {
             rejected: true,
             ..pending.clone()
         };
-        assert!(agent_problems(&[pending, rejected, row(None)]).is_empty());
+        assert!(agent_problems(&[pending, rejected, row(None)], Some("9.0.0")).is_empty());
+
+        // an agent whose last start ran a version below the minimum: the line names the update,
+        // and no line tells the owner to start a dead one again
+        let old = |liveness: &str| AgentRow {
+            name: "old@x".into(),
+            liveness: liveness.into(),
+            ..row(Some("arch:arm64 crewboard:0.25.0"))
+        };
+        for liveness in ["alive", "late", "dead"] {
+            let found = agent_problems(&[old(liveness)], Some("0.26.0"));
+            assert_eq!(found.len(), 1, "{liveness}: {found:?}");
+            assert_eq!(found[0].kind, "agent-version-too-old");
+            assert!(
+                found[0]
+                    .text
+                    .contains("old@x runs crewboard 0.25.0, below min_version 0.26.0")
+                    && found[0].text.contains("crewboard update"),
+                "{}",
+                found[0].text
+            );
+        }
+        // control: a version that meets the minimum, no minimum, and an agent that does not run
+        assert_eq!(
+            agent_problems(&[old("dead")], Some("0.25.0"))[0].kind,
+            "agent-dead"
+        );
+        assert!(agent_problems(&[old("alive")], None).is_empty());
+        assert!(agent_problems(&[old("-")], Some("0.26.0")).is_empty());
+        // an agent with an unreachable toolchain
+        let broken = AgentRow {
+            name: "tools@x".into(),
+            ..row(Some("arch:arm64 toolchain:unreachable"))
+        };
+        let found = agent_problems(&[broken], None);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].kind, "agent-toolchain-unreachable");
     }
 
     #[test]
