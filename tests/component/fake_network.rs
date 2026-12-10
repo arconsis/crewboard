@@ -346,10 +346,82 @@ fn a_500_on_a_comment_post_that_was_stored_does_not_post_the_comment_twice() {
     );
     assert_eq!(count("stored-but-500"), 1, "{:?}", fake.comments_of(t));
     // the twin: a 500 for a post that was NOT stored is posted again, one time
-    fake.fail_next_post_with_500();
+    fake.fail_once_500("POST", &format!("/issues/{t}/comments"), "");
     let o = say("not-stored");
     assert_eq!(o.code, 0, "{}", o.all());
     assert_eq!(count("not-stored"), 1, "{:?}", fake.comments_of(t));
+}
+
+/// An owner command has no unique text. A copy of it from last week is in the issue, and the
+/// post of today gets a 500 and is not stored: the old copy is not taken for the new post, and
+/// exactly one new comment is posted.
+#[test]
+fn a_500_on_an_owner_command_does_not_adopt_an_old_comment_with_the_same_text() {
+    use crate::support::board::{INITIATIVE, OWNER, REGISTRY};
+    let (fake, _c, b) = crate::support::cli::crew();
+    let pause = format!("/crew pause {}", b.name);
+    let week = 7 * 86_400;
+    let now = crewboard::clock::now_epoch();
+    let old = fake.comment_at(REGISTRY, OWNER, &pause, now - week, now - week);
+    fake.comment_at(
+        REGISTRY,
+        OWNER,
+        &format!("/crew resume {}", b.name),
+        now - week + 60,
+        now - week + 60,
+    );
+    let copies = || {
+        fake.comments_of(REGISTRY)
+            .into_iter()
+            .filter(|c| c.2 == pause)
+            .map(|c| c.0)
+            .collect::<Vec<u64>>()
+    };
+    assert_eq!(copies(), [old]);
+    fake.fail_once_500("POST", &format!("/issues/{REGISTRY}/comments"), &pause);
+    let dir = fake.owner_dir();
+    let o = fake.run(
+        dir.path(),
+        &["pause", "--agent", &b.name, "--initiative", INITIATIVE],
+    );
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stderr
+            .contains("transient failure posting a comment, attempt 1 of 3"),
+        "{}",
+        o.all()
+    );
+    let after = copies();
+    assert_eq!(
+        after.len(),
+        2,
+        "the old copy and one new comment: {after:?}"
+    );
+    assert_eq!(after[0], old);
+    // the command names the new comment, not the old one
+    assert!(!o.stdout.contains(&format!("comment {old}")), "{}", o.all());
+}
+
+/// The twin of the time bound: a copy that GitHub stored for THIS post (its answer was a 500)
+/// is adopted, also for an owner command. One comment, not two.
+#[test]
+fn a_500_on_an_owner_command_that_was_stored_adopts_the_comment_of_this_post() {
+    use crate::support::board::{INITIATIVE, REGISTRY};
+    let (fake, _c, b) = crate::support::cli::crew();
+    let pause = format!("/crew pause {}", b.name);
+    fake.lose_answer_of_next_post();
+    let dir = fake.owner_dir();
+    let o = fake.run(
+        dir.path(),
+        &["pause", "--agent", &b.name, "--initiative", INITIATIVE],
+    );
+    assert_eq!(o.code, 0, "{}", o.all());
+    let n = fake
+        .comments_of(REGISTRY)
+        .iter()
+        .filter(|c| c.2 == pause)
+        .count();
+    assert_eq!(n, 1, "{:?}", fake.comments_of(REGISTRY));
 }
 
 // ---- monitor -----------------------------------------------------------------------

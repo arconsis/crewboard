@@ -6,10 +6,15 @@
 //! - `watch` exit 1 (no events): print nothing, wait `--pause`, run `watch` again.
 //! - `watch` exit 0 (events): print the events once, exit 0. The agent handles them and starts
 //!   the monitor again.
-//! - `watch` exit 3 (GitHub or the network did not deliver): print nothing on standard output,
-//!   print one line on standard error, wait, run `watch` again. The waits grow ([`NET_PAUSES`]:
-//!   30 minutes in all). A short outage of GitHub so does not end the loop and does not wake the
-//!   model. The failure after the last wait is an error as below.
+//! - `watch` exit 3 with a failure that can end by itself (a transport error, HTTP 500, 502, 503
+//!   or 504, a rate limit): print nothing on standard output, print one line on standard error,
+//!   wait, run `watch` again. The waits grow ([`NET_PAUSES`]: 30 minutes in all, and the runs of
+//!   `watch` come on top). A short outage of GitHub so does not end the loop and does not wake
+//!   the model. A rate limit that names its wait is waited out for that time, with no request
+//!   before it; one that is longer than the waits that are left is an error at once. The failure
+//!   after the last wait is an error as below. Every other exit 3 (HTTP 403 or 404, a GraphQL
+//!   error, an answer of a wrong shape) is an error at once: the owner can have removed the
+//!   access of the agent, and the model must hear that now.
 //! - `watch` exit 2 or more: print ONE line `crewboard-watch: exit <code>: <reason> (<status>)`
 //!   and exit with that code. With `--json` the line is
 //!   `{"monitor":"exit","code":..,"reason":"..","status":".."}`.
@@ -32,12 +37,14 @@ use std::time::Duration;
 pub(crate) const DEFAULT_PAUSE: Duration = Duration::from_secs(2);
 
 /// The waits before `watch` runs again after an exit 3, in seconds: 60 s, doubled, at most
-/// 900 s. They are 1800 s (30 minutes) in all. One `watch` has made 3 tries of its own before it
-/// returns 3, so the first wait can be short. A cycle without an error starts the list again.
+/// 900 s. They are 1800 s (30 minutes) in all; the runs of `watch` between them come on top, so
+/// the loop reports a failure that stays after at least 30 minutes. One `watch` has made 3
+/// tries of its own before it returns 3, so the first wait can be short. A cycle without an
+/// error starts the list again.
 ///
 /// The unattended `wake` has its own back-off (`wake::policy::net_pause_secs`: 300 s doubled,
 /// at most 1 h, with no end). It runs from a scheduler. This loop has a model that waits for
-/// it, so it starts with a shorter wait and gives up after 30 minutes.
+/// it, so it starts with a shorter wait and gives up after its 30 minutes of waits.
 pub(crate) const NET_PAUSES: [u64; 5] = [60, 120, 240, 480, 900];
 
 /// The longest reason, status or log excerpt, in characters.
@@ -54,6 +61,11 @@ pub(crate) struct CycleResult {
     pub(crate) reason: String,
     /// The status line (`cursor=... polls=... last_ok=...`). Empty when there is none.
     pub(crate) status: String,
+    /// The error can end by itself, so the loop tries again: a transport error, HTTP 500, 502,
+    /// 503 or 504, or a rate limit. Only read for exit 3.
+    pub(crate) transient: bool,
+    /// The seconds that a rate limit error asks to wait before the next request.
+    pub(crate) limit_wait: Option<u64>,
 }
 
 /// One run of `watch`.
@@ -180,9 +192,10 @@ fn log_line(log: Option<&Path>, clock: &dyn Clock, line: &str) {
 }
 
 /// Run `cycle` until it has events, fails, or `--max-cycles` silent cycles are done. Prints to
-/// `out` only the events or the error line. An exit 3 is tried again after each wait of
-/// [`NET_PAUSES`] (each at most `net_cap`, if given), with one line on `notice` for each wait.
-/// Returns the exit code of the process.
+/// `out` only the events or the error line. A transient exit 3 is tried again after each wait
+/// of [`NET_PAUSES`] (each at most `net_cap`, if given), with one line on `notice` for each
+/// wait. A wait is at least the wait of a rate limit and 1 s more; the waits in a row are never
+/// more than the sum of [`NET_PAUSES`]. Returns the exit code of the process.
 pub(crate) fn run_loop(
     cycle: &mut dyn Cycle,
     clock: &dyn Clock,
@@ -195,35 +208,44 @@ pub(crate) fn run_loop(
     let net = crate::exit::Exit::Network.code();
     let mut cycles = 0u64;
     let mut silent = 0u64;
-    // the exits 3 in a row
+    let budget: u64 = NET_PAUSES.iter().sum();
+    // the transient exits 3 in a row, and the seconds waited for them
     let mut net_fails = 0usize;
+    let mut net_waited = 0u64;
     loop {
         let r = cycle.run();
         cycles += 1;
+        // The wait before the next try. `None`: no try is left, or the rate limit ends after
+        // the waits that are left, and then the error is reported now.
+        let retry = (r.code == net && r.transient && net_fails < NET_PAUSES.len())
+            .then(|| NET_PAUSES[net_fails].max(r.limit_wait.map_or(0, |w| w.saturating_add(1))))
+            .filter(|secs| net_waited.saturating_add(*secs) <= budget);
+        if let Some(secs) = retry {
+            net_fails += 1;
+            net_waited += secs;
+            let text = message(&r.reason, &r.status);
+            let retries = NET_PAUSES.len();
+            log_line(
+                log,
+                clock,
+                &format!(
+                    "cycle={cycles} silent={silent} exit={net} retry={net_fails}/{retries} wait={secs}s {text}"
+                ),
+            );
+            best_effort_output(writeln!(
+                notice,
+                "crewboard monitor: GitHub or the network did not deliver (exit {net}): {text}; retry {net_fails} of {retries} in {secs} s"
+            ));
+            best_effort_output(notice.flush());
+            let wait = Duration::from_secs(secs);
+            clock.sleep(net_cap.map_or(wait, |cap| wait.min(cap)));
+            continue;
+        }
         match r.code {
-            code if code == net && net_fails < NET_PAUSES.len() => {
-                let secs = NET_PAUSES[net_fails];
-                net_fails += 1;
-                let text = message(&r.reason, &r.status);
-                let retries = NET_PAUSES.len();
-                log_line(
-                    log,
-                    clock,
-                    &format!(
-                        "cycle={cycles} silent={silent} exit={code} retry={net_fails}/{retries} wait={secs}s {text}"
-                    ),
-                );
-                best_effort_output(writeln!(
-                    notice,
-                    "crewboard monitor: GitHub or the network did not deliver (exit {code}): {text}; retry {net_fails} of {retries} in {secs} s"
-                ));
-                best_effort_output(notice.flush());
-                let wait = Duration::from_secs(secs);
-                clock.sleep(net_cap.map_or(wait, |cap| wait.min(cap)));
-            }
             1 => {
                 silent += 1;
                 net_fails = 0;
+                net_waited = 0;
                 log_line(
                     log,
                     clock,
@@ -315,12 +337,22 @@ impl Cycle for InProcess<'_> {
                 out,
                 ..CycleResult::default()
             },
-            Err((e, status)) => CycleResult {
-                code: e.exit().code(),
-                out,
-                reason: first_line(&e.to_string()),
-                status: clean(&status),
-            },
+            Err((e, status)) => {
+                let limit_wait = match &e {
+                    crate::error::CbError::Network(b) => b.rate_limit_wait(),
+                    _ => None,
+                };
+                let transient = limit_wait.is_some()
+                    || matches!(&e, crate::error::CbError::Network(b) if b.is_transient());
+                CycleResult {
+                    code: e.exit().code(),
+                    out,
+                    reason: first_line(&e.to_string()),
+                    status: clean(&status),
+                    transient,
+                    limit_wait,
+                }
+            }
         }
     }
 }
@@ -388,6 +420,9 @@ impl Cycle for Subprocess {
             out: stdout,
             reason,
             status,
+            // the stub of a test has only its exit code: every exit 3 counts as transient
+            transient: code == crate::exit::Exit::Network.code(),
+            limit_wait: None,
         }
     }
 }
@@ -437,12 +472,36 @@ mod tests {
         }
     }
 
+    /// A failed cycle. An exit 3 is a transient one; [`hard_3`] and [`limited`] make the others.
     fn failed(code: u8, reason: &str, status: &str) -> CycleResult {
         CycleResult {
             code,
             reason: reason.into(),
             status: status.into(),
+            transient: code == 3,
             ..CycleResult::default()
+        }
+    }
+
+    /// An exit 3 that does not end by itself (the access is gone, the repo is gone).
+    fn hard_3(reason: &str) -> CycleResult {
+        CycleResult {
+            transient: false,
+            ..failed(3, reason, "")
+        }
+    }
+
+    /// An exit 3 of a rate limit that asks to wait `secs`.
+    fn limited(secs: u64) -> CycleResult {
+        CycleResult {
+            limit_wait: Some(secs),
+            ..failed(
+                3,
+                &format!(
+                    "GitHub HTTP 403: rate limited; retry after {secs} s (primary rate limit)"
+                ),
+                "",
+            )
         }
     }
 
@@ -654,6 +713,61 @@ mod tests {
         let (code, out, _, waits) = go_net(&mut s, &opts());
         assert_eq!((code, out.as_str()), (0, "LATER\n"));
         assert_eq!(waits, [60, 120, 240, 480, 60, 120, 240, 480]);
+    }
+
+    #[test]
+    fn an_exit_3_that_does_not_end_by_itself_is_reported_at_once() {
+        // HTTP 403 (the owner removed the access), 404, a GraphQL error: no retry, no wait
+        for reason in [
+            "GitHub HTTP 403: Resource not accessible by personal access token",
+            "GitHub HTTP 404: Not Found",
+            "GitHub GraphQL error: Could not resolve to a ProjectV2",
+        ] {
+            let mut s = Script::new(vec![silent(), hard_3(reason)]);
+            let (code, out, notice, waits) = go_net(&mut s, &opts());
+            assert_eq!((code, s.runs), (3, 2), "{reason}");
+            assert_eq!(out, format!("crewboard-watch: exit 3: {reason}\n"));
+            assert!(notice.is_empty() && waits.is_empty(), "{notice}");
+        }
+        // also after transient failures: the hard one ends the loop
+        let mut s = Script::new(vec![net_failed(), hard_3("GitHub HTTP 404: Not Found")]);
+        let (code, _, _, waits) = go_net(&mut s, &opts());
+        assert_eq!((code, s.runs), (3, 2));
+        assert_eq!(waits, [60]);
+    }
+
+    #[test]
+    fn a_rate_limit_is_waited_out_without_a_request_or_reported_at_once_when_it_is_too_long() {
+        // 200 s: one wait of 201 s (longer than the 60 s of the first retry), then the loop
+        // goes on. No cycle runs before the limit ends.
+        let mut s = Script::new(vec![limited(200), events("EVENT")]);
+        let (code, out, notice, waits) = go_net(&mut s, &opts());
+        assert_eq!((code, out.as_str(), s.runs), (0, "EVENT\n", 2));
+        assert_eq!(waits, [201]);
+        assert!(
+            notice.contains("retry after 200 s") && notice.contains("in 201 s"),
+            "{notice}"
+        );
+        // a wait shorter than the retry wait keeps the retry wait
+        let mut s = Script::new(vec![limited(5), events("EVENT")]);
+        assert_eq!(go_net(&mut s, &opts()).3, [60]);
+        // 2400 s is more than the 1800 s of all waits: the line at once, one cycle, no wait
+        let mut s = Script::new(vec![limited(2400)]);
+        let (code, out, notice, waits) = go_net(&mut s, &opts());
+        assert_eq!((code, s.runs), (3, 1));
+        assert_eq!(
+            out,
+            "crewboard-watch: exit 3: GitHub HTTP 403: rate limited; retry after 2400 s (primary rate limit)\n"
+        );
+        assert!(notice.is_empty() && waits.is_empty(), "{notice}");
+        // the waits in a row are never more than 1800 s: 1000 s fits, a second 1000 s does not
+        let mut s = Script::new(vec![limited(999), limited(999)]);
+        let (code, _, _, waits) = go_net(&mut s, &opts());
+        assert_eq!((code, s.runs), (3, 2));
+        assert_eq!(waits, [1000]);
+        // the last second fits: 1799 s and 1 s more are 1800 s
+        let mut s = Script::new(vec![limited(1799), events("EVENT")]);
+        assert_eq!(go_net(&mut s, &opts()).3, [1800]);
     }
 
     #[test]

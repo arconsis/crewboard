@@ -73,7 +73,17 @@ impl FakeBoard {
             .lock()
             .unwrap()
             .fail_once
-            .push((method.into(), path.into(), body.into()));
+            .push((method.into(), path.into(), body.into(), 400));
+    }
+
+    /// As [`FakeBoard::fail_once`], with a 500: a transient failure, which the CLI tries again.
+    /// The request is not applied.
+    pub fn fail_once_500(&self, method: &str, path: &str, body: &str) {
+        self.st
+            .lock()
+            .unwrap()
+            .fail_once
+            .push((method.into(), path.into(), body.into(), 500));
     }
 
     /// The request with this method and a path containing `path` after `pass` such requests

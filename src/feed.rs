@@ -273,6 +273,9 @@ pub fn post_comment_at(
     body: &str,
 ) -> CbResult<(u64, String, Option<i64>)> {
     let me = client.me()?;
+    // Only a comment from this call is adopted: an owner command has no unique text
+    // (`/crew move Ready`), and the same text from last week is not this post.
+    let earliest = crate::clock::now_epoch() - ADOPT_TOLERANCE_SECS;
     let r = post_once_safely(
         crate::clock::pause,
         || client.post_comment(repo, issue, body),
@@ -286,7 +289,7 @@ pub fn post_comment_at(
                 )?;
             Ok(all
                 .into_iter()
-                .find(|c| c.body == body && c.by(&me))
+                .find(|c| c.body == body && c.by(&me) && c.created_epoch >= earliest)
                 .map(|c| PostedComment {
                     id: c.id,
                     url: c.url,
@@ -305,11 +308,16 @@ pub fn edit_comment(client: &Client, repo: &str, id: u64, body: &str) -> CbResul
     Ok(())
 }
 
+/// The clock of GitHub and the clock of this host can differ. A comment that GitHub made up to
+/// this many seconds before the post started still counts as the comment of this post.
+const ADOPT_TOLERANCE_SECS: i64 = 300;
+
 /// Post a comment at most once. A comment is not idempotent: a request that failed with a
-/// transient error may have reached the host. So after such a failure, look for a comment with
-/// the same body by this account first (the signed header carries ts, kind and re, so the
-/// body is unique); post again only if it is not there. After `TRANSIENT_ATTEMPTS` the
-/// transient error is returned (exit 3) with the number of attempts.
+/// transient error (also an HTTP 500) may have reached the host. So after such a failure, look
+/// for the comment of this post first (`find_existing`: the same body, by this account, not
+/// older than the start of the post); post again only if it is not there. A comment list that
+/// lags behind the write can hide the first comment, and then there are two. After
+/// `TRANSIENT_ATTEMPTS` the transient error is returned (exit 3) with the number of attempts.
 pub fn post_once_safely<T>(
     mut sleep: impl FnMut(std::time::Duration),
     mut post: impl FnMut() -> Result<T, BackendError>,

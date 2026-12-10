@@ -82,6 +82,7 @@ fn a_left_agent_posts_one_marker_its_history_is_no_event_and_a_later_message_is(
 fn a_failed_marker_post_keeps_the_agent_draining_and_a_retry_leaves() {
     let (fake, _c, _b) = crew();
     let d = fake.agent("claude@fake-d", Role::Dev);
+    // a failure that the CLI does not try again (a 400); the 500 is the next test
     fake.fail_once("POST", "/comments", "lifecycle: left");
     let o = fake.run(&d.dir, &["stop"]);
     assert_ne!(o.code, 0, "{}", o.all());
@@ -176,4 +177,25 @@ fn a_hand_written_state_draining_neither_returns_the_tickets_nor_makes_the_agent
     let o = fake.run(&b.dir, &["poll"]);
     assert_ne!(o.code, 2, "{}", o.all());
     assert_eq!(markers(&fake), 0, "{}", o.all());
+}
+
+/// The same fault as a 500: a transient failure. The post is tried again after a look for the
+/// marker, so the first `stop` leaves, with one marker.
+#[test]
+fn a_500_on_the_marker_post_heals_and_posts_one_marker() {
+    let (fake, _c, _b) = crew();
+    let d = fake.agent("claude@fake-d", Role::Dev);
+    fake.fail_once_500("POST", "/comments", "lifecycle: left");
+    let o = run_ok(&fake, &d, &["stop"]);
+    assert!(
+        o.stderr
+            .contains("transient failure posting a comment, attempt 1 of 3"),
+        "{}",
+        o.all()
+    );
+    assert_eq!(markers(&fake), 1);
+    assert_eq!(
+        fake.item_field(&d.item_id, "State").as_deref(),
+        Some("left")
+    );
 }

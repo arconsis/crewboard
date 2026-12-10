@@ -151,8 +151,9 @@ struct State {
     labels: BTreeMap<(String, String), String>,
     /// Counter for the commit ids of the fake.
     next_sha: u64,
-    /// `(method, path part, body part)`: the next matching request gets a 400, once.
-    fail_once: Vec<(String, String, String)>,
+    /// `(method, path part, body part, status)`: the next matching request gets the status,
+    /// once.
+    fail_once: Vec<(String, String, String, u16)>,
     /// `(method, path part, matches to let pass)`: the matching request after that many gets a
     /// 400, once.
     fail_later: Vec<(String, String, usize)>,
@@ -247,9 +248,8 @@ struct State {
     fail_lists_after_post: (bool, bool),
     /// Every comment that the CLI posts in this issue answers 500.
     fail_posts_in: Option<u64>,
-    /// The next comment that the CLI posts gets a 500 (once). `true`: the comment is stored
-    /// all the same. `false`: it is not.
-    post_500: Option<bool>,
+    /// The next comment that the CLI posts is stored, and its answer is a 500 (once).
+    lose_post_answer: bool,
 }
 
 /// GitHub's limit of options per single-select field, and its error text (seen on the sandbox
@@ -376,7 +376,7 @@ fn new_state(base: &str) -> State {
         delete_before_post: Vec::new(),
         fail_lists_after_post: (false, false),
         fail_posts_in: None,
-        post_500: None,
+        lose_post_answer: false,
     }
 }
 
@@ -1138,13 +1138,7 @@ impl FakeBoard {
     /// The next comment that the CLI posts is stored, but its answer is a 500: the fault of a
     /// GitHub that applied the write and then failed.
     pub fn lose_answer_of_next_post(&self) {
-        self.st.lock().unwrap().post_500 = Some(true);
-    }
-
-    /// The next comment that the CLI posts gets a 500 and is not stored: a transient fault,
-    /// which the CLI repairs with a second post.
-    pub fn fail_next_post_with_500(&self) {
-        self.st.lock().unwrap().post_500 = Some(false);
+        self.st.lock().unwrap().lose_post_answer = true;
     }
 
     /// After the next comment that the CLI posts, every list of the comments of an issue
@@ -1455,9 +1449,16 @@ pub fn sign_ts_re(
 
 /// The answer of a failure that a test injected ([`FakeBoard::fail_once`], `fail_later`). It is
 /// a 400: an error that the CLI does not repair by itself, so the command sees the failed call.
-/// A 500 is a transient failure, which the CLI tries again: one 500 would fail nothing.
+/// A 500 is a transient failure, which the CLI tries again: one 500 fails nothing
+/// ([`FakeBoard::fail_once_500`] injects that one).
 fn injected_failure(st: &mut State, r: &Req) -> Option<Resp> {
-    let fail = || Some(Resp::json(400, r#"{"message":"fake: injected failure"}"#));
+    let fail_with = |status: u16| {
+        Some(Resp::json(
+            status,
+            r#"{"message":"fake: injected failure"}"#,
+        ))
+    };
+    let fail = || fail_with(400);
     if let Some(k) = st
         .fail_later
         .iter()
@@ -1469,11 +1470,11 @@ fn injected_failure(st: &mut State, r: &Req) -> Option<Resp> {
         }
         st.fail_later[k].2 -= 1;
     }
-    let k = st.fail_once.iter().position(|(m, p, b)| {
+    let k = st.fail_once.iter().position(|(m, p, b, _)| {
         *m == r.method && r.path.contains(p.as_str()) && r.body.contains(b.as_str())
     })?;
-    st.fail_once.remove(k);
-    fail()
+    let (_, _, _, status) = st.fail_once.remove(k);
+    fail_with(status)
 }
 
 fn route(st: &mut State, r: &Req) -> Resp {
@@ -1845,10 +1846,6 @@ fn post_issue_comment(st: &mut State, repo: &str, num: &str, body: &str) -> Resp
     if st.fail_posts_in == Some(n) {
         return Resp::json(500, r#"{"message":"Server Error"}"#);
     }
-    if st.post_500 == Some(false) {
-        st.post_500 = None;
-        return Resp::json(500, r#"{"message":"Server Error"}"#);
-    }
     if let Some(i) = st
         .delete_before_post
         .iter()
@@ -1905,7 +1902,8 @@ fn post_issue_comment(st: &mut State, repo: &str, num: &str, body: &str) -> Resp
     if st.fail_lists_after_post.0 {
         st.fail_lists_after_post = (false, true);
     }
-    if st.post_500.take().is_some() {
+    if st.lose_post_answer {
+        st.lose_post_answer = false;
         return Resp::json(500, r#"{"message":"Server Error"}"#);
     }
     Resp::json(201, &v.to_string())

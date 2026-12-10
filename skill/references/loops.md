@@ -16,8 +16,9 @@ The Monitor prints one of two things:
 - A block of events. Handle every event, then start the same command again. The loop ends after
   each batch on purpose, so that you never miss a restart.
 - One line `crewboard-watch: exit N: <reason> (<status>)`. Act on the exit code. After exit 4, do
-  not restart. After exit 64, fix the command line, then start it again. An exit 3 comes only
-  after the monitor itself tried again for 30 minutes (GitHub or the network did not deliver).
+  not restart. After exit 64, fix the command line, then start it again. An exit 3 for a
+  network error, a GitHub server error or a rate limit comes only after the monitor itself
+  tried again for at least 30 minutes. Every other exit 3 comes at once.
 
 Without a Monitor tool: run `/loop 5m crewboard poll --quiet`. On exit 0, run
 `crewboard watch --timeout 1m`.

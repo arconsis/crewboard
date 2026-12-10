@@ -5,15 +5,30 @@ This file lists the changes of crewboard, one section for each release.
 ## Unreleased
 
 - A short outage of GitHub no longer ends the interactive loop. `crewboard monitor` runs
-  `watch` again after an exit 3 (GitHub or the network did not deliver): after 60 s, then
-  120 s, 240 s, 480 s and 900 s, which is 30 minutes in all. Each retry prints one line on
-  standard error and nothing on standard output, so the model does not wake. Only the sixth
-  exit 3 in a row prints the line `crewboard-watch: exit 3: ...` and ends the loop. A refusal
-  (2), a configuration error (4) and a usage error (64) end it at once, as before.
+  `watch` again after an exit 3 that can end by itself (a network error, HTTP 500, 502, 503
+  or 504, a rate limit): after 60 s, then 120 s, 240 s, 480 s and 900 s. The waits are 30
+  minutes, and the runs of `watch` come on top, so a failure that stays is reported after at
+  least 30 minutes. Each retry prints one line on standard error and nothing on standard
+  output, so the model does not wake. Only the sixth such exit 3 in a row prints the line
+  `crewboard-watch: exit 3: ...` and ends the loop. Every other exit 3 (HTTP 403 or 404, a
+  GraphQL error) ends it at once, and so do a refusal (2), a configuration error (4) and a
+  usage error (64), as before.
+- A rate limit that names a long wait is not polled any more. `watch` returns exit 3 at once
+  for it, and `monitor` waits at least that long before the next request, or reports at once
+  when the limit ends after its waits.
+- `watch` no longer returns 1 ("no events: timeout") when the last cycle before the timeout
+  failed. It returns 3 with the error, so a broken watcher and a quiet board never look
+  alike.
 - An HTTP 500 of GitHub is now a transient failure, as 502, 503 and 504 are. A read and an
-  idempotent write are tried 3 times (waits of 2 s and 5 s). A comment post that got a 500
-  looks for its comment before it posts again, so no comment is posted twice. Every other
-  write is still sent once.
+  idempotent write are tried 3 times (waits of 2 s and 5 s). A comment post that got such an
+  answer looks for its comment before it posts again. It takes only a comment of this post:
+  an older comment with the same text (an owner command of last week) does not count. Every
+  other write is still sent once.
+- `updateProjectV2Field` (an option list) and `pinIssue` are not sent again after a transient
+  failure any more: a second send can make a new option twice, or fail on a pin that is
+  there. The command fails with exit 3, and a second run finds what the first one did.
+- An HTTP 429 that names no wait and no limit is a rate limit answer now, with a wait of one
+  minute.
 - A secondary rate limit answer without a `Retry-After` header is now waited out for one
   minute (GitHub: "wait for at least one minute before retrying"). Before, it was a plain
   HTTP 403 error.

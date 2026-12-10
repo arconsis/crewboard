@@ -243,11 +243,7 @@ const TRANSIENT_WAITS: [u64; 2] = [2, 5];
 /// repeat cannot double-apply is repeated ([`retry_transient`]), and a comment post looks for
 /// its comment before it posts again (`feed::post_once_safely`).
 pub fn is_transient(e: &BackendError) -> bool {
-    match e {
-        BackendError::Network(_) => true,
-        BackendError::Http { status, .. } => matches!(status, 500 | 502..=504),
-        _ => false,
-    }
+    e.is_transient()
 }
 
 /// The waits for a rate limit in one call. More limit answers than this are the error.
@@ -270,8 +266,9 @@ pub struct Limit {
 /// Is this answer a rate limit answer? GitHub sends 403 or 429 for one, and says the wait in
 /// this order: the `retry-after` header (seconds); `x-ratelimit-remaining: 0` with the reset
 /// time in `x-ratelimit-reset` (the primary limit); or only a message that names a secondary
-/// rate limit, which means one minute. Any other 403 or 429 is no limit answer (for example a
-/// 403 for a missing permission). `now` is Unix seconds.
+/// rate limit, which means one minute. A 429 that says nothing more is a limit answer too, with
+/// one minute. Any other 403 is no limit answer (for example a 403 for a missing permission).
+/// `now` is Unix seconds.
 ///
 /// Pure, so it can be tested without a network.
 pub fn limit_of(status: u16, headers: &HeaderMap, body: &str, now: i64) -> Option<Limit> {
@@ -294,11 +291,17 @@ pub fn limit_of(status: u16, headers: &HeaderMap, body: &str, now: i64) -> Optio
             .unwrap_or(0);
         return Some(Limit {
             what: "primary rate limit",
-            wait: (reset - now).clamp(1, 3600) as u64,
+            wait: reset.saturating_sub(now).clamp(1, 3600) as u64,
         });
     }
-    secondary.then_some(Limit {
-        what: "secondary rate limit",
+    if secondary {
+        return Some(Limit {
+            what: "secondary rate limit",
+            wait: SECONDARY_WAIT,
+        });
+    }
+    (status == 429).then_some(Limit {
+        what: "rate limit",
         wait: SECONDARY_WAIT,
     })
 }
@@ -359,16 +362,20 @@ pub fn with_attempts(e: BackendError, n: u32) -> BackendError {
     }
 }
 
-/// Mutations that give the same result when sent twice (a field set, a collaborator role,
-/// adding an issue that is already on the board, a pin).
+/// Mutations that give the same result when sent twice (a field value, the text of a draft, a
+/// collaborator role, adding an issue that is already on the board).
+///
+/// Not in the list, on purpose: `updateProjectV2Field` (a second send of an option list with a
+/// new option can make that option again, with a new id; `Board::write_options` reads the
+/// options back and its caller runs the command again) and `pinIssue` (a second pin of a
+/// pinned issue can be an error although the pin is there; `init` reads the pins first, so a
+/// second run says "ok").
 const IDEMPOTENT_MUTATIONS: &[&str] = &[
     "updateProjectV2ItemFieldValue",
     "clearProjectV2ItemFieldValue",
-    "updateProjectV2Field",
     "updateProjectV2DraftIssue",
     "updateProjectV2Collaborators",
     "addProjectV2ItemById",
-    "pinIssue",
 ];
 
 /// May this GraphQL document be sent again after a transient failure? Every query: yes. A
@@ -766,11 +773,7 @@ impl Client {
                     self.sleep(Duration::from_secs(secs));
                     continue;
                 }
-                return Err(BackendError::Http {
-                    status,
-                    message: format!("rate limited; retry after {wait} s ({what})"),
-                    accepted_permissions: None,
-                });
+                return Err(BackendError::rate_limited(status, wait, what));
             }
             return Ok(Answer {
                 status,
@@ -1296,6 +1299,24 @@ mod tests {
         assert!(graphql_is_repeatable(
             "mutation($p:ID!){updateProjectV2Collaborators(input:{projectId:$p}){collaborators{totalCount}}}"
         ));
+        for name in [
+            "createIssue",
+            "addProjectV2DraftIssue",
+            "createProjectV2Field",
+            "updateProjectV2Field",
+            "pinIssue",
+            "unpinIssue",
+            "deleteProjectV2Workflow",
+            "createProjectV2StatusUpdate",
+        ] {
+            let m = format!("mutation($i:ID!){{{name}(input:{{id:$i}}){{clientMutationId}}}}");
+            assert!(!graphql_is_repeatable(&m), "{name}");
+            // also not next to a mutation that is repeatable
+            let two = format!(
+                "mutation($i:ID!){{a:updateProjectV2ItemFieldValue(input:{{itemId:$i}}){{clientMutationId}} b:{name}(input:{{id:$i}}){{clientMutationId}}}}"
+            );
+            assert!(!graphql_is_repeatable(&two), "{name}");
+        }
         for m in [
             "mutation($p:ID!){addProjectV2DraftIssue(input:{projectId:$p}){projectItem{id}}}",
             "mutation($o:ID!){createProjectV2(input:{ownerId:$o}){projectV2{number}}}",
@@ -1363,12 +1384,50 @@ mod tests {
                 ),
                 limit("secondary rate limit", 60)
             );
-            // the twin: a 403 or 429 without a header and without the words is no limit
+            // the twin: a 403 without a header and without the words is no limit. A 429 that
+            // says nothing more is one, with one minute.
             let plain = r#"{"message":"Resource not accessible by personal access token"}"#;
-            assert_eq!(limit_of(status, &h, plain, now), None);
+            let bare = (status == 429).then_some(Limit {
+                what: "rate limit",
+                wait: 60,
+            });
+            assert_eq!(limit_of(status, &h, plain, now), bare);
             // a retry-after that is no number of seconds does not count
             let h = limit_headers(&[("retry-after", "Wed, 21 Oct 2026 07:28:00 GMT")]);
-            assert_eq!(limit_of(status, &h, plain, now), None);
+            assert_eq!(limit_of(status, &h, plain, now), bare);
+            // a reset time at the end of the number range does not overflow
+            let h = limit_headers(&[
+                ("x-ratelimit-remaining", "0"),
+                ("x-ratelimit-reset", "-9223372036854775808"),
+            ]);
+            assert_eq!(
+                limit_of(status, &h, plain, i64::MAX),
+                limit("primary rate limit", 1)
+            );
+        }
+        // the error of a limit that was not waited out carries its wait
+        let e = BackendError::rate_limited(403, 2400, "primary rate limit");
+        assert_eq!(
+            e.to_string(),
+            "GitHub HTTP 403: rate limited; retry after 2400 s (primary rate limit)"
+        );
+        assert_eq!(e.rate_limit_wait(), Some(2400));
+        assert_eq!(with_attempts(e, 3).rate_limit_wait(), Some(2400));
+        assert!(!BackendError::rate_limited(429, 5, "rate limit").is_transient());
+        for other in [
+            BackendError::Network("rate limited; retry after 5 s".into()),
+            BackendError::Http {
+                status: 403,
+                message: "Resource not accessible".into(),
+                accepted_permissions: None,
+            },
+            BackendError::Http {
+                status: 500,
+                message: "rate limited; retry after 5 s".into(),
+                accepted_permissions: None,
+            },
+        ] {
+            assert_eq!(other.rate_limit_wait(), None, "{other}");
         }
         // another status is never a limit answer, whatever it says
         let h = limit_headers(&[("retry-after", "7"), ("x-ratelimit-remaining", "0")]);

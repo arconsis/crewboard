@@ -928,9 +928,10 @@ pub enum WatchCmd {
     /// Agent: a silent loop around `watch` for a Monitor tool. It prints nothing while there are
     /// no events, prints the events once and exits 0 when there are some, and on an error prints
     /// ONE line `crewboard-watch: exit <code>: <reason> (<status>)` and exits with that code (2,
-    /// 3, 4, or 64 for a bad option). An exit 3 of `watch` (GitHub or the network did not
-    /// deliver) is tried again for 30 minutes first. Arguments after `--` go to `watch`. The name
-    /// `monitor` stays for ever, because Monitor tool configs call it.
+    /// 3, 4, or 64 for a bad option). An exit 3 of `watch` that can end by itself (a network
+    /// error, HTTP 500, 502, 503 or 504, a rate limit) is tried again for at least 30 minutes
+    /// first; every other exit 3 is reported at once. Arguments after `--` go to `watch`. The
+    /// name `monitor` stays for ever, because Monitor tool configs call it.
     #[command(hide = true, display_order = 6)]
     Monitor {
         #[command(flatten)]

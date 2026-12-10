@@ -77,7 +77,8 @@ in its snapshot already), and the tickets that an earlier cycle could not settle
 - Default interval 60 s, configurable. A rate limit answer is waited out at most 3 times,
   when it asks for at most 60 s; a secondary limit answer without a time means 60 s
   ([GitHub API notes](../github-api-notes.md)).
-- `monitor` runs `watch` again after an exit 3, with a growing wait, for 30 minutes
+- `monitor` runs `watch` again after an exit 3 that can end by itself, with a growing wait,
+  for at least 30 minutes
   ([exit codes](../../reference/exit-codes.md#commands-that-return-1)). The unattended wake
   has its own back-off.
 - GitHub has no server-side filter for "items changed since" (`orderBy` accepts only
