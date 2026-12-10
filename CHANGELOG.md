@@ -2,7 +2,16 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.26.0 (2026-12-10)
+
+This release starts a stable line. Until 2027-01-07 the 0.26.x releases contain fixes only: no new
+command and no changed CLI contract. It is the result of three audits of crewboard (the path of a
+new user, the public material, the operational readiness). Three things change for a crew. A
+changed command list of the board file does not run on an agent host until the operator of the host
+confirms it. The owner can set a minimum version of crewboard for the agents and gets one health
+signal, `crewboard status --check`. GitHub faults (rate limits, HTTP 500, a short outage) are waited
+out with a line that says so. Read the three `Upgrade:` notes below before you update, and update
+every host together.
 
 - Security: a changed command list of `.crewboard.toml` no longer runs on an agent host by
   itself. `start` and `resume` read the board file from the default branch and run its
