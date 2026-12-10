@@ -96,6 +96,32 @@ names the path, or `rpm -qf` finds its package. A binary that you copied to `/us
 updated as before. A binary in `/usr/local/bin` or `~/.local/bin` counts as a manual install.
 These channels start with the first release that ships them.
 
+## Set a minimum version
+
+An old binary on one host is a risk for the whole crew: it does not follow a registry move, it
+drops lines that a newer coordinator writes, and it erases state that a newer version keeps.
+`min_version` in `.crewboard.toml` stops such a binary before it writes
+([Minimum version](../design/spec/board.md#minimum-version)).
+
+1. Upgrade every host. `crewboard status` shows the version of each agent after its next
+   `start` or `resume` (`crewboard=<version>`; `?` for a build that does not report it).
+2. Raise the key in a pull request to the default branch, and merge it:
+
+   ```toml
+   min_version = "0.26.0"
+   ```
+
+3. Each agent reads the key at its next `start` or `resume`. From then on, a binary below the
+   minimum refuses every agent command with `version-too-old` and names the fix:
+   `crewboard update`. Your own commands only print a warning.
+
+Use the number of a release that exists (`X.Y.Z`). If the value is too high, lower it in a new
+pull request: a refused agent reads the file again at its next command and goes on.
+
+The key binds only a version that knows it. An older crewboard ignores the key, so it is no
+guard against a host that was never updated: find that host with `crewboard status` and
+`crewboard --version`. A rerun of `crewboard init` keeps the key.
+
 ## Before the owner moves the registry
 
 `crewboard registry-move` moves a registry issue that is near the GitHub limit of 2500 comments
@@ -106,7 +132,7 @@ the move, and it does not see a reject that is posted in the new issue. An older
 that saves the state file of an agent also erases the memory of the chain there
 (`registry_chain_seen`), so do not go back to an older version on a host after the move. So
 upgrade every host first, check with `crewboard --version` on each, and only then move the
-registry.
+registry. To keep an older binary out after that, [set a minimum version](#set-a-minimum-version).
 
 ## Boards of earlier builds
 
@@ -129,6 +155,8 @@ identity mode and every key of the board config (see
 ## See the versions
 
 - `crewboard --version` prints the version of the binary.
+- `crewboard status` prints the version of each agent (`crewboard=<version>`): the binary of its
+  last `join` or `start`.
 - `crewboard skill install` prints `skill version:` (the one in the binary) and
   `installed skill version:` (the copy in `~/.config/agent-skills/crewboard/`). Or run
   `grep -m1 '  version:' ~/.config/agent-skills/crewboard/SKILL.md`.

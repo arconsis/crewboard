@@ -826,6 +826,7 @@ pub fn run(g: &Global, a: InitArgs<'_>) -> CbResult<String> {
         required_tools: Vec::new(),
         smoke_cmd: None,
         detect_tools: Vec::new(),
+        min_version: None,
         stale: None,
         late: None,
         former_repos: Vec::new(),

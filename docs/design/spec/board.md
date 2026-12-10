@@ -89,6 +89,37 @@ The hidden variable `CREWBOARD_TEST_HEARTBEAT_INTERVAL` is for tests (for exampl
 sandbox suite). It sets the heartbeat interval of the board. It is not a user setting: only a
 build with debug assertions (the builds of `cargo test`) reads it, and a release build ignores it.
 
+### Minimum version
+
+`min_version = "X.Y.Z"` in the initiative file (`.crewboard.toml`) is the oldest release of
+crewboard that acts as an agent on the board. The key is optional: without it there is no
+minimum. A value that is not a release number (`X.Y.Z`, no `v`, no suffix) is a config error
+that names the key.
+
+- A binary that is older refuses every agent command with `version-too-old` (exit 2), before
+  any write. The text has both versions and the fix `crewboard update`. `join` is refused the
+  same way. Versions compare as numbers, as in `crewboard update`: a build of `main`
+  (`X.Y.Z-dev`) is older than the release `X.Y.Z`.
+- An owner command (`status`, `approve`, `audit`, `registry-move` and the others) prints one
+  line `warning: crewboard <version> is older than <min>, the min_version of .crewboard.toml`
+  and goes on, so the owner can still see and repair the crew. `update`, `doctor`, `--version`
+  and `--help` read no minimum and always work. `status` of an agent below the minimum reads
+  the board as a reader, with the same warning.
+- `doctor --setup` has the line `crewboard version`.
+- An agent judges by its copy of the board config and reads nothing for it. `start` reads the
+  file, writes a new minimum into the copy and refuses when the binary is below it. When the
+  copy refuses a command, the binary reads the file of the default branch once and follows it:
+  the owner can lower a minimum, and an agent whose every command is refused never runs the
+  `start` that reads the change. A failed read keeps the copy.
+- The key binds only a binary that knows it (the release that adds it, and later ones). An
+  older binary does not refuse a key that it does not know: it ignores it. So the key is no
+  guard against a host that was never updated; `status` shows that host.
+
+`status` shows the version of each agent (`crewboard=<version>`, `crewboard_version` in
+`--json`): the binary that ran its last `join` or `start`, from the fact `crewboard:<version>`
+of its `Capabilities` field ([Facts](profiles.md#facts)). An agent whose build does not write
+the fact shows `?`. The fact costs no new field and no new comment.
+
 ### Concurrent writers
 
 GitHub has no compare-and-set on project fields, so crewboard guards the read-modify-write

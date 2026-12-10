@@ -361,6 +361,26 @@ impl StampCell {
     }
 }
 
+/// The `min_version` that binds an agent command of this binary, or the refusal
+/// `version-too-old` (spec/board#minimum-version). The copy of the agent decides while this
+/// binary meets it: no read. When it does not, the file of the default branch decides (one
+/// read): the owner can lower a minimum, and an agent whose every command is refused never runs
+/// the `start` that reads the change. A failed read keeps the copy.
+fn agent_min_version(client: &Client, board: &BoardConfig) -> CbResult<Option<String>> {
+    if board.too_old().is_none() {
+        return Ok(board.min_version.clone());
+    }
+    let repo = board.main_repo();
+    let fresh = client
+        .default_branch_file(repo, crate::config::INITIATIVE_FILE)
+        .map_err(CbError::from)
+        .and_then(|f| trust_text(repo, crate::config::INITIATIVE_FILE, f.text))
+        .and_then(|t| BoardConfig::parse(&t));
+    let now = fresh.as_ref().unwrap_or(board);
+    now.require_version()?;
+    Ok(now.min_version.clone())
+}
+
 /// An agent's own context: config, key, and the board.
 pub struct AgentCtx {
     pub ctx: Ctx,
@@ -380,8 +400,11 @@ impl AgentCtx {
         let name = agent.agent_name()?;
         let key = load_key(&cd.key_path(&name))?;
         let backend = Backend::agent()?;
-        require_agent(backend.client(), &agent.board)?;
-        let mut ctx = Ctx::load(backend, agent.board.clone(), cd)?;
+        // the copy on disk keeps its own value: `start` writes the change of the file
+        let mut board = agent.board.clone();
+        board.min_version = agent_min_version(backend.client(), &board)?;
+        require_agent(backend.client(), &board)?;
+        let mut ctx = Ctx::load(backend, board, cd)?;
         // the check above knows the root owner only; the registry read of `load_world` knows the
         // whole group and checks the token again
         ctx.agent = true;
@@ -404,6 +427,7 @@ impl AgentCtx {
         let agent = ctx.cd.load_agent_auto(g.initiative.as_deref())?;
         let name = agent.agent_name()?;
         let key = load_key(&ctx.cd.key_path(&name))?;
+        ctx.cfg.min_version = agent_min_version(ctx.client(), &ctx.cfg)?;
         require_agent(ctx.client(), &ctx.cfg)?;
         ctx.agent = true;
         ctx.state_file = Some(ctx.cd.state_path(&ctx.cfg.initiative, &name));

@@ -19,6 +19,7 @@ use crate::base::BackendError;
 use crate::base::ids;
 use crate::base::ignore::{best_effort_cleanup, best_effort_output, child_may_have_ended};
 use crate::base::install_path::{DPKG_INFO, PackageManager, dpkg_lists, package_manager};
+use crate::config::version::{is_older, parse_version};
 use crate::error::{CbError, CbResult};
 use crate::github::test_api_base;
 use crate::skill_embed::sha256_hex;
@@ -156,37 +157,6 @@ pub fn target_triple() -> Option<&'static str> {
         ""
     };
     target_for(std::env::consts::OS, std::env::consts::ARCH, env)
-}
-
-/// `X.Y.Z` with an optional `-pre` suffix (and a leading `v`) as numbers. A pre-release sorts
-/// before the release of the same number.
-fn parse_version(s: &str) -> Option<(u64, u64, u64, bool)> {
-    let s = s.strip_prefix('v').unwrap_or(s);
-    let s = s.split_once('+').map_or(s, |(v, _)| v);
-    let (core, pre) = match s.split_once('-') {
-        Some((c, p)) if !p.is_empty() => (c, true),
-        Some(_) => return None,
-        None => (s, false),
-    };
-    let mut it = core.split('.');
-    let mut num = || {
-        let p = it.next()?;
-        if p.is_empty() || p.len() > 9 || !p.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        p.parse::<u64>().ok()
-    };
-    let v = (num()?, num()?, num()?);
-    if it.next().is_some() {
-        return None;
-    }
-    Some((v.0, v.1, v.2, pre))
-}
-
-/// Whether version `a` is older than version `b`. `None` when one does not parse.
-fn is_older(a: &str, b: &str) -> Option<bool> {
-    let key = |v: (u64, u64, u64, bool)| (v.0, v.1, v.2, !v.3);
-    Some(key(parse_version(a)?) < key(parse_version(b)?))
 }
 
 /// `--release` value: exactly `vX.Y.Z`.

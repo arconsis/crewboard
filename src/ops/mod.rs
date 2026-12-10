@@ -78,8 +78,20 @@ pub(crate) fn open_reader(g: &Global) -> CbResult<Ctx> {
 
 /// Find the board config for a command that is not an agent command (owner approve):
 /// `--initiative-file`, else the agent config or board config in the config dir, else
-/// `./.crewboard.toml`.
+/// `./.crewboard.toml`. A binary below `min_version` of that config gets one warning line and
+/// goes on (spec/board#minimum-version): the owner can still see and repair the crew.
 pub fn resolve_board_config(g: &Global) -> CbResult<BoardConfig> {
+    let cfg = find_board_config(g)?;
+    if let Some(what) = cfg.too_old() {
+        eprintln!(
+            "warning: {what}. Fix: {}",
+            crate::config::version::TOO_OLD_FIX
+        );
+    }
+    Ok(cfg)
+}
+
+fn find_board_config(g: &Global) -> CbResult<BoardConfig> {
     if let Some(p) = &g.initiative_file {
         let t = std::fs::read_to_string(p)
             .map_err(|e| CbError::config(format!("{}: {e}", p.display())))?;

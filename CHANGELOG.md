@@ -37,6 +37,23 @@ This file lists the changes of crewboard, one section for each release.
   `crewboard: GitHub secondary rate limit (HTTP 403): waiting 61 s, wait 1 of 3`. A call
   waits at most 3 times and at most 61 s each time, as before. The error after that names the
   limit: `rate limited; retry after 60 s (secondary rate limit)`.
+Upgrade: nothing changes until the owner sets `min_version` in `.crewboard.toml`. Set it only
+after every host has this version or a newer one: an older crewboard ignores the key, so it
+binds only binaries from this version on. After the next `start` of each agent, `crewboard
+status` shows its version.
+
+- New optional key `min_version = "X.Y.Z"` in `.crewboard.toml`: the oldest release that acts
+  as an agent on the board. An older binary refuses every agent command and `join` with the new
+  refusal `version-too-old`, which names both versions and the fix `crewboard update`. Owner
+  commands print one warning line and go on; `update`, `doctor`, `--version` and `--help` always
+  work. `doctor --setup` has the line `crewboard version`. `start` reads a new minimum; a
+  refused agent reads the file again at each command, so a minimum that the owner lowers lets
+  it in again. A value that is not `X.Y.Z` is a config error
+  ([Set a minimum version](docs/guides/upgrade.md#set-a-minimum-version)).
+- `status` shows the version of each agent (`crewboard=<version>`, and `crewboard_version` in
+  `--json`): `join` and `start` write the fact `crewboard:<version>` into the `Capabilities`
+  field of the agent item. No new field, no new comment and no protocol change: an older
+  crewboard reads the token as an unknown one and ignores it.
 - Tests: the live suite runs `crewboard registry-move` against GitHub, on a registry issue that
   the test makes for itself (`it_registry_move_makes_a_chain_that_readers_and_writers_follow`).
 Hardening of the host side, and clearer texts where a command stopped without the next step.

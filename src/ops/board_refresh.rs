@@ -104,12 +104,17 @@ pub fn apply(
 pub fn refresh(ac: &AgentCtx) -> CbResult<Refresh> {
     let repo = ac.ctx.main_repo();
     match fetch_board_file(ac.ctx.client(), repo) {
-        Ok(f) => Ok(Refresh {
-            text: apply(ac, repo, &f, &|login| {
+        Ok(f) => {
+            let text = apply(ac, repo, &f, &|login| {
                 super::join::user_id_of(ac.ctx.client(), login)
-            })?,
-            fresh: Some(f.cfg),
-        }),
+            })?;
+            // the copy has the new minimum now, so every later command refuses without a read
+            f.cfg.require_version()?;
+            Ok(Refresh {
+                text,
+                fresh: Some(f.cfg),
+            })
+        }
         Err(e) => Ok(Refresh {
             text: read_note(repo, &e),
             fresh: None,

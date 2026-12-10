@@ -145,13 +145,19 @@ pub fn write_facts(
     let tool_names = facts::tool_list(tools, &ctx.cfg.detect_tools)?;
     let found = facts::detect(&RealProbe, &tool_names);
     let old = caps_of(item);
-    let new = old.clone().with_facts(found.tokens());
+    let mut tokens = found.tokens();
+    // the binary that runs this `join` or `start`, so that `status` shows the version of each agent
+    tokens.push(format!(
+        "{}:{}",
+        crate::capabilities::VERSION_KEY,
+        crate::config::version::BINARY
+    ));
+    let new = old.clone().with_facts(tokens.clone());
     let composed = new.compose()?;
     let me = WriteCtx::own_item();
     let mut out = format!(
         "facts: {} ({} of {} tools)\n",
-        found
-            .tokens()
+        tokens
             .iter()
             .filter(|t| !t.starts_with("tool:"))
             .cloned()

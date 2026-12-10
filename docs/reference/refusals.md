@@ -279,6 +279,7 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | Id | Meaning |
 |---|---|
 | `setup-incomplete` | A setup check of `doctor --setup` failed. |
+| `version-too-old` | This crewboard is older than `min_version` of the board config, so it does not act as an agent on the board. Run `crewboard update` on the host. |
 | `repo-empty-no-pr` | The repo has no commit, so no pull request can be opened. |
 | `report-status-coordinator-only` | `report-status` is a coordinator command. |
 | `report-status-readback` | The status update was created, but it does not read back as written. |
