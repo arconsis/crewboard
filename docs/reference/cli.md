@@ -178,14 +178,15 @@ Any: run a command as one agent. `exec` runs CMD with the environment of an agen
 Usage: crewboard agent [OPTIONS] <COMMAND>
 
 Commands:
-  profile   Show or change what an agent declares
-  token     Store the token of the agent account
-  selftest  Check that this agent can see events
-  exec      Run CMD with the environment of the agent dir
-  env       Print export lines for the agent shell
-  add       Set up one agent in one command
-  shim      Write the gh stub of an agent dir again
-  help      Print this message or the help of the given subcommand(s)
+  profile          Show or change what an agent declares
+  token            Store the token of the agent account
+  trust-toolchain  Confirm a changed command list of the board file
+  selftest         Check that this agent can see events
+  exec             Run CMD with the environment of the agent dir
+  env              Print export lines for the agent shell
+  add              Set up one agent in one command
+  shim             Write the gh stub of an agent dir again
+  help             Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -285,6 +286,26 @@ Options:
 
       --insecure-one-account
           A one-person trial (one account for the owner and the agents): the token is the owner's, so the `workflow` scope passes with a note. A crew still refuses it
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `crewboard agent trust-toolchain`
+
+```text
+Confirm a changed command list of the board file.
+
+Owner of the agent host, a person and never the agent: confirm the command list of `.crewboard.toml` that the last `start` of this agent dir refused with rule `toolchain-changed`. The list is every string of the file that crewboard runs on this host: `required_tools`, `smoke_cmd` and the names of `detect_tools`. The command prints the confirmed list and the new one, each command on its own line, and records the new one; the next `start` runs it. No list waits: it prints the confirmed list and changes nothing. It reads no token and no board. A scheduled wake is refused (`toolchain-trust-in-wake`), and so is a headless config dir.
+
+Usage: crewboard agent trust-toolchain [OPTIONS]
+
+Options:
+      --agent-dir <AGENT_DIR>
+          The agent dir: this option, else `--config-dir`, else a non-empty $CREWBOARD_CONFIG_DIR, else `~/.config/crewboard`
+
+      --initiative <INITIATIVE>
+          The initiative (default: the only initiative in the agent dir)
 
   -h, --help
           Print help (see a summary with '-h')

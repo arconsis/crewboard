@@ -163,6 +163,7 @@ file is kept.
 | A directory `wake.lock` in the state dir | A wake runs now, when the pid in it is alive. | Wait: a wake ends at its time budget (45 minutes by default). A lock of a pid that is gone, or a lock over its age limit, is taken over by the next run. Do not remove it by hand. |
 | `doctor --setup` says that GitHub failed in two runs or more in a row | A network fault or a rate limit. The runs pause and start again by themselves. | Wait. If it stays, see [A rate limit](#a-rate-limit). |
 | `doctor --setup` says that the wake command failed two times or more in a row | The runtime does not start or fails, for example `Not logged in` in the log. | Log in the runtime as the OS user of the agent ([scheduler notes](runtimes/unattended-claude.md#scheduler-notes)). |
+| A log line `toolchain-changed: a changed command list of .crewboard.toml waits for the operator of this host`, and the fault `toolchain list` in `doctor --setup` | A `start` of the agent was refused, and the wakes end before their poll until a person confirms. | [An agent stops with `toolchain-changed`](#an-agent-stops-with-toolchain-changed). |
 | No log and no state dir | No wake ran on this host. | `crewboard wake status` shows whether the unit is there and enabled ([Unattended Claude Code](runtimes/unattended-claude.md)). |
 
 ### This crewboard is older than `min_version`
@@ -178,6 +179,27 @@ older.
 the agents of the host first, and start them again after it. If the value of the key is too
 high, the owner lowers it in a pull request: the agent reads the file again at its next
 command.
+
+### An agent stops with `toolchain-changed`
+
+**Symptom.** `crewboard start` or `crewboard resume` stops with exit 2, the id
+`toolchain-changed` and two lists of commands. A scheduled agent does nothing and shows as
+`late` and then `dead`; `doctor --setup` has the fault `toolchain list`.
+
+**Cause.** The toolchain keys of `.crewboard.toml` (`required_tools`, `smoke_cmd`,
+`detect_tools`) are not the list that a person confirmed on this host. crewboard runs these
+commands on the host, so it runs none of a changed list.
+
+**What to run.** A person at the host reads the new list in the refusal. The agent never
+confirms. If the list is right:
+
+```sh
+crewboard agent trust-toolchain --agent-dir <agent-dir>
+crewboard agent exec --agent-dir <agent-dir> -- crewboard start
+```
+
+If the list is not right, do not confirm: the owner corrects the file in a pull request, and the
+next `start` passes by itself ([the steps](agents.md#an-agent-stops-with-toolchain-changed)).
 
 ## The board and the registry
 

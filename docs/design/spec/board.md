@@ -109,7 +109,9 @@ that names the key.
 - `doctor --setup` has the line `crewboard version`, and `status --check` names this binary
   when it is below the minimum.
 - An agent judges by its copy of the board config and reads nothing for it. `start` reads the
-  file, writes a new minimum into the copy and refuses when the binary is below it. When the
+  file, writes a new minimum into the copy and refuses when the binary is below it. Such a
+  `start` writes only the minimum: the other keys of the copy stay, and the binary judges and
+  records no command list ([Confirmed command list](agents.md#confirmed-command-list)). When the
   copy refuses a command, the binary reads the file of the default branch once and follows it:
   the owner can lower a minimum, and an agent whose every command is refused never runs the
   `start` that reads the change. A failed read keeps the copy.

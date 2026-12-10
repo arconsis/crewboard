@@ -200,7 +200,10 @@ The front matter has these keys:
 Below the front matter, write the goal and the scope in plain words. The agents read it.
 
 The toolchain keys `required_tools`, `smoke_cmd` and `detect_tools` are in `.crewboard.toml`
-([Tools per agent tag](agents.md#tools-per-agent-tag)).
+([Tools per agent tag](agents.md#tools-per-agent-tag)). When you change one of them, each agent
+stops at its next `start` with `toolchain-changed` until the operator of its host confirms the
+new list ([An agent stops with `toolchain-changed`](agents.md#an-agent-stops-with-toolchain-changed)).
+Tell the operators before you merge such a change.
 
 ## Approve agents
 

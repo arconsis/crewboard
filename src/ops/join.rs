@@ -240,6 +240,20 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
         ctx.cfg.registry_post()?;
     }
 
+    // The command list of the board file (spec/agents#confirmed-command-list) is judged first:
+    // only then the file becomes the copy, and a tool of `detect_tools` is probed. A new agent
+    // dir has no record: the list is recorded (first use). A re-join with another list than the
+    // confirmed one is refused.
+    let toolchain_out = super::toolchain_gate::gate(
+        &cd,
+        &cfg.initiative,
+        existing
+            .as_ref()
+            .map(|e| crate::toolchain::lines_of(&e.board))
+            .as_deref(),
+        &crate::toolchain::lines_of(&cfg),
+    )?;
+
     // 1. the agent item (reuse the one in the config, else create it)
     let item_id = match &existing {
         Some(e) => e.item_id.clone(),
@@ -274,6 +288,7 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
             &item_id,
             item.as_ref(),
             agent.tools.as_deref(),
+            &ctx.cfg.detect_tools,
         )?
     };
 
@@ -309,7 +324,7 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
         cd.set_agent_one_account(&cfg.initiative)?;
     }
     let mut out = format!(
-        "agent {name} ({})\nkey: {} ({})\nitem: {item_id}\nboard: project {} of {}\n{facts_out}",
+        "agent {name} ({})\nkey: {} ({})\nitem: {item_id}\nboard: project {} of {}\n{toolchain_out}{facts_out}",
         runtime,
         fingerprint(ac.key.public_key()),
         if key_created { "created" } else { "existing" },

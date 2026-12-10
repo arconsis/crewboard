@@ -39,6 +39,74 @@ tags and runs for every agent.
 `start` reads the keys from the file `.crewboard.toml` on the default branch of the main repo
 when that file sets at least one of them. Otherwise the copy that `join` saved applies.
 
+## Confirmed command list
+
+`start` reads `.crewboard.toml` from the default branch and runs commands of it in the same run.
+An account that can change the file there could run code on each agent host at the next `start`.
+The branch rule protects the file. This check is the second defence, on the host: a changed
+command list is shown and does not run until the operator of the host confirms it.
+
+**The command list.** One line for each string of the board file that crewboard runs on the
+agent host, in the order of the file:
+
+- `required_tools: <cmd>`, with ` [tags: a, b]` for a tagged entry (the tags decide on which
+  hosts the command runs);
+- `smoke_cmd: <cmd>`;
+- `detect_tools: <name>` (crewboard runs the program `<name>` with a version flag,
+  [Facts](profiles.md#facts)).
+
+`required_tools` and `smoke_cmd` run through the shell. A command is shown as one line of plain
+ASCII: a backslash is doubled, and each other character that is not printable ASCII is an escape
+(`\n`, `\u{202e}`), so no character can hide text on a terminal. No other key of the board file
+is run on the agent host.
+
+**The record.** The file `<agent dir>/<initiative>.toolchain.json` holds the confirmed list
+(`confirmed`) and the list of the last refused `start` (`pending`).
+
+**The check.** `start` (so `resume`) and `join` compare the list that they are about to run
+with the confirmed one, before the copy of the board config changes and before a command runs:
+
+| Case | What happens |
+| --- | --- |
+| The same list | The commands run as before. Nothing is printed. |
+| No record, and the list is the one of the local copy of the board config (or there is no copy: a new agent dir) | First use: the list is recorded. `start` prints it, and one line on standard error says so. An empty list is recorded without a text. |
+| Any other list | Refusal `toolchain-changed` (exit 2). No command of the old or the new list runs, the copy of the board config stays, and nothing is written to the board. The refusal prints both lists, each command on its own line (`-` a line that the new list lost, `+` a new line), and the confirm command. The new list is kept as `pending`. |
+
+Any difference is a change: a new command, a lost command, another order, other tags, a first
+command after an empty list. A lost or damaged record is no record: the local copy of the board
+config then says which list was there before, so a new agent is not locked out and a changed
+list still does not run. The list that `start` compares is the list that it runs
+([Toolchain check](#toolchain-check-of-start)): after a file that removes both toolchain keys,
+the copy stays in force for one `start`, and the `start` after it sees the change.
+`doctor --setup` runs the tools of the copy only when each of them is in the confirmed list, and
+its line `toolchain list` is a fault while a list waits.
+
+**The confirm command.** `crewboard agent trust-toolchain --agent-dir <dir> [--initiative <name>]`
+makes the `pending` list the confirmed one and prints both lists. With no `pending` list it
+prints the confirmed list and changes nothing. It reads no token and no board. It is a command
+of the operator of the host, a person: the skill tells an agent to stop at `toolchain-changed`
+and never to run it. A headless config dir refuses it (`headless-scope`), and so does a
+scheduled wake (`toolchain-trust-in-wake`). A `start` that finds the confirmed list again (the
+owner corrected the file) drops the `pending` list.
+
+**First use.** `agent add` runs `join`, which records the list of a new agent dir; `agent add`
+prints that list for the person who runs it. An agent dir from a version before this check has
+no record: its next `start` records the list when it is the list of its copy, prints it and says
+so on standard error.
+
+**Scheduled wakes.** While a list waits, `wake` ends before its poll with exit 0: no request, no
+heartbeat, no wake command, one line in the wake log. The board shows the agent late and then
+dead, and `doctor --setup` names the cause. Nothing is posted, so there is no loop of writes.
+
+**The limit.** The record and the confirm command are on the agent host, and an agent has a
+shell there. A model that ignores its rules can run the confirm command, edit the record, or run
+any command itself. The check stops the silent path (a merged or pushed board file that runs on
+every host without a person), not an agent that attacks its own host. The branch rule stays the
+first defence. The `checks` of `AUTHORITY.md` (their command lines, `check_env` and the
+sandbox keys) are not part of this list: a changed check runs at the next `verify --run-check`,
+`done --run-check`, `check` or `tick` without a confirm
+([Checks that the tool runs](ci.md#checks-that-the-tool-runs)).
+
 ## Unattended dev agents keep working
 
 
@@ -1191,7 +1259,9 @@ change of the file never reached an agent that had joined. Now:
    repo (one `GET contents`; the same function as `join`). If the file differs from the copy, the
    `board` table of the agent config is replaced and the output has one line:
    `board config updated from <repo>@<short blob sha>: stale, required_tools`. The line names each
-   changed top-level key. A file that is equal to the copy writes nothing.
+   changed top-level key. A file that is equal to the copy writes nothing. A file with another
+   command list than the confirmed one is refused before the write
+   ([Confirmed command list](#confirmed-command-list)).
 2. **Identity keys.** These keys are never changed by a refresh: `initiative`, `project_owner`,
    `project_number`, `owner_login`, `owner_id`, `registry_issue`, `crew_login`,
    `insecure_one_account` and the first entry of `repos` (the main repo). They say which board this agent works on and whose messages it trusts. A

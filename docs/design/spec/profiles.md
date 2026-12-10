@@ -29,7 +29,9 @@ go, cargo, rustc, dotnet, xcodebuild`. `tools = [...]` in the agent config
 (`<config-dir>/<initiative>.toml`) or `join --tool` (repeatable) replaces the default for one
 agent. `detect_tools = ["java", "gradle"]` in `.crewboard.toml` adds names for every agent of the
 board, so the owner sets them once; a bad name is a config error that names the file and the
-entry. The final list is the default (or the agent list) plus the board list, each name once.
+entry. These names are part of the [confirmed command list](agents.md#confirmed-command-list): a
+changed list is not probed until the operator of the host confirms it, and `start` probes the
+names of the file that it just read. The final list is the default (or the agent list) plus the board list, each name once.
 The default leaves out tools that can open an install dialog on a host without them (`java`,
 `swift` on macOS) and tools that start a JVM (`gradle`, `mvn`); put them in `detect_tools` when
 the stack needs them. The list only probes: a tool that is not installed gets no tag and is no

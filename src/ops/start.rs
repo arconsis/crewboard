@@ -213,7 +213,9 @@ fn check_toolchain(
 pub fn run(ac: &AgentCtx) -> CbResult<String> {
     let me = ac.name.to_string();
     // The board config of the default branch: one read, before anything else, so a
-    // moved board is refused before the agent changes state.
+    // moved board is refused before the agent changes state. A command list that the operator
+    // of this host did not confirm is refused here too, before any of its commands runs
+    // (spec/agents#confirmed-command-list).
     let refreshed = super::board_refresh::refresh(ac)?;
     let mut cache = ac.load_cache();
     let world = load_world(&ac.ctx, std::slice::from_ref(&ac.agent.item_id), &mut cache)?;
@@ -300,13 +302,15 @@ pub fn run(ac: &AgentCtx) -> CbResult<String> {
         &crate::toolchain::ShellRunner,
         refreshed.fresh.as_ref(),
     )?);
-    // The facts of this host, detected again (spec/profiles#facts). Declared tags stay.
+    // The facts of this host, detected again (spec/profiles#facts). Declared tags stay. The
+    // tool names of the board file are part of the command list that `refresh` judged.
     out.push_str(&super::profile::write_facts(
         &ac.ctx,
         &me,
         &ac.agent.item_id,
         Some(item),
         ac.agent.tools.as_deref(),
+        crate::toolchain::detect_in_force(refreshed.fresh.as_ref(), &ac.ctx.cfg),
     )?);
     match state {
         Some(State::Active) => {

@@ -147,6 +147,27 @@ fn run_add_plan(a: &AddArgs) -> u8 {
     }
 }
 
+/// The command list of the board file that `join` recorded for this agent dir
+/// (spec/agents#confirmed-command-list), for the person who runs `agent add`: each command on
+/// its own line. Nothing for an empty list.
+fn toolchain_lines(agent_dir: &Path, initiative: &str) -> Vec<String> {
+    let cd = crate::config::ConfigDir(agent_dir.to_path_buf());
+    let list = cd
+        .load_toolchain_record(initiative)
+        .confirmed
+        .unwrap_or_default();
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let mut v = vec![format!(
+        "toolchain: `start` runs these {} command(s) of {} on this host. They are recorded as confirmed; a later change does not run until you confirm it (crewboard agent trust-toolchain):",
+        list.len(),
+        crate::config::INITIATIVE_FILE
+    )];
+    v.extend(list.iter().map(|l| format!("  {l}")));
+    v
+}
+
 fn run_steps(p: &Plan) -> u8 {
     let mut run = Run::new();
 
@@ -177,6 +198,11 @@ fn run_steps(p: &Plan) -> u8 {
         .and_then(Path::file_stem)
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| p.initiative.clone());
+    if joined_now {
+        for l in toolchain_lines(&p.agent_dir, &initiative) {
+            println!("{PREFIX} {l}");
+        }
+    }
 
     match step_shim(p, &mut run) {
         Ok(r) => say(3, "gh shim", &r),

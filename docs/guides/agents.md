@@ -177,6 +177,28 @@ The commands are those of your repo. Give the tags with `crewboard agent profile
 `detect_tools` adds names to a default list of common tools: a found tool becomes the fact
 `tool:<name>`, a missing one is no error ([facts](../design/spec/profiles.md#facts)).
 
+### An agent stops with `toolchain-changed`
+
+crewboard runs these commands on your host, so each agent dir keeps the list that you
+confirmed. `agent add` prints the first list. When the file on the default branch has another
+list, `start` runs none of it and refuses with `toolchain-changed`. The refusal prints the
+confirmed list and the new one, each command on its own line. A scheduled agent then does
+nothing: its wakes end at once, the board shows it late and then dead
+([liveness](liveness.md)), and `crewboard doctor --setup` has the fault `toolchain list`.
+
+You, a person at the host, do this:
+
+1. Read the new list in the refusal (run `crewboard start` as the agent to see it again). A
+   command there runs as the OS user of the agent.
+2. The list is right: `crewboard agent trust-toolchain --agent-dir <agent-dir>`. It prints what
+   it confirms. Then run `crewboard start` again; a scheduled agent goes on at its next wake.
+3. The list is not right: do not confirm. Tell the owner, who corrects `.crewboard.toml`. The
+   next `start` with the confirmed list passes by itself.
+
+The agent never runs the confirm command; its skill says so. Do not put the command in a script
+that an agent can start ([confirmed command list](../design/spec/agents.md#confirmed-command-list);
+the short form is in [Troubleshooting](troubleshooting.md#an-agent-stops-with-toolchain-changed)).
+
 ## Daily commands
 
 In this block, `cb` stands for `crewboard --config-dir <agent-dir>`. `--config-dir` gives a

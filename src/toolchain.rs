@@ -205,6 +205,127 @@ pub fn settings_in_force(
     (c.required_tools.clone(), c.smoke_cmd.clone())
 }
 
+/// The tool names that `start` probes for a version from the board file (`detect_tools`): the
+/// ones of the file on the default branch when it was read, else the ones of the copy.
+pub fn detect_in_force<'a>(
+    fresh: Option<&'a crate::config::BoardConfig>,
+    copy: &'a crate::config::BoardConfig,
+) -> &'a [String] {
+    &fresh.unwrap_or(copy).detect_tools
+}
+
+/// A command as one line of plain ASCII: a backslash is doubled, and every character that is not
+/// printable ASCII is written as an escape (`\n`, `\u{202e}`). Two different commands never give
+/// the same line, and no character of a command can hide or reorder text on a terminal.
+fn one_line(cmd: &str) -> String {
+    let mut s = String::new();
+    for c in cmd.chars() {
+        match c {
+            '\\' => s.push_str("\\\\"),
+            c if c.is_ascii_graphic() || c == ' ' => s.push(c),
+            c => s.extend(c.escape_default()),
+        }
+    }
+    s
+}
+
+/// The command list of a board file (spec/agents#confirmed-command-list): one line for each
+/// string of the file that crewboard runs on the agent host, in the order of the file. A
+/// `required_tools` entry and `smoke_cmd` run through the shell; a `detect_tools` name runs as
+/// a program with a version flag. The tags of a tool are part of its line, because they decide
+/// on which hosts it runs. A blank `smoke_cmd` is no command.
+pub fn command_lines(
+    required_tools: &[RequiredTool],
+    smoke_cmd: Option<&str>,
+    detect_tools: &[String],
+) -> Vec<String> {
+    let mut v = Vec::new();
+    for t in required_tools {
+        let tags = if t.tags.is_empty() {
+            String::new()
+        } else {
+            format!(" [tags: {}]", t.tags.join(", "))
+        };
+        v.push(format!("required_tools: {}{tags}", one_line(&t.cmd)));
+    }
+    if let Some(s) = smoke_cmd.filter(|s| !s.trim().is_empty()) {
+        v.push(format!("smoke_cmd: {}", one_line(s)));
+    }
+    for d in detect_tools {
+        v.push(format!("detect_tools: {}", one_line(d)));
+    }
+    v
+}
+
+/// [`command_lines`] of one board config.
+pub fn lines_of(c: &crate::config::BoardConfig) -> Vec<String> {
+    command_lines(&c.required_tools, c.smoke_cmd.as_deref(), &c.detect_tools)
+}
+
+/// [`command_lines`] of what a `start` with this file and this copy runs ([`settings_in_force`],
+/// [`detect_in_force`]).
+pub fn lines_in_force(
+    fresh: Option<&crate::config::BoardConfig>,
+    copy: &crate::config::BoardConfig,
+) -> Vec<String> {
+    let (tools, smoke) = settings_in_force(fresh, copy);
+    command_lines(&tools, smoke.as_deref(), detect_in_force(fresh, copy))
+}
+
+/// What the command list of now is, against the list that the operator confirmed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Trust {
+    /// The confirmed list: the commands run.
+    Same,
+    /// No record yet, and nothing says that the list changed: it is recorded and the commands
+    /// run.
+    FirstUse,
+    /// Another list than `old`: no command runs until the operator confirms.
+    Changed { old: Vec<String> },
+}
+
+/// Judge the list of now. `confirmed`: the list of the record. `witness`: the list of the local
+/// copy of the board config, which judges when there is no record (a new agent dir, an agent
+/// dir of an older version, a lost file): the same list is a first use, another list is a
+/// change. Without both it is a first use. Any difference is a change: a new command, a lost
+/// command, another order, other tags.
+pub fn judge(confirmed: Option<&[String]>, witness: Option<&[String]>, now: &[String]) -> Trust {
+    match confirmed.or(witness) {
+        Some(old) if old != now => Trust::Changed { old: old.to_vec() },
+        Some(_) if confirmed.is_some() => Trust::Same,
+        _ => Trust::FirstUse,
+    }
+}
+
+/// The lines of a list for a person, two spaces in front, or one line that says that it is empty.
+pub fn list_text(lines: &[String]) -> String {
+    marked(lines, &[], ' ')
+}
+
+/// `lines` with `mark` in front of each line that `other` does not have.
+fn marked(lines: &[String], other: &[String], mark: char) -> String {
+    if lines.is_empty() {
+        return "    (no commands)\n".to_string();
+    }
+    lines
+        .iter()
+        .map(|l| {
+            let m = if other.contains(l) { ' ' } else { mark };
+            format!("  {m} {l}\n")
+        })
+        .collect()
+}
+
+/// The two lists for a person, each command on its own line: `-` marks a line that the new list
+/// lost, `+` a line that the confirmed list does not have.
+pub fn diff_text(old: &[String], new: &[String]) -> String {
+    format!(
+        "confirmed list:\n{}new list:\n{}",
+        marked(old, new, '-'),
+        marked(new, old, '+')
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,6 +486,109 @@ mod tests {
             settings_in_force(Some(&empty), &copy),
             (all(&["old --version"]), None)
         );
+    }
+
+    #[test]
+    fn the_command_list_has_one_line_for_each_string_that_runs() {
+        let tools = vec![
+            RequiredTool::all("git --version"),
+            RequiredTool::tagged("cargo --version", &["rust", "ci"]),
+        ];
+        let lines = command_lines(&tools, Some("make test"), &["java".to_string()]);
+        assert_eq!(
+            lines,
+            [
+                "required_tools: git --version",
+                "required_tools: cargo --version [tags: rust, ci]",
+                "smoke_cmd: make test",
+                "detect_tools: java",
+            ]
+        );
+        // a blank smoke command is no command, and no keys is the empty list
+        assert!(command_lines(&[], Some("  "), &[]).is_empty());
+        // the tags are part of the line: a tool that loses its tags runs on more hosts
+        assert_ne!(
+            command_lines(&[RequiredTool::all("cargo --version")], None, &[]),
+            command_lines(&tools[1..], None, &[])
+        );
+    }
+
+    #[test]
+    fn a_command_is_one_line_of_plain_ascii_and_two_commands_never_share_a_line() {
+        // a line break, an escape sequence of a terminal and a right-to-left override
+        let l = command_lines(&[], Some("a\nb\u{1b}[2K\u{202e}c"), &[]);
+        assert_eq!(l, ["smoke_cmd: a\\nb\\u{1b}[2K\\u{202e}c"]);
+        assert!(l[0].chars().all(|c| c.is_ascii_graphic() || c == ' '));
+        // the two characters `\n` are not the line break
+        assert_ne!(l, command_lines(&[], Some("a\\nb\u{1b}[2K\u{202e}c"), &[]));
+        assert_eq!(
+            command_lines(&[], Some("grep 'a\\|b'"), &[]),
+            ["smoke_cmd: grep 'a\\\\|b'"]
+        );
+    }
+
+    #[test]
+    fn the_list_in_force_is_what_start_runs() {
+        let mut copy = crate::registry::tests::cfg();
+        copy.required_tools = all(&["old --version"]);
+        copy.detect_tools = vec!["java".into()];
+        assert_eq!(lines_of(&copy), lines_in_force(None, &copy));
+        let mut fresh = copy.clone();
+        fresh.smoke_cmd = Some("make".into());
+        fresh.detect_tools = vec!["gradle".into()];
+        assert_eq!(
+            lines_in_force(Some(&fresh), &copy),
+            [
+                "required_tools: old --version",
+                "smoke_cmd: make",
+                "detect_tools: gradle"
+            ]
+        );
+        // a file without the two keys leaves the tools of the copy in force; its probes count
+        let mut bare = fresh.clone();
+        bare.required_tools.clear();
+        bare.smoke_cmd = None;
+        assert_eq!(
+            lines_in_force(Some(&bare), &copy),
+            ["required_tools: old --version", "detect_tools: gradle"]
+        );
+    }
+
+    #[test]
+    fn any_difference_from_the_confirmed_list_is_a_change() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let a = l(&["x", "y"]);
+        assert_eq!(judge(Some(&a), None, &a), Trust::Same);
+        for now in [l(&["x"]), l(&["x", "y", "z"]), l(&["y", "x"]), l(&[])] {
+            assert_eq!(
+                judge(Some(&a), Some(&now), &now),
+                Trust::Changed { old: a.clone() },
+                "{now:?}"
+            );
+        }
+        // an empty confirmed list that gets a command
+        assert_eq!(judge(Some(&[]), None, &a), Trust::Changed { old: vec![] });
+        // no record: the copy of the board config judges
+        assert_eq!(judge(None, None, &a), Trust::FirstUse);
+        assert_eq!(judge(None, Some(&a), &a), Trust::FirstUse);
+        assert_eq!(
+            judge(None, Some(&l(&["x"])), &a),
+            Trust::Changed { old: l(&["x"]) }
+        );
+    }
+
+    #[test]
+    fn the_diff_marks_the_lost_and_the_new_lines() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            diff_text(&l(&["a", "b"]), &l(&["b", "c"])),
+            "confirmed list:\n  - a\n    b\nnew list:\n    b\n  + c\n"
+        );
+        assert_eq!(
+            diff_text(&[], &l(&["c"])),
+            "confirmed list:\n    (no commands)\nnew list:\n  + c\n"
+        );
+        assert_eq!(list_text(&l(&["a"])), "    a\n");
     }
 
     fn mixed() -> Vec<RequiredTool> {

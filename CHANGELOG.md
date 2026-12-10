@@ -4,6 +4,33 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Security: a changed command list of `.crewboard.toml` no longer runs on an agent host by
+  itself. `start` and `resume` read the board file from the default branch and run its
+  `required_tools`, its `smoke_cmd` and the probes of `detect_tools` in the same run, so an
+  account that could change the file there (no branch rule, or a merge that nobody read) could
+  run code on each agent host. Now each agent dir keeps the list that the operator of the host
+  confirmed (`<agent dir>/<initiative>.toolchain.json`). `start`, `resume` and `join` refuse
+  another list with the new rule `toolchain-changed` (exit 2) before any command of it runs,
+  and print the confirmed list and the new one, each command on its own line. A person at the
+  host confirms with the new command `crewboard agent trust-toolchain --agent-dir <dir>`. Any
+  difference is a change, also a lost command. While a list waits, `wake` ends before its
+  poll (the agent shows as late and then dead; nothing is posted), and `doctor --setup` has the
+  fault `toolchain list`. `agent add` prints the list that it records for a new agent. An agent
+  must not confirm: the skill has a rule for it, a headless config dir refuses the command, and
+  a scheduled wake refuses it with the new rule `toolchain-trust-in-wake`. The limit: the
+  record is on the agent host, where the agent has a shell, so the branch rule stays the first
+  defence ([Security](docs/guides/security.md#residual-risks)).
+  Upgrade: an agent from before this release has no record. Its first `start` records the
+  list without a question when the board file has the same list as the local copy of the agent
+  (the usual case); it prints the list and one line on standard error. Read that list once. If
+  the toolchain keys of the board file changed since the last `start` of an agent, that agent
+  stops with `toolchain-changed` at its first `start` after the update: confirm on its host.
+  From now on, tell the operators of the agent hosts before you merge a change of
+  `required_tools`, `smoke_cmd` or `detect_tools`: each agent stops at its next `start` until
+  a person confirms. `crewboard update` installs the skill with the new rule 8; a host with
+  another install path runs `crewboard skill install`.
+- `detect_tools` of the board file takes effect at the `start` that reads the file. Before, the
+  new names were probed one `start` later.
 - A short outage of GitHub no longer ends the interactive loop. `crewboard monitor` runs
   `watch` again after an exit 3 that can end by itself (a network error, HTTP 500, 502, 503
   or 504, a rate limit): after 60 s, then 120 s, 240 s, 480 s and 900 s. The waits are 30

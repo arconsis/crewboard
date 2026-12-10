@@ -101,6 +101,28 @@ impl ConfigDir {
         write_table_atomic(&p, &t)
     }
 
+    /// Set `min_version` of the board table in the agent config (`None` removes the key) and keep
+    /// every other key of the file and of the table, and the source SHA: the copy is then not
+    /// the file of that SHA, and the next `start` compares the values. The write is atomic, as
+    /// in [`ConfigDir::update_board`].
+    pub fn set_board_min_version(&self, initiative: &str, min: Option<&str>) -> CbResult<()> {
+        let p = self.agent_config_path(initiative);
+        let text = std::fs::read_to_string(&p).map_err(io("read agent config"))?;
+        let mut t: toml::Table =
+            toml::from_str(&text).map_err(|e| CbError::config(format!("{}: {e}", p.display())))?;
+        let Some(toml::Value::Table(board)) = t.get_mut("board") else {
+            return Err(CbError::config(format!(
+                "{}: no board table; {JOIN_FIRST}",
+                p.display()
+            )));
+        };
+        match min {
+            Some(v) => board.insert("min_version".into(), toml::Value::String(v.to_string())),
+            None => board.remove("min_version"),
+        };
+        write_table_atomic(&p, &t)
+    }
+
     /// Write `insecure_one_account = true` into the agent config and keep every other key of the
     /// file. The write is atomic, as in [`ConfigDir::update_board`].
     pub fn set_agent_one_account(&self, initiative: &str) -> CbResult<()> {

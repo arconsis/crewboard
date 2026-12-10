@@ -1,4 +1,4 @@
-//! `agent exec|env|with-env|add|shim|profile|token|selftest`.
+//! `agent exec|env|with-env|add|shim|profile|token|trust-toolchain|selftest`.
 
 #[cfg(not(unix))]
 use super::refused;
@@ -16,7 +16,8 @@ use crate::rules::Refusal;
 #[cfg(unix)]
 use std::path::PathBuf;
 
-/// `agent profile|token|selftest` work on every host. The other actions need a Unix host.
+/// `agent profile|token|trust-toolchain|selftest` work on every host. The other actions need a
+/// Unix host.
 pub(super) fn run(cli: &Cli, action: &AgentAction) -> Outcome {
     match action {
         AgentAction::Profile { action } => crew::profile_cmd(cli, action),
@@ -28,6 +29,13 @@ pub(super) fn run(cli: &Cli, action: &AgentAction) -> Outcome {
             initiative.as_deref(),
             crew_login.as_deref(),
             *insecure_one_account,
+        ),
+        AgentAction::TrustToolchain {
+            agent_dir,
+            initiative,
+        } => host::trust_toolchain_cmd(
+            agent_dir.as_deref().or(cli.config_dir.as_deref()),
+            initiative.as_deref(),
         ),
         AgentAction::Selftest { sel } => crew::selftest_cmd(cli, sel),
         _ => run_unix(cli, action),
@@ -62,8 +70,9 @@ fn run_unix(cli: &Cli, action: &AgentAction) -> Outcome {
         match action {
             AgentAction::Profile { .. }
             | AgentAction::Token { .. }
+            | AgentAction::TrustToolchain { .. }
             | AgentAction::Selftest { .. } => {
-                unreachable!("`run` sends these three to their own commands")
+                unreachable!("`run` sends these four to their own commands")
             }
             AgentAction::Env { agent_dir: d } => match agent_dir(d) {
                 Ok(dir) => match ops::agent::run_env(&dir.0) {

@@ -78,6 +78,8 @@ Tell the owner. Ignore `selftest-forgery` (a test comment that crewboard posts o
    coordinator (a coordinator tells the owner), with the command, its output and
    `crewboard --version`. On the refusal `version-too-old`, stop: do not update, do not retry,
    and send no message (`say` is refused too). The person who runs the host updates.
+8. On `toolchain-changed`: stop and tell the owner. Never run `crewboard agent trust-toolchain`:
+   only a person at the host confirms commands. In a scheduled wake, end the wake and write nothing.
 
 ## Exit codes
 

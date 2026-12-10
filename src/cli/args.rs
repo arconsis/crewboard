@@ -1266,6 +1266,7 @@ impl HostCmd {
             HostCmd::Agent { action } => match action {
                 AgentAction::Profile { .. } => "agent profile",
                 AgentAction::Token { .. } => "agent token",
+                AgentAction::TrustToolchain { .. } => "agent trust-toolchain",
                 AgentAction::Selftest { .. } => "agent selftest",
                 _ => "agent",
             },
@@ -1353,6 +1354,25 @@ pub enum AgentAction {
         /// owner's, so the `workflow` scope passes with a note. A crew still refuses it.
         #[arg(long, conflicts_with = "crew_login")]
         insecure_one_account: bool,
+    },
+    /// Confirm a changed command list of the board file.
+    ///
+    /// Owner of the agent host, a person and never the agent: confirm the command list of
+    /// `.crewboard.toml` that the last `start` of this agent dir refused with rule
+    /// `toolchain-changed`. The list is every string of the file that crewboard runs on this
+    /// host: `required_tools`, `smoke_cmd` and the names of `detect_tools`. The command prints the
+    /// confirmed list and the new one, each command on its own line, and records the new one;
+    /// the next `start` runs it. No list waits: it prints the confirmed list and changes nothing.
+    /// It reads no token and no board. A scheduled wake is refused (`toolchain-trust-in-wake`),
+    /// and so is a headless config dir.
+    TrustToolchain {
+        /// The agent dir: this option, else `--config-dir`, else a non-empty
+        /// $CREWBOARD_CONFIG_DIR, else `~/.config/crewboard`.
+        #[arg(long)]
+        agent_dir: Option<PathBuf>,
+        /// The initiative (default: the only initiative in the agent dir).
+        #[arg(long)]
+        initiative: Option<String>,
     },
     /// Check that this agent can see events.
     ///
