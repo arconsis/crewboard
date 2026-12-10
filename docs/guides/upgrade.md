@@ -28,7 +28,7 @@ own token and merges its pull request: this pins the root owner by the user id (
 
    `crewboard update` needs a release for your host (macOS, or glibc Linux; arm64 or x86-64). It does
    not downgrade on its own: if the latest release is older than the installed version, it says
-   so and changes nothing. A build of `main` has the version `<next>-dev`, which sorts above the last release and below the next one. It keeps no backup; to go back, run `--release <old tag>`.
+   so and changes nothing. A build of `main` reports the number of the last release. It keeps no backup; to go back, run `--release <old tag>`.
 
    The checksum in `SHA256SUMS` protects against a corrupted or wrong download. It does not
    prove who built the file: the trust comes from the repository and the token holder. The
