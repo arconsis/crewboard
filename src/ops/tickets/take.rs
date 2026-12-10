@@ -256,7 +256,7 @@ fn park_current(ac: &AgentCtx, ct: &Ticket, body: &str) -> CbResult<String> {
         after_post(
             e,
             &posted,
-            "The ticket to park is not Blocked, and nothing is taken. To finish, run the same `crewboard take` command again",
+            "The ticket to park is not Blocked, and nothing is taken. To finish, run the same `crewboard take` command again (it posts the message again)",
         )
     })?;
     remember(ac, ct, Status::Blocked, ct.agent());
@@ -321,6 +321,19 @@ pub fn take(
     act_take(ac, &world, &me, plan)
 }
 
+/// What finishes a `take` whose Status write failed after the ack. After a park of
+/// `--interrupt` the same command is refused (nothing is In Progress to park any more), so the
+/// text names the plain `take`. Pure.
+fn take_again(parked: bool, issue: u64) -> String {
+    if parked {
+        format!(
+            "The ticket is not In Progress; the other ticket is parked. To finish, run `crewboard take {issue}` again without --interrupt (it posts the message again)"
+        )
+    } else {
+        "The ticket is not In Progress. To finish, run the same `crewboard take` command again (it posts the message again)".to_string()
+    }
+}
+
 /// The writes of a `take`: the park of `--interrupt`, the ack, the Status, the Doing field.
 fn act_take(ac: &AgentCtx, world: &World, me: &Me, plan: TakePlan) -> CbResult<String> {
     let TakePlan {
@@ -343,6 +356,7 @@ fn act_take(ac: &AgentCtx, world: &World, me: &Me, plan: TakePlan) -> CbResult<S
         )
         .unwrap_or_default(),
     );
+    let parked = park.is_some();
     let park_lines = match &park {
         None => String::new(),
         Some((ct, body)) => park_current(ac, ct, body)?,
@@ -374,13 +388,8 @@ fn act_take(ac: &AgentCtx, world: &World, me: &Me, plan: TakePlan) -> CbResult<S
         },
     )?;
     // From here on the ack is posted. A later failure says so, and how to finish.
-    set_select_status(ac, &t.item_id, Status::InProgress).map_err(|e| {
-        after_post(
-            e,
-            &ack,
-            "The ticket is not In Progress. To finish, run the same `crewboard take` command again",
-        )
-    })?;
+    set_select_status(ac, &t.item_id, Status::InProgress)
+        .map_err(|e| after_post(e, &ack, &take_again(parked, t.issue)))?;
     ac.write_own(Field::Doing, FieldValue::Text(&t.key()))
         .map_err(|e| {
             after_post(

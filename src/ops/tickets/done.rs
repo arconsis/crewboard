@@ -651,7 +651,7 @@ fn act_done(ac: &AgentCtx, l: &DoneLoad, p: &DonePlan, clock: &dyn Clock) -> CbR
         after_post(
             e,
             &posted,
-            "The delivery is not complete. To finish, run the same `crewboard done` command again",
+            "The delivery is not complete. To finish, run the same `crewboard done` command again (it posts the message again)",
         )
     };
     let owner_lines = match &p.owner {

@@ -11,6 +11,11 @@ use crate::support::board::{Agent, FakeBoard};
 use crate::support::cli::{GATE, crew, item_in, run_ok};
 
 fn assigned(fake: &FakeBoard, c: &Agent, b: &Agent, title: &str) -> (u64, String) {
+    assigned_at(fake, c, b, title, "10")
+}
+
+/// [`assigned`] with the queue position `order`.
+fn assigned_at(fake: &FakeBoard, c: &Agent, b: &Agent, title: &str, order: &str) -> (u64, String) {
     let t = fake.ticket_issue(
         title,
         &format!("Goal: test ticket.\n\n{GATE}CI: none\n"),
@@ -19,7 +24,7 @@ fn assigned(fake: &FakeBoard, c: &Agent, b: &Agent, title: &str) -> (u64, String
     let item = item_in(&run_ok(
         fake,
         c,
-        &["assign", &t.to_string(), "--to", &b.name],
+        &["assign", &t.to_string(), "--to", &b.name, "--order", order],
     ));
     // the agent reads its events before it acts on the ticket
     let _ = fake.poll_json(b);
@@ -56,9 +61,13 @@ fn say_and_take_fail_when_the_host_clock_is_outside_the_replay_window() {
         o.stderr.contains("is posted in")
             && o.stderr
                 .contains("every reader will refuse it (replayed-message)")
-            && o.stderr.contains("the clock of this host is 6 min")
-            && o.stderr.contains("ahead of GitHub (limit 5 min)")
-            && o.stderr.contains("Set the clock of this host"),
+            && o.stderr.contains("the message was signed 6 min")
+            && o.stderr
+                .contains("after the time that GitHub gave the comment (limit 5 min)")
+            && o.stderr
+                .contains("Compare the clock of this host with a time server")
+            && o.stderr.contains("do not run the command again now")
+            && !o.stderr.contains("Set the clock"),
         "{}",
         o.all()
     );
@@ -79,6 +88,45 @@ fn say_and_take_fail_when_the_host_clock_is_outside_the_replay_window() {
     assert!(!o.stderr.contains("clock"), "{}", o.all());
     assert_eq!(
         fake.item_field(&item, "Status").as_deref(),
+        Some("In Progress")
+    );
+}
+
+#[test]
+fn after_a_park_a_failed_status_write_names_the_take_without_interrupt() {
+    let (fake, c, b) = crew();
+    let (first, first_item) = assigned_at(&fake, &c, &b, "IT the ticket in hand", "20");
+    run_ok(&fake, &b, &["take", &first.to_string()]);
+    let (second, second_item) = assigned_at(&fake, &c, &b, "IT the urgent ticket", "1");
+    let ss = second.to_string();
+    let interrupt = ["take", ss.as_str(), "--interrupt", "--why", "urgent"];
+    // the park is done (Blocked), then the Status write of the take fails
+    fake.fail_select_write(Some("In Progress"));
+    let o = fake.run(&b.dir, &interrupt);
+    assert_eq!(o.code, 3, "{}", o.all());
+    assert!(
+        o.stderr.contains(&format!(
+            "To finish, run `crewboard take {second}` again without --interrupt (it posts the message again)"
+        )),
+        "{}",
+        o.all()
+    );
+    assert_eq!(
+        fake.item_field(&first_item, "Status").as_deref(),
+        Some("Blocked")
+    );
+    fake.fail_select_write(None);
+    // the same command is refused now, and the command that the text names finishes
+    let o = fake.run(&b.dir, &interrupt);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(
+        o.stderr.contains("interrupt-nothing-to-park"),
+        "{}",
+        o.all()
+    );
+    run_ok(&fake, &b, &["take", &ss]);
+    assert_eq!(
+        fake.item_field(&second_item, "Status").as_deref(),
         Some("In Progress")
     );
 }
@@ -108,9 +156,9 @@ fn a_skew_over_half_a_limit_is_a_warning_and_the_command_passes() {
     let o = say("one");
     assert_eq!(o.code, 0, "{}", o.all());
     assert!(
-        o.stderr
-            .contains("warning: the clock of this host is 3 min")
-            && o.stderr.contains("Set the clock of this host"),
+        o.stderr.contains("warning: the message was signed 3 min")
+            && o.stderr
+                .contains("If it is right, the fault is at GitHub: do not change the clock"),
         "{}",
         o.all()
     );
@@ -150,7 +198,10 @@ fn a_failed_status_write_after_the_post_says_that_the_message_is_posted_and_how_
     fake.fail_select_write(Some("In Progress"));
     let n = fake.comments_of(t).len();
     let o = fake.run(&b.dir, &["take", &ts]);
-    posted(&o, "To finish, run the same `crewboard take` command again");
+    posted(
+        &o,
+        "To finish, run the same `crewboard take` command again (it posts the message again)",
+    );
     assert_eq!(fake.comments_of(t).len(), n + 1, "the ack is posted");
     assert_eq!(fake.item_field(&item, "Status").as_deref(), Some("Ready"));
     // the command that the text names finishes
@@ -163,7 +214,7 @@ fn a_failed_status_write_after_the_post_says_that_the_message_is_posted_and_how_
     let o = fake.run(&b.dir, &["block", &ts, "--why", "need a decision"]);
     posted(
         &o,
-        "To finish, run the same `crewboard block` command again",
+        "To finish, run the same `crewboard block` command again (it posts the message again)",
     );
     // ask: the question is posted, the move to Blocked fails
     let o = fake.run(&b.dir, &["ask", &ts, "--body", "Which layout?"]);
@@ -194,7 +245,7 @@ fn a_failed_status_write_after_the_done_message_names_the_same_done_command() {
     assert!(
         o.stderr.contains("is posted in")
             && o.stderr.contains(
-                "The delivery is not complete. To finish, run the same `crewboard done` command again"
+                "The delivery is not complete. To finish, run the same `crewboard done` command again (it posts the message again)"
             ),
         "{}",
         o.all()
