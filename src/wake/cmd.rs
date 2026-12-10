@@ -184,7 +184,8 @@ pub fn run(a: &WakeArgs, g: &GlobalFlags) -> u8 {
     let mut s = s;
     s.env_load_failed = crate::agent_env::failure().is_some();
     let s = s;
-    std::fs::create_dir_all(&s.paths.dir).ok(); // a missing dir shows as an error at the next write
+    super::state::private_dir(&s.paths.dir);
+    super::state::rotate_log(&s.paths.log, super::state::LOG_MAX_BYTES);
     // this run is no wake child: a note of a call that was refused inside a wake is over
     if s.paths.inside_wake.exists() {
         crate::base::ignore::best_effort_cleanup(std::fs::remove_file(&s.paths.inside_wake));
