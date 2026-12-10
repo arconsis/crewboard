@@ -2,6 +2,11 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+- Tests: the live suite runs `crewboard registry-move` against GitHub, on a registry issue that
+  the test makes for itself (`it_registry_move_makes_a_chain_that_readers_and_writers_follow`).
+
 ## v0.25.0 (2026-12-09)
 
 The registry can go on in a new issue. GitHub refuses a comment on an issue with 2500 comments,
