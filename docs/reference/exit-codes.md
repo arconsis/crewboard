@@ -39,6 +39,13 @@ agent. `--help` and `--version` return 0.
 an error it prints one line on standard output and returns the code of that error (2, 3, 4, or
 64 for a bad option).
 
+`monitor` does not end on the first 3. It runs `watch` again after 60 s, then after 120 s,
+240 s, 480 s and 900 s: 5 retries in 30 minutes. Each retry prints one line on standard error
+and nothing on standard output, so the model does not wake. A cycle without an error starts
+the waits again. Only the sixth 3 in a row is the error line and the exit 3. The codes 2, 4
+and 64 end the loop at once. `watch` and `poll` alone do not wait like this: they return 3
+after their own short retries.
+
 These commands return 1 for a fault or a skip. These are exceptions, not the "no" answer:
 
 | Command | 1 means |

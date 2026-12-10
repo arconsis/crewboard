@@ -6,11 +6,16 @@
 //! - `watch` exit 1 (no events): print nothing, wait `--pause`, run `watch` again.
 //! - `watch` exit 0 (events): print the events once, exit 0. The agent handles them and starts
 //!   the monitor again.
+//! - `watch` exit 3 (GitHub or the network did not deliver): print nothing on standard output,
+//!   print one line on standard error, wait, run `watch` again. The waits grow ([`NET_PAUSES`]:
+//!   30 minutes in all). A short outage of GitHub so does not end the loop and does not wake the
+//!   model. The failure after the last wait is an error as below.
 //! - `watch` exit 2 or more: print ONE line `crewboard-watch: exit <code>: <reason> (<status>)`
 //!   and exit with that code. With `--json` the line is
 //!   `{"monitor":"exit","code":..,"reason":"..","status":".."}`.
 //!
-//! The loop takes a [`Cycle`], so a test scripts the cycles with no process and no sleep. The
+//! The loop takes a [`Cycle`] and a clock, so a test scripts the cycles with no process and no
+//! sleep. The
 //! cycle of the command runs `watch` in process ([`InProcess`]). The hidden test seam
 //! `--crewboard BIN` runs another binary's `watch` instead ([`Subprocess`]) and reads its output,
 //! its stderr and its exit code; only a build with debug assertions reads it.
@@ -25,6 +30,15 @@ use std::time::Duration;
 
 /// The default of `--pause`.
 pub(crate) const DEFAULT_PAUSE: Duration = Duration::from_secs(2);
+
+/// The waits before `watch` runs again after an exit 3, in seconds: 60 s, doubled, at most
+/// 900 s. They are 1800 s (30 minutes) in all. One `watch` has made 3 tries of its own before it
+/// returns 3, so the first wait can be short. A cycle without an error starts the list again.
+///
+/// The unattended `wake` has its own back-off (`wake::policy::net_pause_secs`: 300 s doubled,
+/// at most 1 h, with no end). It runs from a scheduler. This loop has a model that waits for
+/// it, so it starts with a shorter wait and gives up after 30 minutes.
+pub(crate) const NET_PAUSES: [u64; 5] = [60, 120, 240, 480, 900];
 
 /// The longest reason, status or log excerpt, in characters.
 const CUT: usize = 200;
@@ -74,9 +88,24 @@ pub(crate) fn parse_pause(s: &str) -> Option<std::time::Duration> {
         })
 }
 
-/// [`run_loop`] on the wall clock.
+/// The cap of one wait of [`NET_PAUSES`] in a test: set while `CREWBOARD_API_BASE` (the fake
+/// GitHub of a test) is in the process environment. The client cuts its own waits to the same
+/// 50 ms then. Only a build with debug assertions reads the variable ([`crate::seam::env`]);
+/// a release build always waits the full time.
+fn test_net_cap() -> Option<Duration> {
+    crate::seam::env("CREWBOARD_API_BASE").map(|_| Duration::from_millis(50))
+}
+
+/// [`run_loop`] on the wall clock, with the retry lines on standard error.
 pub(crate) fn run_on_wall_clock(cycle: &mut dyn Cycle, opts: &LoopOpts, out: &mut dyn Write) -> u8 {
-    run_loop(cycle, &crate::clock::SystemClock, opts, out)
+    run_loop(
+        cycle,
+        &crate::clock::SystemClock,
+        opts,
+        test_net_cap(),
+        out,
+        &mut std::io::stderr(),
+    )
 }
 
 /// Control characters out, cut to 200 characters.
@@ -151,22 +180,50 @@ fn log_line(log: Option<&Path>, clock: &dyn Clock, line: &str) {
 }
 
 /// Run `cycle` until it has events, fails, or `--max-cycles` silent cycles are done. Prints to
-/// `out` only the events or the error line. Returns the exit code of the process.
+/// `out` only the events or the error line. An exit 3 is tried again after each wait of
+/// [`NET_PAUSES`] (each at most `net_cap`, if given), with one line on `notice` for each wait.
+/// Returns the exit code of the process.
 pub(crate) fn run_loop(
     cycle: &mut dyn Cycle,
     clock: &dyn Clock,
     opts: &LoopOpts,
+    net_cap: Option<Duration>,
     out: &mut dyn Write,
+    notice: &mut dyn Write,
 ) -> u8 {
     let log = opts.log.as_deref();
+    let net = crate::exit::Exit::Network.code();
     let mut cycles = 0u64;
     let mut silent = 0u64;
+    // the exits 3 in a row
+    let mut net_fails = 0usize;
     loop {
         let r = cycle.run();
         cycles += 1;
         match r.code {
+            code if code == net && net_fails < NET_PAUSES.len() => {
+                let secs = NET_PAUSES[net_fails];
+                net_fails += 1;
+                let text = message(&r.reason, &r.status);
+                let retries = NET_PAUSES.len();
+                log_line(
+                    log,
+                    clock,
+                    &format!(
+                        "cycle={cycles} silent={silent} exit={code} retry={net_fails}/{retries} wait={secs}s {text}"
+                    ),
+                );
+                best_effort_output(writeln!(
+                    notice,
+                    "crewboard monitor: GitHub or the network did not deliver (exit {code}): {text}; retry {net_fails} of {retries} in {secs} s"
+                ));
+                best_effort_output(notice.flush());
+                let wait = Duration::from_secs(secs);
+                clock.sleep(net_cap.map_or(wait, |cap| wait.min(cap)));
+            }
             1 => {
                 silent += 1;
+                net_fails = 0;
                 log_line(
                     log,
                     clock,
@@ -402,8 +459,43 @@ mod tests {
     fn go(cycle: &mut Script, o: &LoopOpts) -> (u8, String) {
         let clock = FakeClock::at(1_700_000_000);
         let mut out = Vec::new();
-        let code = run_loop(cycle, &clock, o, &mut out);
+        let code = run_loop(cycle, &clock, o, None, &mut out, &mut Vec::new());
         (code, String::from_utf8(out).unwrap())
+    }
+
+    /// A clock that records every wait, in seconds.
+    #[derive(Default)]
+    struct Waits(std::cell::RefCell<Vec<u64>>);
+
+    impl Clock for Waits {
+        fn now(&self) -> i64 {
+            1_700_000_000
+        }
+        fn sleep(&self, d: Duration) {
+            self.0.borrow_mut().push(d.as_secs());
+        }
+    }
+
+    /// Runs the loop on a recording clock; returns the exit code, stdout, the retry lines and
+    /// the waits.
+    fn go_net(cycle: &mut Script, o: &LoopOpts) -> (u8, String, String, Vec<u64>) {
+        let clock = Waits::default();
+        let (mut out, mut notice) = (Vec::new(), Vec::new());
+        let code = run_loop(cycle, &clock, o, None, &mut out, &mut notice);
+        (
+            code,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(notice).unwrap(),
+            clock.0.into_inner(),
+        )
+    }
+
+    fn net_failed() -> CycleResult {
+        failed(
+            3,
+            "HTTP 502 from api.github.com",
+            "cursor=c1 polls=4 last_ok=never",
+        )
     }
 
     #[test]
@@ -442,7 +534,10 @@ mod tests {
         };
         let clock = FakeClock::at(1_700_000_000);
         let mut s = Script::new(vec![silent(), events("EVENT")]);
-        assert_eq!(run_loop(&mut s, &clock, &o, &mut Closed), 1);
+        assert_eq!(
+            run_loop(&mut s, &clock, &o, None, &mut Closed, &mut Vec::new()),
+            1
+        );
         let text = std::fs::read_to_string(&log).unwrap();
         assert!(
             text.contains("cycle=2 silent=1 exit=1 write failed"),
@@ -453,8 +548,18 @@ mod tests {
         let mut s = Script::new(vec![events("EVENT")]);
         assert_eq!(go(&mut s, &opts()).0, 0);
         // an error line that cannot be written does not panic and keeps its code
-        let mut s = Script::new(vec![failed(3, "net", "")]);
-        assert_eq!(run_loop(&mut s, &clock, &opts(), &mut Closed), 3);
+        let mut s = Script::new(vec![failed(4, "config", "")]);
+        assert_eq!(
+            run_loop(&mut s, &clock, &opts(), None, &mut Closed, &mut Closed),
+            4
+        );
+        // retry lines that cannot be written do not stop the retries
+        let mut s = Script::new((0..6).map(|_| net_failed()).collect());
+        assert_eq!(
+            run_loop(&mut s, &clock, &opts(), None, &mut Closed, &mut Closed),
+            3
+        );
+        assert_eq!(s.runs, 6);
     }
 
     #[test]
@@ -508,19 +613,101 @@ mod tests {
     }
 
     #[test]
-    fn w3_network_error_prints_one_line_and_exits_3() {
-        let mut s = Script::new(vec![
-            silent(),
-            silent(),
-            failed(3, "HTTP 502 from api.github.com", ""),
-        ]);
-        let (code, out) = go(&mut s, &opts());
+    fn w3_a_network_error_that_stays_is_retried_for_30_minutes_then_one_line_and_exit_3() {
+        let mut plan = vec![silent(), silent()];
+        plan.extend((0..6).map(|_| net_failed()));
+        let mut s = Script::new(plan);
+        let (code, out, notice, waits) = go_net(&mut s, &opts());
         assert_eq!(code, 3);
+        // standard output (what wakes the model) has only the final line
         assert_eq!(
             out,
-            "crewboard-watch: exit 3: HTTP 502 from api.github.com\n"
+            "crewboard-watch: exit 3: HTTP 502 from api.github.com (cursor=c1 polls=4 last_ok=never)\n"
         );
-        assert_eq!(s.runs, 3);
+        assert_eq!(s.runs, 8, "2 silent cycles, 1 failure and 5 retries");
+        assert_eq!(waits, [60, 120, 240, 480, 900]);
+        assert_eq!(waits.iter().sum::<u64>(), 1800, "30 minutes in all");
+        let lines: Vec<&str> = notice.lines().collect();
+        assert_eq!(lines.len(), 5, "{notice}");
+        assert_eq!(
+            lines[0],
+            "crewboard monitor: GitHub or the network did not deliver (exit 3): HTTP 502 from api.github.com (cursor=c1 polls=4 last_ok=never); retry 1 of 5 in 60 s"
+        );
+        assert!(lines[4].ends_with("; retry 5 of 5 in 900 s"), "{notice}");
+    }
+
+    #[test]
+    fn a_short_outage_does_not_end_the_loop_and_prints_nothing_on_stdout() {
+        // two failed cycles, then GitHub is back: the loop goes on and delivers the events
+        let mut s = Script::new(vec![net_failed(), net_failed(), silent(), events("EVENT")]);
+        let (code, out, notice, waits) = go_net(&mut s, &opts());
+        assert_eq!((code, out.as_str(), s.runs), (0, "EVENT\n", 4));
+        assert_eq!(waits, [60, 120]);
+        assert_eq!(notice.lines().count(), 2, "{notice}");
+        // a cycle without an error starts the waits again: 4 failures, a silent cycle and 4
+        // more failures are 8 retries, and no exit
+        let mut plan: Vec<CycleResult> = (0..4).map(|_| net_failed()).collect();
+        plan.push(silent());
+        plan.extend((0..4).map(|_| net_failed()));
+        plan.push(events("LATER"));
+        let mut s = Script::new(plan);
+        let (code, out, _, waits) = go_net(&mut s, &opts());
+        assert_eq!((code, out.as_str()), (0, "LATER\n"));
+        assert_eq!(waits, [60, 120, 240, 480, 60, 120, 240, 480]);
+    }
+
+    #[test]
+    fn only_exit_3_is_retried_and_the_log_names_each_retry() {
+        // a refusal (2), a configuration error (4) and a usage error (64) end the loop at once
+        for code in [2u8, 4, 64] {
+            let mut s = Script::new(vec![failed(code, "no", "")]);
+            let (c, out, notice, waits) = go_net(&mut s, &opts());
+            assert_eq!((c, s.runs), (code, 1));
+            assert_eq!(out, format!("crewboard-watch: exit {code}: no\n"));
+            assert!(notice.is_empty() && waits.is_empty(), "{notice}");
+        }
+        // a refusal after a network failure ends the loop with the refusal
+        let mut s = Script::new(vec![net_failed(), failed(2, "refused", "")]);
+        let (c, out, _, waits) = go_net(&mut s, &opts());
+        assert_eq!((c, out.as_str()), (2, "crewboard-watch: exit 2: refused\n"));
+        assert_eq!(waits, [60]);
+        // the log has one line for each retry and one for the final error
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("loop.log");
+        let o = LoopOpts {
+            log: Some(log.clone()),
+            ..opts()
+        };
+        let mut s = Script::new((0..6).map(|_| net_failed()).collect());
+        assert_eq!(go_net(&mut s, &o).0, 3);
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(text.lines().count(), 6, "{text}");
+        assert!(
+            text.contains("cycle=1 silent=0 exit=3 retry=1/5 wait=60s HTTP 502"),
+            "{text}"
+        );
+        assert!(
+            text.contains("cycle=5 silent=0 exit=3 retry=5/5 wait=900s"),
+            "{text}"
+        );
+        let last = text.lines().last().unwrap();
+        assert!(
+            last.contains("cycle=6 silent=0 exit=3 HTTP 502") && !last.contains("retry="),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_waits_of_a_retry_are_cut_for_a_test_fake_and_the_lines_keep_the_real_seconds() {
+        let clock = FakeClock::at(1_700_000_000);
+        let (mut out, mut notice) = (Vec::new(), Vec::new());
+        let mut s = Script::new((0..6).map(|_| net_failed()).collect());
+        let cap = Some(Duration::from_millis(50));
+        let code = run_loop(&mut s, &clock, &opts(), cap, &mut out, &mut notice);
+        assert_eq!(code, 3);
+        // 5 waits of 50 ms are less than 1 s
+        assert_eq!(clock.now(), 1_700_000_000);
+        assert!(String::from_utf8(notice).unwrap().contains("in 900 s"));
     }
 
     #[test]
@@ -667,12 +854,22 @@ mod tests {
             ..opts()
         };
         let mut out = Vec::new();
-        assert_eq!(run_loop(&mut s, &clock, &o, &mut out), 0);
+        assert_eq!(
+            run_loop(&mut s, &clock, &o, None, &mut out, &mut Vec::new()),
+            0
+        );
         assert_eq!(clock.0.get(), 2);
         // the last silent cycle before --max-cycles does not wait
         let clock = Counting(std::cell::Cell::new(0));
         let o = LoopOpts { max_cycles: 3, ..o };
-        run_loop(&mut Script::new(vec![]), &clock, &o, &mut out);
+        run_loop(
+            &mut Script::new(vec![]),
+            &clock,
+            &o,
+            None,
+            &mut out,
+            &mut Vec::new(),
+        );
         assert_eq!(clock.0.get(), 2);
     }
 

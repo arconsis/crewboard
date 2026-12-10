@@ -176,7 +176,7 @@ fn the_headless_tick_sees_a_deleted_verify_report_of_its_own_on_a_ticket_it_load
     assert_eq!(owner_reports(&h.board), 1);
 }
 
-/// The owner report of a `deleted-message` event fails once (an injected 500 on the post to the
+/// The owner report of a `deleted-message` event fails once (an injected 400 on the post to the
 /// registry issue).
 fn fail_the_report(fake: &FakeBoard) {
     fake.fail_once(

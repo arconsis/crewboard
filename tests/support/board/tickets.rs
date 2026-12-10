@@ -66,7 +66,8 @@ impl FakeBoard {
     }
 
     /// The next request with this method, a path containing `path` and a body containing
-    /// `body` gets a 500 (once). It is the fault injection of `fake_split.rs`.
+    /// `body` gets a 400 (once): an error that the CLI does not try again. It is the fault
+    /// injection of `fake_split.rs`.
     pub fn fail_once(&self, method: &str, path: &str, body: &str) {
         self.st
             .lock()
@@ -76,7 +77,7 @@ impl FakeBoard {
     }
 
     /// The request with this method and a path containing `path` after `pass` such requests
-    /// gets a 500 (once): a read that fails only after an earlier read of the same path.
+    /// gets a 400 (once): a read that fails only after an earlier read of the same path.
     pub fn fail_later(&self, method: &str, path: &str, pass: usize) {
         self.st
             .lock()

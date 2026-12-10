@@ -2,6 +2,27 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+- A short outage of GitHub no longer ends the interactive loop. `crewboard monitor` runs
+  `watch` again after an exit 3 (GitHub or the network did not deliver): after 60 s, then
+  120 s, 240 s, 480 s and 900 s, which is 30 minutes in all. Each retry prints one line on
+  standard error and nothing on standard output, so the model does not wake. Only the sixth
+  exit 3 in a row prints the line `crewboard-watch: exit 3: ...` and ends the loop. A refusal
+  (2), a configuration error (4) and a usage error (64) end it at once, as before.
+- An HTTP 500 of GitHub is now a transient failure, as 502, 503 and 504 are. A read and an
+  idempotent write are tried 3 times (waits of 2 s and 5 s). A comment post that got a 500
+  looks for its comment before it posts again, so no comment is posted twice. Every other
+  write is still sent once.
+- A secondary rate limit answer without a `Retry-After` header is now waited out for one
+  minute (GitHub: "wait for at least one minute before retrying"). Before, it was a plain
+  HTTP 403 error.
+- Each wait for a rate limit prints one line on standard error with the limit and the
+  seconds, for example
+  `crewboard: GitHub secondary rate limit (HTTP 403): waiting 61 s, wait 1 of 3`. A call
+  waits at most 3 times and at most 61 s each time, as before. The error after that names the
+  limit: `rate limited; retry after 60 s (secondary rate limit)`.
+
 ## v0.25.0 (2026-12-09)
 
 The registry can go on in a new issue. GitHub refuses a comment on an issue with 2500 comments,
