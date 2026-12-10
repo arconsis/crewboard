@@ -1380,3 +1380,24 @@ fn with_the_key_off_the_digest_is_the_one_without_the_key_and_reads_no_feed() {
         "{body}"
     );
 }
+
+/// A merge is no idempotent write: an HTTP 500 does not say whether the pull request was
+/// merged. So the merge call is sent ONE time and is never repeated, and the run fails.
+#[test]
+fn a_500_on_the_merge_call_is_not_repeated() {
+    let h = hub();
+    h.set_authority_extra(MERGE);
+    let o = h.headless_read(&["verify", "5", "--body", "I ran the demo"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    // the first tick sees the pass; the second one merges
+    tick(&h);
+    assert_eq!(merge_calls(&h), 0);
+    h.fail_write("/merge", 500);
+    let t = h.headless(&["tick"]);
+    h.fail_nothing();
+    assert_eq!(t.code, 3, "{}", t.all());
+    assert_eq!(merge_calls(&h), 1, "{}", t.all());
+    assert!(!h.merged(), "{}", t.all());
+    assert!(t.all().contains("HTTP 500"), "{}", t.all());
+    assert!(!t.all().contains("attempts"), "{}", t.all());
+}

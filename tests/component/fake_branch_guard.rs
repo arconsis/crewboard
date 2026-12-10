@@ -130,7 +130,8 @@ fn a_ruleset_that_init_made_is_seen_by_start_and_doctor() {
 #[test]
 fn a_rules_read_that_fails_is_unknown_not_a_warning() {
     let (fake, c, _b) = crew();
-    // `protected: false`, and the rules read fails: a ruleset may apply, so no guess
+    // `protected: false`, and the rules read fails: a ruleset may apply, so no guess. A 500 is
+    // a transient failure, so the read is tried 3 times first.
     fake.set_rules_answer(500, json!({"message": "boom"}));
     for o in [doctor_board(&fake), start(&fake, &c)] {
         assert!(lines_with(&o, "warning: the default branch").is_empty());
@@ -140,7 +141,9 @@ fn a_rules_read_that_fails_is_unknown_not_a_warning() {
         );
         assert_eq!(l.len(), 1, "{}", o.all());
         assert!(
-            l[0].contains("rules of branch main cannot be read (HTTP 500: boom)"),
+            l[0].contains(
+                "rules of branch main cannot be read (HTTP 500: boom (after 3 attempts))"
+            ),
             "{}",
             l[0]
         );

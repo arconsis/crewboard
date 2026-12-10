@@ -236,13 +236,81 @@ pub const TRANSIENT_ATTEMPTS: u32 = 3;
 const TRANSIENT_WAITS: [u64; 2] = [2, 5];
 
 /// A failure that may go away: transport errors (connect, send, timeout, reset) and HTTP
-/// 502, 503, 504. An auth error, a 4xx, a GraphQL error or a bad shape is never transient.
+/// 500, 502, 503, 504. GitHub answers 500 for faults that end by themselves, so 500 counts
+/// too. An auth error, a 4xx, a GraphQL error or a bad shape is never transient.
+///
+/// A transient error does not say whether the request was applied. So only a call that a
+/// repeat cannot double-apply is repeated ([`retry_transient`]), and a comment post looks for
+/// its comment before it posts again (`feed::post_once_safely`).
 pub fn is_transient(e: &BackendError) -> bool {
-    match e {
-        BackendError::Network(_) => true,
-        BackendError::Http { status, .. } => matches!(status, 502..=504),
-        _ => false,
+    e.is_transient()
+}
+
+/// The waits for a rate limit in one call. More limit answers than this are the error.
+const LIMIT_WAITS: u32 = 3;
+/// The longest wait that a rate limit answer may name and the call still waits, in seconds. A
+/// longer one is the error at once: the caller decides (`monitor` and `wake` come back later).
+const LIMIT_MAX_WAIT: u64 = 60;
+/// The wait for a secondary rate limit answer that names no time. GitHub: "wait for at least
+/// one minute before retrying" (REST docs, "Rate limits for the REST API", "Exceeding the
+/// rate limit").
+const SECONDARY_WAIT: u64 = 60;
+
+/// A rate limit answer: which limit, and the seconds until the next request is allowed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limit {
+    pub what: &'static str,
+    pub wait: u64,
+}
+
+/// Is this answer a rate limit answer? GitHub sends 403 or 429 for one, and says the wait in
+/// this order: the `retry-after` header (seconds); `x-ratelimit-remaining: 0` with the reset
+/// time in `x-ratelimit-reset` (the primary limit); or only a message that names a secondary
+/// rate limit, which means one minute. A 429 that says nothing more is a limit answer too, with
+/// one minute. Any other 403 is no limit answer (for example a 403 for a missing permission).
+/// `now` is Unix seconds.
+///
+/// Pure, so it can be tested without a network.
+pub fn limit_of(status: u16, headers: &HeaderMap, body: &str, now: i64) -> Option<Limit> {
+    if status != 403 && status != 429 {
+        return None;
     }
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let secondary = body.to_ascii_lowercase().contains("secondary rate limit");
+    if let Some(wait) = header("retry-after").and_then(|v| v.trim().parse::<u64>().ok()) {
+        let what = if secondary {
+            "secondary rate limit"
+        } else {
+            "rate limit"
+        };
+        return Some(Limit { what, wait });
+    }
+    if header("x-ratelimit-remaining").map(str::trim) == Some("0") {
+        let reset = header("x-ratelimit-reset")
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .unwrap_or(0);
+        return Some(Limit {
+            what: "primary rate limit",
+            wait: reset.saturating_sub(now).clamp(1, 3600) as u64,
+        });
+    }
+    if secondary {
+        return Some(Limit {
+            what: "secondary rate limit",
+            wait: SECONDARY_WAIT,
+        });
+    }
+    (status == 429).then_some(Limit {
+        what: "rate limit",
+        wait: SECONDARY_WAIT,
+    })
+}
+
+/// One HTTP answer with its body read.
+struct Answer {
+    status: u16,
+    headers: HeaderMap,
+    text: String,
 }
 
 /// Run `f` up to `attempts` times while it fails with a transient error. `sleep` is a
@@ -294,16 +362,20 @@ pub fn with_attempts(e: BackendError, n: u32) -> BackendError {
     }
 }
 
-/// Mutations that give the same result when sent twice (a field set, a collaborator role,
-/// adding an issue that is already on the board, a pin).
+/// Mutations that give the same result when sent twice (a field value, the text of a draft, a
+/// collaborator role, adding an issue that is already on the board).
+///
+/// Not in the list, on purpose: `updateProjectV2Field` (a second send of an option list with a
+/// new option can make that option again, with a new id; `Board::write_options` reads the
+/// options back and its caller runs the command again) and `pinIssue` (a second pin of a
+/// pinned issue can be an error although the pin is there; `init` reads the pins first, so a
+/// second run says "ok").
 const IDEMPOTENT_MUTATIONS: &[&str] = &[
     "updateProjectV2ItemFieldValue",
     "clearProjectV2ItemFieldValue",
-    "updateProjectV2Field",
     "updateProjectV2DraftIssue",
     "updateProjectV2Collaborators",
     "addProjectV2ItemById",
-    "pinIssue",
 ];
 
 /// May this GraphQL document be sent again after a transient failure? Every query: yes. A
@@ -660,63 +732,54 @@ impl Client {
             || {
                 let body = json!({"query": query, "variables": variables});
                 let url = self.url("graphql")?;
-                let resp = self.send_limited(true, || {
+                let a = self.send_limited(true, || {
                     self.request(reqwest::Method::POST, &url).json(&body)
                 })?;
-                let status = resp.status().as_u16();
-                let text = resp
-                    .text()
-                    .map_err(|e| BackendError::Network(format!("reading GraphQL body: {e}")))?;
-                parse_graphql(status, &text)
+                parse_graphql(a.status, &a.text)
             },
         )
     }
 
-    /// Send, and wait out a rate limit answer (at most 3 times, at most 60 s each). Without
-    /// `patient` it never waits: a rate limit answer is the error at once.
+    /// Send and read the answer. A rate limit answer ([`limit_of`]) is waited out: at most
+    /// `LIMIT_WAITS` times, and only when it names at most `LIMIT_MAX_WAIT` seconds; each wait
+    /// prints one line on stderr. A limit answer says that the request was not applied, so
+    /// every request is sent again after the wait, also a write. Without `patient` it never
+    /// waits: a rate limit answer is the error at once.
     fn send_limited(
         &self,
         patient: bool,
         build: impl Fn() -> reqwest::blocking::RequestBuilder,
-    ) -> Result<reqwest::blocking::Response, BackendError> {
-        let mut tries = 0;
+    ) -> Result<Answer, BackendError> {
+        let mut waits = 0;
         loop {
             let resp = build()
                 .send()
                 .map_err(|e| BackendError::Network(e.without_url().to_string()))?;
             let status = resp.status().as_u16();
-            if status == 403 || status == 429 {
-                let headers = resp.headers().clone();
-                let retry_after = headers
-                    .get("retry-after")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.parse::<u64>().ok());
-                let remaining_zero = headers
-                    .get("x-ratelimit-remaining")
-                    .and_then(|v| v.to_str().ok())
-                    == Some("0");
-                if retry_after.is_some() || remaining_zero {
-                    let wait = retry_after.unwrap_or_else(|| {
-                        let reset = headers
-                            .get("x-ratelimit-reset")
-                            .and_then(|v| v.to_str().ok())
-                            .and_then(|v| v.parse::<i64>().ok())
-                            .unwrap_or(0);
-                        (reset - crate::clock::now_epoch()).clamp(1, 3600) as u64
-                    });
-                    if patient && tries < 3 && wait <= 60 {
-                        tries += 1;
-                        self.sleep(Duration::from_secs(wait + 1));
-                        continue;
-                    }
-                    return Err(BackendError::Http {
-                        status,
-                        message: format!("rate limited; retry after {wait} s"),
-                        accepted_permissions: None,
-                    });
+            let headers = resp.headers().clone();
+            let text = resp
+                .text()
+                .map_err(|e| BackendError::Network(format!("reading body: {e}")))?;
+            if let Some(Limit { what, wait }) =
+                limit_of(status, &headers, &text, crate::clock::now_epoch())
+            {
+                if patient && waits < LIMIT_WAITS && wait <= LIMIT_MAX_WAIT {
+                    waits += 1;
+                    // one second more: the reset time has whole seconds
+                    let secs = wait + 1;
+                    eprintln!(
+                        "crewboard: GitHub {what} (HTTP {status}): waiting {secs} s, wait {waits} of {LIMIT_WAITS}"
+                    );
+                    self.sleep(Duration::from_secs(secs));
+                    continue;
                 }
+                return Err(BackendError::rate_limited(status, wait, what));
             }
-            return Ok(resp);
+            return Ok(Answer {
+                status,
+                headers,
+                text,
+            });
         }
     }
 
@@ -727,7 +790,9 @@ impl Client {
         body: Option<&Value>,
         etag: Option<&str>,
     ) -> Result<Conditional, BackendError> {
-        // A GET can always be repeated. A write is sent once (comments: `feed::post_comment`).
+        // A GET can always be repeated. A write is sent once: after a transient failure (also
+        // an HTTP 500) nobody knows whether it was applied. A comment post is repeated by
+        // `feed::post_comment`, which looks for the comment first.
         if method == reqwest::Method::GET {
             retry_transient(
                 TRANSIENT_ATTEMPTS,
@@ -753,7 +818,7 @@ impl Client {
             |d| self.sleep(d),
             || {
                 let url = self.url(path)?;
-                let resp = self.send_limited(patient, || {
+                let a = self.send_limited(patient, || {
                     let mut r = self.request(method.clone(), &url);
                     if let Some(b) = body {
                         r = r.json(b);
@@ -763,33 +828,31 @@ impl Client {
                     }
                     r
                 })?;
-                let status = resp.status().as_u16();
+                let status = a.status;
                 if status == 304 {
                     return Ok(Conditional::NotModified);
                 }
-                let etag = resp
-                    .headers()
+                let etag = a
+                    .headers
                     .get("etag")
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_string);
-                let link_next = next_link(resp.headers());
-                if let Some(v) = resp
-                    .headers()
+                let link_next = next_link(&a.headers);
+                if let Some(v) = a
+                    .headers
                     .get("x-oauth-scopes")
                     .and_then(|v| v.to_str().ok())
                     && let Ok(mut g) = self.oauth_scopes.lock()
                 {
                     *g = Some(v.trim().to_string());
                 }
-                let accepted_permissions = resp
-                    .headers()
+                let accepted_permissions = a
+                    .headers
                     .get("x-accepted-github-permissions")
                     .and_then(|v| v.to_str().ok())
                     .map(|v| snippet(v.trim()))
                     .filter(|v| !v.is_empty());
-                let text = resp
-                    .text()
-                    .map_err(|e| BackendError::Network(format!("reading body: {e}")))?;
+                let text = a.text;
                 if status >= 400 {
                     let message = serde_json::from_str::<Value>(&text)
                         .ok()
@@ -1185,17 +1248,21 @@ mod tests {
         );
     }
 
+    /// 500 is transient: GitHub answers 500 for faults that end by themselves (two release
+    /// runs stopped on one, in a `join`). It was not transient before, because a 500 does not
+    /// say whether a write was applied. That stays true, and the callers respect it: only
+    /// reads and idempotent writes are repeated, and a comment post looks before it posts again.
     #[test]
-    fn only_transport_errors_and_502_503_504_are_transient() {
+    fn only_transport_errors_and_500_502_503_504_are_transient() {
         let http = |s| BackendError::Http {
             status: s,
             message: "m".into(),
             accepted_permissions: None,
         };
-        for s in [502, 503, 504] {
+        for s in [500, 502, 503, 504] {
             assert!(is_transient(&http(s)), "{s}");
         }
-        for s in [400, 403, 404, 422, 500] {
+        for s in [400, 403, 404, 422, 429, 501] {
             assert!(!is_transient(&http(s)), "{s}");
         }
         assert!(is_transient(&net()));
@@ -1232,6 +1299,24 @@ mod tests {
         assert!(graphql_is_repeatable(
             "mutation($p:ID!){updateProjectV2Collaborators(input:{projectId:$p}){collaborators{totalCount}}}"
         ));
+        for name in [
+            "createIssue",
+            "addProjectV2DraftIssue",
+            "createProjectV2Field",
+            "updateProjectV2Field",
+            "pinIssue",
+            "unpinIssue",
+            "deleteProjectV2Workflow",
+            "createProjectV2StatusUpdate",
+        ] {
+            let m = format!("mutation($i:ID!){{{name}(input:{{id:$i}}){{clientMutationId}}}}");
+            assert!(!graphql_is_repeatable(&m), "{name}");
+            // also not next to a mutation that is repeatable
+            let two = format!(
+                "mutation($i:ID!){{a:updateProjectV2ItemFieldValue(input:{{itemId:$i}}){{clientMutationId}} b:{name}(input:{{id:$i}}){{clientMutationId}}}}"
+            );
+            assert!(!graphql_is_repeatable(&two), "{name}");
+        }
         for m in [
             "mutation($p:ID!){addProjectV2DraftIssue(input:{projectId:$p}){projectItem{id}}}",
             "mutation($o:ID!){createProjectV2(input:{ownerId:$o}){projectV2{number}}}",
@@ -1240,6 +1325,114 @@ mod tests {
             "mutation{noInputHere}",
         ] {
             assert!(!graphql_is_repeatable(m), "{m}");
+        }
+    }
+
+    fn limit_headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, v.parse().unwrap());
+        }
+        h
+    }
+
+    const SECONDARY_BODY: &str = r#"{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}"#;
+
+    #[test]
+    fn a_limit_answer_names_its_wait_from_retry_after_then_the_reset_then_one_minute() {
+        let now = 1_700_000_000;
+        let limit = |what, wait| Some(Limit { what, wait });
+        for status in [403, 429] {
+            // retry-after wins over the other headers
+            let h = limit_headers(&[
+                ("retry-after", "7"),
+                ("x-ratelimit-remaining", "0"),
+                ("x-ratelimit-reset", "1700000900"),
+            ]);
+            assert_eq!(limit_of(status, &h, "{}", now), limit("rate limit", 7));
+            assert_eq!(
+                limit_of(status, &h, SECONDARY_BODY, now),
+                limit("secondary rate limit", 7)
+            );
+            // the primary limit: the seconds to the reset, at least 1, at most 3600
+            for (reset, wait) in [
+                ("1700000030", 30),
+                ("1699999000", 1),
+                ("1700999999", 3600),
+                ("soon", 1),
+            ] {
+                let h =
+                    limit_headers(&[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", reset)]);
+                assert_eq!(
+                    limit_of(status, &h, SECONDARY_BODY, now),
+                    limit("primary rate limit", wait),
+                    "{reset}"
+                );
+            }
+            // only the message: one minute
+            let h = limit_headers(&[("x-ratelimit-remaining", "57")]);
+            assert_eq!(
+                limit_of(status, &h, SECONDARY_BODY, now),
+                limit("secondary rate limit", 60)
+            );
+            assert_eq!(
+                limit_of(
+                    status,
+                    &HeaderMap::new(),
+                    "You have exceeded a Secondary Rate Limit and have been temporarily blocked",
+                    now
+                ),
+                limit("secondary rate limit", 60)
+            );
+            // the twin: a 403 without a header and without the words is no limit. A 429 that
+            // says nothing more is one, with one minute.
+            let plain = r#"{"message":"Resource not accessible by personal access token"}"#;
+            let bare = (status == 429).then_some(Limit {
+                what: "rate limit",
+                wait: 60,
+            });
+            assert_eq!(limit_of(status, &h, plain, now), bare);
+            // a retry-after that is no number of seconds does not count
+            let h = limit_headers(&[("retry-after", "Wed, 21 Oct 2026 07:28:00 GMT")]);
+            assert_eq!(limit_of(status, &h, plain, now), bare);
+            // a reset time at the end of the number range does not overflow
+            let h = limit_headers(&[
+                ("x-ratelimit-remaining", "0"),
+                ("x-ratelimit-reset", "-9223372036854775808"),
+            ]);
+            assert_eq!(
+                limit_of(status, &h, plain, i64::MAX),
+                limit("primary rate limit", 1)
+            );
+        }
+        // the error of a limit that was not waited out carries its wait
+        let e = BackendError::rate_limited(403, 2400, "primary rate limit");
+        assert_eq!(
+            e.to_string(),
+            "GitHub HTTP 403: rate limited; retry after 2400 s (primary rate limit)"
+        );
+        assert_eq!(e.rate_limit_wait(), Some(2400));
+        assert_eq!(with_attempts(e, 3).rate_limit_wait(), Some(2400));
+        assert!(!BackendError::rate_limited(429, 5, "rate limit").is_transient());
+        for other in [
+            BackendError::Network("rate limited; retry after 5 s".into()),
+            BackendError::Http {
+                status: 403,
+                message: "Resource not accessible".into(),
+                accepted_permissions: None,
+            },
+            BackendError::Http {
+                status: 500,
+                message: "rate limited; retry after 5 s".into(),
+                accepted_permissions: None,
+            },
+        ] {
+            assert_eq!(other.rate_limit_wait(), None, "{other}");
+        }
+        // another status is never a limit answer, whatever it says
+        let h = limit_headers(&[("retry-after", "7"), ("x-ratelimit-remaining", "0")]);
+        for status in [200, 404, 422, 500, 503] {
+            assert_eq!(limit_of(status, &h, SECONDARY_BODY, now), None, "{status}");
         }
     }
 

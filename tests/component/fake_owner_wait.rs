@@ -184,7 +184,7 @@ fn the_digest_names_every_overdue_ticket_and_one_that_could_not_be_read() {
     let (health, body) = digest(&k);
     assert!(
         body.contains(&format!(
-            "Owner answers overdue (3 days or more): 1 ticket: #{} (4 days)\nOwner answers overdue: 1 ticket could not be read: #{t2} (GitHub HTTP 500",
+            "Owner answers overdue (3 days or more): 1 ticket: #{} (4 days)\nOwner answers overdue: 1 ticket could not be read: #{t2} (GitHub HTTP 400",
             k.t
         )),
         "{body}"

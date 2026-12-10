@@ -305,7 +305,7 @@ fn a_pr_that_changes_only_other_files_merges() {
 fn a_file_list_that_cannot_be_read_is_a_refusal_not_a_pass() {
     let (fake, c, b) = crew();
     let (t, pr) = delivered(&fake, &c, &b, "IT unreadable", &["src/it.rs"]);
-    // the files call fails (a 500 once)
+    // the files call fails (a 400 once)
     fake.fail_once("GET", &format!("pulls/{}/files", pr.number), "");
     let v = run_refused(&fake, &c, &["verify", &t.to_string()], RULE);
     assert!(v.stderr.contains("cannot be read"), "{}", v.stderr);
