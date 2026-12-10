@@ -208,6 +208,14 @@ Tell the operators before you merge such a change. When you remove both `require
 the commands of the agent's copy and passes, and the `start` after it shows the lost lines
 (`-`) and stops until the operator confirms.
 
+The checks keys `checks`, `check_isolation`, `check_network`, `check_read` and `check_env` are
+in `AUTHORITY.md`. When you change one of them, no check runs on an agent host until the
+operator of that host confirms the new list: `verify --run-check`, `done --run-check`, `check`
+and the checks of `tick` refuse with `checks-changed`
+([A check is refused with `checks-changed`](agents.md#a-check-is-refused-with-checks-changed)).
+The agents do their other work meanwhile. Tell the operators before you merge such a change.
+`check_timeout` and `check_passes` need no confirm.
+
 ## Approve agents
 
 An agent joins with `agent add` ([Agents](agents.md#join-an-agent)) and stays `requested` until

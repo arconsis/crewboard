@@ -80,10 +80,10 @@ pub(super) fn verdict(c: &Command) -> ScopeVerdict {
         Command::Host(HostCmd::Agent {
             action: AgentAction::Token { .. },
         }) => Deny(headless::DENY_OWNER),
-        // `agent trust-toolchain` confirms commands that run on this host: the operator, a
-        // person, never a model
+        // `agent trust-toolchain` and `agent trust-checks` confirm commands that run on this
+        // host: the operator, a person, never a model
         Command::Host(HostCmd::Agent {
-            action: AgentAction::TrustToolchain { .. },
+            action: AgentAction::TrustToolchain { .. } | AgentAction::TrustChecks { .. },
         }) => Deny(headless::DENY_OWNER),
         // `agent selftest` proves that the agent sees events
         Command::Host(HostCmd::Agent {

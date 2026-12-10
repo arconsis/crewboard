@@ -73,6 +73,27 @@ pub(super) fn trust_toolchain_cmd(
     )
 }
 
+/// `agent trust-checks`: the operator of the host confirms the checks list of AUTHORITY.md that
+/// waits and that `list` names. The same two guardrails as `agent trust-toolchain`.
+pub(super) fn trust_checks_cmd(
+    dir: Option<&std::path::Path>,
+    initiative: Option<&str>,
+    list: Option<&str>,
+) -> Outcome {
+    let in_wake = std::env::var_os("CREWBOARD_WAKE").is_some_and(|v| !v.is_empty());
+    done(
+        crate::headless::enforce(
+            "agent trust-checks",
+            crate::headless::ScopeVerdict::Deny(crate::headless::DENY_OWNER),
+            dir,
+        )
+        .and_then(|()| crate::config::ConfigDir::resolve(dir))
+        .and_then(|cd| {
+            ops::checks_gate::trust(&cd, initiative, list, in_wake, &mut |t| print!("{t}"))
+        }),
+    )
+}
+
 /// `skill install` and `skill path`. Exit 1 when a link was not made (a code outside `Exit`).
 #[inline(never)]
 fn skill_cmd(action: &SkillAction) -> Outcome {

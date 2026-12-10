@@ -164,6 +164,7 @@ file is kept.
 | `doctor --setup` says that GitHub failed in two runs or more in a row | A network fault or a rate limit. The runs pause and start again by themselves. | Wait. If it stays, see [A rate limit](#a-rate-limit). |
 | `doctor --setup` says that the wake command failed two times or more in a row | The runtime does not start or fails, for example `Not logged in` in the log. | Log in the runtime as the OS user of the agent ([scheduler notes](runtimes/unattended-claude.md#scheduler-notes)). |
 | A log line `toolchain-changed: a changed command list of .crewboard.toml waits for the operator of this host`, and the fault `toolchain list` in `doctor --setup` | A `start` of the agent was refused, and the wakes end before their poll until a person confirms. | [An agent stops with `toolchain-changed`](#an-agent-stops-with-toolchain-changed). |
+| A `tick` line `no check ran [rule=checks-changed]`, and the fault `checks list` in `doctor --setup` | The checks list of `AUTHORITY.md` is not the one that a person confirmed on this host. The wakes go on; only the checks do not run. | [A check is refused with `checks-changed`](#a-check-is-refused-with-checks-changed). |
 | No log and no state dir | No wake ran on this host. | `crewboard wake status` shows whether the unit is there and enabled ([Unattended Claude Code](runtimes/unattended-claude.md)). |
 
 ### This crewboard is older than `min_version`
@@ -202,6 +203,28 @@ If the list is not right, do not confirm: the owner corrects the file in a pull 
 run the second command on the host: `start` passes with the confirmed list, and the wakes go
 on. A scheduled agent does not come back by itself
 ([the steps](agents.md#an-agent-stops-with-toolchain-changed)).
+
+### A check is refused with `checks-changed`
+
+**Symptom.** `crewboard verify --run-check`, `crewboard done --run-check` or `crewboard check`
+stops with exit 2, the id `checks-changed` and two lists. `tick` leaves a ticket with the line
+`no check ran [rule=checks-changed]`. The agent does its other work; `doctor --setup` has the
+fault `checks list`.
+
+**Cause.** The checks keys of `AUTHORITY.md` (`checks`, `check_isolation`, `check_network`,
+`check_read`, `check_env`) are not the list that a person confirmed on this host. crewboard
+runs these commands on the host, so it runs none of a changed list.
+
+**What to run.** A person at the host reads the new list. The agent never confirms.
+
+```sh
+crewboard agent trust-checks --agent-dir <agent-dir>                                    # shows the list that waits; confirms nothing
+crewboard agent trust-checks --agent-dir <agent-dir> --initiative <name> --list <id>   # if the list is right, as the refusal prints it
+```
+
+If the list is not right, do not confirm: the owner corrects the file in a pull request. The
+next run of a check then passes by itself
+([the steps](agents.md#a-check-is-refused-with-checks-changed)).
 
 ## The board and the registry
 

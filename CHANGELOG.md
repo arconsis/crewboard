@@ -2,6 +2,41 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+- Security: a changed checks list of `AUTHORITY.md` no longer runs on an agent host by itself.
+  `verify --run-check`, `done --run-check`, `tick` and `crewboard check` run the `checks` of
+  `AUTHORITY.md` from the default branch on the host of the caller, also in a scheduled wake.
+  An account that could change the file there (no branch rule, or a merge that nobody read)
+  could run code on each of these hosts, or take a check out of its sandbox. This is the same
+  class as the command list of the board file, which 0.26.0 closed. Now each agent dir keeps
+  the checks list that the operator of the host confirmed
+  (`<agent dir>/<initiative>.checks.json`): the command lines of `checks`, and
+  `check_isolation`, `check_network`, `check_read` and `check_env`. A run with another list is
+  refused with the new rule `checks-changed` (exit 2) before a check runs, and prints the
+  confirmed list and the new one. A person at the host confirms with the new command
+  `crewboard agent trust-checks --agent-dir <dir> --initiative <name> --list <id>`, which the
+  refusal prints as its last line. `--list` names the list that the person read: when another
+  list waits by then, the command confirms nothing (new rule `checks-other-list`). Any
+  difference is a change, also a lost check and a higher isolation level. `check_timeout` and
+  `check_passes` are not part of the list. A list that waits stops only the checks: the wakes
+  and all other work of the agent go on, `tick` leaves the ticket with one line and writes
+  nothing, and `doctor --setup` has the fault `checks list`. A corrected file brings the checks
+  back without a person. An agent must not confirm: the skill has the new rule 9, a headless
+  config dir refuses the command, and the model of a scheduled wake is refused with the new
+  rule `checks-trust-in-wake`. These are guardrails, not boundaries: the record is on the agent
+  host, where the agent has a shell ([Security](docs/guides/security.md#residual-risks)).
+  `crewboard check --authority-file <file>` is not judged: the list is a local file that the
+  caller names.
+  Upgrade: an agent from before this release has no record. Its first `start` records the
+  checks list of `AUTHORITY.md` without a question and prints it; a host that runs a check
+  before a `start` records it then and prints it on standard error. Read that list once:
+  `crewboard agent trust-checks --agent-dir <dir>` prints the confirmed list of an agent when
+  no list waits. From now on, tell the operators of the agent hosts before you merge a change
+  of `checks`, `check_isolation`, `check_network`, `check_read` or `check_env`: no check runs
+  on a host until a person confirms there. `crewboard update` installs the skill with the new
+  rule 9; a host with another install path runs `crewboard skill install`.
+
 ## v0.26.0 (2026-12-10)
 
 This release starts a stable line. Until 2027-01-07 the 0.26.x releases contain fixes only: no new

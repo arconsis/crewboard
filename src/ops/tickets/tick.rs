@@ -1405,11 +1405,25 @@ fn one_checks(
         // a refusal before the run (the setup, the host, an unprotected file) takes the memo
         // back: nothing ran, so the next tick may try again
         Err(CbError::Refused(r)) => {
-            if r.rule == ids::CHECK_NOT_RUN || r.rule == ids::CHECK_UNKNOWN {
+            if r.rule == ids::CHECK_NOT_RUN
+                || r.rule == ids::CHECK_UNKNOWN
+                || r.rule == ids::CHECKS_CHANGED
+            {
                 let mut cache = ac.load_cache();
                 cache.tick.checks_started.remove(key);
                 cache.tick.checks_runs.insert(key.to_string(), runs);
                 ac.save_cache_required(&mut cache)?;
+            }
+            if r.rule == ids::CHECKS_CHANGED {
+                // nobody reads two lists here: one line, and the tick goes on with its other
+                // tickets. `doctor --setup` names the fault, and the guide has the steps
+                return Ok(left(
+                    key,
+                    &format!(
+                        "no check ran [rule={}]: a changed checks list of AUTHORITY.md waits for the operator of this host (docs/guides/agents.md#a-check-is-refused-with-checks-changed)",
+                        ids::CHECKS_CHANGED
+                    ),
+                ));
             }
             Ok(left(key, &format!("verify refused: {r}")))
         }

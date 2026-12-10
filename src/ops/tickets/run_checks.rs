@@ -8,6 +8,8 @@
 //!
 //! - the command lines come from `checks` of AUTHORITY.md on the default branch, never from the
 //!   PR, the ticket or the command line;
+//! - they run only when the operator of this host confirmed that list
+//!   ([`crate::ops::checks_gate`]);
 //! - they run without a shell, in a new work tree of exactly the commit of the evidence;
 //! - the line starts with [`TOOL_RUN_PREFIX`], which a typed `--local-run` text must not use.
 //!
@@ -73,6 +75,9 @@ pub(super) struct Target<'a> {
     /// The repo and the number of the PR.
     pub repo: &'a str,
     pub pr: u64,
+    /// AUTHORITY.md of the default branch, which the checks and the keys below come from: its
+    /// checks list must be the one that the operator of this host confirmed.
+    pub auth: &'a crate::authority::Authority,
     /// `protected_paths` of AUTHORITY.md.
     pub protected_paths: &'a [String],
     /// The signed guard of the ticket ([`crate::ticket::signed_guard`]).
@@ -621,6 +626,9 @@ pub(super) fn run(
     args: &RunArgs<'_>,
 ) -> CbResult<String> {
     let key = t.key;
+    // first: no check of a list that the operator of this host did not confirm
+    // (spec/agents#confirmed-checks-list), and no fetch for it
+    crate::ops::checks_gate::gate(&ac.ctx.cd, &ac.ctx.cfg.initiative, t.auth)?;
     if !is_full_sha(t.sha) {
         return Err(not_run(format!(
             "the evidence of {key} has no full commit SHA ({}), so no checkout is possible",

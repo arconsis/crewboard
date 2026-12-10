@@ -785,6 +785,7 @@ fn plan_verify(ac: &AgentCtx, l: &VerifyLoad, va: &VerifyArgs<'_>) -> CbResult<V
             sha: &pre.ev.sha,
             repo: &pre.pr_url.repo,
             pr: pre.pr_url.number,
+            auth: &pre.auth,
             protected_paths: &pre.auth.protected_paths,
             guard: &ticket_guard,
             env: &pre.auth.check_env,

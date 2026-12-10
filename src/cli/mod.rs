@@ -152,6 +152,7 @@ fn needs_env_file(c: &Command) -> bool {
                         | AgentAction::Shim { .. }
                         | AgentAction::Token { .. }
                         | AgentAction::TrustToolchain { .. }
+                        | AgentAction::TrustChecks { .. }
                 })
         )
 }

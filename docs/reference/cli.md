@@ -181,6 +181,7 @@ Commands:
   profile          Show or change what an agent declares
   token            Store the token of the agent account
   trust-toolchain  Confirm a changed command list of the board file
+  trust-checks     Confirm a changed checks list of AUTHORITY.md
   selftest         Check that this agent can see events
   exec             Run CMD with the environment of the agent dir
   env              Print export lines for the agent shell
@@ -309,6 +310,29 @@ Options:
 
       --list <ID>
           The list to confirm: the value that the refusal `toolchain-changed` printed in its confirm command. Needed when a list waits
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `crewboard agent trust-checks`
+
+```text
+Confirm a changed checks list of AUTHORITY.md.
+
+Owner of the agent host, a person and never the agent: confirm the checks list of `AUTHORITY.md` that the last run of a check in this agent dir refused with rule `checks-changed`. The list is everything of the file that decides what a check runs on this host and how isolated it runs: the items of `checks`, `check_isolation`, `check_network`, `check_read` and `check_env`. The command prints the old list and the new one, each on its own line, and then records the new one; the next run of a check uses it. `--list` names the list, as the refusal printed it: when another list waits by now, nothing is confirmed (`checks-other-list`), and the command shows the list of now. Without `--list` it confirms nothing and shows the list that waits with its confirm command. No list waits: it prints the confirmed list and changes nothing. It reads no token and no board. Two guardrails, not boundaries: a headless config dir refuses it, and so does the model of a scheduled wake (`checks-trust-in-wake`; the variable `CREWBOARD_WAKE` marks it, a `--wake-cmd` command does not have it, and a model with a shell can clear it). The record is on the agent host, where the agent has a shell: the branch rule stays the first defence.
+
+Usage: crewboard agent trust-checks [OPTIONS]
+
+Options:
+      --agent-dir <AGENT_DIR>
+          The agent dir: this option, else `--config-dir`, else a non-empty $CREWBOARD_CONFIG_DIR, else `~/.config/crewboard`
+
+      --initiative <INITIATIVE>
+          The initiative (default: the only initiative in the agent dir)
+
+      --list <ID>
+          The list to confirm: the value that the refusal `checks-changed` printed in its confirm command. Needed when a list waits
 
   -h, --help
           Print help (see a summary with '-h')

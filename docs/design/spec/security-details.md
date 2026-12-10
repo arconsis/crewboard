@@ -316,6 +316,21 @@ under their own account must not be a maintainer.
   agent itself. See [toolchain.rs](../../../src/toolchain.rs) (`command_lines`, `judge`),
   [ops/toolchain_gate.rs](../../../src/ops/toolchain_gate.rs) and
   [Confirmed command list](agents.md#confirmed-command-list).
+- **Checks from `AUTHORITY.md`.** The `checks` items are command lines of `AUTHORITY.md` on the
+  default branch. `verify --run-check`, `done --run-check`, `tick` and `check` run them on the
+  host of the caller, as its OS user or in the sandbox that `check_isolation` asks for. An
+  account that can change the file there would run code on each of these hosts, or take a
+  check out of its sandbox, at the next run. So each agent dir keeps the checks list that the
+  operator of the host confirmed (`<agent dir>/<initiative>.checks.json`): the items of
+  `checks`, `check_isolation`, `check_network`, `check_read` and `check_env`. Another list is
+  refused with `checks-changed` before a check runs; the refusal prints both lists, and only
+  `crewboard agent trust-checks` on that host makes the new one valid (its `--list` names the
+  list that the operator read). `start` records the first list of an agent dir and prints it. A
+  list that waits stops only the checks, not the agent. The record is a file of the agent's OS
+  user, as the toolchain record is: the check stops the path where no one on the host does
+  anything, and it is no boundary against the agent itself. See
+  [ops/checks_gate.rs](../../../src/ops/checks_gate.rs) (`lines_of`, `gate_lines`) and
+  [Confirmed checks list](agents.md#confirmed-checks-list).
 - **The owner token.** An owner command (`init`, `approve`, `audit`,
   and `pause`, `resume`, `stop` and `agent profile set` with `--agent`) never takes its token
   from the environment of an agent. See [ctx/mod.rs](../../../src/ctx/mod.rs)

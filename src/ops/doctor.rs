@@ -1091,6 +1091,31 @@ fn toolchain_standing(cd: &ConfigDir, cfg: &crate::config::BoardConfig) -> Optio
     }
 }
 
+/// The line `checks list` of `doctor --setup` (spec/agents#confirmed-checks-list): a fault when
+/// the checks list of AUTHORITY.md on the default branch is not the one that the operator of
+/// this host confirmed. `None`: nothing to say. It reads one local file and writes nothing.
+fn checks_standing(
+    cd: &ConfigDir,
+    initiative: &str,
+    a: &crate::authority::Authority,
+) -> Option<CheckVerdict> {
+    use super::checks_gate::{Standing, standing};
+    let dir = crate::base::shell::quote_if_needed(&cd.0.display().to_string());
+    match standing(cd, initiative, a) {
+        Standing::Clear => None,
+        Standing::Waiting => Some(fail(
+            "a changed checks list of AUTHORITY.md waits for the operator of this host: each run of a check is refused (checks-changed), and no check runs. The other work of the agent goes on",
+            format!(
+                "a person runs `crewboard agent trust-checks --agent-dir {dir} --initiative {initiative}`: it prints both lists and the confirm command (`... --list <id>`). If the new list is not right, the owner corrects the file: the next run of a check then passes"
+            ),
+        )),
+        Standing::NotConfirmed => Some(fail(
+            "the checks list of AUTHORITY.md on the default branch is not the list that the operator of this host confirmed: the next run of a check is refused (checks-changed), and no check runs",
+            "a person runs `crewboard check` as the agent in a checkout of the repo: the refusal prints both lists and the confirm command. If the new list is not right, the owner corrects the file",
+        )),
+    }
+}
+
 /// The agent config of the setup check. Without one the checks that need it are skipped.
 fn load_setup_agent(
     g: &Global,
@@ -1412,6 +1437,11 @@ fn check_board_side(
         ),
     };
     rep.push(file, v);
+    if let Some(a) = crate::ctx::load_authority_quiet(&ctx)
+        && let Some(v) = checks_standing(cd, &cfg.initiative, &a)
+    {
+        rep.push("checks list", v);
+    }
     if cd.has_headless_key().unwrap_or(false)
         && let Some(a) = crate::ctx::load_authority_quiet(&ctx)
         && let Some(w) = protected_paths_warning(true, &a)

@@ -130,9 +130,90 @@ shell there. A model that ignores its rules can run the confirm command, edit th
 any command itself. The check stops the silent path (a merged or pushed board file that runs on
 every host without a person), not an agent that attacks its own host. The branch rule stays the
 first defence. The `checks` of `AUTHORITY.md` (their command lines, `check_env` and the
-sandbox keys) are not part of this list: a changed check runs at the next `verify --run-check`,
-`done --run-check`, `check` or `tick` without a confirm
-([Checks that the tool runs](ci.md#checks-that-the-tool-runs)).
+sandbox keys) are not part of this list. They have a list of their own
+([Confirmed checks list](#confirmed-checks-list)).
+
+## Confirmed checks list
+
+`verify --run-check`, `done --run-check`, `tick` and `crewboard check` run the `checks` of
+`AUTHORITY.md` from the default branch on the host of the caller
+([Checks that the tool runs](ci.md#checks-that-the-tool-runs)). An account that can change the
+file there could run code on each of these hosts at the next run, also in a wake that nobody
+watches. The branch rule protects the file. This check is the second defence, on the host: a
+changed checks list is shown and does not run until the operator of the host confirms it. It is
+the same check as the [confirmed command list](#confirmed-command-list), with these differences.
+
+**The checks list.** One line for each thing of `AUTHORITY.md` that decides what a check runs
+on the host and how isolated it runs, in the order of the file:
+
+- `checks <name>: <command line>` for each item of `checks`. Each word is plain ASCII (the
+  escapes of the command list), and a word that is not a plain word is in single quotes, so two
+  different command lines never give the same line;
+- `check_isolation: none` or `check_isolation: sandbox`, always;
+- at the level `sandbox`: `check_network: true` or `check_network: false`, and one
+  `check_read: <path>` for each path. Without the sandbox these two keys change nothing, so
+  they are no lines;
+- `check_env: <NAME>` for each variable of the host that a check gets.
+
+`check_timeout` and `check_passes` are not in the list: they decide how long and how often the
+same commands run, not what runs and not what a command can reach. `protected_paths` is not in
+the list either: it decides who merges a change of a file, not what a check runs. A file without
+`checks` has the empty list, whatever the other keys say: no check runs.
+
+**The record.** The file `<agent dir>/<initiative>.checks.json` holds the confirmed list
+(`confirmed`) and the list of the last refused run (`pending`; with it `pending_against`, the
+confirmed list that it was compared with). It has the mode and the write rules of the toolchain
+record.
+
+**The check.** Each command that runs a check of `AUTHORITY.md` on the default branch compares
+the checks list of the file with the confirmed one, before it fetches a commit and before a
+check runs:
+
+| Case | What happens |
+| --- | --- |
+| The same list | The checks run as before. Nothing is printed. A `pending` list is dropped. |
+| No record | First use: the list is recorded and printed (in the output of `start`, else on standard error). An empty list is recorded without a text. |
+| Any other list | Refusal `checks-changed` (exit 2). No check runs, and nothing is written to the board. The refusal prints both lists, each on its own line (`-` a line that the new list lost, `+` a new line), and the confirm command as its last line. The new list is kept as `pending`. |
+
+Any difference is a change: a new check, a lost check, another word of a command line, another
+order, another isolation level (also a higher one), a first check after an empty list.
+`crewboard check --authority-file <file>` is not judged: the list is a local file that the
+caller names, and a headless config dir refuses that option.
+
+**First use.** `start` records the list when the agent dir has no record and `AUTHORITY.md` is
+on the default branch with a front matter. So the first `start` after an update records the
+list of that time, and a check that the file gets later is a change. `start` judges no changed
+list and is never refused for it. An agent dir has no local copy of `AUTHORITY.md`: a lost or
+damaged record is no record, and the next `start` or the next run records the list of then.
+
+**The confirm command.**
+`crewboard agent trust-checks --agent-dir <dir> --initiative <name> --list <id>` prints both
+lists and then makes the `pending` list the confirmed one. `<id>` is the first 12 hex
+characters of the SHA-256 of the lines of the list; the refusal prints the whole command. The
+command confirms that list only: when a later run was refused with another list, the command
+refuses with `checks-other-list`, confirms nothing and prints the list of now with its command.
+A command without `--list` is refused in the same way while a list waits, so it is also the
+command that shows the list that waits. With no `pending` list the command prints the confirmed
+list and changes nothing. It reads no token and no board. It is a command of the operator of
+the host, a person: the skill tells an agent to stop at `checks-changed` and never to run it.
+The two guardrails of `agent trust-toolchain` apply: a headless config dir refuses it
+(`headless-scope`), and so does the model of a scheduled wake (`checks-trust-in-wake`). So in
+the config dir of `tick` a person takes the line `headless = true` out of the agent config for
+the confirm and puts it back after it; `crewboard check` in that dir shows both lists before.
+
+**Scheduled wakes and `tick`.** A list that waits does not end a wake: the poll, the heartbeat
+and all work that runs no check go on. Only the run of a check is refused. `verify --run-check`,
+`done --run-check` and `check` in a wake refuse with `checks-changed`. `tick` leaves the ticket
+with one line that names the rule, writes nothing to the board, and
+goes on with its other tickets; the run does not count for the ticket, so the next `tick` after
+a confirm runs the checks. A corrected file brings the checks back without a person: the next
+run finds the confirmed list and drops the `pending` list. `doctor --setup` has the fault
+`checks list` while the list of the file is not the confirmed one.
+
+**The limit.** The limit of the confirmed command list applies: the record and the confirm
+command are on the agent host, where the agent has a shell. One more limit: a command that the
+operator confirmed runs code of the repo (`./check.sh`), and a merged pull request changes what
+it does without a change of the list. `protected_paths` is the defence for those files.
 
 ## Unattended dev agents keep working
 
