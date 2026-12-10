@@ -111,8 +111,9 @@ fn runtime_command(rt: Runtime, prompt: Option<String>) -> String {
     }
 }
 
-/// The lines after a good `start`. The first one introduces the command; the second is the bare
-/// command to paste (no prefix, nothing after it); the third is an optional hint.
+/// The lines after a good `start`: an optional hint, then the line that introduces the command,
+/// then the bare command to paste (no prefix, nothing after it). The command is the last line
+/// of the output, so a reader finds it at the end.
 pub(super) fn after_start_lines(p: &Plan, initiative: &str) -> [String; 3] {
     let dir = sq(&p.agent_dir.display().to_string());
     let wd = sq(&p.work_dir.display().to_string());
@@ -134,9 +135,9 @@ pub(super) fn after_start_lines(p: &Plan, initiative: &str) -> [String; 3] {
         )
     };
     [
+        hint,
         "next step: start the runtime in the work dir:".to_string(),
         command,
-        hint,
     ]
 }
 

@@ -15,7 +15,7 @@ const MIN_SECRET: usize = 8;
 pub(in crate::ops::agent) fn env_fix(m: &str, env: &Path) -> String {
     if m.contains("not found:") {
         format!(
-            "store the token of the agent account: crewboard agent token --initiative <initiative> (it writes {} with mode 600), or run this command with --token-stdin. Trial mode (one account): use the env file that holds the owner's token, the one you gave to `crewboard init --insecure-one-account`; do not run `agent token`",
+            "store the token of the agent account: crewboard agent token --initiative <initiative> (it writes {} with mode 600), or run this command with --token-stdin. Trial mode (one account): store the owner's token with `gh auth token | crewboard agent token --initiative <initiative> --insecure-one-account`, and give the same env file to `crewboard init --insecure-one-account`; `agent token` without that option refuses the owner's token",
             env.display()
         )
     } else if m.contains(" has mode ") {
