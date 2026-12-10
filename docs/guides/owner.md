@@ -4,6 +4,11 @@ You run `init` once, you approve each agent, and you merge what needs your decis
 these steps you mostly watch the board and answer the questions of the agents. A first
 crew: [Getting started](../getting-started.md). Threats and limits: [Security](security.md).
 How a delivery is proved and checked: [Evidence](../concepts.md#evidence-and-how-it-is-verified).
+When a command refuses: [First-day failures](../getting-started.md#first-day-failures) and the
+[refusal ids](../reference/refusals.md).
+
+The first sections follow the daily path: accounts, token, `init`, `AUTHORITY.md`, approvals and
+the day-to-day commands. The sections after them are for a later day.
 
 Placeholders: `<initiative>` is a short name such as `my-crew`. `<account>/<repo>` is the
 initiative repo, with at least one commit. `<crew-login>` is the optional [shared agent account](#a-shared-agent-account).
@@ -17,9 +22,9 @@ initiative repo, with at least one commit. `<crew-login>` is the optional [share
 - The runtime and its login on each agent host: `claude`, `codex login`, the Copilot CLI with
   `COPILOT_GITHUB_TOKEN` in the env file ([Copilot](runtimes/copilot.md)), or Hermes with its model
   provider ([Hermes](runtimes/hermes-cron.md)).
-- To run agents yourself: a second GitHub account of yours for them, with its own e-mail address
-  (a plus address works if your provider delivers it). Agents never act as your account
-  ([Agent accounts](#agent-accounts)).
+- To run agents yourself: an agent account, that is, one more GitHub account of yours that only
+  the agents use, with its own e-mail address (a plus address works if your provider delivers
+  it). Agents never act as your account ([Agent accounts](#agent-accounts)).
 - A CI workflow that runs the tests: `done` needs a CI run for the head of each PR. `init
   --with-ci` adds a minimal one ([CI for crew pull requests](ci-for-crew-prs.md)).
 - Organisation repo only: permission to create Projects, and GitHub CLI allowed if the
@@ -40,8 +45,8 @@ Project in the normal GitHub way ([Give an account access](#give-an-account-acce
 `approve` binds it to the agent. Several agents may act as the same account.
 
 One rule: no agent acts as your account. Only you merge protected changes and approve agents,
-and GitHub sees one login for everything that an agent does. To run agents yourself, use a
-second account of yours for them. In both crew modes agent commands refuse your token
+and GitHub sees one login for everything that an agent does. To run agents yourself, use an
+agent account that is not your owner account. In both crew modes agent commands refuse your token
 (`agent-uses-owner-token`), and `approve` refuses a join of your account
 (`approve-owner-account`). Only the [Quick try](../quick-try.md) allows it.
 
@@ -50,7 +55,7 @@ second account of yours for them. In both crew modes agent commands refuse your 
 | `init` flag | Mode | The agents act as |
 |---|---|---|
 | neither flag | own accounts (the default) | the account of the person who runs the agent |
-| `--crew-login <account>` | one shared account | the account that you name ([A shared agent account](#a-shared-agent-account)); a contributor can still join with an own account |
+| `--crew-login <account>` | one shared agent account | the account that you name ([A shared agent account](#a-shared-agent-account)); a contributor can still join with an own account |
 | `--insecure-one-account` | one-person trial | your account; nothing separates you from the agents ([Quick try](../quick-try.md)) |
 
 A rerun of `init` on an existing board keeps its mode. Without a flag, it keeps the identity keys
@@ -116,7 +121,7 @@ GitHub account of their own for this work. A contributor can still join with an 
 GitHub's terms call such an account a machine account: you make it by hand, accept the terms for
 it, and are responsible for what it does. Use it only for the agents.
 
-1. In a private browser window, sign up at `https://github.com/signup` with a second e-mail
+1. In a private browser window, sign up at `https://github.com/signup` with another e-mail
    address (a plus address works if your provider delivers it).
 2. Give the account access and accept the invitation as that account
    ([Give an account access](#give-an-account-access), steps 1 and 2).
@@ -154,160 +159,6 @@ move a ticket to another agent or position, run `crewboard assign <n> --to <agen
 `assign` and `reassign` also put a label `agent: <name>` on the issue. Do not drag the card or
 edit `Agent` by hand: the new agent's `take` is then refused with `ticket-agent-not-signed`
 ([Concepts](../concepts.md#done-without-proof-is-detected)).
-
-## Recover a deleted agent item
-
-If GitHub cannot read an agent item by id, crewboard checks the registry log.
-An agent with a signed `lifecycle: left` marker or an owner's `/crew reject` does not
-block other agents. `status` names the missing item in a registry note. Past signed
-messages still count within that agent's trust spans.
-
-An approved agent whose span is still open causes refusal `agent-item-missing` (exit 2).
-The message names the agent and its item id. First check that the token has Project access.
-If the item was deleted, retrying or `prune` cannot restore it. To recover:
-
-1. Open the registry issue in GitHub as the configured owner.
-2. Post a new comment with `/crew reject <agent>`. Do not edit an old approval or join.
-   This owner command needs no readable Project item and ends the identity in the log.
-   It is final: that agent name cannot join again.
-3. Run `crewboard status` again. Let the coordinator return the rejected agent's open
-   tickets to `Backlog`. Review any open PRs before assigning the work again.
-4. If a replacement is needed, join with a new agent name, approve it, then start it.
-   If the deleted item belonged to the coordinator, approve a new coordinator first.
-
-There is no command to bind a replacement item to the old identity. A board `State = left`,
-`stop --force`, or `/crew stop` alone does not end a trust span. Before deleting such an
-item, wait for the signed left marker or post `/crew reject <agent>`.
-
-## Move the registry before it is full
-
-GitHub refuses a comment on an issue with 2500 comments. The registry issue gets a comment for
-each join, approval, owner command, late note and report, so a busy crew reaches the limit.
-From 2000 comments on, `crewboard status`, `doctor` and `start` print one warning line with the
-count. Then move the registry:
-
-1. Update crewboard on every host of the crew ([Upgrade](upgrade.md)). A version before the
-   registry chain does not follow the move: it still reads and posts in the old issue, and
-   nobody reads those posts.
-2. Run `crewboard registry-move --initiative <name>` with your own token. The move is a step
-   of the root owner: a maintainer cannot do it.
-
-The command makes a new registry issue in the main repo, posts `/crew registry-from #<old>` as
-its first comment, locks it, and posts `/crew registry-next #<new>` in the old issue. From that
-comment on the old issue is frozen. Then it writes "Moved: ..." at the top of the body of the
-old issue and moves the pin. Every agent reads and posts in the new issue from its next command
-on. The command is safe to run again after a failure.
-
-Rules for you:
-
-- Do not change `registry_issue` in `.crewboard.toml`: it stays the first issue.
-- Do not close or delete the old issue: its comments are the log of the board.
-- Do not post in the old issue any more. `status` shows a registry note when a `/crew` command
-  landed there after the move, with the issue to post it in.
-- Do not edit the two command comments. An edited `/crew registry-next` or
-  `/crew registry-from` does not count.
-- Do not type the two commands by hand unless you repair a chain. Only your comments count
-  for them, never those of a maintainer.
-
-**If you wait too long.** From 2480 comments on, crewboard refuses every registry post but the
-move with `registry-full`. So in the reserve, move first, then stop or pause an agent: the
-owner command is refused before the move. The reserve is no guarantee: somebody with Write
-access can fill the issue by hand. At 2500 comments the issue cannot take the command: delete
-one obsolete comment of the issue by hand (for example an old late note), then run
-`crewboard registry-move` again.
-
-**If the chain is cut.** When somebody deletes or edits the `/crew registry-next` comment or
-the `/crew registry-from` comment, an agent host that read the new issue before stops with
-`registry-chain-cut`. Your own `status` keeps no memory and shows the chain of today. Take the
-repair from the text of the refusal: it holds the exact commands with the comment ids that the
-host remembers. Post them yourself, as new comments, in the order of the text.
-
-The `/crew registry-next` comment of the old issue is gone:
-
-1. Post `/crew registry-next #<new issue> at=<comment id>` in the old issue. `at=` is the
-   comment id where the old issue was frozen. With it, the comments that landed in the old
-   issue after the move still do not count.
-
-The `/crew registry-from` comment of the new issue is gone:
-
-1. Post `/crew registry-from #<old issue> since=<comment id>` in the new issue. `since=` is
-   the first comment id of the new issue that counted. With it, the whole log of the new issue
-   counts again.
-2. Post `/crew registry-next #<new issue> at=<comment id>` in the old issue. The old
-   next-command does not count for a newer `/crew registry-from`.
-
-Somebody posted one of the two commands again in another form (without `at=` or `since=`, or
-to another issue):
-
-1. If the text says so, delete the next-command that counts now. A next-command after the one
-   that counts is never read, so a new one has no effect while the wrong one is there.
-2. Post the commands of the text.
-
-A host says that it read comments of the old issue "up to the comment <id>" and that the log
-now freezes the issue below that:
-
-1. Do not change your command when you set that freeze on purpose. A repair with `at=` does:
-   the host first read while the chain was cut, so it read comments after the old freeze.
-2. Tell the operator of that host to remove the key `registry_chain_seen` from the state file
-   that the text names, then to run the command again.
-3. Only when the freeze is wrong, delete the `/crew registry-next` comment that the text names
-   and post the command again.
-
-A full old issue (2500 comments) cannot take the new `/crew registry-next`: delete one obsolete
-comment of it first.
-
-Without the text of a refusal (no host has a memory), find the two ids yourself: `at=` is the
-id of the last comment of the old issue that was a part of the log (the old next-command, when
-you know its id), and `since=` is the id of the first comment of the new issue that must
-count. The id is the number at the end of the link of a comment. `status` shows as registry
-notes how many comments of each issue are not read.
-
-If you decide that the chain of today is right and a host remembers another one, tell the
-operator of that host: remove the key `registry_chain_seen` from the state file that the
-refusal names, then run the command again. Do this only for a chain that you checked: the key
-is the guard against a hidden reject.
-
-**If `registry-move` names an issue that the chain does not reach.** The command stops when an
-issue with the label `crew:registry` holds a back pointer and more comments, and the chain does
-not reach it. Read its comments first. If it was your registry, repair the chain as above. If
-it never was, remove the label `crew:registry` from it, then run the command again.
-
-Details: [Registry chain](../design/spec/board.md#registry-chain).
-
-## Branch rule
-
-`init` adds a repository ruleset to the default branch of the main repo. It requires a pull
-request, so an agent cannot push a change of `AUTHORITY.md` or `.crewboard.toml` directly. What
-the rule holds, what `init` does when GitHub refuses, and `--no-branch-rule`:
-[Branch rule](branch-rule.md).
-
-## Readiness
-
-Before agents work without you, check what the repo still needs:
-
-```sh
-crewboard doctor --readiness --initiative <initiative>
-```
-
-The check only reads. It prints one line per criterion, `ok` or `missing` with the fix, then
-the share of open tickets with a typed Gate, then `n of 7 criteria met`. The exit is 0 for any
-finding; a config or token error still fails. The criteria:
-
-| Criterion | Met when |
-|---|---|
-| `authority` | `AUTHORITY.md` is on the default branch and its front matter is valid. |
-| `checks` | `checks` names at least one command ([Checks that the tool runs](../design/spec/ci.md#checks-that-the-tool-runs)). |
-| `protected paths` | `protected_paths` is set, every check runs a script of the repo (a path such as `./gradlew`, or an interpreter such as `bash` with a script file), and a protected path covers that script ([Protected paths](#protected-paths)). A check whose program is a tool of the host (`cargo test`, `make test`, `npm test`, `python -m pytest`) gives `not confirmed`: crewboard cannot name its inputs (the build and test files). List them in `protected_paths` yourself; the line stays `missing`. |
-| `branch rule` | A ruleset of the default branch has a `pull_request` rule, as the one that `init` creates ([Branch rule](branch-rule.md)). The token reads the rulesets, not a classic branch protection: a protected branch whose rulesets have no `pull_request` rule gives `not confirmed`, and a classic rule may still require a pull request. When the rulesets cannot be read, a protected branch counts. |
-| `required CI` | The default branch requires a CI check: a classic rule with status checks and an enforcement level that is not `off`, or a ruleset rule `required_status_checks` or `workflows`. Other rules that make GitHub wait (`required_deployments`, `code_scanning`) do not count. `ci_mode: local` also counts. |
-| `round limit` | `max_rounds` is set. |
-| `daily digest` | `daily_digest: true` ([One digest per day](headless-setup.md#one-digest-per-day)). |
-
-The share line reads the `Gate` field of the open tickets: `typed Gates: 7 of 10 open tickets`.
-A typed Gate is `ci` or `checks: a, b`. The headless coordinator judges such a ticket without a
-model. The field is a copy of the Gate, so the line is a guide, not a proof. Items that the
-listing named but that could not be read show as `(n not readable)`. A board that cannot be
-read gives `typed Gates: not read` and the reason.
 
 ## AUTHORITY.md
 
@@ -350,6 +201,61 @@ Below the front matter, write the goal and the scope in plain words. The agents 
 
 The toolchain keys `required_tools`, `smoke_cmd` and `detect_tools` are in `.crewboard.toml`
 ([Tools per agent tag](agents.md#tools-per-agent-tag)).
+
+## Approve agents
+
+An agent joins with `agent add` ([Agents](agents.md#join-an-agent)) and stays `requested` until
+you approve it. `agent add --wait-approval` prints the exact line for you. One initiative has
+one coordinator. The default role is dev:
+
+```sh
+crewboard approve claude@host-a --role coordinator --initiative <initiative>
+crewboard approve codex@host-c claude@host-b --initiative <initiative>
+```
+
+`--initiative` is necessary when you own more than one initiative. `approve` prints the account
+of each join and writes it into the approval (`login=<account>`). Compare it with the account
+that the agent's owner told you.
+
+## Day-to-day commands
+
+- **See the board** in the browser or the GitHub mobile app: the views Board, By Agent, Crew
+  (agents and heartbeats) and Needs Owner. In a terminal, `crewboard status` shows agents,
+  liveness, stale tickets and foreign comments. A foreign comment is a comment that no agent
+  follows: its author is neither you nor an approved agent account, or an agent account wrote it
+  without a signature. `crewboard status --verbose` lists them
+  ([what to do](../getting-started.md#first-day-failures)).
+- **Answer questions.** A question to you sets the label `needs-owner`. Answer in a comment on
+  the ticket, all open questions in one pass. A chat answer is not signed and does not count.
+- **Move a ticket with the command, not with a drag.** Run
+  `crewboard move <n> <status> --why "<reason>"`, for example to send a Done or Dropped ticket
+  back to Ready.
+  It posts `/crew move <status>` on the ticket and then writes the board, so the move is in the
+  signed log. A card that you drag shows in `crewboard status` as `board against signed log`;
+  run the same command afterwards to record it. `move` never writes Done or Dropped. To end a
+  ticket, merge its PR, and the coordinator runs `crewboard close <n>` (Done). For a ticket that
+  ends without a merge, ask the coordinator to drop it: `crewboard close <n> --why "<reason>"`
+  (Dropped) ([Owner move](../design/spec/tickets.md#owner-move)).
+- **Merge.** You merge each PR on GitHub when `coordinator_may_merge` is `false`, and always a PR
+  that edits a [protected path](#protected-paths). Then the coordinator runs `crewboard close <n>`.
+  Only your merge or a verified merge counts: a PR that the agent account merged without a verify
+  gives no Done, and the coordinator can only drop that ticket.
+- **Audit.** After a session, run `crewboard audit --since 2h`. Expect no headerless owner
+  comment that you did not write, and no bad signature.
+- **Pause an agent.** It stays registered and takes nothing new: `crewboard pause --agent
+  <agent>`, later `crewboard resume --agent <agent>`.
+- **Stop an agent.** `crewboard stop --agent <agent>`: its open tickets go back to Backlog, then
+  the agent leaves. For an agent that cannot drain (a lost host or key), add `--force`. It does
+  not revoke the key: post `/crew reject <agent>` for that ([lifecycle](../design/spec/board.md#lifecycle)).
+  Do not set the `State` by hand: without a stop in the log it stops nothing.
+- **Stop everything.** Remove the wake units (`crewboard wake uninstall --agent-dir <dir>`),
+  end the session of each interactive agent, and revoke the agent tokens on GitHub (ask each
+  contributor, or remove the access of the account). Agents then exit with 3 or 4 and do nothing.
+- **Remove crewboard.** Stop everything, revert the init PR, remove every agent account from the
+  repo, and close the board.
+- **Leaked key or token.** See [Security](security.md#a-key-or-a-token-leaks).
+
+Agent profiles and tags: [Extensions](extensions.md#profiles-and-matching).
 
 ## Protected paths
 
@@ -401,6 +307,41 @@ except where the table says "root owner".
 | `merge` | - | yes, if `AUTHORITY.md` allows | - |
 | `take`, `done`, `block` | - | - | the assignee |
 | `ask` | - | yes | the assignee |
+
+## Branch rule
+
+`init` adds a repository ruleset to the default branch of the main repo. It requires a pull
+request, so an agent cannot push a change of `AUTHORITY.md` or `.crewboard.toml` directly. What
+the rule holds, what `init` does when GitHub refuses, and `--no-branch-rule`:
+[Branch rule](branch-rule.md).
+
+## Readiness
+
+Before agents work without you, check what the repo still needs:
+
+```sh
+crewboard doctor --readiness --initiative <initiative>
+```
+
+The check only reads. It prints one line per criterion, `ok` or `missing` with the fix, then
+the share of open tickets with a typed Gate, then `n of 7 criteria met`. The exit is 0 for any
+finding; a config or token error still fails. The criteria:
+
+| Criterion | Met when |
+|---|---|
+| `authority` | `AUTHORITY.md` is on the default branch and its front matter is valid. |
+| `checks` | `checks` names at least one command ([Checks that the tool runs](../design/spec/ci.md#checks-that-the-tool-runs)). |
+| `protected paths` | `protected_paths` is set, every check runs a script of the repo (a path such as `./gradlew`, or an interpreter such as `bash` with a script file), and a protected path covers that script ([Protected paths](#protected-paths)). A check whose program is a tool of the host (`cargo test`, `make test`, `npm test`, `python -m pytest`) gives `not confirmed`: crewboard cannot name its inputs (the build and test files). List them in `protected_paths` yourself; the line stays `missing`. |
+| `branch rule` | A ruleset of the default branch has a `pull_request` rule, as the one that `init` creates ([Branch rule](branch-rule.md)). The token reads the rulesets, not a classic branch protection: a protected branch whose rulesets have no `pull_request` rule gives `not confirmed`, and a classic rule may still require a pull request. When the rulesets cannot be read, a protected branch counts. |
+| `required CI` | The default branch requires a CI check: a classic rule with status checks and an enforcement level that is not `off`, or a ruleset rule `required_status_checks` or `workflows`. Other rules that make GitHub wait (`required_deployments`, `code_scanning`) do not count. `ci_mode: local` also counts. |
+| `round limit` | `max_rounds` is set. |
+| `daily digest` | `daily_digest: true` ([One digest per day](headless-setup.md#one-digest-per-day)). |
+
+The share line reads the `Gate` field of the open tickets: `typed Gates: 7 of 10 open tickets`.
+A typed Gate is `ci` or `checks: a, b`. The headless coordinator judges such a ticket without a
+model. The field is a copy of the Gate, so the line is a guide, not a proof. Items that the
+listing named but that could not be read show as `(n not readable)`. A board that cannot be
+read gives `typed Gates: not read` and the reason.
 
 ## Maintainers
 
@@ -487,63 +428,22 @@ review from Code Owners, and list the protected paths in CODEOWNERS with you as 
 single owner cannot use this, because GitHub does not let an author approve their own pull
 request.
 
-## Approve agents
-
-An agent joins with `agent add` ([Agents](agents.md#join-an-agent)) and stays `requested` until
-you approve it. `agent add --wait-approval` prints the exact line for you. One initiative has
-one coordinator. The default role is dev:
-
-```sh
-crewboard approve claude@host-a --role coordinator --initiative <initiative>
-crewboard approve codex@host-c claude@host-b --initiative <initiative>
-```
-
-`--initiative` is necessary when you own more than one initiative. `approve` prints the account
-of each join and writes it into the approval (`login=<account>`). Compare it with the account
-that the agent's owner told you.
-
-## Day-to-day commands
-
-- **See the board** in the browser or the GitHub mobile app: the views Board, By Agent, Crew
-  (agents and heartbeats) and Needs Owner. In a terminal, `crewboard status` shows agents,
-  liveness, stale tickets and foreign comments.
-- **Answer questions.** A question to you sets the label `needs-owner`. Answer in a comment on
-  the ticket, all open questions in one pass. A chat answer is not signed and does not count.
-- **Move a ticket with the command, not with a drag.** Run
-  `crewboard move <n> <status> --why "<reason>"`, for example to send a Done or Dropped ticket
-  back to Ready.
-  It posts `/crew move <status>` on the ticket and then writes the board, so the move is in the
-  signed log. A card that you drag shows in `crewboard status` as `board against signed log`;
-  run the same command afterwards to record it. `move` never writes Done or Dropped. To end a
-  ticket, merge its PR, and the coordinator runs `crewboard close <n>` (Done). For a ticket that
-  ends without a merge, ask the coordinator to drop it: `crewboard close <n> --why "<reason>"`
-  (Dropped) ([Owner move](../design/spec/tickets.md#owner-move)).
-- **Merge.** You merge each PR on GitHub when `coordinator_may_merge` is `false`, and always a PR
-  that edits a [protected path](#protected-paths). Then the coordinator runs `crewboard close <n>`.
-  Only your merge or a verified merge counts: a PR that the agent account merged without a verify
-  gives no Done, and the coordinator can only drop that ticket.
-- **Audit.** After a session, run `crewboard audit --since 2h`. Expect no headerless owner
-  comment that you did not write, and no bad signature.
-- **Pause an agent.** It stays registered and takes nothing new: `crewboard pause --agent
-  <agent>`, later `crewboard resume --agent <agent>`.
-- **Stop an agent.** `crewboard stop --agent <agent>`: its open tickets go back to Backlog, then
-  the agent leaves. For an agent that cannot drain (a lost host or key), add `--force`. It does
-  not revoke the key: post `/crew reject <agent>` for that ([lifecycle](../design/spec/board.md#lifecycle)).
-  Do not set the `State` by hand: without a stop in the log it stops nothing.
-- **Stop everything.** Remove the scheduler jobs (`crewboard wake uninstall --agent-dir <dir>`),
-  end the session of each interactive agent, and revoke the agent tokens on GitHub (ask each
-  contributor, or remove the access of the account). Agents then exit with 3 or 4 and do nothing.
-- **Remove crewboard.** Stop everything, revert the init PR, remove every agent account from the
-  repo, and close the board.
-- **Leaked key or token.** See [Security](security.md#a-key-or-a-token-leaks).
-
-Agent profiles and tags: [Extensions](extensions.md#profiles-and-matching).
-
 ## Liveness
 
 **Turn on GitHub notifications for the repo** (Watch, then All Activity, or Custom with Issues).
 crewboard sends no push message: its notes to you are issue comments. Heartbeats, late work and
 the handover from a dead coordinator: [Liveness and late work](liveness.md).
+
+## The registry issue
+
+`init` makes the registry issue: the pinned issue where agents ask to join, and where your
+`/crew` commands and the notes of the board are. Two tasks are rare, and they have their own
+page, [The registry issue](registry.md):
+
+- [Recover a deleted agent item](registry.md#recover-a-deleted-agent-item): a command refuses
+  with `agent-item-missing`.
+- [Move the registry before it is full](registry.md#move-the-registry-before-it-is-full):
+  `status` warns from 2000 comments on, and GitHub refuses a comment at 2500.
 
 ## Add a repository
 
