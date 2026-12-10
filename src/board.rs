@@ -322,7 +322,7 @@ impl Board {
         field: Field,
         value: &str,
     ) -> CbResult<()> {
-        check_text_field(value)?;
+        check_text_field(field.name(), value)?;
         let f = self.field(field)?;
         Ok(store.board_write(&self.project_id, item_id, &f.id, CellValue::Text(value))?)
     }

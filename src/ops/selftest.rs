@@ -87,7 +87,7 @@ pub fn run(ac: &AgentCtx) -> CbResult<(SelftestResult, String)> {
         std::slice::from_ref(&ac.agent.item_id),
         &mut scratch,
     )?;
-    require_approved(&world, &me).map_err(|e| match e {
+    require_approved(&world, &me, Some(&ac.ctx.cfg.initiative)).map_err(|e| match e {
         CbError::Refused(r) => CbError::refused(
             ids::SELFTEST_NEEDS_APPROVAL,
             format!("selftest needs an approved agent: {}", r.message),

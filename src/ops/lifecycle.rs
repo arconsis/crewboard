@@ -467,6 +467,18 @@ pub fn apply_owner_commands(
 }
 
 /// `crewboard pause|resume|stop --agent <name>` with the owner's token: post the owner command.
+/// The text of `agent-not-approved`: what the state is, and for an agent that waits for its
+/// approval the command of the owner. Pure.
+fn not_approved_text(name: &str, rejected: bool, initiative: &str) -> String {
+    if rejected {
+        format!("{name} is not an approved agent: the owner rejected it")
+    } else {
+        format!(
+            "{name} is not an approved agent; the owner runs: crewboard approve {name} --initiative {initiative}"
+        )
+    }
+}
+
 pub fn run_owner(g: &Global, verb: Verb, agent: &str) -> CbResult<String> {
     let name = crate::protocol::names::AgentName::parse(agent)?;
     let cfg = resolve_board_config(g)?;
@@ -483,7 +495,7 @@ pub fn run_owner(g: &Global, verb: Verb, agent: &str) -> CbResult<String> {
     if !entry.approved() {
         return Err(CbError::refused(
             ids::AGENT_NOT_APPROVED,
-            format!("{name} is not an approved agent"),
+            not_approved_text(name.as_str(), entry.rejected, &ctx.cfg.initiative),
         ));
     }
     let text = format!("/crew {} {name}", verb.word());
@@ -497,6 +509,19 @@ pub fn run_owner(g: &Global, verb: Verb, agent: &str) -> CbResult<String> {
 mod tests {
     use super::*;
     use crate::comments::tests::comment;
+
+    #[test]
+    fn an_agent_that_waits_for_its_approval_gets_the_command_of_the_owner() {
+        assert_eq!(
+            not_approved_text("claude@a", false, "demo"),
+            "claude@a is not an approved agent; the owner runs: crewboard approve claude@a --initiative demo"
+        );
+        // a rejected name is final: no approve command
+        assert_eq!(
+            not_approved_text("claude@a", true, "demo"),
+            "claude@a is not an approved agent: the owner rejected it"
+        );
+    }
 
     fn cmds(texts: &[(u64, &str)]) -> Vec<(u64, OwnerCommand)> {
         let cs: Vec<Comment> = texts

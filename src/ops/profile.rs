@@ -304,7 +304,7 @@ fn apply(
 pub fn set_own(ac: &AgentCtx, change: &Change) -> CbResult<String> {
     let me = ac.name.to_string();
     let world = load_world_cached(ac)?;
-    let trusted = require_approved(&world, &me)?;
+    let trusted = require_approved(&world, &me, Some(&ac.ctx.cfg.initiative))?;
     let who = judge_target(Actor::Agent(trusted.role), &me, Some(&me))?;
     let item = world.items.get(&ac.agent.item_id).ok_or_else(|| {
         CbError::config(format!("agent item {} is not readable", ac.agent.item_id))
