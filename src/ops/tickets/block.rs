@@ -2,8 +2,8 @@
 
 use super::in_progress::write_idle_when_free;
 use super::{
-    Loaded, check_status_unchanged, facts, load_signed, load_world_cached, me_of,
-    needs_owner_lines, post, remember, set_select_status, to_agent, unread_guard,
+    Loaded, after_post, check_status_unchanged, facts, load_signed, load_world_cached, me_of,
+    needs_owner_lines, post_checked, remember, set_select_status, to_agent, unread_guard,
 };
 use crate::base::ids;
 use crate::error::{CbError, CbResult};
@@ -15,6 +15,10 @@ use crate::rules::Role;
 use crate::rules::status::{Status, ask_moves_to, check_ask, check_status_transition};
 use crate::services::ticket_loader::load_ticket;
 use crate::ticket::{Sender, VMsg, answer_after_block, blocked_by_owner_question};
+
+/// The end of the text when only the idle write failed after the post.
+const DOING_NOT_WRITTEN: &str =
+    "The ticket is Blocked; only the field Doing of the agent item is not written";
 
 /// `block <issue> --why ...` (dev).
 pub fn block(ac: &AgentCtx, issue_arg: &str, reason: &str, anyway: bool) -> CbResult<String> {
@@ -37,7 +41,7 @@ pub fn block(ac: &AgentCtx, issue_arg: &str, reason: &str, anyway: bool) -> CbRe
     check_status_transition(Some(from), Status::Blocked, me.actor, &tr)?;
     // A ticket that was moved since it was read gets no message.
     check_status_unchanged(ac, &t.item_id, &t.key(), from, None)?;
-    let posted = post(
+    let posted = post_checked(
         ac,
         &t,
         To::Coordinator,
@@ -45,8 +49,15 @@ pub fn block(ac: &AgentCtx, issue_arg: &str, reason: &str, anyway: bool) -> CbRe
         Re::None,
         &crate::unread::with_override(reason.trim(), unread_line.as_deref()),
     )?;
-    set_select_status(ac, &t.item_id, Status::Blocked)?;
-    write_idle_when_free(ac, &world, &t)?;
+    // From here on the message is posted. A later failure says so, and how to finish.
+    set_select_status(ac, &t.item_id, Status::Blocked).map_err(|e| {
+        after_post(
+            e,
+            &posted,
+            "The ticket is not Blocked. To finish, run the same `crewboard block` command again",
+        )
+    })?;
+    write_idle_when_free(ac, &world, &t).map_err(|e| after_post(e, &posted, DOING_NOT_WRITTEN))?;
     remember(ac, &t, Status::Blocked, t.agent());
     Ok(format!(
         "{} blocked; message {} ({})\n{unread_note}",
@@ -167,7 +178,7 @@ pub fn unblock(
             ),
         ));
     }
-    let posted = post(
+    let posted = post_checked(
         ac,
         &t,
         to_agent(&assignee)?,
@@ -226,7 +237,7 @@ pub fn ask(ac: &AgentCtx, issue_arg: &str, question: &str, anyway: bool) -> CbRe
     if moves_to.is_some() {
         check_status_unchanged(ac, &t.item_id, &t.key(), from, None)?;
     }
-    let posted = post(ac, &t, To::Owner, Kind::Question, Re::None, &body)?;
+    let posted = post_checked(ac, &t, To::Owner, Kind::Question, Re::None, &body)?;
     let mut out = format!(
         "{} question {} ({}); label needs-owner\n",
         t.key(),
@@ -237,8 +248,19 @@ pub fn ask(ac: &AgentCtx, issue_arg: &str, question: &str, anyway: bool) -> CbRe
     // Status or idle write below must not leave an open question without it.
     let label = needs_owner_lines(ac, &t.repo, t.issue, true);
     if let Some(to) = moves_to {
-        set_select_status(ac, &t.item_id, to)?;
-        write_idle_when_free(ac, &world, &t)?;
+        // The question is posted and has its label. A later failure says so, and how to finish.
+        set_select_status(ac, &t.item_id, to).map_err(|e| {
+            after_post(
+                e,
+                &posted,
+                &format!(
+                    "The question to the owner stands, but the ticket is not {}. To finish, run the same `crewboard ask` command again (it posts the question again)",
+                    to.name()
+                ),
+            )
+        })?;
+        write_idle_when_free(ac, &world, &t)
+            .map_err(|e| after_post(e, &posted, DOING_NOT_WRITTEN))?;
         remember(ac, &t, to, t.agent());
         out.push_str(&format!("Status {}\n", to.name()));
     }

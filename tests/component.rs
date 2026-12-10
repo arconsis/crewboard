@@ -124,6 +124,8 @@ mod fake_owner_route;
 mod fake_owner_wait;
 #[path = "component/fake_paths_ignored.rs"]
 mod fake_paths_ignored;
+#[path = "component/fake_post_faults.rs"]
+mod fake_post_faults;
 #[path = "component/fake_pr_already_merged.rs"]
 mod fake_pr_already_merged;
 #[path = "component/fake_protected_paths.rs"]
