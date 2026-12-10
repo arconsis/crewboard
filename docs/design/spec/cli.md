@@ -136,7 +136,10 @@ that `status` marks already.
 |---|---|
 | `agent-late`, `agent-dead` | The liveness of an approved agent that runs is `late` or `dead`. |
 | `agent-untrusted` | An agent is approved but not trusted (`UNTRUSTED` in the text output). |
+| `agent-version-too-old` | The last `join` or `start` of a running agent ran a crewboard below `min_version` (its fact `crewboard:<version>`). The line names the update of its host. That agent gets no late or dead line: no command of it passes until its host has the update, so a restart alone does not help. |
+| `agent-toolchain-unreachable` | The note `toolchain unreachable` of a running agent. |
 | `trust-problem` | A `trust problem` line. |
+| `agent-options-near-limit` | The warning of the `Agent` field near the option limit ([Option limit](board.md#option-limit)). |
 | `registry-foreign-comments` | Foreign comments in a registry issue of the chain. Foreign comments on tickets do not count: `status` counts them, and anyone may comment on a ticket of a public repo. |
 | `owner-answers-overdue` | The line `Owner answers overdue`. |
 | `registry-near-limit` | The warning of a registry issue near the comment limit. |
@@ -148,13 +151,20 @@ code (3 or 4) and prints no line on standard output. `status --json` always has 
 (a list of `kind` and `text`); `--json --check` prints the same JSON and sets the exit code.
 `--check` does not go with `--queue`, `--verbose` or `--agents`.
 
-An agent that left as the log says (its signed `lifecycle: left` marker, and the State `left`)
-is no problem, although `status` shows it as `UNTRUSTED` with a `trust problem` line: `audit`
-has no finding for it either. A left agent whose State was set back is a problem.
+Exit 2 has two causes, and standard error tells them apart. `refused
+[rule=status-check-failed]` means that the read worked and that standard output lists the
+problems. Any other rule id means that a rule refused the read itself (for example
+`registry-chain-cut`): standard output is empty, and the crew was not judged.
 
-Not in the check, because the task of the check is the liveness and the trust of the crew:
-security events, a board Status that the signed log does not support, a PR merged without a
-verify, and late work of a ticket. `status` and `audit` show them.
+An agent that left as the log says (its signed `lifecycle: left` marker, and the State `left`
+or no readable item any more) is no problem, although `status` shows it as `UNTRUSTED` with a
+`trust problem` line: `audit` has no finding for it either. A left agent whose State was set
+back is a problem.
+
+Not in the check: security events, items that the item listing misses (the listing is
+eventually consistent), the note that `owner_wait_days` could not be read, a board Status that
+the signed log does not support, a PR merged without a verify, the warnings about Ready
+tickets, and late work of a ticket. `status` and `audit` show them.
 
 ## `status`: the PR of a ticket
 

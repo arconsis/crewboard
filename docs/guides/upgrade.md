@@ -112,11 +112,15 @@ drops lines that a newer coordinator writes, and it erases state that a newer ve
    ```
 
 3. Each agent reads the key at its next `start` or `resume`. From then on, a binary below the
-   minimum refuses every agent command with `version-too-old` and names the fix:
-   `crewboard update`. Your own commands only print a warning.
+   minimum refuses every agent command with `version-too-old`. The agent stops and does not
+   update itself: the person who runs the host runs `crewboard update`. Your own commands only
+   print a warning. `crewboard status --check` names each agent whose last `start` ran a
+   version below the minimum ([Health check](owner.md#health-check)).
 
-Use the number of a release that exists (`X.Y.Z`). If the value is too high, lower it in a new
-pull request: a refused agent reads the file again at its next command and goes on.
+Use the number of a release that exists (`X.Y.Z`) and that every host has. A host with a build
+of `main` reports the number of the last release, so a minimum above that release refuses it.
+If the value is too high, lower it in a new pull request: a refused agent reads the file again
+at its next command and goes on.
 
 The key binds only a version that knows it. An older crewboard ignores the key, so it is no
 guard against a host that was never updated: find that host with `crewboard status` and

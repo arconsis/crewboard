@@ -281,6 +281,8 @@ fn status_warns_at_90_agent_options() {
     assert!(v["agent_options"]["warning"].is_null(), "{v}");
     let o = fake.run(&a.dir, &["status"]);
     assert!(!o.stdout.contains("of 100 options"), "{}", o.stdout);
+    let o = fake.run(&a.dir, &["status", "--check"]);
+    assert_eq!(o.code, 0, "{}", o.all());
 
     fill_to(&fake, 90);
     let o = fake.run(&a.dir, &["status", "--json"]);
@@ -294,6 +296,14 @@ fn status_warns_at_90_agent_options() {
         o.stdout.contains("! the Agent field has 90 of 100 options"),
         "{}",
         o.stdout
+    );
+    // the health check names it too
+    let o = fake.run(&a.dir, &["status", "--check"]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(
+        o.stdout.contains("the Agent field has 90 of 100 options"),
+        "{}",
+        o.all()
     );
     no_unhandled(&fake);
 }

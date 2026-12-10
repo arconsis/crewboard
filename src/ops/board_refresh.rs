@@ -108,7 +108,8 @@ pub fn refresh(ac: &AgentCtx) -> CbResult<Refresh> {
             let text = apply(ac, repo, &f, &|login| {
                 super::join::user_id_of(ac.ctx.client(), login)
             })?;
-            // the copy has the new minimum now, so every later command refuses without a read
+            // the copy has the new minimum now: every later command is judged by it, and a
+            // refused one reads the file once more (`ctx::agent_min_version`)
             f.cfg.require_version()?;
             Ok(Refresh {
                 text,

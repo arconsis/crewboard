@@ -4,8 +4,9 @@
 /// The version of this binary.
 pub const BINARY: &str = env!("CARGO_PKG_VERSION");
 
-/// What a host with a binary below `min_version` does.
-pub const TOO_OLD_FIX: &str = "run `crewboard update` on this host";
+/// What happens on a host with a binary below `min_version`. An agent never updates crewboard
+/// (rule 7 of the skill), so the text names the person.
+pub const TOO_OLD_FIX: &str = "the person who runs this host runs `crewboard update`; an agent stops here and does not update itself";
 
 /// `X.Y.Z` with an optional `-pre` suffix (and a leading `v`) as numbers. A pre-release sorts
 /// before the release of the same number.
@@ -69,7 +70,7 @@ mod tests {
         );
         // by number, not by text
         assert!(too_old("0.9.0", Some("0.10.0")).is_some());
-        // a build of `main` is below the release that it leads to
+        // a version with a suffix is below its release (no build of this repo has one today)
         assert!(too_old("0.26.0-dev", Some("0.26.0")).is_some());
         // control: the same version, a newer one, and a board without the key
         assert_eq!(too_old("0.26.0", Some("0.26.0")), None);

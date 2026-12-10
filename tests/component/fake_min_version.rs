@@ -11,6 +11,8 @@ use crewboard::rules::Role;
 const FILE: &str = ".crewboard.toml";
 const RULE: &str = "version-too-old";
 const BINARY: &str = env!("CARGO_PKG_VERSION");
+/// The fix names the person: an agent never updates crewboard itself.
+const FIX: &str = "Fix: the person who runs this host runs `crewboard update`; an agent stops here and does not update itself";
 
 /// The board file with a minimum (`None`: without the key).
 fn board(min: Option<&str>) -> String {
@@ -57,7 +59,7 @@ fn every_agent_command_of_a_binary_below_the_minimum_is_refused_and_writes_nothi
         (&c, vec!["assign", "2", "--to", "hermes@fake-b"]),
     ] {
         let o = run_refused(&fake, who, &args, RULE);
-        for part in [BINARY, "999.0.0", "min_version", "crewboard update"] {
+        for part in [BINARY, "999.0.0", "min_version", FIX] {
             assert!(o.stderr.contains(part), "{part} for {args:?}: {}", o.all());
         }
     }
@@ -174,7 +176,7 @@ fn an_owner_command_warns_once_and_goes_on_and_the_local_commands_always_work() 
     )
     .unwrap();
     let warning = format!(
-        "warning: crewboard {BINARY} is older than 999.0.0, the min_version of {FILE}. Fix: run `crewboard update` on this host"
+        "warning: crewboard {BINARY} is older than 999.0.0, the min_version of {FILE}. {FIX}"
     );
     let o = fake.run(owner.path(), &["status"]);
     assert_eq!(o.code, 0, "{}", o.all());
@@ -244,7 +246,7 @@ fn doctor_setup_has_one_line_for_the_version() {
     assert_eq!(
         l,
         format!(
-            "FAIL  crewboard version: crewboard {BINARY} is older than 999.0.0, the min_version of {FILE}. Fix: run `crewboard update` on this host"
+            "FAIL  crewboard version: crewboard {BINARY} is older than 999.0.0, the min_version of {FILE}. {FIX}"
         )
     );
     assert_eq!(o.code, 2, "{}", o.all());

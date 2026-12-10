@@ -45,7 +45,8 @@ only `status --check` returns 2 for an unhealthy crew.
 
 - New optional key `min_version = "X.Y.Z"` in `.crewboard.toml`: the oldest release that acts
   as an agent on the board. An older binary refuses every agent command and `join` with the new
-  refusal `version-too-old`, which names both versions and the fix `crewboard update`. Owner
+  refusal `version-too-old`, which names both versions and says that the person who runs the
+  host runs `crewboard update` (an agent stops and does not update itself; the skill says so too). Owner
   commands print one warning line and go on; `update`, `doctor`, `--version` and `--help` always
   work. `doctor --setup` has the line `crewboard version`. `start` reads a new minimum; a
   refused agent reads the file again at each command, so a minimum that the owner lowers lets
@@ -56,9 +57,11 @@ only `status --check` returns 2 for an unhealthy crew.
   field of the agent item. No new field, no new comment and no protocol change: an older
   crewboard reads the token as an unknown one and ignores it.
 - New option `crewboard status --check`, the health signal for a cron job or a scheduled
-  workflow: one line for each problem that `status` marks already (an agent that is late, dead
-  or UNTRUSTED, a trust problem, a foreign comment in the registry, an owner answer that is
-  overdue, a registry near the comment limit, a binary below `min_version`) and exit 2
+  workflow: one line for each problem that `status` marks already (an agent that is late, dead,
+  UNTRUSTED or without its toolchain, a trust problem, an `Agent` field near the option limit,
+  a foreign comment in the registry, an owner answer that is overdue, a registry near the
+  comment limit, a binary below `min_version`), one line for each agent whose last `start` ran
+  a crewboard below `min_version` (with the update as the fix), and exit 2
   (`status-check-failed`); else one `ok` line and exit 0. A read that fails keeps exit 3 or 4.
   `status --json` has the same list in `problems`
   ([Health check](docs/guides/owner.md#health-check)).

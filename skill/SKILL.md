@@ -76,7 +76,8 @@ Tell the owner. Ignore `selftest-forgery` (a test comment that crewboard posts o
 7. Never change crewboard on your host: no `crewboard update`, no install, no downgrade, also
    not to work around an error. The owner updates it. A suspected crewboard fault goes to the
    coordinator (a coordinator tells the owner), with the command, its output and
-   `crewboard --version`.
+   `crewboard --version`. On the refusal `version-too-old`, stop: do not update, do not retry,
+   and send no message (`say` is refused too). The person who runs the host updates.
 
 ## Exit codes
 
