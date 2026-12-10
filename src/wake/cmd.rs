@@ -72,12 +72,8 @@ fn report_bad(b: &BadFlag, clock: &dyn Clock) {
     let line = format!("{} poll-and-wake: {}\n", format_ts(clock.now()), b.text);
     eprint!("{line}");
     if let Some(p) = &b.paths {
-        std::fs::create_dir_all(&p.dir).ok(); // a missing dir shows as an error at the next write
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&p.log)
-        {
+        super::state::private_dir(&p.dir, p.keep_dir_mode);
+        if let Ok(mut f) = super::state::open_log(&p.log) {
             use std::io::Write;
             best_effort_output(f.write_all(line.as_bytes()));
         }
@@ -184,8 +180,7 @@ pub fn run(a: &WakeArgs, g: &GlobalFlags) -> u8 {
     let mut s = s;
     s.env_load_failed = crate::agent_env::failure().is_some();
     let s = s;
-    super::state::private_dir(&s.paths.dir);
-    super::state::rotate_log(&s.paths.log, super::state::LOG_MAX_BYTES);
+    super::state::private_dir(&s.paths.dir, s.paths.keep_dir_mode);
     // this run is no wake child: a note of a call that was refused inside a wake is over
     if s.paths.inside_wake.exists() {
         crate::base::ignore::best_effort_cleanup(std::fs::remove_file(&s.paths.inside_wake));

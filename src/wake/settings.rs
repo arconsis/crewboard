@@ -477,7 +477,10 @@ pub fn resolve(
     let wake_cmd = nonempty(a.wake_cmd.as_deref())
         .map(str::to_string)
         .or_else(|| crate::seam::value(env("CREWBOARD_WAKE_CMD").filter(|v| !v.is_empty())));
-    let paths = Paths::new(dir, named.lock_dir.clone(), named.log.clone());
+    let mut paths = Paths::new(dir, named.lock_dir.clone(), named.log.clone());
+    // the parent of `--lock-dir` is no dir that the user named as a state dir
+    paths.keep_dir_mode = named.state_dir.is_none() && named.lock_dir.is_some();
+    let paths = paths;
     // the events file of a dev agent is in the state dir
     let events_file = nonempty_path(a.events_file.as_ref()).map(wake_job::abs);
     let default_events = paths.dir.join("events.txt");

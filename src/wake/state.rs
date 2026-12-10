@@ -161,6 +161,9 @@ pub struct Paths {
     /// The board writes of the running model wake of a dev agent, one line each
     /// (spec/agents#write-cap-per-wake). Emptied before each model starts.
     pub wake_writes: PathBuf,
+    /// The dir is only the parent of `--lock-dir`: the user did not name it as a state dir (it
+    /// can be a home dir or `/tmp`). A missing one is made, an existing one is never changed.
+    pub keep_dir_mode: bool,
 }
 
 impl Paths {
@@ -186,6 +189,7 @@ impl Paths {
             inside_wake: dir.join("inside-wake"),
             wake_writes: dir.join(crate::ctx::WAKE_WRITES_FILE),
             dir,
+            keep_dir_mode: false,
         }
     }
 }
@@ -215,20 +219,28 @@ pub fn read_coord_wakes(p: &Path) -> Option<super::policy::CoordWakes> {
     super::policy::CoordWakes::parse(&read_text(p)?)
 }
 
-/// A log over this size is rotated at the start of a run: 10 MB.
+/// A log over this size is rotated when a run has the wake lock: 10 MB.
 pub const LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Make the state dir, for the user only (mode 0700 on Unix). The dir holds the log with the
-/// output of the model, the events and the judgment list. A dir that exists with access for
-/// the group or for others is tightened; a dir of another user stays as it is (the change fails,
-/// and the next write shows the error). A missing dir shows as an error at the next write.
-pub fn private_dir(dir: &Path) {
+/// output of the model, the events and the judgment list. A missing dir is made with that mode.
+/// A dir that exists with access for the group or for others is tightened, but only when it is
+/// the default state dir or `--state-dir` names it: with `keep_existing` (the dir is only the
+/// parent of `--lock-dir`, [`Paths::keep_dir_mode`]) an existing dir is never changed. A dir of
+/// another user stays as it is (the change fails). A missing dir shows as an error at the next
+/// write.
+pub fn private_dir(dir: &Path, keep_existing: bool) {
+    if dir.is_dir() {
+        if !keep_existing {
+            tighten(dir, 0o700);
+        }
+        return;
+    }
     let mut b = std::fs::DirBuilder::new();
     b.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
     b.create(dir).ok(); // a missing dir shows as an error at the next write
-    tighten(dir, 0o700);
 }
 
 /// Take the access of the group and of others from `path`, when it has some. Best effort.
@@ -254,8 +266,9 @@ pub fn rotated_log(log: &Path) -> PathBuf {
 }
 
 /// Rotate a log that is over `max` bytes: it becomes `<log>.1` (an older `<log>.1` is replaced),
-/// and the next write starts a new file. Called once at the start of a run. A wake command that
-/// still holds the old file open goes on writing to `<log>.1`. Returns true after a rotation.
+/// and the next write starts a new file. Called once per run, under the wake lock: two starts at
+/// the same time cannot rename a new small log over `<log>.1`. A wake command that still holds
+/// the old file open goes on writing to `<log>.1`. Returns true after a rotation.
 pub fn rotate_log(log: &Path, max: u64) -> bool {
     match std::fs::metadata(log) {
         Ok(m) if m.is_file() && m.len() > max => std::fs::rename(log, rotated_log(log)).is_ok(),
@@ -263,16 +276,30 @@ pub fn rotate_log(log: &Path, max: u64) -> bool {
     }
 }
 
-/// Open the log to append, for the user only: a new file gets mode 0600 (Unix), and a file that
-/// exists with access for the group or for others is tightened. Every writer of the log opens it
-/// here: the run, the wake command (its standard output and standard error) and the events hook.
+/// Open the log to append, for the user only: a new file gets mode 0600 (Unix), and a regular
+/// file that exists with access for the group or for others is tightened. The mode is read and
+/// set on the open handle, never on the path: `--log /dev/null` or a pipe keeps its mode, and
+/// nothing can swap the path between the open and the change. Every writer of the log opens it
+/// here: the run, the wake command (its standard output and standard error), the events hook
+/// and the report of a bad flag.
 pub fn open_log(log: &Path) -> std::io::Result<std::fs::File> {
     let mut o = std::fs::OpenOptions::new();
     o.create(true).append(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
     let f = o.open(log)?;
-    tighten(log, 0o600);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(m) = f.metadata()
+            && m.is_file()
+            && m.permissions().mode() & 0o077 != 0
+        {
+            // a file of another user cannot be changed: it stays, and the write goes on
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .ok();
+        }
+    }
     Ok(f)
 }
 
@@ -337,7 +364,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         // new: the dir (with its parents) and the log
         let dir = d.path().join("agents").join("demo-dev");
-        private_dir(&dir);
+        private_dir(&dir, false);
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&d.path().join("agents")), 0o700);
         let log = dir.join("wake.log");
@@ -346,7 +373,7 @@ mod tests {
         // open ones of an older release are tightened at the next open, and the text stays
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644)).unwrap();
-        private_dir(&dir);
+        private_dir(&dir, false);
         open_log(&log).unwrap().write_all(b"two\n").unwrap();
         assert_eq!((mode(&dir), mode(&log)), (0o700, 0o600));
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "one\ntwo\n");
@@ -355,6 +382,48 @@ mod tests {
         let other = dir.join("other.log");
         Log::with_err(other.clone(), &clock, Box::new(Vec::new())).line("x");
         assert_eq!(mode(&other), 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_parent_of_a_lock_dir_is_made_private_but_an_existing_one_is_never_changed() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        // it exists (a home dir, /tmp): its mode stays
+        let home = d.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).unwrap();
+        private_dir(&home, true);
+        assert_eq!(mode(&home), 0o755);
+        // it is missing: it is made for the user only
+        let new = d.path().join("new");
+        private_dir(&new, true);
+        assert_eq!(mode(&new), 0o700);
+        // control: the same dir as a state dir is tightened
+        private_dir(&home, false);
+        assert_eq!(mode(&home), 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_that_is_no_regular_file_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        // the mode is changed on the open handle of a regular file only: a device stays
+        let before = mode(Path::new("/dev/null"));
+        open_log(Path::new("/dev/null"))
+            .unwrap()
+            .write_all(b"x")
+            .unwrap();
+        assert_eq!(mode(Path::new("/dev/null")), before);
+        // a link to a regular file: the file is tightened (the handle), the text stays
+        let d = tempfile::tempdir().unwrap();
+        let (file, link) = (d.path().join("real.log"), d.path().join("wake.log"));
+        std::fs::write(&file, "one\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        open_log(&link).unwrap().write_all(b"two\n").unwrap();
+        assert_eq!(mode(&file), 0o600);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\ntwo\n");
     }
 
     #[test]

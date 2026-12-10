@@ -99,6 +99,8 @@ impl Flow<'_, '_> {
 
     /// What the run does while it holds the lock.
     fn under_lock(&mut self, reason: Reason) -> u8 {
+        // under the lock: two starts at the same time cannot both rename the log
+        state::rotate_log(&self.s.paths.log, state::LOG_MAX_BYTES);
         if let Some(code) = self.signalled() {
             return code;
         }
