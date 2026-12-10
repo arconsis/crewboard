@@ -82,6 +82,7 @@ nav:
       - Quick try: quick-try.md
       - Concepts: concepts.md
       - Example session: example-session.md
+      - Example session (0.26): example-session-0.26.md
       - Getting started: getting-started.md
   - Guides:
       - Install: guides/install.md

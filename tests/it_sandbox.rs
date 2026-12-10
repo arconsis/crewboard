@@ -2333,6 +2333,344 @@ fn it_done_judges_commit_statuses_both_ways() {
     );
 }
 
+/// The commands of one ticket as a person would type them, with what they printed. The test
+/// of the whole line fills it; the file of `CREWBOARD_IT_TRANSCRIPT` gets the text when the
+/// variable is set. Only the arguments and the output of each command go in: the config dir
+/// option is left out, and the paths of this host and its name are replaced.
+struct Transcript {
+    file: Option<PathBuf>,
+    text: String,
+}
+
+impl Transcript {
+    fn new() -> Self {
+        let file = std::env::var("CREWBOARD_IT_TRANSCRIPT")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(PathBuf::from);
+        Transcript {
+            file,
+            text: format!("# transcript of {}\n", crewboard::clock::now_ts()),
+        }
+    }
+
+    /// A line about a step that is no crewboard command (the script made a branch or a status).
+    fn note(&mut self, text: &str) {
+        self.text.push_str(&format!("\n# {text}\n"));
+    }
+
+    /// Run `crewboard <args>` as `who` in the directory `cwd`, and record it.
+    fn run(&mut self, who: &str, cfg_dir: &Path, cwd: &Path, args: &[&str]) -> Out {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_crewboard"));
+        cmd.env_remove("CREWBOARD_WAKE");
+        cmd.current_dir(cwd);
+        cmd.arg("--config-dir").arg(cfg_dir).args(args);
+        let o = cmd.output().expect("run crewboard");
+        let out = Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&o.stderr).to_string(),
+        };
+        self.text
+            .push_str(&format!("\n# {who}\n$ crewboard {}\n", shell_words(args)));
+        for part in [&out.stdout, &out.stderr] {
+            if !part.is_empty() {
+                self.text.push_str(part);
+                if !part.ends_with('\n') {
+                    self.text.push('\n');
+                }
+            }
+        }
+        if out.code != 0 {
+            self.text.push_str(&format!("[exit {}]\n", out.code));
+        }
+        out
+    }
+}
+
+impl Drop for Transcript {
+    fn drop(&mut self) {
+        let Some(file) = &self.file else { return };
+        let home = std::env::var("HOME").unwrap_or_default();
+        let text = scrub_transcript(
+            &self.text,
+            &[
+                (&root().to_string_lossy(), "<dir>"),
+                (&home, "~"),
+                (&host_name(), "<host>"),
+            ],
+        );
+        match text {
+            Ok(t) => {
+                if let Err(e) = std::fs::write(file, t) {
+                    eprintln!("transcript not written to {}: {e}", file.display());
+                }
+            }
+            Err(why) => eprintln!("transcript not written: {why}"),
+        }
+    }
+}
+
+/// The arguments as one shell line: an argument with a space or a shell character is quoted.
+fn shell_words(args: &[&str]) -> String {
+    args.iter()
+        .map(|a| {
+            let plain = !a.is_empty()
+                && a.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_./:@#=,+".contains(c));
+            if plain {
+                (*a).to_string()
+            } else {
+                format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\""))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The transcript text without the given strings of this host (each replaced by its mark; an
+/// empty string is skipped). A text that still looks like a token or a private key is not
+/// returned at all.
+fn scrub_transcript(text: &str, replace: &[(&str, &str)]) -> Result<String, String> {
+    let mut t = text.to_string();
+    for (from, to) in replace {
+        if from.len() >= 3 {
+            t = t.replace(from, to);
+        }
+    }
+    for mark in [
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "PRIVATE KEY",
+    ] {
+        if t.contains(mark) {
+            return Err(format!("the text has '{mark}', which looks like a secret"));
+        }
+    }
+    Ok(t)
+}
+
+#[test]
+fn transcript_text_has_no_host_path_and_no_secret() {
+    assert_eq!(
+        shell_words(&["ticket", "new", "--title", "IT whole line", "--gate-ci"]),
+        "ticket new --title \"IT whole line\" --gate-ci"
+    );
+    assert_eq!(shell_words(&["say", "a \"b\""]), "say \"a \\\"b\\\"\"");
+    let t = scrub_transcript(
+        "error: /home/x/target/tmp/crewboard-it/c/agent.toml on mac-7\n",
+        &[
+            ("/home/x/target/tmp/crewboard-it", "<dir>"),
+            ("/home/x", "~"),
+            ("mac-7", "<host>"),
+            ("", "never"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(t, "error: <dir>/c/agent.toml on <host>\n");
+    // control: a text with a token mark or a key is refused, not written
+    for bad in [
+        "token gho_abc",
+        "github_pat_1",
+        "-----BEGIN OPENSSH PRIVATE KEY-----",
+    ] {
+        assert!(scrub_transcript(bad, &[]).is_err(), "{bad}");
+    }
+}
+
+/// The signed messages of a ticket as (sender, kind), in comment order, from the hidden header
+/// of each comment.
+fn signed_kinds(c: &Cleanup, issue: u64) -> Vec<(String, String)> {
+    let comments = feed::issue_comments(
+        &c.client,
+        &REPO,
+        issue,
+        None,
+        &crewboard::feed::Named::logins_only(vec![owner_login().to_string()]),
+    )
+    .unwrap()
+    .0;
+    comments
+        .iter()
+        .filter_map(|x| {
+            let head = x.body.lines().next()?.strip_prefix("<!-- crew v=1 ")?;
+            let word = |key: &str| {
+                head.split_whitespace()
+                    .find_map(|w| w.strip_prefix(key))
+                    .map(str::to_string)
+            };
+            Some((word("from=")?, word("kind=")?))
+        })
+        .collect()
+}
+
+/// The whole line on one ticket, with `merge`: ticket with the Gate `ci`, assign, take, pull
+/// request, done, verify, merge. The CI of the head is a commit status that the test sets, as in
+/// `it_done_judges_commit_statuses_both_ways`. The sandbox `AUTHORITY.md` must let the
+/// coordinator merge (CONTRIBUTING.md, Test tiers). The merged pull request stays in the sandbox
+/// repo: one small file under `crew-it/` per run.
+#[test]
+#[ignore = "needs CREWBOARD_IT=1 and a sandbox board"]
+fn it_a_ticket_goes_from_new_to_merged_and_merge_needs_a_passed_verify() {
+    let _g = it!();
+    setup_coordinator();
+    let (c_dir, b_dir) = (dir("c"), dir("b"));
+    drain("b");
+    let mut c = Cleanup::new();
+    let mut tr = Transcript::new();
+    let work = root().join("line");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(
+        work.join("ticket.md"),
+        "Goal: add one text file under crew-it/.\nScope: that one file. No other path changes.\n",
+    )
+    .unwrap();
+    let (coordinator, dev) = (
+        format!("coordinator {}", c_name()),
+        format!("dev {}", b_name()),
+    );
+
+    // 1. the coordinator makes the ticket with the typed Gate and assigns it
+    let o = tr.run(
+        &coordinator,
+        &c_dir,
+        &work,
+        &[
+            "ticket",
+            "new",
+            "--title",
+            "IT whole line",
+            "--body-file",
+            "ticket.md",
+            "--gate-ci",
+        ],
+    );
+    expect_ok(&o, "ticket new");
+    let t: u64 = o
+        .stdout
+        .split(&format!("{REPO}#"))
+        .nth(1)
+        .and_then(|x| x.split(' ').next())
+        .and_then(|x| x.parse().ok())
+        .unwrap_or_else(|| panic!("no issue number in: {}", o.stdout));
+    c.issues.push((REPO.to_string(), t));
+    let item = item_of(&mut c, &o);
+    let ts = t.to_string();
+    assert_eq!(field_of(&item, Field::Gate).as_deref(), Some("ci"));
+    let o = tr.run(
+        &coordinator,
+        &c_dir,
+        &work,
+        &["assign", &ts, "--to", b_name()],
+    );
+    expect_ok(&o, "assign");
+
+    // 2. the dev takes it, delivers a pull request and writes done
+    expect_ok(&tr.run(&dev, &b_dir, &work, &["take", &ts]), "take");
+    let (pr, pr_n, sha, branch) = make_pr(&mut c, t, b_name());
+    c.client
+        .post(
+            &format!("repos/{REPO}/statuses/{sha}"),
+            &json!({"state": "success", "context": "it/ci", "description": "integration test"}),
+        )
+        .unwrap();
+    tr.note(&format!(
+        "the script, as the dev: branch {branch} with one commit ({sha}), pull request {pr} (\"Closes #{t}\"), and the commit status it/ci = success on that commit (it stands for a CI run)"
+    ));
+    let o = tr.run(
+        &dev,
+        &b_dir,
+        &work,
+        &["done", &ts, "--pr", &pr, "--sha", &sha],
+    );
+    expect_ok(&o, "done");
+    assert_eq!(field_of(&item, Field::Status).as_deref(), Some("Review"));
+
+    // 3. control: a head that no verify passed is not merged
+    let o = tr.run(&coordinator, &c_dir, &work, &["merge", &ts]);
+    assert_eq!(o.code, 2, "{}{}", o.stdout, o.stderr);
+    assert!(o.stderr.contains("merge-verify-required"), "{}", o.stderr);
+    let pull = |c: &Cleanup| {
+        c.client
+            .get(&format!("repos/{REPO}/pulls/{pr_n}"))
+            .unwrap()
+            .body
+    };
+    let p = pull(&c);
+    assert_eq!((&p["state"], &p["merged"]), (&json!("open"), &json!(false)));
+    assert_eq!(
+        field_of(&item, Field::Status).as_deref(),
+        Some("Review"),
+        "a refusal changes nothing"
+    );
+
+    // 4. verify, then merge
+    let o = tr.run(&coordinator, &c_dir, &work, &["verify", &ts]);
+    expect_ok(&o, "verify");
+    assert!(o.stdout.contains("verify PASS"), "{}", o.stdout);
+    let o = tr.run(&coordinator, &c_dir, &work, &["merge", &ts]);
+    expect_ok(&o, "merge");
+    assert!(
+        o.stdout.contains(&format!("merged at head {sha} (squash)")),
+        "{}",
+        o.stdout
+    );
+    assert!(
+        o.stdout.contains(&format!("branch {branch} deleted")),
+        "{}",
+        o.stdout
+    );
+
+    // 5. GitHub and the board agree with what `merge` printed
+    let p = pull(&c);
+    assert_eq!(p["merged"], true, "{p}");
+    assert_eq!(
+        p["head"]["sha"],
+        sha.as_str(),
+        "merged at the verified head"
+    );
+    let merge_commit = p["merge_commit_sha"].as_str().unwrap_or("").to_string();
+    assert!(
+        !merge_commit.is_empty() && o.stdout.contains(&merge_commit),
+        "the merge commit {merge_commit} is the one that merge named: {}",
+        o.stdout
+    );
+    assert!(
+        c.client
+            .get(&format!("repos/{REPO}/git/ref/heads/{branch}"))
+            .is_err(),
+        "the branch is gone"
+    );
+    assert_eq!(field_of(&item, Field::Status).as_deref(), Some("Done"));
+    // the signed record: the refused merge wrote nothing
+    let (cn, bn) = (c_name(), b_name());
+    let want: Vec<(String, String)> = [
+        (cn, "info"),
+        (cn, "request"),
+        (bn, "ack"),
+        (bn, "done"),
+        (cn, "report"),
+        (cn, "info"),
+    ]
+    .iter()
+    .map(|(who, kind)| ((*who).to_string(), (*kind).to_string()))
+    .collect();
+    assert_eq!(signed_kinds(&c, t), want);
+
+    // the thread as the dev reads it, for the transcript
+    let o = tr.run(&dev, &b_dir, &work, &["mine", &ts]);
+    expect_ok(&o, "mine <n>");
+    assert!(
+        o.stdout.contains("Merged by the coordinator"),
+        "{}",
+        o.stdout
+    );
+}
+
 #[test]
 #[ignore = "needs CREWBOARD_IT=1 and a sandbox board"]
 fn it_mine_lists_owned_work_and_take_say_refresh_a_due_heartbeat_only() {

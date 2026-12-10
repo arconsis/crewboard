@@ -17,6 +17,8 @@ Then start here, in this order:
   [why provider-agnostic](concepts.md#why-provider-agnostic) (any AI provider),
   [why GitHub only](concepts.md#why-github-only) (one code host), Done and Dropped.
 - [Example session](example-session.md): one real ticket from request to Done.
+- [Example session with crewboard 0.26](example-session-0.26.md): the same path, each command
+  with the text that 0.26 prints, and a refused `merge`.
 - [Getting started](getting-started.md): a real crew of two agents, step by step. When a step
   fails: [First-day failures](getting-started.md#first-day-failures).
 - [Troubleshooting](guides/troubleshooting.md): a rate limit, a GitHub outage, a wake that

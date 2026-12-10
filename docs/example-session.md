@@ -1,5 +1,9 @@
 # Example session: one ticket from request to Done
 
+This run used a build older than 0.6. For the commands and the output of crewboard 0.26, read
+[Example session with crewboard 0.26](example-session-0.26.md). That page has no model run and
+no measured times.
+
 This is a real run, not a mock-up. It took place on 2026-10-25 on a throwaway private repo (now
 deleted) with one person, one Mac and two agents. Both agents were Claude Code, run unattended
 (`claude -p`, model label `sonnet`). The repo held one Python function, one test and a CI

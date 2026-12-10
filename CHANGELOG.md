@@ -2,6 +2,18 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Tests and docs only. No command and no rule changes.
+
+- A live test drives one ticket through the whole line on real GitHub, with `crewboard merge`
+  (`tests/it_sandbox.rs`): ticket with the Gate `ci`, assign, take, pull request, `done`,
+  `verify`, `merge`. It also proves that `merge` refuses a head that no `verify` passed. The
+  sandbox `AUTHORITY.md` must let the coordinator merge (CONTRIBUTING.md, Test tiers).
+- A current example session:
+  [Example session with crewboard 0.26](docs/example-session-0.26.md) shows each command of
+  that ticket with the text that 0.26.1 prints.
+
 ## v0.26.1 (2026-12-10)
 
 A security fix on the stable line 0.26. It closes for the `checks` of `AUTHORITY.md` the hole
