@@ -146,6 +146,10 @@ Use the lowest tier that can prove your change.
    comments", make a new registry issue in repo 1 (label `crew:registry`, the same title, locked),
    close the full one, and put the new number in the `.crewboard.toml` of repo 1 and in
    `CREWBOARD_IT_REGISTRY`.
+
+   The test of the registry chain (`it_registry_move_...`) makes and moves a registry issue of
+   its own, so each run of this test leaves two closed issues in repo 1 (without the label
+   `crew:registry` and without a pin).
 3. **Shell tests.** `scripts/tests/test-install-release.sh` tests the release installer
    (`install.sh`) with fakes. It runs on macOS bash 3.2, so use no `declare -A` and no `mapfile`.
    The commands of the binary (`monitor`, `wake`, `hook`, `lock`, `repeat`, the agent commands)

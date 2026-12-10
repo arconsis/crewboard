@@ -2531,3 +2531,623 @@ fn it_a_stale_coordinator_gets_one_owner_alert_that_wakes_nobody() {
         let _ = run_env(d, &["stop"], env);
     }
 }
+
+// ---------------------------------------------------------------------------------------
+// Registry chain (spec/board#registry-chain). A move of the registry of the sandbox in every
+// run would make its chain longer for ever. So the test makes a registry issue of its own,
+// with a config directory of its own that names it as `registry_issue`, and moves that one.
+// The board, the repos and the owner are the ones of the sandbox.
+
+/// The hidden test variable of the registry limits (`warn,reserve,full`). The binary of a test
+/// build reads it. `registry-move` does nothing below `warn`, and the registry of the test has
+/// a few comments only.
+const LIMITS_ENV: &str = "CREWBOARD_TEST_REGISTRY_LIMITS";
+
+/// The first words of the body of the first issue of a test chain.
+const CHAIN_MARK: &str = "Live test of the registry chain";
+
+/// The label of a registry issue.
+const REGISTRY_LABEL: &str = "crew:registry";
+
+/// The test chain of one run. `clean` puts the sandbox back; the drop calls it on every path.
+struct ChainRun {
+    client: Client,
+    /// The board config text that names `first` as the registry issue.
+    cfg_text: String,
+    /// The config dir of the owner for this chain.
+    owner: PathBuf,
+    first: u64,
+    /// The issue that the move made, when the test knows it.
+    next: Option<u64>,
+    /// (name, item id) of the agent of this chain.
+    agent: Option<(String, String)>,
+    cleaned: bool,
+}
+
+impl ChainRun {
+    /// A context of the owner with the config of this chain.
+    fn ctx(&self) -> Result<Ctx, String> {
+        let cfg = BoardConfig::parse(&self.cfg_text).map_err(|e| e.to_string())?;
+        let backend = Backend::agent().map_err(|e| e.to_string())?;
+        Ctx::load(backend, cfg, ConfigDir(self.owner.clone())).map_err(|e| e.to_string())
+    }
+
+    /// The comments of one issue of the chain.
+    fn comments(&self, issue: u64) -> Vec<crewboard::comments::Comment> {
+        chain_comments(&self.client, issue).unwrap_or_else(|e| panic!("comments of #{issue}: {e}"))
+    }
+
+    /// The open issues with the registry label that are later than `first` and that belong to
+    /// this chain: an issue whose first comment is the back pointer to `first`, and an issue
+    /// with the registry title and no comment that is not the first issue of another run (a
+    /// move that stopped before the back pointer).
+    fn later_issues(&self) -> Result<Vec<u64>, String> {
+        let list = self
+            .client
+            .get(&format!(
+                "repos/{REPO}/issues?labels={REGISTRY_LABEL}&state=open&per_page=100"
+            ))
+            .map_err(|e| e.to_string())?;
+        let pointer = format!("/crew registry-from #{}", self.first);
+        let mut out = Vec::new();
+        for i in list.body.as_array().ok_or("the issue list is no array")? {
+            let n = i["number"].as_u64().unwrap_or(0);
+            if n <= self.first {
+                continue;
+            }
+            let comments = chain_comments(&self.client, n)?;
+            let ours = match comments.first() {
+                Some(c) => c.body.trim() == pointer,
+                None => {
+                    i["title"] == chain_title()
+                        && !i["body"].as_str().unwrap_or("").starts_with(CHAIN_MARK)
+                }
+            };
+            if ours {
+                out.push(n);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Retire the agent of this chain as the owner does: State `left` on its item. Its `Agent`
+    /// option is the one of a standing agent of the suite and stays.
+    fn retire_agent(&self) -> Result<(), String> {
+        let Some((name, item)) = &self.agent else {
+            return Ok(());
+        };
+        let ctx = self.ctx()?;
+        let item = ItemId::from(item.as_str());
+        let state = ctx
+            .board
+            .read_item(ctx.client(), &item)
+            .map_err(|e| e.to_string())?
+            .get(Field::State)
+            .map(str::to_string);
+        if state.as_deref() != Some("left") {
+            ctx.board
+                .write_state(ctx.client(), &item, State::Left)
+                .map_err(|e| format!("State left of {name}: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// Unpin `issue` if it is pinned, then close it and take the registry label off: a closed
+    /// issue with the label would be read by every later `registry-move` in this repo.
+    fn retire_issue(&self, issue: u64) -> Result<(), String> {
+        let unpinned = pinned_issues(&self.client).and_then(|pins| {
+            let Some((_, node)) = pins.into_iter().find(|(n, _)| *n == issue) else {
+                return Ok(());
+            };
+            self.client
+                .graphql(
+                    "mutation($i:ID!){unpinIssue(input:{issueId:$i}){issue{number}}}",
+                    json!({"i": node}),
+                )
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        });
+        // the close runs also after an unpin that failed
+        let closed = self
+            .client
+            .send(
+                "PATCH",
+                &format!("repos/{REPO}/issues/{issue}"),
+                Some(&json!({"state": "closed", "labels": []})),
+            )
+            .map(|_| ())
+            .map_err(|e| format!("close #{issue}: {e}"));
+        unpinned.map_err(|e| format!("unpin #{issue}: {e}"))?;
+        closed
+    }
+
+    /// Put the sandbox back. Returns what failed; each step runs whatever the others did.
+    fn clean(&mut self) -> Vec<String> {
+        self.cleaned = true;
+        let mut failed = Vec::new();
+        if let Err(e) = self.retire_agent() {
+            failed.push(e);
+        }
+        let mut issues: Vec<u64> = self.next.into_iter().collect();
+        match self.later_issues() {
+            Ok(more) => issues.extend(more),
+            Err(e) => failed.push(format!("the later issues of #{}: {e}", self.first)),
+        }
+        issues.push(self.first);
+        issues.sort_unstable();
+        issues.dedup();
+        for n in issues {
+            if let Err(e) = self.retire_issue(n) {
+                failed.push(e);
+            }
+        }
+        failed
+    }
+}
+
+impl Drop for ChainRun {
+    fn drop(&mut self) {
+        if !self.cleaned {
+            for e in self.clean() {
+                eprintln!("warning: the cleanup of the registry chain test: {e}");
+            }
+        }
+    }
+}
+
+/// The title of every registry issue of the sandbox initiative.
+fn chain_title() -> &'static str {
+    "Crew registry - sandbox"
+}
+
+fn chain_comments(
+    client: &Client,
+    issue: u64,
+) -> Result<Vec<crewboard::comments::Comment>, String> {
+    feed::issue_comments(
+        client,
+        &REPO,
+        issue,
+        None,
+        &crewboard::feed::Named::logins_only(vec![owner_login().to_string()]),
+    )
+    .map(|r| r.0)
+    .map_err(|e| e.to_string())
+}
+
+/// The pinned issues of repo 1: (number, node id).
+fn pinned_issues(client: &Client) -> Result<Vec<(u64, String)>, String> {
+    let (o, n) = REPO.split_once('/').ok_or("repo 1 is not owner/name")?;
+    let d = client
+        .graphql(
+            "query($o:String!,$n:String!){repository(owner:$o,name:$n){pinnedIssues(first:5){nodes{issue{number id}}}}}",
+            json!({"o": o, "n": n}),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(d.pointer("/repository/pinnedIssues/nodes")
+        .and_then(Value::as_array)
+        .ok_or("no pinnedIssues in the answer")?
+        .iter()
+        .filter_map(|p| {
+            Some((
+                p.pointer("/issue/number")?.as_u64()?,
+                p.pointer("/issue/id")?.as_str()?.to_string(),
+            ))
+        })
+        .collect())
+}
+
+fn pinned_numbers(client: &Client) -> Vec<u64> {
+    let mut v: Vec<u64> = pinned_issues(client)
+        .expect("pinned issues")
+        .into_iter()
+        .map(|p| p.0)
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+/// The chain memory of the agent in the config dir `d` (the state key `registry_chain_seen`).
+fn chain_memory(d: &Path) -> Value {
+    let state = std::fs::read_dir(d.join("state"))
+        .expect("state dir of the agent")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| p.extension().is_some_and(|x| x == "json"))
+        .expect("the state file of the agent");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(state).unwrap()).unwrap();
+    v["registry_chain_seen"].clone()
+}
+
+/// `poll --json` in `d`; exit 0 (events) and exit 1 (quiet) are both a read that passed.
+fn poll_passes(d: &Path, what: &str) -> Value {
+    let o = run(d, &["poll", "--json"]);
+    assert!(
+        o.code == 0 || o.code == 1,
+        "{what}: exit {}\nstdout:\n{}\nstderr:\n{}",
+        o.code,
+        o.stdout,
+        o.stderr
+    );
+    serde_json::from_str(o.stdout.lines().last().unwrap_or("")).unwrap_or(Value::Null)
+}
+
+fn issue_json(client: &Client, n: u64) -> Value {
+    client
+        .get(&format!("repos/{REPO}/issues/{n}"))
+        .unwrap_or_else(|e| panic!("issue #{n}: {e}"))
+        .body
+}
+
+/// Make the first issue of a test chain as `init` makes a registry issue (label, title,
+/// locked), and the config dir of the owner that names it. Returns the chain and the body of
+/// the issue.
+fn chain_start(client: &Client) -> (ChainRun, String) {
+    let nonce = crewboard::clock::now_epoch();
+    let body = format!(
+        "{CHAIN_MARK} (tests/it_sandbox.rs, run {nonce}). The test closes this issue at its end."
+    );
+    let r = client
+        .post(
+            &format!("repos/{REPO}/issues"),
+            &json!({"title": chain_title(), "body": body, "labels": [REGISTRY_LABEL]}),
+        )
+        .unwrap();
+    let first = r.body["number"]
+        .as_u64()
+        .expect("number of the first issue");
+    let chain = ChainRun {
+        client: new_client().unwrap(),
+        cfg_text: board_config(
+            &Sandbox {
+                registry: first,
+                ..sandbox().clone()
+            },
+            owner_login(),
+        ),
+        owner: root().join(format!("mv-owner-{nonce}")),
+        first,
+        next: None,
+        agent: None,
+        cleaned: false,
+    };
+    client
+        .send(
+            "PUT",
+            &format!("repos/{REPO}/issues/{first}/lock"),
+            Some(&json!({})),
+        )
+        .unwrap();
+    std::fs::create_dir_all(&chain.owner).unwrap();
+    std::fs::write(chain.owner.join("sandbox.board.toml"), &chain.cfg_text).unwrap();
+    (chain, body)
+}
+
+/// A command of the owner of the test chain.
+fn chain_owner(chain: &ChainRun, args: &[&str], env: &[(&str, &str)]) -> Out {
+    let mut v = args.to_vec();
+    v.extend(["--initiative", "sandbox"]);
+    run_env(&chain.owner, &v, env)
+}
+
+/// An agent joins the registry of the test chain and the owner approves it. Returns its config
+/// dir and its name.
+///
+/// The name is the one of standing agent A, with a key and an item of its own: the `Agent`
+/// option of that name is there, so this approval adds no option. The registry of the sandbox
+/// does not know the agents of this chain, and no later `approve` of the suite could prune an
+/// option of them. The agent does not `start`: `start` compares the board file of repo 1, which
+/// names the registry of the sandbox, and refuses another registry issue
+/// (`board-identity-changed`).
+fn chain_agent(chain: &mut ChainRun) -> (PathBuf, String) {
+    let x = a_name().to_string();
+    let x_dir = root().join(format!("mv-x-{}", chain.first));
+    std::fs::create_dir_all(&x_dir).unwrap();
+    let bf = x_dir.join("initiative-file.cfg");
+    std::fs::write(&bf, &chain.cfg_text).unwrap();
+    let o = run(
+        &x_dir,
+        &[
+            "join",
+            "--agent",
+            &x,
+            "--runtime",
+            "claude",
+            "--model",
+            "it",
+            "--initiative-file",
+            bf.to_str().unwrap(),
+        ],
+    );
+    if let Ok(ac) = AgentCtx::load(&Global {
+        config_dir: Some(x_dir.clone()),
+        ..Global::default()
+    }) {
+        chain.agent = Some((x.clone(), ac.agent.item_id.to_string()));
+    }
+    expect_ok(&o, "join in the test registry");
+    assert!(
+        chain.agent.is_some(),
+        "the agent has no item after the join"
+    );
+    let o = chain_owner(chain, &["approve", &x], &[]);
+    expect_ok(&o, "approve in the test registry");
+    assert!(
+        o.stdout.contains("Agent option exists already"),
+        "the approval must add no option: {}",
+        o.stdout
+    );
+    let first = chain.first;
+    let before = chain.comments(first);
+    assert!(
+        before.len() >= 2 && before.iter().any(|c| c.body.contains(&x)),
+        "the join and the approval are comments of #{first}: {:?}",
+        before.iter().map(|c| &c.body).collect::<Vec<_>>()
+    );
+    (x_dir, x)
+}
+
+/// What the move made, for the later checks.
+struct Moved {
+    next: u64,
+    /// The comment id of the back pointer in the next issue.
+    pointer: u64,
+    /// The comment id of the next-command in the first issue.
+    command: u64,
+    /// The comment count of the first issue after the move.
+    in_first: usize,
+    /// The first line of the body of the first issue after the move.
+    line: String,
+    /// The pinned issues after the move.
+    pins: Vec<u64>,
+}
+
+/// Run `registry-move` and check on GitHub what it made. `k` is the comment count of the first
+/// issue before the move, `first_body` its body, `pins_before` the pinned issues.
+fn chain_move(
+    chain: &mut ChainRun,
+    env: &[(&str, &str)],
+    k: usize,
+    first_body: &str,
+    pins_before: &[u64],
+) -> Moved {
+    let first = chain.first;
+    let o = chain_owner(chain, &["registry-move"], env);
+    chain.next = o
+        .stdout
+        .split("next registry issue #")
+        .nth(1)
+        .and_then(|r| r.split(':').next())
+        .and_then(|n| n.parse().ok());
+    expect_ok(&o, "registry-move");
+    let next = chain
+        .next
+        .expect("the number of the next issue in the output");
+    assert!(next > first, "{}", o.stdout);
+    let may_pin = pins_before.len() < 3;
+    for line in [
+        format!("next registry issue #{next}: created"),
+        format!("back pointer posted in #{next}: /crew registry-from #{first}"),
+        "registry lock: locked".to_string(),
+        format!("owner command posted: /crew registry-next #{next}"),
+        format!("old registry body: says that #{first} moved to #{next}"),
+        if may_pin {
+            "registry pin: pinned".to_string()
+        } else {
+            "registry pin: NOT pinned".to_string()
+        },
+        format!("the registry moved from {REPO}#{first} to {REPO}#{next}"),
+    ] {
+        assert!(
+            o.stdout.contains(&line),
+            "`{line}` missing in:\n{}",
+            o.stdout
+        );
+    }
+    assert!(
+        !o.stdout.contains(&format!("#{first} unpinned")),
+        "the first issue had no pin: {}",
+        o.stdout
+    );
+    // GitHub has the next issue: label, same title, locked, and its one comment is the back
+    // pointer of the owner
+    let i = issue_json(&chain.client, next);
+    assert_eq!(i["title"], chain_title(), "{i}");
+    assert_eq!(i["state"], "open", "{i}");
+    assert_eq!(i["locked"], true, "{i}");
+    assert!(
+        i["labels"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|x| x["name"] == REGISTRY_LABEL)),
+        "{i}"
+    );
+    let in_next = chain.comments(next);
+    assert_eq!(in_next.len(), 1, "only the back pointer is in #{next}");
+    assert_eq!(
+        in_next[0].body.trim(),
+        format!("/crew registry-from #{first}")
+    );
+    assert_eq!(in_next[0].author, owner_login());
+    // the first issue: nothing but the next-command came, and the back pointer is older
+    let in_first = chain.comments(first);
+    assert_eq!(in_first.len(), k + 1, "one new comment in #{first}");
+    let command = in_first.last().unwrap();
+    assert_eq!(command.body.trim(), format!("/crew registry-next #{next}"));
+    assert!(
+        in_next[0].id < command.id,
+        "the back pointer {} must be older than the next-command {}",
+        in_next[0].id,
+        command.id
+    );
+    let line = format!("Moved: the registry goes on in #{next}. Comments here no longer count.");
+    let body = issue_json(&chain.client, first)["body"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    assert!(
+        body.starts_with(&line) && body.ends_with(first_body),
+        "{body}"
+    );
+    // the pin: the new issue takes a free pin, and the pins of the sandbox stay
+    let mut pins = pins_before.to_vec();
+    if may_pin {
+        pins.push(next);
+        pins.sort_unstable();
+    }
+    assert_eq!(pinned_numbers(&chain.client), pins);
+    Moved {
+        next,
+        pointer: in_next[0].id,
+        command: command.id,
+        in_first: k + 1,
+        line,
+        pins,
+    }
+}
+
+/// A second run of `registry-move` finds the move done: no second issue, no second command.
+/// It does the body line again that a run which stopped behind the next-command left out.
+fn chain_second_run(chain: &ChainRun, env: &[(&str, &str)], m: &Moved, first_body: &str) {
+    let (first, next) = (chain.first, m.next);
+    chain
+        .client
+        .send(
+            "PATCH",
+            &format!("repos/{REPO}/issues/{first}"),
+            Some(&json!({"body": first_body})),
+        )
+        .unwrap();
+    let o = chain_owner(chain, &["registry-move"], env);
+    expect_ok(&o, "registry-move again");
+    assert!(
+        o.stdout.starts_with("nothing to do: ")
+            && o.stdout.contains(&format!(
+                "old registry body: says that #{first} moved to #{next}"
+            ))
+            && o.stdout.contains("registry pin: ")
+            && !o.stdout.contains("next registry issue"),
+        "{}",
+        o.stdout
+    );
+    assert!(
+        issue_json(&chain.client, first)["body"]
+            .as_str()
+            .is_some_and(|b| b.starts_with(&m.line))
+    );
+    assert_eq!(
+        chain.comments(first).len(),
+        m.in_first,
+        "no second next-command"
+    );
+    assert_eq!(chain.comments(next).len(), 1, "no second back pointer");
+    assert_eq!(
+        chain.later_issues().unwrap(),
+        [next],
+        "no second next issue"
+    );
+    assert_eq!(
+        pinned_numbers(&chain.client),
+        m.pins,
+        "the second run moves no pin"
+    );
+}
+
+/// After the move: a reader whose config names the first issue reads through the chain, and a
+/// writer posts in the last issue.
+fn chain_readers_and_writers(chain: &ChainRun, m: &Moved, x_dir: &Path, x: &str) {
+    let (first, next) = (chain.first, m.next);
+    // the owner sees both issues and the agent that joined in the first one
+    let o = chain_owner(chain, &["status", "--json"], &[]);
+    expect_ok(&o, "status after the move");
+    let v: Value =
+        serde_json::from_str(o.stdout.lines().last().unwrap_or("")).expect("status json");
+    assert_eq!(v["registry"]["issues"], json!([first, next]), "{v}");
+    assert_eq!(v["registry"]["current"], next, "{v}");
+    assert!(
+        v["agents"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|a| a["name"] == x && a["rejected"] == false)),
+        "{v}"
+    );
+    // the agent has the first issue in its config and in its chain memory: the grown chain is
+    // a move for it, not a cut
+    poll_passes(x_dir, "poll after the move");
+    let seen = chain_memory(x_dir);
+    assert_eq!(seen.as_array().map(Vec::len), Some(2), "{seen}");
+    assert_eq!(seen[0]["issue"], first, "{seen}");
+    assert_eq!(seen[0]["frozen_at"], m.command, "{seen}");
+    assert_eq!(seen[1]["issue"], next, "{seen}");
+    assert_eq!(seen[1]["from"], m.pointer, "{seen}");
+    // an owner command goes to the last issue, and the signed answer of the agent too. Nothing
+    // comes into the first issue
+    let o = chain_owner(chain, &["stop", "--agent", x], &[]);
+    expect_ok(&o, "owner stop after the move");
+    poll_passes(x_dir, "poll that applies the stop");
+    let in_next = chain.comments(next);
+    let stop = in_next
+        .iter()
+        .find(|c| c.body.trim() == format!("/crew stop {x}"))
+        .unwrap_or_else(|| panic!("no stop command in #{next}: {}", o.stdout));
+    assert!(
+        in_next.iter().any(|c| c.id > stop.id
+            && c.body
+                .contains(&format!("kind=ack re=#{next}/c-{} ", stop.id))
+            && c.body.contains(&format!("from={x} "))),
+        "no signed answer of {x} to the stop in #{next}: {:?}",
+        in_next.iter().map(|c| &c.body).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        chain.comments(first).len(),
+        m.in_first,
+        "nothing in the frozen issue"
+    );
+}
+
+#[test]
+#[ignore = "needs CREWBOARD_IT=1 and a sandbox board"]
+fn it_registry_move_makes_a_chain_that_readers_and_writers_follow() {
+    let _g = it!();
+    let client = new_client().unwrap();
+    let pins_before = pinned_numbers(&client);
+    let options_before = owner_ctx()
+        .board
+        .read_options(&client, Field::Agent)
+        .unwrap()
+        .len();
+    let (mut chain, first_body) = chain_start(&client);
+    let first = chain.first;
+    let (x_dir, x) = chain_agent(&mut chain);
+
+    // the agent reads the registry before the move: its chain memory is the first issue
+    poll_passes(&x_dir, "poll before the move");
+    let seen = chain_memory(&x_dir);
+    assert_eq!(seen.as_array().map(Vec::len), Some(1), "{seen}");
+    assert_eq!(seen[0]["issue"], first, "{seen}");
+    assert_eq!(seen[0]["frozen_at"], Value::Null, "{seen}");
+
+    // the limits make the first issue pass the warning count, and the new issue with its one
+    // comment stay below it
+    let k = chain.comments(first).len();
+    let limits = format!("{k},{},{}", k + 20, k + 21);
+    let env = [(LIMITS_ENV, limits.as_str())];
+    let m = chain_move(&mut chain, &env, k, &first_body, &pins_before);
+    chain_second_run(&chain, &env, &m, &first_body);
+    chain_readers_and_writers(&chain, &m, &x_dir, &x);
+
+    // the end: the agent is retired, both issues are closed, and the pins and the options of
+    // the sandbox are as before
+    let failed = chain.clean();
+    assert!(failed.is_empty(), "cleanup: {failed:?}");
+    let (_, item) = chain.agent.clone().unwrap();
+    assert_eq!(field_of(&item, Field::State).as_deref(), Some("left"));
+    let options = owner_ctx()
+        .board
+        .read_options(&client, Field::Agent)
+        .unwrap();
+    assert_eq!(options.len(), options_before, "the test adds no option");
+    for n in [first, m.next] {
+        let i = issue_json(&client, n);
+        assert_eq!(i["state"], "closed", "{i}");
+        assert_eq!(i["labels"], json!([]), "{i}");
+    }
+    assert_eq!(pinned_numbers(&client), pins_before);
+}
