@@ -243,6 +243,9 @@ fn after_post(e: CbError, posted: &crate::ops::say::Posted, finish: &str) -> CbE
         )
     };
     match e {
+        // the scope text has its own form: it goes after the words on the post, as one
+        // configuration error (the exit code of a missing scope)
+        CbError::Network(b @ B::InsufficientScopes { .. }) => CbError::Config(wrap(&b.to_string())),
         CbError::Refused(r) => CbError::refused(r.rule, wrap(&r.message)),
         CbError::Config(m) => CbError::Config(wrap(&m)),
         CbError::Usage(m) => CbError::Usage(wrap(&m)),
@@ -262,19 +265,8 @@ fn after_post(e: CbError, posted: &crate::ops::say::Posted, finish: &str) -> CbE
                 message: wrap(&message),
                 accepted_permissions,
             },
-            B::InsufficientScopes {
-                needed,
-                granted,
-                mut other,
-            } => {
-                other.push(wrap("the token lacks a scope"));
-                B::InsufficientScopes {
-                    needed,
-                    granted,
-                    other,
-                }
-            }
             B::Refused(r) => B::Refused(crate::base::Refusal::new(r.rule, wrap(&r.message))),
+            scopes @ B::InsufficientScopes { .. } => scopes,
         }),
     }
 }
@@ -531,6 +523,25 @@ mod tests {
                 "{text}"
             );
         }
+        // a missing scope: first that the message is posted, then the scope text
+        let got = after_post(
+            CbError::Network(B::InsufficientScopes {
+                needed: vec!["project".into()],
+                granted: vec![],
+                other: vec![],
+            }),
+            &posted,
+            finish,
+        )
+        .to_string();
+        let (at, scope) = (
+            got.find("message 41 is posted").unwrap(),
+            got.find("project").unwrap(),
+        );
+        assert!(
+            at < scope && !got.contains("Other GitHub GraphQL errors"),
+            "{got}"
+        );
         // a refusal keeps its rule, and the first error text stays in the new one
         let got = after_post(
             CbError::refused(ids::STATUS_CHANGED_MEANWHILE, "somebody moved it"),

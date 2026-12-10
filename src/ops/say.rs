@@ -120,7 +120,7 @@ pub fn require_approved<'a>(
             Some(e) if e.rejected => "the owner rejected it".to_string(),
             Some(e) if e.approval.is_none() => match initiative {
                 Some(i) => format!(
-                    "the owner has not approved it yet; the owner runs: crewboard approve {me} --initiative {i}"
+                    "the owner has not approved it yet; the owner runs: crewboard approve {me} --initiative {i} (add --role coordinator for the coordinator)"
                 ),
                 None => "the owner has not approved it yet".to_string(),
             },
@@ -189,7 +189,7 @@ pub struct Posted {
     pub issue: u64,
 }
 
-/// What the clock of this host does to a message that is posted: the signed `ts` against the
+/// What a difference of the clocks does to a message that is posted: the signed `ts` against the
 /// `created_at` that GitHub gave the comment. Every reader refuses a message outside the replay
 /// window (`protocol::replay`) as `replayed-message`, and the sender sees nothing of it.
 #[derive(Debug, PartialEq, Eq)]
@@ -217,14 +217,17 @@ pub fn clock_skew(ts: i64, created: i64) -> Option<ClockSkew> {
         (
             ahead,
             MAX_AHEAD_SECS,
-            format!("the clock of this host is {} ahead of GitHub", span(ahead)),
+            format!(
+                "the message was signed {} after the time that GitHub gave the comment",
+                span(ahead)
+            ),
         )
     } else {
         (
             -ahead,
             MAX_AGE_SECS,
             format!(
-                "the message was signed {} before GitHub created the comment (the clock of this host is behind, or the post was slow)",
+                "the message was signed {} before the time that GitHub gave the comment",
                 span(-ahead)
             ),
         )
@@ -239,10 +242,19 @@ pub fn clock_skew(ts: i64, created: i64) -> Option<ClockSkew> {
     }
 }
 
+/// What to do about a message outside the replay window. The fault is not always the clock of
+/// this host: GitHub can give a comment a wrong creation time for a while. So the text does not
+/// say "set the clock": an agent that sets a correct clock, or that runs the command again,
+/// makes the fault worse (each run posts one more comment that the readers refuse).
+const CLOCK_RULE: &str = "Compare the clock of this host with a time server. If the clock is wrong, set it and run the command again. If it is right, the fault is at GitHub: wait, do not change the clock, and do not run the command again now (each run posts one more comment that readers refuse)";
+
+/// The same rule for the warning, where the message still counts.
+const CLOCK_RULE_NEAR: &str = "Readers refuse a message outside the limit. Compare the clock of this host with a time server. If the clock is wrong, set it. If it is right, the fault is at GitHub: do not change the clock";
+
 /// The failure text for a message that is posted outside the replay window.
 fn outside_text(p: &Posted, why: &str) -> String {
     format!(
-        "comment {} is posted in {}#{}, but every reader will refuse it (replayed-message): {why}. Set the clock of this host. Then run the command again",
+        "comment {} is posted in {}#{}, but every reader will refuse it (replayed-message): {why}. {CLOCK_RULE}",
         p.id, p.repo, p.issue
     )
 }
@@ -283,7 +295,8 @@ pub fn send_signed(
 
 /// [`send_signed`] for a command whose result is the message (`say` and the ticket commands): a
 /// message outside the replay window ends the command with a configuration error (exit 4). The
-/// message is posted, and the text says that no reader counts it.
+/// message is posted, and the text says that no reader counts it and how to find the side with
+/// the fault (`CLOCK_RULE`).
 #[allow(clippy::too_many_arguments)]
 pub fn send_signed_checked(
     ac: &AgentCtx,
@@ -305,9 +318,7 @@ pub fn send_signed_checked(
 }
 
 fn near_warning(why: &str) {
-    eprintln!(
-        "crewboard: warning: {why}. Readers refuse a message outside the limit. Set the clock of this host"
-    );
+    eprintln!("crewboard: warning: {why}. {CLOCK_RULE_NEAR}");
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -652,16 +663,17 @@ mod tests {
         assert_eq!(
             skew(400),
             Some(ClockSkew::Outside(
-                "the clock of this host is 6 min 40 s ahead of GitHub (limit 5 min)".into()
+                "the message was signed 6 min 40 s after the time that GitHub gave the comment (limit 5 min)"
+                    .into()
             ))
         );
         let Some(ClockSkew::Near(behind)) = skew(-500) else {
             panic!("no warning");
         };
         assert!(
-            behind
-                .starts_with("the message was signed 8 min 20 s before GitHub created the comment")
-                && behind.ends_with("(limit 15 min)"),
+            behind.starts_with(
+                "the message was signed 8 min 20 s before the time that GitHub gave the comment"
+            ) && behind.ends_with("(limit 15 min)"),
             "{behind}"
         );
         // the failure says that the message is posted, that no reader counts it, and the fix
@@ -671,11 +683,14 @@ mod tests {
             repo: "o/r".into(),
             issue: 5,
         };
-        let text = outside_text(&p, "the clock of this host is 6 min 40 s ahead of GitHub");
+        let text = outside_text(&p, "the message was signed 6 min 40 s after ...");
         assert!(
             text.starts_with("comment 77 is posted in o/r#5, but every reader will refuse it")
                 && text.contains("6 min 40 s")
-                && text.contains("Set the clock of this host"),
+                && text.contains("Compare the clock of this host with a time server")
+                // the fault can be at GitHub: no order to set the clock, and no rerun then
+                && text.contains("If it is right, the fault is at GitHub: wait, do not change the clock, and do not run the command again now")
+                && !text.contains("Set the clock"),
             "{text}"
         );
     }
@@ -738,7 +753,7 @@ mod tests {
         let e = require_approved(&world, "claude@a", Some("demo")).unwrap_err();
         assert!(
             e.to_string().ends_with(
-                "the owner has not approved it yet; the owner runs: crewboard approve claude@a --initiative demo"
+                "the owner has not approved it yet; the owner runs: crewboard approve claude@a --initiative demo (add --role coordinator for the coordinator)"
             ),
             "{e}"
         );
