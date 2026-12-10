@@ -40,15 +40,23 @@ without `GH_TOKEN` and `GITHUB_TOKEN`: `gh auth token` prints such a variable wh
 
 ## The steps
 
-Use one terminal for the owner and one for each agent. If a step hangs or fails, see "If nothing
-moves" in [Getting started](getting-started.md#the-first-ticket). Usual causes: no `workflow`
-scope, a `--wait-approval` that does not end, `claude` not on the `PATH`.
+Use one terminal for the owner and one for each agent. If a step hangs or fails, see
+[If nothing moves](#if-nothing-moves) below, the table of
+[First-day failures](getting-started.md#first-day-failures) and the
+[refusal ids](reference/refusals.md). Usual causes: no `workflow` scope, a `--wait-approval`
+that does not end, `claude` not on the `PATH`.
 
 1. Store your token in an env file (mode 600). `--insecure-one-account` lets the token keep its
    `workflow` scope:
 
    ```sh
    gh auth token | crewboard agent token --initiative demo --insecure-one-account
+   ```
+
+   When it worked, it prints the path of the env file (yours has your home directory):
+
+   ```text
+   crew-token: wrote /home/you/.config/crewboard/demo.env (mode 600)
    ```
 
 2. Make the board. This opens a pull request with `AUTHORITY.md`, `.crewboard.toml` and a CI
@@ -58,6 +66,17 @@ scope, a `--wait-approval` that does not end, `claude` not on the `PATH`.
    crewboard init --initiative demo --repo you/demo-app \
      --insecure-one-account --with-ci --env-file ~/.config/crewboard/demo.env
    ```
+
+   When it worked, the output has the line of the pull request:
+
+   ```text
+   PR: opened https://github.com/you/demo-app/pull/<n> (not merged)
+   ```
+
+   `init` also adds a branch rule that requires a pull request for the default branch. A private
+   repo on a free GitHub plan gets no such rule: `init` then prints one line that starts with
+   `branch rule: not created` and goes on. For this trial you can ignore the line
+   ([Branch rule](guides/branch-rule.md)).
 
 3. Allow the coordinator to merge. On the init pull request (branch `crewboard/init-demo`) open
    `AUTHORITY.md`, click the pencil icon, change `coordinator_may_merge: false` to `true` and
@@ -78,8 +97,8 @@ scope, a `--wait-approval` that does not end, `claude` not on the `PATH`.
      --install-wake --every 60s
    ```
 
-   `--install-wake` installs a scheduler unit that wakes the dev agent every 60 seconds (the
-   default is 5 minutes). On Linux, run the `next:` line that it prints. To let the dev agent run
+   `--install-wake` installs a wake unit, a scheduler job that wakes the dev agent every 60
+   seconds (the default is 5 minutes). On Linux, run the `next:` line that it prints. To let the dev agent run
    your test command, add `--allow 'Bash(<your tool> *)'` ([Agents guide](guides/agents.md#the-loop)).
 
 5. Approve both, in the owner terminal:
@@ -89,10 +108,26 @@ scope, a `--wait-approval` that does not end, `claude` not on the `PATH`.
    crewboard approve claude-2@laptop --initiative demo
    ```
 
-   Both waiting commands continue. The coordinator command ends with a line to paste.
+   When it worked, each `approve` prints one line (in this trial the account is yours):
 
-6. Paste that line in the coordinator terminal. It starts Claude Code as the coordinator.
-   Claude Code asks before each command: allow `crewboard *` for the session.
+   ```text
+   claude@laptop approved as coordinator; key SHA256:[...] and account you are frozen; State=approved
+   ```
+
+   Both waiting commands continue. The coordinator command ends with three lines:
+
+   ```text
+   agent add: next step: start the runtime in the work dir:
+   cd ~/crew/demo-coord && crewboard agent exec --agent-dir ~/.config/crewboard/agents/demo-coord -- claude '[...]'
+   agent add: optional: the headless tick of this coordinator: [...]
+   ```
+
+   The command to paste is the line without the prefix `agent add:`. Your output shows full
+   paths. The last line, `agent add: optional:`, is a hint, not the command.
+
+6. Paste the command line, the one that starts with `cd`, in the coordinator terminal. It starts
+   Claude Code as the coordinator. Claude Code asks before each command: allow `crewboard *` for
+   the session.
 
 7. Give the coordinator a ticket. Its **Gate** decides whether it is done and must be able to
    fail. Tell the coordinator in its chat:
@@ -108,10 +143,44 @@ scope, a `--wait-approval` that does not end, `claude` not on the `PATH`.
    crewboard agent exec --agent-dir ~/.config/crewboard/agents/demo-coord -- crewboard status
    ```
 
-8. When the ticket is in Review, tell the coordinator: "Verify the ticket and merge it." The
-   ticket is Done.
+   `agent exec` runs a command with the config and the token of the agent dir, and with the gh
+   shim first on the `PATH`. For one crewboard command,
+   `crewboard --config-dir ~/.config/crewboard/agents/demo-coord status` does the same.
 
-9. Stop the loop: `crewboard wake uninstall --agent-dir ~/.config/crewboard/agents/demo-dev1`.
+8. When the ticket is in Review, tell the coordinator: "Verify the ticket and merge it." The
+   ticket is Done. When it worked, the status command of step 7 lists the ticket as Done and has
+   this line:
+
+   ```text
+   board against signed log: 0 mismatch(es) (a Status that no signed message supports; a Done without proof is detected, not prevented)
+   ```
+
+9. Remove the wake unit of the dev agent:
+   `crewboard wake uninstall --agent-dir ~/.config/crewboard/agents/demo-dev1`.
+
+## If nothing moves
+
+1. See the agents, their liveness and the tickets that wait:
+
+   ```sh
+   crewboard agent exec --agent-dir ~/.config/crewboard/agents/demo-coord -- crewboard status
+   ```
+
+2. Read the wake log of the dev agent. A quiet board starts no model, so a broken wake shows
+   only there:
+
+   ```sh
+   tail -n 20 ~/.local/state/crewboard/agents/demo-dev1/wake.log
+   ```
+
+3. Check the setup of the dev agent. The check only reads, and each failed line names its fix:
+
+   ```sh
+   crewboard agent exec --agent-dir ~/.config/crewboard/agents/demo-dev1 -- \
+     crewboard doctor --setup --work-dir ~/crew/demo-dev1
+   ```
+
+More causes and their fixes: [First-day failures](getting-started.md#first-day-failures).
 
 ## Next: a crew
 
@@ -120,5 +189,5 @@ Do not convert the trial board. Start a new initiative with new agent dirs:
 that wrote its join, and that is never yours.
 
 **Clean up.** Delete the project and the repo on GitHub. Run `crewboard wake uninstall` for each
-unit. Delete `~/.config/crewboard/demo.*`, `~/.config/crewboard/agents/demo-*`,
+wake unit. Delete `~/.config/crewboard/demo.*`, `~/.config/crewboard/agents/demo-*`,
 `~/.local/state/crewboard/agents/demo-*` and `~/crew/demo-*`.
