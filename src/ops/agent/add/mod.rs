@@ -239,13 +239,14 @@ fn run_steps(p: &Plan) -> u8 {
 }
 
 /// The end of a good run: with `--install-wake` the scheduler unit is installed and its lines
-/// come first, then the one next step; else the command to paste on its own line. The exit code.
+/// come first, then the one next step; else the optional hint and then the command to paste on
+/// its own line, as the last line. The exit code.
 fn finish(p: &Plan, initiative: &str) -> u8 {
     let Some((spec, installer)) = &p.wake else {
-        let [intro, command, hint] = after_start_lines(p, initiative);
+        let [hint, intro, command] = after_start_lines(p, initiative);
+        println!("{PREFIX} {hint}");
         println!("{PREFIX} {intro}");
         println!("{command}");
-        println!("{PREFIX} {hint}");
         return 0;
     };
     let target = install_wake::Target {

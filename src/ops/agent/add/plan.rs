@@ -424,7 +424,7 @@ fn load_board(a: &AddArgs) -> Result<Option<BoardConfig>, Early> {
         .map(|f| Some(f.cfg))
         .map_err(|e| {
             Early::Msg(format!(
-                "cannot read the board config of {repo}: {}; pass --initiative, or a board file",
+                "cannot read the board config of {repo}: {}. The usual cause: the init pull request of {repo} is not merged yet (merge it, then run this command again). Else pass --initiative, or a board file",
                 strip_prefix(&e)
             ))
         })

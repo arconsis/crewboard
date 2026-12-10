@@ -477,13 +477,14 @@ fn b3_rerun_after_approval_start_is_done_and_the_next_step_runs_the_runtime() {
     let lines: Vec<&str> = o.stdout.lines().collect();
     let n = lines.len();
     let dir = s.path("agents/dev1");
-    // the introduction, the bare command on its own line, then the optional hint
-    assert_eq!(
-        lines[n - 3],
-        "agent add: next step: start the runtime in the work dir:"
-    );
+    // the optional hint, the introduction, then the bare command as the last line
     assert_eq!(
         lines[n - 2],
+        "agent add: next step: start the runtime in the work dir:"
+    );
+    assert!(lines[n - 1].starts_with("cd '"), "{}", lines[n - 1]);
+    assert_eq!(
+        lines[n - 1],
         format!(
             "cd '{}' && crewboard agent exec --agent-dir '{}' -- claude 'Use the crewboard skill. You are {NAME}, a dev agent of fake. Run `crewboard resume`. Then start the watch command that it prints under Monitor (persistent).'",
             s.path("work").display(),
@@ -491,21 +492,21 @@ fn b3_rerun_after_approval_start_is_done_and_the_next_step_runs_the_runtime() {
         )
     );
     assert!(
-        lines[n - 1].starts_with(
+        lines[n - 3].starts_with(
             "agent add: optional: an unattended agent: crewboard wake install --scheduler "
         ),
         "{}",
-        lines[n - 1]
+        lines[n - 3]
     );
     assert!(
-        lines[n - 1].contains(&format!(
+        lines[n - 3].contains(&format!(
             "--runtime claude --agent-dir '{d}' --initiative fake --env-file '{e}' --work-dir '{w}' --shim-dir '{d}/bin'",
             d = dir.display(),
             e = s.env_file.display(),
             w = s.path("work").display()
         )),
         "{}",
-        lines[n - 1]
+        lines[n - 3]
     );
 }
 
@@ -645,6 +646,50 @@ fn b5a_a_missing_env_file_fails_step_1_with_the_way_to_write_it() {
         "{}",
         o.all()
     );
+    // trial mode: the command that works, as the quick try uses it
+    assert!(
+        o.stderr.contains(
+            "gh auth token | crewboard agent token --initiative <initiative> --insecure-one-account"
+        ) && !o.stderr.contains("do not run"),
+        "{}",
+        o.all()
+    );
+}
+
+#[test]
+fn a_repo_without_a_board_file_names_the_init_pull_request_as_the_usual_cause() {
+    let s = Setup::new();
+    // the init pull request is not merged: the default branch has no board file
+    s.fake.fail_file(REPO, FILE, 404);
+    // no work dir and no initiative: the plan reads the board file of the repo for the defaults
+    let args: Vec<String> = [
+        "agent",
+        "add",
+        REPO,
+        "--agent-dir",
+        &s.path("agents/dev1").display().to_string(),
+        "--env-file",
+        &s.env_file.display().to_string(),
+        "--agent",
+        NAME,
+        "--runtime",
+        "claude",
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect();
+    let o = s.run(&args, &[]);
+    assert_eq!(o.code, 4, "{}", o.all());
+    assert!(
+        o.stderr
+            .contains(&format!("cannot read the board config of {REPO}: "))
+            && o.stderr.contains(&format!(
+                "the init pull request of {REPO} is not merged yet (merge it, then run this command again)"
+            )),
+        "{}",
+        o.all()
+    );
+    assert!(!s.path("agents").exists() && !s.path("work").exists());
 }
 
 #[test]
@@ -1031,7 +1076,9 @@ fn b7_coordinator_role_names_its_role_in_the_approve_line_and_the_headless_comma
     assert_eq!(steps(&o, "already done"), 6, "{}", o.stdout);
     assert!(o.stdout.contains("[7/7] start: done"), "{}", o.all());
     assert_eq!(next_steps(&o), 1, "{}", o.stdout);
-    let last = o.stdout.lines().last().unwrap();
+    let lines: Vec<&str> = o.stdout.lines().collect();
+    // the optional hint comes before the command to paste
+    let last = lines[lines.len() - 3];
     assert!(
         last.contains(&format!(
             "crewboard agent add --role headless-coordinator --from '{}' --agent-dir '{}-headless' --env-file '{}'",
@@ -1045,15 +1092,14 @@ fn b7_coordinator_role_names_its_role_in_the_approve_line_and_the_headless_comma
         last.starts_with("agent add: optional: the headless tick"),
         "{last}"
     );
-    // the command to paste stands alone on the line before it
-    let lines: Vec<&str> = o.stdout.lines().collect();
-    let cmd = lines[lines.len() - 2];
+    // the command to paste stands alone on the last line
+    let cmd = lines[lines.len() - 1];
     assert!(
         cmd.starts_with("cd '") && cmd.ends_with("(persistent).'"),
         "{cmd}"
     );
     assert_eq!(
-        lines[lines.len() - 3],
+        lines[lines.len() - 2],
         "agent add: next step: start the runtime in the work dir:"
     );
 }
