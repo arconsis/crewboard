@@ -494,3 +494,72 @@ fn agent_add_shows_the_list_that_join_records_and_the_start_after_the_approval_r
     assert!(!o.stdout.contains("toolchain:"), "{}", o.stdout);
     assert_eq!(m.left(), ["smoke1"]);
 }
+
+/// The minimum version comes first (spec/board#minimum-version): a binary below `min_version`
+/// of the file judges and records no command list, and it writes only the minimum into the copy.
+/// So the same binary, once it meets the minimum, still sees the changed list, also when the
+/// record is lost.
+#[test]
+fn a_binary_below_the_minimum_judges_no_list_and_the_changed_list_is_still_refused_after_it() {
+    let fake = FakeBoard::new();
+    let a = agent(&fake);
+    let m = Marks::new();
+    fake.set_file(REPO, FILE, FakeBoard::board_toml());
+    assert_eq!(start(&fake, &a, &m).code, 0);
+    let cd = ConfigDir(a.dir.clone());
+    let recorded = cd.load_toolchain_record(INITIATIVE);
+
+    // the file gets a minimum above this binary and a first command
+    let smoke = format!("smoke_cmd = 'touch {}'\n", m.at("smoke1").display());
+    fake.set_file(
+        REPO,
+        FILE,
+        &format!(
+            "min_version = \"999.0.0\"\n{}{smoke}",
+            FakeBoard::board_toml()
+        ),
+    );
+    for _ in 0..2 {
+        let o = start(&fake, &a, &m);
+        assert_eq!(o.code, 2, "{}", o.all());
+        assert!(
+            o.stderr.contains("rule=version-too-old") && !o.stderr.contains("toolchain"),
+            "{}",
+            o.all()
+        );
+    }
+    assert!(m.left().is_empty(), "{:?}", m.left());
+    let copy = cd.load_agent(INITIATIVE).unwrap().board;
+    assert_eq!(copy.min_version.as_deref(), Some("999.0.0"));
+    assert_eq!(copy.smoke_cmd, None, "only the minimum is written");
+    assert_eq!(cd.load_toolchain_record(INITIATIVE), recorded);
+
+    // the owner lowers the minimum; the command stays. With the record, and with a lost record
+    // (the copy is the witness), the list is a change and nothing runs.
+    fake.set_file(
+        REPO,
+        FILE,
+        &format!(
+            "min_version = \"0.0.1\"\n{}{smoke}",
+            FakeBoard::board_toml()
+        ),
+    );
+    for lost in [false, true] {
+        if lost {
+            std::fs::remove_file(record(&a)).unwrap();
+        }
+        let o = start(&fake, &a, &m);
+        refused(&o);
+        assert!(o.stderr.contains("  + smoke_cmd: touch "), "{}", o.stderr);
+        assert!(m.left().is_empty(), "{:?}", m.left());
+        assert_eq!(cd.load_agent(INITIATIVE).unwrap().board.smoke_cmd, None);
+    }
+    // confirmed: the start runs the command and writes the copy, with the minimum of the file
+    run_ok(&fake, &a, &["agent", "trust-toolchain"]);
+    let o = start(&fake, &a, &m);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert_eq!(m.left(), ["smoke1"]);
+    let copy = cd.load_agent(INITIATIVE).unwrap().board;
+    assert_eq!(copy.min_version.as_deref(), Some("0.0.1"));
+    assert!(copy.smoke_cmd.is_some());
+}

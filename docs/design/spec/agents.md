@@ -75,7 +75,11 @@ with the confirmed one, before the copy of the board config changes and before a
 Any difference is a change: a new command, a lost command, another order, other tags, a first
 command after an empty list. A lost or damaged record is no record: the local copy of the board
 config then says which list was there before, so a new agent is not locked out and a changed
-list still does not run. The list that `start` compares is the list that it runs
+list still does not run. The minimum version comes first
+([Minimum version](board.md#minimum-version)): a binary below `min_version` of the file refuses
+with `version-too-old`, compares no list and records none, and it leaves the toolchain keys of
+the copy as they are, so the updated binary still sees a change. The list that `start` compares
+is the list that it runs
 ([Toolchain check](#toolchain-check-of-start)): after a file that removes both toolchain keys,
 the copy stays in force for one `start`, and the `start` after it sees the change.
 `doctor --setup` runs the tools of the copy only when each of them is in the confirmed list, and
