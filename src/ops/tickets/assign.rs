@@ -88,7 +88,7 @@ fn read_assignable_issue(ac: &AgentCtx, repo: &str, n: u64) -> CbResult<(IssueIn
             ),
         )
     })?;
-    check_text_field(&gate)?;
+    check_text_field("Gate", &gate)?;
     Ok((info, gate))
 }
 

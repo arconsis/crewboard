@@ -307,7 +307,7 @@ pub(super) const GATE_FIELD_KEPT: &str = "Gate field kept (the Gate is too long 
 /// (every Gate line, joined), when it fits a text field. `None`: it does not fit, and the field
 /// stays as it is ([`GATE_FIELD_KEPT`]). Pure.
 pub(super) fn gate_field_value(gate: &str) -> Option<&str> {
-    check_text_field(gate).is_ok().then_some(gate)
+    check_text_field("Gate", gate).is_ok().then_some(gate)
 }
 
 /// Writes `gate` into the `Gate` field of the item when the field (`current`) has another

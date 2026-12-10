@@ -10,13 +10,15 @@ use crate::protocol::MAX_BODY_CHARS;
 pub const MAX_TEXT_FIELD_BYTES: usize = 1024;
 
 /// Check a text field value before a write. Counts bytes, not characters: GitHub's limit
-/// is in bytes, and `ä` is two bytes.
-pub fn check_text_field(value: &str) -> Verdict {
+/// is in bytes, and `ä` is two bytes. `field` is the name of the board field, for the text.
+pub fn check_text_field(field: &str, value: &str) -> Verdict {
     let n = value.len();
     if n > MAX_TEXT_FIELD_BYTES {
         return Err(Refusal::new(
             ids::TEXT_FIELD_TOO_LONG,
-            format!("text field is {n} bytes (UTF-8); the limit is {MAX_TEXT_FIELD_BYTES}"),
+            format!(
+                "the text for the field {field} is {n} bytes (UTF-8); the limit is {MAX_TEXT_FIELD_BYTES}. Make the text shorter and run the command again"
+            ),
         ));
     }
     Ok(())
@@ -40,14 +42,19 @@ mod tests {
 
     #[test]
     fn text_field_of_exactly_1024_bytes_passes() {
-        assert!(check_text_field(&"a".repeat(1024)).is_ok());
-        assert!(check_text_field("").is_ok());
+        assert!(check_text_field("Gate", &"a".repeat(1024)).is_ok());
+        assert!(check_text_field("Gate", "").is_ok());
     }
 
     #[test]
     fn text_field_of_1025_bytes_is_refused() {
-        let e = check_text_field(&"a".repeat(1025)).unwrap_err();
+        let e = check_text_field("Gate", &"a".repeat(1025)).unwrap_err();
         assert_eq!(e.rule, "text-field-too-long");
+        // the text names the field and the fix
+        assert_eq!(
+            e.message,
+            "the text for the field Gate is 1025 bytes (UTF-8); the limit is 1024. Make the text shorter and run the command again"
+        );
     }
 
     #[test]
@@ -56,11 +63,11 @@ mod tests {
         let s = "ä".repeat(600);
         assert!(s.chars().count() < 1024 && s.len() > 1024);
         assert_eq!(
-            check_text_field(&s).unwrap_err().rule,
+            check_text_field("Gate", &s).unwrap_err().rule,
             "text-field-too-long"
         );
         // 512 two-byte chars are exactly 1024 bytes and pass.
-        assert!(check_text_field(&"ä".repeat(512)).is_ok());
+        assert!(check_text_field("Gate", &"ä".repeat(512)).is_ok());
     }
 
     #[test]

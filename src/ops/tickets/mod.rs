@@ -87,7 +87,7 @@ pub(crate) struct Me {
 
 pub(crate) fn me_of(ac: &AgentCtx, world: &World) -> CbResult<Me> {
     let name = ac.name.to_string();
-    let t = require_approved(world, &name)?;
+    let t = require_approved(world, &name, Some(&ac.ctx.cfg.initiative))?;
     Ok(Me {
         role: t.role,
         actor: Actor::Agent(t.role),

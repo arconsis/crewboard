@@ -975,7 +975,7 @@ pub fn judge_registry(
             ),
         );
     }
-    match super::say::require_approved(world, me) {
+    match super::say::require_approved(world, me, None) {
         Ok(t) => {
             let state = world
                 .items

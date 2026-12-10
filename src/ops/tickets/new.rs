@@ -251,7 +251,7 @@ pub fn check_new_ticket(title: &str, body: &str) -> Result<String, CbError> {
             "the ticket body has no 'Gate:' line; see `crewboard ticket new --template`",
         )
     })?;
-    check_text_field(&gate)?;
+    check_text_field("Gate", &gate)?;
     crate::rules::guard::check(&crate::rules::guard::of_body(body))?;
     Ok(gate)
 }

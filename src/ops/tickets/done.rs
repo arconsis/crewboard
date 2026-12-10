@@ -411,7 +411,7 @@ fn decide_done(f: &DoneFacts<'_>) -> Result<DonePlan, Refusal> {
         local_gate: ev.local_gate.clone(),
     };
     let field = evidence_field(&msg);
-    check_text_field(&field)?;
+    check_text_field("Evidence", &field)?;
     let redelivery = f.from == Status::Review;
     let deliver = f.facts.deliver(
         true,

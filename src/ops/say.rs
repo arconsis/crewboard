@@ -98,8 +98,14 @@ pub fn check_body_text(text: &str) -> CbResult<()> {
     Ok(())
 }
 
-/// The agent must be approved, its span in the registry log open, and its item readable.
-pub fn require_approved<'a>(world: &'a World, me: &str) -> CbResult<&'a TrustedAgent> {
+/// The agent must be approved, its span in the registry log open, and its item readable. With
+/// `initiative`, the refusal of an agent that waits for its approval names the command of the
+/// owner; `doctor` passes `None` and prints its own fix line.
+pub fn require_approved<'a>(
+    world: &'a World,
+    me: &str,
+    initiative: Option<&str>,
+) -> CbResult<&'a TrustedAgent> {
     world.trust.get(me).ok_or_else(|| {
         let why = world
             .trust
@@ -112,7 +118,12 @@ pub fn require_approved<'a>(world: &'a World, me: &str) -> CbResult<&'a TrustedA
         let state = match world.reg.agents.get(me) {
             None => "no join request in the registry".to_string(),
             Some(e) if e.rejected => "the owner rejected it".to_string(),
-            Some(e) if e.approval.is_none() => "the owner has not approved it yet".to_string(),
+            Some(e) if e.approval.is_none() => match initiative {
+                Some(i) => format!(
+                    "the owner has not approved it yet; the owner runs: crewboard approve {me} --initiative {i}"
+                ),
+                None => "the owner has not approved it yet".to_string(),
+            },
             Some(_) => format!("approved, but not trusted ({why})"),
         };
         CbError::refused(
@@ -273,7 +284,7 @@ pub fn run(ac: &AgentCtx, a: SayArgs<'_>) -> CbResult<String> {
     let mut cache = ac.load_cache();
     let world = load_world(&ac.ctx, std::slice::from_ref(&ac.agent.item_id), &mut cache)?;
     ac.save_cache(&mut cache);
-    require_approved(&world, ac.name.as_str())?;
+    require_approved(&world, ac.name.as_str(), Some(&ac.ctx.cfg.initiative))?;
     // a message for the registry goes to the current issue of the chain, whichever registry
     // issue the agent named
     let tref = if ac.ctx.cfg.is_registry(&tref.repo, tref.issue) {
@@ -552,13 +563,17 @@ mod tests {
             unreadable: vec![],
             registry_comments: vec![],
         };
-        let e = require_approved(&world, "claude@a").unwrap_err();
+        let e = require_approved(&world, "claude@a", Some("demo")).unwrap_err();
         assert!(
-            e.to_string().contains("not approved it yet")
-                || e.to_string().contains("has not approved"),
+            e.to_string().ends_with(
+                "the owner has not approved it yet; the owner runs: crewboard approve claude@a --initiative demo"
+            ),
             "{e}"
         );
-        let e = require_approved(&world, "ghost@x").unwrap_err();
+        // `doctor` prints its own fix line
+        let e = require_approved(&world, "claude@a", None).unwrap_err();
+        assert!(e.to_string().ends_with("not approved it yet"), "{e}");
+        let e = require_approved(&world, "ghost@x", Some("demo")).unwrap_err();
         assert!(e.to_string().contains("no join request"), "{e}");
         assert_eq!(e.exit(), crate::exit::Exit::Refused);
         // control: an approved and trusted agent passes
@@ -596,6 +611,6 @@ mod tests {
             unreadable: vec![],
             registry_comments: vec![],
         };
-        assert!(require_approved(&ok, "claude@a").is_ok());
+        assert!(require_approved(&ok, "claude@a", Some("demo")).is_ok());
     }
 }

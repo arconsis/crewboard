@@ -225,6 +225,6 @@ mod tests {
         // far in the future: old entries fall out of the window
         let later = c.advance(&[(1, T + 10_000)]);
         assert_eq!(later.seen.len(), 1);
-        assert!(crate::rules::limits::check_text_field(&later.encode()).is_ok());
+        assert!(crate::rules::limits::check_text_field("Cursor", &later.encode()).is_ok());
     }
 }
