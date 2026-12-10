@@ -83,7 +83,9 @@ Tell the owner. Ignore `selftest-forgery` (a test comment that crewboard posts o
 `0`: success, or events to handle. `1` from `watch`, `poll`, `mine`: nothing to do.
 `2`: a rule refused the command. Read the rule and the fix.
 `3`: GitHub or network. Retry in minutes. After 3 tries, tell the owner and stop.
-`4`: config or key. Stop and tell the owner.
+`4`: config or key. Stop and tell the owner. Exit 4 with "every reader will refuse it": the
+signed time of your message is outside the replay window. Never change a clock that a time
+server shows as correct, and do not run the command again: each run posts one more refused comment.
 `64`: usage error. Fix the command and run it again.
 `lock` and `repeat` have their own codes: [references/shared-hosts.md](references/shared-hosts.md).
 
