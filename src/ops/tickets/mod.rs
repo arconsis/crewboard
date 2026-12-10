@@ -13,7 +13,7 @@
 //! Order of every command: pure checks (writer, status, arguments), then reads, then the
 //! evidence, then the writes. A refusal therefore leaves the board as it was.
 
-use super::say::{require_approved, send_signed};
+use super::say::{require_approved, send_signed, send_signed_checked};
 use super::{AgentCtx, World, load_world};
 use crate::base::TicketRef;
 use crate::base::ids;
@@ -231,6 +231,54 @@ fn post(
     post_with(ac, t, &SystemClock, to, kind, re, body)
 }
 
+/// The error of a step that failed after the signed post of a command: the text says that the
+/// message is posted, and `finish` says what to do now. The kind of the error stays, so the exit
+/// code stays. Without it the agent sees a plain error and cannot tell that the message counts.
+fn after_post(e: CbError, posted: &crate::ops::say::Posted, finish: &str) -> CbError {
+    use crate::base::BackendError as B;
+    let wrap = |m: &str| {
+        format!(
+            "message {} is posted in {}#{}, but a later step failed: {m}. {finish}",
+            posted.id, posted.repo, posted.issue
+        )
+    };
+    match e {
+        CbError::Refused(r) => CbError::refused(r.rule, wrap(&r.message)),
+        CbError::Config(m) => CbError::Config(wrap(&m)),
+        CbError::Usage(m) => CbError::Usage(wrap(&m)),
+        CbError::Network(b) => CbError::Network(match b {
+            B::Auth(m) => B::Auth(wrap(&m)),
+            B::Network(m) => B::Network(wrap(&m)),
+            B::GraphQl(m) => B::GraphQl(wrap(&m)),
+            B::Shape(m) => B::Shape(wrap(&m)),
+            B::PageLimit(m) => B::PageLimit(wrap(&m)),
+            B::ConflictExhausted(m) => B::ConflictExhausted(wrap(&m)),
+            B::Http {
+                status,
+                message,
+                accepted_permissions,
+            } => B::Http {
+                status,
+                message: wrap(&message),
+                accepted_permissions,
+            },
+            B::InsufficientScopes {
+                needed,
+                granted,
+                mut other,
+            } => {
+                other.push(wrap("the token lacks a scope"));
+                B::InsufficientScopes {
+                    needed,
+                    granted,
+                    other,
+                }
+            }
+            B::Refused(r) => B::Refused(crate::base::Refusal::new(r.rule, wrap(&r.message))),
+        }),
+    }
+}
+
 /// [`post`] with the time of `clock` in the signed header.
 fn post_with(
     ac: &AgentCtx,
@@ -243,6 +291,35 @@ fn post_with(
 ) -> CbResult<crate::ops::say::Posted> {
     let ts = format_ts(clock.now());
     send_signed(ac, &t.repo, t.issue, to, kind, re, body, &ts)
+}
+
+/// [`post`] for the message that is the result of the command (`take`, `block`, `ask`,
+/// `unblock`): a message outside the replay window ends the command
+/// ([`send_signed_checked`]). A post of `tick` or of a later step stays with [`post`], which
+/// only warns: a wrong clock must not stop a tick in the middle.
+fn post_checked(
+    ac: &AgentCtx,
+    t: &Ticket,
+    to: To,
+    kind: Kind,
+    re: Re,
+    body: &str,
+) -> CbResult<crate::ops::say::Posted> {
+    post_with_checked(ac, t, &SystemClock, to, kind, re, body)
+}
+
+/// [`post_checked`] with the time of `clock` in the signed header (`done`).
+fn post_with_checked(
+    ac: &AgentCtx,
+    t: &Ticket,
+    clock: &dyn Clock,
+    to: To,
+    kind: Kind,
+    re: Re,
+    body: &str,
+) -> CbResult<crate::ops::say::Posted> {
+    let ts = format_ts(clock.now());
+    send_signed_checked(ac, &t.repo, t.issue, to, kind, re, body, &ts)
 }
 
 /// spec/events#unread-messages-on-a-ticket: refuse while a message for this agent is unread on the
@@ -414,6 +491,59 @@ mod tests {
     use crate::items::ItemSnapshot;
     use crate::services::ticket_loader::parse_issue;
     use serde_json::{Value, json};
+
+    #[test]
+    fn a_failure_after_the_post_names_the_message_and_keeps_its_exit_code() {
+        use crate::base::BackendError as B;
+        let posted = crate::ops::say::Posted {
+            id: 41,
+            url: String::new(),
+            repo: "o/r".into(),
+            issue: 7,
+        };
+        let finish = "To finish, run the same `crewboard take` command again";
+        let errors = [
+            CbError::refused(ids::STATUS_CHANGED_MEANWHILE, "moved"),
+            CbError::config("moved"),
+            CbError::usage("moved"),
+            CbError::Network(B::Network("moved".into())),
+            CbError::Network(B::GraphQl("moved".into())),
+            CbError::Network(B::Auth("moved".into())),
+            CbError::Network(B::Http {
+                status: 502,
+                message: "moved".into(),
+                accepted_permissions: None,
+            }),
+            CbError::Network(B::InsufficientScopes {
+                needed: vec!["project".into()],
+                granted: vec![],
+                other: vec![],
+            }),
+        ];
+        for e in errors {
+            let exit = e.exit();
+            let got = after_post(e.clone(), &posted, finish);
+            assert_eq!(got.exit(), exit, "{e}");
+            let text = got.to_string();
+            assert!(
+                text.contains("message 41 is posted in o/r#7, but a later step failed: ")
+                    && text.contains(finish),
+                "{text}"
+            );
+        }
+        // a refusal keeps its rule, and the first error text stays in the new one
+        let got = after_post(
+            CbError::refused(ids::STATUS_CHANGED_MEANWHILE, "somebody moved it"),
+            &posted,
+            finish,
+        );
+        assert!(
+            got.to_string()
+                .starts_with("refused [rule=status-changed-meanwhile]: message 41 is posted")
+                && got.to_string().contains("somebody moved it"),
+            "{got}"
+        );
+    }
 
     fn issue_json() -> Value {
         json!({"node_id": "I_x", "number": 12, "title": "t", "body": null, "state": "open",

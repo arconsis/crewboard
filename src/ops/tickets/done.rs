@@ -11,8 +11,8 @@ use super::pr_evidence::{
     check_pr_in_initiative, fetch_pr_files_upto, judge_no_run_for, named_runs,
 };
 use super::{
-    Me, facts, load_world_cached, me_of, needs_owner_lines, post_with, remember, unread_guard,
-    work_write_ctx_of, write_work,
+    Me, after_post, facts, load_world_cached, me_of, needs_owner_lines, post_with,
+    post_with_checked, remember, unread_guard, work_write_ctx_of, write_work,
 };
 use crate::authority::Authority;
 use crate::base::ids;
@@ -645,9 +645,17 @@ fn act_done(ac: &AgentCtx, l: &DoneLoad, p: &DonePlan, clock: &dyn Clock) -> CbR
     {
         super::check_status_unchanged(ac, &t.item_id, &t.key(), from, p.status_write)?;
     }
-    let posted = post_with(ac, t, clock, To::Coordinator, Kind::Done, Re::None, &p.body)?;
+    let posted = post_with_checked(ac, t, clock, To::Coordinator, Kind::Done, Re::None, &p.body)?;
+    // From here on the done message is posted. A later failure says so, and how to finish.
+    let again = |e| {
+        after_post(
+            e,
+            &posted,
+            "The delivery is not complete. To finish, run the same `crewboard done` command again",
+        )
+    };
     let owner_lines = match &p.owner {
-        Some(o) => act_owner(ac, t, o, clock)?,
+        Some(o) => act_owner(ac, t, o, clock).map_err(again)?,
         None => String::new(),
     };
     write_work(
@@ -656,15 +664,22 @@ fn act_done(ac: &AgentCtx, l: &DoneLoad, p: &DonePlan, clock: &dyn Clock) -> CbR
         Field::Evidence,
         FieldValue::Text(&p.evidence_field),
         &p.evidence_writer,
-    )?;
+    )
+    .map_err(again)?;
     // A re-delivery in Review keeps the Status: no Status write.
     if let Some(to) = p.status_write {
-        super::set_select_status(ac, &t.item_id, to)?;
+        super::set_select_status(ac, &t.item_id, to).map_err(again)?;
     }
     // `done` on a split Blocked ticket is not the work in hand. The
     // agent may work on another ticket; its `Doing` stays. The agent State is not written.
     if p.idle_when_free {
-        write_idle_when_free(ac, &l.world, t)?;
+        write_idle_when_free(ac, &l.world, t).map_err(|e| {
+            after_post(
+                e,
+                &posted,
+                "The ticket is delivered; only the field Doing of the agent item is not written",
+            )
+        })?;
     }
     remember(ac, t, p.remember, t.agent());
     Ok(format!(

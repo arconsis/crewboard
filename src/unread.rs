@@ -1301,12 +1301,12 @@ mod tests {
             "load_done does not call the unread check"
         );
         let table = [
-            ("say", say, "pub fn run(", "send_signed("),
+            ("say", say, "pub fn run(", "send_signed_checked("),
             // `done` is load, plan, act: the check is in `load_done`, the post in `act_done`
             ("done", done, "pub fn done(", "act_done("),
-            ("block", block, "pub fn block(", "post("),
-            ("ask", block, "pub fn ask(", "post("),
-            ("take", take, "pub fn take(", "post("),
+            ("block", block, "pub fn block(", "post_checked("),
+            ("ask", block, "pub fn ask(", "post_checked("),
+            ("take", take, "pub fn take(", "post_checked("),
         ];
         // the helper of the ticket commands calls the shared check
         assert!(tickets.contains("crate::unread::guard(ac, world"));
