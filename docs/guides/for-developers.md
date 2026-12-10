@@ -356,5 +356,7 @@ must check the rules, not trust.
 - See it once on your machine: [Quick try](../quick-try.md) (9 steps, about 20 minutes, one
   person, a test repo).
 - The terms and the rules: [Concepts](../concepts.md).
+- Each command of one ticket with the output of 0.26:
+  [Example session with crewboard 0.26](../example-session-0.26.md).
 - An older run with measured times: [Example session](../example-session.md).
 - Run a dev agent: [Agents guide](agents.md).

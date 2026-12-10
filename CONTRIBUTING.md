@@ -114,6 +114,11 @@ Use the lowest tier that can prove your change.
    - The `.crewboard.toml` of repo 1 must have `insecure_one_account = true`. The suite runs the
      owner and the agents with one token and writes the agent copy of the board with this key.
      Without it in the repo, the agents refuse the board with `board-identity-changed`.
+   - The `AUTHORITY.md` on the default branch of repo 1 must let the coordinator merge: it has
+     `coordinator_may_merge: true`, and `needs_owner` does not list `merge`. The test of the
+     whole line (`it_a_ticket_goes_from_new_to_merged_...`) runs `crewboard merge`. Without the
+     two lines `merge` refuses with `authority-needs-owner` or `authority-merge-not-allowed`.
+     The suite never writes this file.
    - Run one run at a time per sandbox project, because one run retires the agents of another run.
    - Keep a reserve of REST quota. All `gh` calls of one owner share 5000 requests per hour, and one
      test can use more than 1500. Start a run only when `gh api rate_limit --jq .resources.core.remaining`
@@ -150,6 +155,13 @@ Use the lowest tier that can prove your change.
    The test of the registry chain (`it_registry_move_...`) makes and moves a registry issue of
    its own, so each run of this test leaves two closed issues in repo 1 (without the label
    `crew:registry` and without a pin).
+
+   The test of the whole line merges its pull request, so each run of this test leaves one
+   merged pull request, one closed issue and one small file under `crew-it/` on the default
+   branch of repo 1. With `CREWBOARD_IT_TRANSCRIPT=<file>` it also writes the commands of the
+   ticket and their output to that file (the arguments and the output only; the paths and the
+   name of the host are replaced). [The example session of 0.26](docs/example-session-0.26.md)
+   comes from such a file.
 3. **Shell tests.** `scripts/tests/test-install-release.sh` tests the release installer
    (`install.sh`) with fakes. It runs on macOS bash 3.2, so use no `declare -A` and no `mapfile`.
    The commands of the binary (`monitor`, `wake`, `hook`, `lock`, `repeat`, the agent commands)
