@@ -189,12 +189,76 @@ pub struct Posted {
     pub issue: u64,
 }
 
+/// What the clock of this host does to a message that is posted: the signed `ts` against the
+/// `created_at` that GitHub gave the comment. Every reader refuses a message outside the replay
+/// window (`protocol::replay`) as `replayed-message`, and the sender sees nothing of it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ClockSkew {
+    /// Over half of the nearer limit: the next message can be outside. The text says so.
+    Near(String),
+    /// Outside the window: no reader counts the message. The text says so.
+    Outside(String),
+}
+
+fn span(secs: i64) -> String {
+    if secs >= 120 {
+        format!("{} min {} s", secs / 60, secs % 60)
+    } else {
+        format!("{secs} s")
+    }
+}
+
+/// Judge the signed `ts` against the creation time of the comment (both Unix seconds). `None`
+/// when the difference is at most half of the nearer limit of the replay window. Pure.
+pub fn clock_skew(ts: i64, created: i64) -> Option<ClockSkew> {
+    use crate::protocol::replay::{MAX_AGE_SECS, MAX_AHEAD_SECS, check_window};
+    let ahead = ts - created;
+    let (by, limit, what) = if ahead >= 0 {
+        (
+            ahead,
+            MAX_AHEAD_SECS,
+            format!("the clock of this host is {} ahead of GitHub", span(ahead)),
+        )
+    } else {
+        (
+            -ahead,
+            MAX_AGE_SECS,
+            format!(
+                "the message was signed {} before GitHub created the comment (the clock of this host is behind, or the post was slow)",
+                span(-ahead)
+            ),
+        )
+    };
+    let limit_text = format!("limit {} min", limit / 60);
+    if check_window(ts, created).is_err() {
+        Some(ClockSkew::Outside(format!("{what} ({limit_text})")))
+    } else if by > limit / 2 {
+        Some(ClockSkew::Near(format!("{what} ({limit_text})")))
+    } else {
+        None
+    }
+}
+
+/// The failure text for a message that is posted outside the replay window.
+fn outside_text(p: &Posted, why: &str) -> String {
+    format!(
+        "comment {} is posted in {}#{}, but every reader will refuse it (replayed-message): {why}. Set the clock of this host. Then run the command again",
+        p.id, p.repo, p.issue
+    )
+}
+
 /// Sign and post. The caller has checked approval.
 ///
 /// The one place that sends a signed message, so it is the one place that writes the stamp of
 /// the unattended coordinator (`ops::unattended::stamp_body`): a command that `admit` let in gets
 /// the line `unattended: <n>/<budget>` as its last body line, and no other command gets it. In a
 /// headless config dir a body that has such a line already is refused.
+///
+/// It is also the one place that compares the signed time with the creation time of the comment
+/// ([`clock_skew`]): a skew prints a warning on standard error, also a skew outside the replay
+/// window. So a post of the background (a late note, an ack of an owner command) never stops a
+/// poll. A command that a person or a model runs for the message itself uses
+/// [`send_signed_checked`], which fails outside the window.
 #[allow(clippy::too_many_arguments)]
 pub fn send_signed(
     ac: &AgentCtx,
@@ -206,6 +270,57 @@ pub fn send_signed(
     body: &str,
     ts: &str,
 ) -> CbResult<Posted> {
+    let (p, skew) = post_signed(ac, repo, issue, to, kind, re, body, ts)?;
+    match skew {
+        Some(ClockSkew::Outside(why)) => {
+            eprintln!("crewboard: warning: {}", outside_text(&p, &why));
+        }
+        Some(ClockSkew::Near(why)) => near_warning(&why),
+        None => {}
+    }
+    Ok(p)
+}
+
+/// [`send_signed`] for a command whose result is the message (`say` and the ticket commands): a
+/// message outside the replay window ends the command with a configuration error (exit 4). The
+/// message is posted, and the text says that no reader counts it.
+#[allow(clippy::too_many_arguments)]
+pub fn send_signed_checked(
+    ac: &AgentCtx,
+    repo: &str,
+    issue: u64,
+    to: To,
+    kind: Kind,
+    re: Re,
+    body: &str,
+    ts: &str,
+) -> CbResult<Posted> {
+    let (p, skew) = post_signed(ac, repo, issue, to, kind, re, body, ts)?;
+    match skew {
+        Some(ClockSkew::Outside(why)) => return Err(CbError::config(outside_text(&p, &why))),
+        Some(ClockSkew::Near(why)) => near_warning(&why),
+        None => {}
+    }
+    Ok(p)
+}
+
+fn near_warning(why: &str) {
+    eprintln!(
+        "crewboard: warning: {why}. Readers refuse a message outside the limit. Set the clock of this host"
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn post_signed(
+    ac: &AgentCtx,
+    repo: &str,
+    issue: u64,
+    to: To,
+    kind: Kind,
+    re: Re,
+    body: &str,
+    ts: &str,
+) -> CbResult<(Posted, Option<ClockSkew>)> {
     check_body_text(body)?;
     // a post to the registry goes to the current issue of the chain only (spec/board#registry-chain):
     // a comment in a frozen issue is read by nobody
@@ -221,6 +336,7 @@ pub fn send_signed(
     let body = &super::unattended::stamp_body(ac, &TicketRef::new(repo, issue), &to, kind, body)?;
     check_body_text(body)?;
     let issue_ref = crate::protocol::canonical::IssueRef::parse(&format!("{repo}#{issue}"))?;
+    let signed_at = Timestamp::parse(ts)?;
     let msg = sign_message(
         &ac.key,
         &issue_ref,
@@ -229,26 +345,30 @@ pub fn send_signed(
             to,
             kind,
             re,
-            ts: Timestamp::parse(ts)?,
+            ts: signed_at,
         },
         body,
     )?;
-    let (id, url) =
-        feed::post_comment(ac.ctx.client(), repo, issue, &msg.to_comment()).map_err(|e| {
-            match in_registry {
-                true => ac.ctx.cfg.registry_post_error(issue, e),
-                false => e,
-            }
+    let (id, url, created) = feed::post_comment_at(ac.ctx.client(), repo, issue, &msg.to_comment())
+        .map_err(|e| match in_registry {
+            true => ac.ctx.cfg.registry_post_error(issue, e),
+            false => e,
         })?;
     // The one place that every signed post passes: a note of the coordinator on a ticket is
     // remembered here, so that its deletion is seen (spec/security-details#deleted-notes).
     super::own_notes::record(ac, &TicketRef::new(repo, issue), kind, body, id);
-    Ok(Posted {
-        id,
-        url,
-        repo: repo.to_string(),
-        issue,
-    })
+    let skew = crate::clock::parse_ts(ts)
+        .zip(created)
+        .and_then(|(ts, created)| clock_skew(ts, created));
+    Ok((
+        Posted {
+            id,
+            url,
+            repo: repo.to_string(),
+            issue,
+        },
+        skew,
+    ))
 }
 
 pub struct SayArgs<'a> {
@@ -315,7 +435,7 @@ pub fn run(ac: &AgentCtx, a: SayArgs<'_>) -> CbResult<String> {
     {
         eprint!("{w}");
     }
-    let p = send_signed(
+    let p = send_signed_checked(
         ac,
         &tref.repo,
         tref.issue,
@@ -506,6 +626,58 @@ mod tests {
             let refused = check_not_a_join(&cfg, &registry, kind, &To::parse(to).unwrap(), body);
             assert_eq!(refused.is_err(), reader, "{to} {kind} {body:?}");
         }
+    }
+
+    #[test]
+    fn the_skew_of_the_host_clock_warns_over_half_a_limit_and_fails_outside_the_window() {
+        let created = crate::clock::parse_ts("2026-10-16T12:00:00Z").unwrap();
+        let skew = |ahead: i64| clock_skew(created + ahead, created);
+        // inside half of the nearer limit: nothing (5 min ahead, 15 min behind)
+        for ahead in [0, 1, 150, -1, -450] {
+            assert_eq!(skew(ahead), None, "{ahead}");
+        }
+        // over half of the limit, and still inside the window: a warning
+        for ahead in [151, 300, -451, -900] {
+            assert!(matches!(skew(ahead), Some(ClockSkew::Near(_))), "{ahead}");
+        }
+        // outside the window, as `check_window` of the readers judges it
+        for ahead in [301, 3600, -901, -3600] {
+            assert!(
+                matches!(skew(ahead), Some(ClockSkew::Outside(_))),
+                "{ahead}"
+            );
+            assert!(crate::protocol::replay::check_window(created + ahead, created).is_err());
+        }
+        // the text names the measured skew, the direction and the limit
+        assert_eq!(
+            skew(400),
+            Some(ClockSkew::Outside(
+                "the clock of this host is 6 min 40 s ahead of GitHub (limit 5 min)".into()
+            ))
+        );
+        let Some(ClockSkew::Near(behind)) = skew(-500) else {
+            panic!("no warning");
+        };
+        assert!(
+            behind
+                .starts_with("the message was signed 8 min 20 s before GitHub created the comment")
+                && behind.ends_with("(limit 15 min)"),
+            "{behind}"
+        );
+        // the failure says that the message is posted, that no reader counts it, and the fix
+        let p = Posted {
+            id: 77,
+            url: String::new(),
+            repo: "o/r".into(),
+            issue: 5,
+        };
+        let text = outside_text(&p, "the clock of this host is 6 min 40 s ahead of GitHub");
+        assert!(
+            text.starts_with("comment 77 is posted in o/r#5, but every reader will refuse it")
+                && text.contains("6 min 40 s")
+                && text.contains("Set the clock of this host"),
+            "{text}"
+        );
     }
 
     #[test]

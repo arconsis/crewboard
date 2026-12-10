@@ -3,8 +3,8 @@
 use super::earlier_work::{Adopted, check_adopt, hint};
 use super::in_progress::{choose_park, in_progress_key};
 use super::{
-    Me, check_status_unchanged, facts, load_world_cached, me_of, post, remember, set_select_status,
-    sync_needs_owner, unread_guard,
+    Me, after_post, check_status_unchanged, facts, load_world_cached, me_of, post_checked,
+    remember, set_select_status, sync_needs_owner, unread_guard,
 };
 use crate::base::{TicketRef, ids};
 use crate::board::FieldValue;
@@ -251,8 +251,14 @@ fn park_current(ac: &AgentCtx, ct: &Ticket, body: &str) -> CbResult<String> {
     if let Ok(from) = ct.status() {
         check_status_unchanged(ac, &ct.item_id, &ct.key(), from, None)?;
     }
-    let posted = post(ac, ct, To::Coordinator, Kind::Blocked, Re::None, body)?;
-    set_select_status(ac, &ct.item_id, Status::Blocked)?;
+    let posted = post_checked(ac, ct, To::Coordinator, Kind::Blocked, Re::None, body)?;
+    set_select_status(ac, &ct.item_id, Status::Blocked).map_err(|e| {
+        after_post(
+            e,
+            &posted,
+            "The ticket to park is not Blocked, and nothing is taken. To finish, run the same `crewboard take` command again",
+        )
+    })?;
     remember(ac, ct, Status::Blocked, ct.agent());
     Ok(format!(
         "{} parked ({body}); message {} ({})\n",
@@ -345,7 +351,7 @@ fn act_take(ac: &AgentCtx, world: &World, me: &Me, plan: TakePlan) -> CbResult<S
     if let Ok(from) = t.status() {
         check_status_unchanged(ac, &t.item_id, &t.key(), from, None)?;
     }
-    let ack = post(
+    let ack = post_checked(
         ac,
         &t,
         To::Coordinator,
@@ -367,8 +373,22 @@ fn act_take(ac: &AgentCtx, world: &World, me: &Me, plan: TakePlan) -> CbResult<S
             format!("Taken.\nitem={}\n{adopts}", t.item_id)
         },
     )?;
-    set_select_status(ac, &t.item_id, Status::InProgress)?;
-    ac.write_own(Field::Doing, FieldValue::Text(&t.key()))?;
+    // From here on the ack is posted. A later failure says so, and how to finish.
+    set_select_status(ac, &t.item_id, Status::InProgress).map_err(|e| {
+        after_post(
+            e,
+            &ack,
+            "The ticket is not In Progress. To finish, run the same `crewboard take` command again",
+        )
+    })?;
+    ac.write_own(Field::Doing, FieldValue::Text(&t.key()))
+        .map_err(|e| {
+            after_post(
+                e,
+                &ack,
+                "The ticket is In Progress and the work can go on; only the field Doing of the agent item is not written",
+            )
+        })?;
     remember(ac, &t, Status::InProgress, t.agent());
     let label_line = sync_needs_owner(ac, &t, question_open(&t.msgs, t.agent()).is_some());
     let next = match &adopt {
