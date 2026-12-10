@@ -174,9 +174,10 @@ command prints the same text as a warning and goes on.
 **Cause.** The owner set `min_version` in `.crewboard.toml`, and the binary of this host is
 older.
 
-**What to run.** `crewboard update` on the host, then `crewboard start`. If the value of the
-key is too high, the owner lowers it in a pull request: the agent reads the file again at its
-next command. The steps: [Upgrade](upgrade.md).
+**What to run.** `crewboard update` on the host, with the steps of [Upgrade](upgrade.md): stop
+the agents of the host first, and start them again after it. If the value of the key is too
+high, the owner lowers it in a pull request: the agent reads the file again at its next
+command.
 
 ## The board and the registry
 
