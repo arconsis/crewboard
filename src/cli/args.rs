@@ -1361,10 +1361,15 @@ pub enum AgentAction {
     /// `.crewboard.toml` that the last `start` of this agent dir refused with rule
     /// `toolchain-changed`. The list is every string of the file that crewboard runs on this
     /// host: `required_tools`, `smoke_cmd` and the names of `detect_tools`. The command prints the
-    /// confirmed list and the new one, each command on its own line, and records the new one;
-    /// the next `start` runs it. No list waits: it prints the confirmed list and changes nothing.
-    /// It reads no token and no board. A scheduled wake is refused (`toolchain-trust-in-wake`),
-    /// and so is a headless config dir.
+    /// old list and the new one, each command on its own line, and then records the new one;
+    /// the next `start` runs it. `--list` names the list, as the refusal printed it: when another
+    /// list waits by now, nothing is confirmed (`toolchain-other-list`), and the command shows
+    /// the list of now. No list waits: it prints the confirmed list and changes nothing. It
+    /// reads no token and no board. Two guardrails, not boundaries: a headless config dir
+    /// refuses it, and so does the model of a scheduled wake (`toolchain-trust-in-wake`; the
+    /// variable `CREWBOARD_WAKE` marks it, a `--wake-cmd` command does not have it, and a model
+    /// with a shell can clear it). The record is on the agent host, where the agent has a shell:
+    /// the branch rule stays the first defence.
     TrustToolchain {
         /// The agent dir: this option, else `--config-dir`, else a non-empty
         /// $CREWBOARD_CONFIG_DIR, else `~/.config/crewboard`.
@@ -1373,6 +1378,10 @@ pub enum AgentAction {
         /// The initiative (default: the only initiative in the agent dir).
         #[arg(long)]
         initiative: Option<String>,
+        /// The list to confirm: the value that the refusal `toolchain-changed` printed in its
+        /// confirm command. Needed when a list waits.
+        #[arg(long, value_name = "ID")]
+        list: Option<String>,
     },
     /// Check that this agent can see events.
     ///

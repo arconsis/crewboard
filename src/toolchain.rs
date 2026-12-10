@@ -233,7 +233,9 @@ fn one_line(cmd: &str) -> String {
 /// string of the file that crewboard runs on the agent host, in the order of the file. A
 /// `required_tools` entry and `smoke_cmd` run through the shell; a `detect_tools` name runs as
 /// a program with a version flag. The tags of a tool are part of its line, because they decide
-/// on which hosts it runs. A blank `smoke_cmd` is no command.
+/// on which hosts it runs. They stand before the command: a tag has only `a-z`, `0-9` and `-`,
+/// so the free text of a command cannot make the line of a tagged entry. A blank `smoke_cmd` is
+/// no command.
 pub fn command_lines(
     required_tools: &[RequiredTool],
     smoke_cmd: Option<&str>,
@@ -246,7 +248,7 @@ pub fn command_lines(
         } else {
             format!(" [tags: {}]", t.tags.join(", "))
         };
-        v.push(format!("required_tools: {}{tags}", one_line(&t.cmd)));
+        v.push(format!("required_tools{tags}: {}", one_line(&t.cmd)));
     }
     if let Some(s) = smoke_cmd.filter(|s| !s.trim().is_empty()) {
         v.push(format!("smoke_cmd: {}", one_line(s)));
@@ -317,13 +319,38 @@ fn marked(lines: &[String], other: &[String], mark: char) -> String {
 }
 
 /// The two lists for a person, each command on its own line: `-` marks a line that the new list
-/// lost, `+` a line that the confirmed list does not have.
-pub fn diff_text(old: &[String], new: &[String]) -> String {
+/// lost, `+` a line that the old list does not have. `old_label` names the old list (the
+/// confirmed one, or the one of the local copy). Two different lists with the same lines get
+/// one more line, which says that the order or the count changed.
+pub fn diff_text(old_label: &str, old: &[String], new: &[String]) -> String {
+    let same_lines =
+        old != new && old.iter().all(|l| new.contains(l)) && new.iter().all(|l| old.contains(l));
     format!(
-        "confirmed list:\n{}new list:\n{}",
+        "{old_label}:\n{}new list:\n{}{}",
         marked(old, new, '-'),
-        marked(new, old, '+')
+        marked(new, old, '+'),
+        if same_lines {
+            "the two lists have the same commands in another order or another count\n"
+        } else {
+            ""
+        }
     )
+}
+
+/// The short name of a list for the confirm command: the first 12 hex characters of the
+/// SHA-256 of its lines (each line ends with a line feed; a line holds none itself).
+pub fn list_digest(lines: &[String]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for l in lines {
+        h.update(l.as_bytes());
+        h.update(b"\n");
+    }
+    h.finalize()
+        .iter()
+        .take(6)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 #[cfg(test)]
@@ -499,7 +526,7 @@ mod tests {
             lines,
             [
                 "required_tools: git --version",
-                "required_tools: cargo --version [tags: rust, ci]",
+                "required_tools [tags: rust, ci]: cargo --version",
                 "smoke_cmd: make test",
                 "detect_tools: java",
             ]
@@ -511,6 +538,22 @@ mod tests {
             command_lines(&[RequiredTool::all("cargo --version")], None, &[]),
             command_lines(&tools[1..], None, &[])
         );
+        // no free text of an untagged command makes the line of a tagged one
+        let tagged = command_lines(
+            &[RequiredTool::tagged("cargo --version", &["rust"])],
+            None,
+            &[],
+        );
+        assert_eq!(tagged, ["required_tools [tags: rust]: cargo --version"]);
+        for forged in [
+            "cargo --version [tags: rust]",
+            "[tags: rust]: cargo --version",
+            " [tags: rust]: cargo --version",
+        ] {
+            let plain = command_lines(&[RequiredTool::all(forged)], None, &[]);
+            assert_ne!(plain, tagged, "{forged}");
+            assert!(plain[0].starts_with("required_tools: "), "{plain:?}");
+        }
     }
 
     #[test]
@@ -581,13 +624,35 @@ mod tests {
     fn the_diff_marks_the_lost_and_the_new_lines() {
         let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            diff_text(&l(&["a", "b"]), &l(&["b", "c"])),
+            diff_text("confirmed list", &l(&["a", "b"]), &l(&["b", "c"])),
             "confirmed list:\n  - a\n    b\nnew list:\n    b\n  + c\n"
         );
         assert_eq!(
-            diff_text(&[], &l(&["c"])),
-            "confirmed list:\n    (no commands)\nnew list:\n  + c\n"
+            diff_text("old", &[], &l(&["c"])),
+            "old:\n    (no commands)\nnew list:\n  + c\n"
         );
+        // no line is marked: one more line says what changed
+        let note = "the two lists have the same commands in another order or another count\n";
+        for new in [l(&["b", "a"]), l(&["a", "b", "b"])] {
+            let d = diff_text("old", &l(&["a", "b"]), &new);
+            assert!(
+                !d.contains("  - ") && !d.contains("  + ") && d.ends_with(note),
+                "{d}"
+            );
+        }
+        assert!(!diff_text("old", &l(&["a"]), &l(&["a"])).contains("another order"));
+    }
+
+    #[test]
+    fn the_digest_names_one_list() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let d = list_digest(&l(&["a", "b"]));
+        assert_eq!(d.len(), 12);
+        assert!(d.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(d, list_digest(&l(&["a", "b"])));
+        for other in [l(&["b", "a"]), l(&["a"]), l(&["ab"]), l(&[])] {
+            assert_ne!(d, list_digest(&other), "{other:?}");
+        }
         assert_eq!(list_text(&l(&["a"])), "    a\n");
     }
 

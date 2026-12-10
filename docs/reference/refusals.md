@@ -90,7 +90,8 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `stop-force-not-running` | The agent is not an approved, running agent. |
 | `toolchain-unreachable` | The agent cannot run the build tools of the repo (PATH or a sandbox). |
 | `toolchain-changed` | The command list of the board file is not the one that the operator of this host confirmed; none of it ran. |
-| `toolchain-trust-in-wake` | `agent trust-toolchain` is for a person at the host, never for a scheduled wake. |
+| `toolchain-other-list` | `agent trust-toolchain` names no list, or another list than the one that waits now; nothing is confirmed. |
+| `toolchain-trust-in-wake` | `agent trust-toolchain` is for a person at the host, never for the model of a scheduled wake (a guardrail, not a boundary). |
 | `selftest-needs-approval` | `selftest` needs an approved agent. |
 | `selftest-failed` | The selftest message did not come back as expected. |
 

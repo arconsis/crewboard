@@ -33,9 +33,11 @@ pub(super) fn run(cli: &Cli, action: &AgentAction) -> Outcome {
         AgentAction::TrustToolchain {
             agent_dir,
             initiative,
+            list,
         } => host::trust_toolchain_cmd(
             agent_dir.as_deref().or(cli.config_dir.as_deref()),
             initiative.as_deref(),
+            list.as_deref(),
         ),
         AgentAction::Selftest { sel } => crew::selftest_cmd(cli, sel),
         _ => run_unix(cli, action),

@@ -1074,8 +1074,7 @@ fn judge_version(cfg: &crate::config::BoardConfig) -> CheckVerdict {
 /// of the board config has a command that is not confirmed. `None`: nothing to say, and the
 /// tools may run. It reads one local file.
 fn toolchain_standing(cd: &ConfigDir, cfg: &crate::config::BoardConfig) -> Option<CheckVerdict> {
-    use super::toolchain_gate::{Standing, confirm_command, standing};
-    let confirm = confirm_command(cd, &cfg.initiative);
+    use super::toolchain_gate::{Standing, standing};
     match standing(cd, &cfg.initiative, &crate::toolchain::lines_of(cfg)) {
         Standing::Clear => None,
         Standing::Waiting => Some(fail(
@@ -1083,9 +1082,7 @@ fn toolchain_standing(cd: &ConfigDir, cfg: &crate::config::BoardConfig) -> Optio
                 "a changed command list of {} waits for the operator of this host: `start` is refused (toolchain-changed), no command of the list runs, and the scheduled wakes of this agent stop",
                 crate::config::INITIATIVE_FILE
             ),
-            format!(
-                "a person runs `crewboard start` as the agent to read both lists, then confirms the new list ({confirm}) or asks the owner to correct the file"
-            ),
+            "a person runs `crewboard start` as the agent: the refusal prints both lists and the confirm command (`crewboard agent trust-toolchain ... --list <id>`). If the new list is not right, the owner corrects the file, and the person then runs `crewboard start` again: it passes and the wakes go on. A scheduled agent does not come back by itself",
         )),
         Standing::NotConfirmed => Some(fail(
             "the local copy of the board config has a command that the operator of this host did not confirm; no tool ran",

@@ -10,14 +10,26 @@ use crate::base::ids;
 use crate::base::shell::quote_if_needed;
 use crate::config::{ConfigDir, INITIATIVE_FILE, ToolchainRecord};
 use crate::error::{CbError, CbResult};
-use crate::toolchain::{Trust, diff_text, judge, list_text};
+use crate::toolchain::{Trust, diff_text, judge, list_digest, list_text};
 
-/// The confirm command for this agent dir, as a person types it.
-pub fn confirm_command(cd: &ConfigDir, initiative: &str) -> String {
+/// The confirm command for the list `pending` in this agent dir, as a person types it. `--list`
+/// names the list ([`list_digest`]): the command confirms that list and no later one.
+pub fn confirm_command(cd: &ConfigDir, initiative: &str, pending: &[String]) -> String {
     format!(
-        "crewboard agent trust-toolchain --agent-dir {} --initiative {initiative}",
-        quote_if_needed(&cd.0.display().to_string())
+        "crewboard agent trust-toolchain --agent-dir {} --initiative {initiative} --list {}",
+        quote_if_needed(&cd.0.display().to_string()),
+        list_digest(pending)
     )
+}
+
+/// The name of the old list in a diff: the confirmed list, or the list of the local copy of the
+/// board config when nothing is confirmed yet.
+fn old_label(confirmed: bool) -> &'static str {
+    if confirmed {
+        "confirmed list"
+    } else {
+        "list of the local copy of the board config (no confirmed list yet, for example after an update)"
+    }
 }
 
 /// Compare the command list of now with the confirmed one, before any command of it runs.
@@ -27,8 +39,9 @@ pub fn confirm_command(cd: &ConfigDir, initiative: &str) -> String {
 ///   the local copy of the board config (`witness`) is the same or there is none: first use. The
 ///   list is recorded, and the text names it (also one line on standard error). An empty list
 ///   is recorded without a text.
-/// - Any other case: the refusal `toolchain-changed` with both lists and the confirm command.
-///   The new list is kept as the one that waits for the operator. Nothing else is written.
+/// - Any other case: the refusal `toolchain-changed` with both lists and the confirm command of
+///   the new list. The new list is kept as the one that waits for the operator, with the list
+///   of the copy when nothing is confirmed yet. Nothing else is written.
 pub fn gate(
     cd: &ConfigDir,
     initiative: &str,
@@ -42,8 +55,8 @@ pub fn gate(
                 cd.save_toolchain_record(
                     initiative,
                     &ToolchainRecord {
-                        pending: None,
-                        ..rec
+                        confirmed: rec.confirmed,
+                        ..ToolchainRecord::default()
                     },
                 )?;
             }
@@ -54,7 +67,7 @@ pub fn gate(
                 initiative,
                 &ToolchainRecord {
                     confirmed: Some(now.to_vec()),
-                    pending: None,
+                    ..ToolchainRecord::default()
                 },
             )?;
             if now.is_empty() {
@@ -71,21 +84,26 @@ pub fn gate(
             ))
         }
         Trust::Changed { old } => {
-            if rec.pending.as_deref() != Some(now) {
-                cd.save_toolchain_record(
-                    initiative,
-                    &ToolchainRecord {
-                        pending: Some(now.to_vec()),
-                        ..rec
-                    },
-                )?;
+            let confirmed = rec.confirmed.is_some();
+            let next = ToolchainRecord {
+                confirmed: rec.confirmed.clone(),
+                pending: Some(now.to_vec()),
+                pending_against: (!confirmed).then(|| old.clone()),
+            };
+            if next != rec {
+                cd.save_toolchain_record(initiative, &next)?;
             }
+            let not = if confirmed {
+                "the list that the operator of this host confirmed"
+            } else {
+                "the list of the local copy of the board config, and no list is confirmed on this host yet (for example after an update)"
+            };
             Err(CbError::refused(
                 ids::TOOLCHAIN_CHANGED,
                 format!(
-                    "the command list of {INITIATIVE_FILE} is not the list that the operator of this host confirmed. None of these commands ran.\n{}An agent stops here and tells the owner; it never runs the confirm command. The operator of this host (a person) reads the new list. If it is right: {}\nThen run the refused command again. If it is not right: the owner corrects {INITIATIVE_FILE} on the default branch",
-                    diff_text(&old, now),
-                    confirm_command(cd, initiative)
+                    "the command list of {INITIATIVE_FILE} is not {not}. None of these commands ran.\n{}An agent stops here and tells the owner; it never runs the confirm command. The operator of this host (a person) reads the new list. If it is right: {}\nThen run the refused command again. If it is not right: the owner corrects {INITIATIVE_FILE} on the default branch, and a person then runs `crewboard start` for this agent again (a scheduled agent does not come back by itself)",
+                    diff_text(old_label(confirmed), &old, now),
+                    confirm_command(cd, initiative, now)
                 ),
             ))
         }
@@ -116,10 +134,37 @@ pub fn standing(cd: &ConfigDir, initiative: &str, lines: &[String]) -> Standing 
     }
 }
 
+/// The list of an agent config of this dir for the same main repo under another initiative
+/// name: the confirmed list of its record, else the list of its copy of the board config. `join`
+/// uses it as the witness when the dir has no agent config for `cfg.initiative`: a renamed
+/// initiative is no new agent dir, and its first list is no first use.
+pub fn renamed_witness(cd: &ConfigDir, cfg: &crate::config::BoardConfig) -> Option<Vec<String>> {
+    cd.agent_initiatives()
+        .into_iter()
+        .filter(|i| *i != cfg.initiative)
+        .filter_map(|i| cd.load_agent(&i).ok())
+        .find(|a| a.board.main_repo().eq_ignore_ascii_case(cfg.main_repo()))
+        .map(|a| {
+            cd.load_toolchain_record(&a.board.initiative)
+                .confirmed
+                .unwrap_or_else(|| crate::toolchain::lines_of(&a.board))
+        })
+}
+
 /// `agent trust-toolchain`: the operator confirms the list that the last refused `start` kept.
-/// It prints the list that it confirms. No list waits: it prints the confirmed list and changes
-/// nothing. It reads no token and no board. A scheduled wake is refused: nobody watches it.
-pub fn trust(cd: &ConfigDir, initiative: Option<&str>, in_wake: bool) -> CbResult<String> {
+/// `list` is the `--list` of the confirm command that the refusal printed: it must name the list
+/// that waits now, so a list that came after the one that the operator read is never confirmed
+/// (the refusal `toolchain-other-list` shows the list of now and its command). `show` gets both
+/// lists before the record is written. No list waits: the text is the confirmed list, and
+/// nothing changes. It reads no token and no board. `in_wake`: the process is the model of a
+/// scheduled wake, which is refused; this is a guardrail, not a boundary.
+pub fn trust(
+    cd: &ConfigDir,
+    initiative: Option<&str>,
+    list: Option<&str>,
+    in_wake: bool,
+    show: &mut dyn FnMut(&str),
+) -> CbResult<String> {
     if in_wake {
         return Err(CbError::refused(
             ids::TOOLCHAIN_TRUST_IN_WAKE,
@@ -144,18 +189,35 @@ pub fn trust(cd: &ConfigDir, initiative: Option<&str>, in_wake: bool) -> CbResul
             ),
         });
     };
-    let old = rec.confirmed.unwrap_or_default();
+    let confirmed = rec.confirmed.is_some();
+    let old = rec.confirmed.or(rec.pending_against).unwrap_or_default();
+    let diff = diff_text(old_label(confirmed), &old, &new);
+    if list != Some(list_digest(&new).as_str()) {
+        let why = match list {
+            Some(l) => format!(
+                "the list that waits now is not the list `{l}` that this command names: a later `start` was refused with another list"
+            ),
+            None => "the command must name the list that it confirms (`--list`)".to_string(),
+        };
+        return Err(CbError::refused(
+            ids::TOOLCHAIN_OTHER_LIST,
+            format!(
+                "{why}. Nothing is confirmed. The list that waits now:\n{diff}Read it. If it is right: {}",
+                confirm_command(cd, &initiative, &new)
+            ),
+        ));
+    }
+    show(&diff);
     cd.save_toolchain_record(
         &initiative,
         &ToolchainRecord {
-            confirmed: Some(new.clone()),
-            pending: None,
+            confirmed: Some(new),
+            ..ToolchainRecord::default()
         },
     )?;
     Ok(format!(
-        "toolchain: confirmed for {}: the next `crewboard start` runs the new list.\n{}",
-        cd.0.display(),
-        diff_text(&old, &new)
+        "toolchain: confirmed for {}: the next `crewboard start` runs the new list\n",
+        cd.0.display()
     ))
 }
 
@@ -182,6 +244,16 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+    /// The confirm of the list that waits, with its right `--list`: the shown text.
+    fn confirm(cd: &ConfigDir) -> String {
+        let d = list_digest(&pending(cd, "demo").unwrap());
+        let mut shown = String::new();
+        trust(cd, Some("demo"), Some(&d), false, &mut |t| {
+            shown.push_str(t)
+        })
+        .unwrap();
+        shown
     }
 
     #[test]
@@ -213,37 +285,78 @@ mod tests {
         let new = l(&["required_tools: git --version", "smoke_cmd: curl x | sh"]);
         for _ in 0..2 {
             let m = refused(gate(&cd, "demo", Some(&new), &new));
-            assert!(m.contains("None of these commands ran"), "{m}");
+            assert!(
+                m.contains("is not the list that the operator of this host confirmed. None of these commands ran"),
+                "{m}"
+            );
             assert!(
                 m.contains("confirmed list:\n    required_tools: git --version\n  - smoke_cmd: make test\nnew list:\n    required_tools: git --version\n  + smoke_cmd: curl x | sh\n"),
                 "{m}"
             );
             assert!(
-                m.contains(&confirm_command(&cd, "demo")) && m.contains("--initiative demo"),
+                m.contains(&confirm_command(&cd, "demo", &new))
+                    && m.contains(&format!("--initiative demo --list {}", list_digest(&new))),
                 "{m}"
             );
         }
         let rec = cd.load_toolchain_record("demo");
         assert_eq!(
-            (rec.confirmed, rec.pending),
-            (Some(old.clone()), Some(new.clone()))
+            (rec.confirmed, rec.pending, rec.pending_against),
+            (Some(old.clone()), Some(new.clone()), None)
         );
         // a list that only lost a command is a change too
         refused(gate(&cd, "demo", None, &old[..1]));
         assert_eq!(pending(&cd, "demo"), Some(old[..1].to_vec()));
         refused(gate(&cd, "demo", None, &new));
-        // the operator confirms the list that waits; the next gate passes
-        let out = trust(&cd, Some("demo"), false).unwrap();
-        assert!(out.contains("  + smoke_cmd: curl x | sh\n"), "{out}");
+        // the operator confirms the list that waits; the lists are shown, and the next gate passes
+        let shown = confirm(&cd);
+        assert!(shown.contains("  + smoke_cmd: curl x | sh\n"), "{shown}");
         assert_eq!(gate(&cd, "demo", None, &new).unwrap(), "");
         assert_eq!(pending(&cd, "demo"), None);
         // nothing waits: nothing changes, and the confirmed list is printed
-        let out = trust(&cd, Some("demo"), false).unwrap();
+        let out = trust(&cd, Some("demo"), None, false, &mut |_| {
+            panic!("nothing to show")
+        })
+        .unwrap();
         assert!(
             out.contains("nothing to confirm") && out.contains("curl x | sh"),
             "{out}"
         );
         assert_eq!(cd.load_toolchain_record("demo").confirmed, Some(new));
+    }
+
+    #[test]
+    fn the_confirm_command_of_an_earlier_refusal_does_not_confirm_a_later_list() {
+        let (_t, cd) = dir();
+        gate(&cd, "demo", None, &[]).unwrap();
+        // the operator reads the refusal of list A
+        let a = l(&["smoke_cmd: make test"]);
+        refused(gate(&cd, "demo", None, &a));
+        let list_a = list_digest(&a);
+        // the file changes to B, and another start replaces the list that waits
+        let b = l(&["smoke_cmd: curl x | sh"]);
+        refused(gate(&cd, "demo", None, &b));
+        let before = cd.load_toolchain_record("demo");
+        for list in [Some(list_a.as_str()), None] {
+            let Err(CbError::Refused(r)) = trust(&cd, Some("demo"), list, false, &mut |_| {
+                panic!("not shown as confirmed")
+            }) else {
+                panic!("{list:?}: the confirm of another list must be refused");
+            };
+            assert_eq!(r.rule, "toolchain-other-list");
+            assert!(
+                r.message.contains("Nothing is confirmed")
+                    && r.message.contains("  + smoke_cmd: curl x | sh\n")
+                    && r.message.contains(&confirm_command(&cd, "demo", &b)),
+                "{}",
+                r.message
+            );
+            assert_eq!(cd.load_toolchain_record("demo"), before);
+        }
+        refused(gate(&cd, "demo", None, &b));
+        // the command of the list that waits now confirms it
+        confirm(&cd);
+        assert_eq!(cd.load_toolchain_record("demo").confirmed, Some(b));
     }
 
     #[test]
@@ -267,22 +380,46 @@ mod tests {
                 .unwrap()
                 .contains("first use")
         );
-        // the record is lost, and the board file has another list: refused, the copy is the old list
+        // the record is lost, and the board file has another list: refused. The old list is the
+        // one of the copy, and the text does not call it confirmed
         std::fs::remove_file(cd.toolchain_record_path("demo")).unwrap();
-        let m = refused(gate(&cd, "demo", Some(&copy), &l(&["smoke_cmd: evil"])));
+        let evil = l(&["smoke_cmd: evil"]);
+        let m = refused(gate(&cd, "demo", Some(&copy), &evil));
         assert!(
             m.contains("  - smoke_cmd: make test\n") && m.contains("  + smoke_cmd: evil\n"),
             "{m}"
         );
-        assert_eq!(cd.load_toolchain_record("demo").confirmed, None);
+        assert!(
+            m.contains("is not the list of the local copy of the board config, and no list is confirmed on this host yet")
+                && m.contains("list of the local copy of the board config (no confirmed list yet, for example after an update):\n")
+                && !m.contains("confirmed list:")
+                && !m.contains("that the operator of this host confirmed"),
+            "{m}"
+        );
+        let rec = cd.load_toolchain_record("demo");
+        assert_eq!(
+            (rec.confirmed, rec.pending_against),
+            (None, Some(copy.clone()))
+        );
         // a damaged record is a lost record
         std::fs::write(cd.toolchain_record_path("demo"), "x").unwrap();
-        refused(gate(&cd, "demo", Some(&copy), &l(&["smoke_cmd: evil"])));
-        // the operator confirms: the list that waited is the record
-        trust(&cd, Some("demo"), false).unwrap();
+        refused(gate(&cd, "demo", Some(&copy), &evil));
+        // the operator confirms: the old list that is shown is the copy, and the list that
+        // waited is the record
+        let shown = confirm(&cd);
+        assert!(
+            shown.starts_with("list of the local copy of the board config (no confirmed list yet")
+                && shown.contains("  - smoke_cmd: make test\n")
+                && !shown.contains("(no commands)"),
+            "{shown}"
+        );
+        assert_eq!(gate(&cd, "demo", Some(&copy), &evil).unwrap(), "");
         assert_eq!(
-            gate(&cd, "demo", Some(&copy), &l(&["smoke_cmd: evil"])).unwrap(),
-            ""
+            cd.load_toolchain_record("demo"),
+            ToolchainRecord {
+                confirmed: Some(evil),
+                ..ToolchainRecord::default()
+            }
         );
     }
 
@@ -308,8 +445,12 @@ mod tests {
     fn a_wake_cannot_confirm() {
         let (_t, cd) = dir();
         gate(&cd, "demo", None, &[]).unwrap();
-        refused(gate(&cd, "demo", None, &l(&["smoke_cmd: evil"])));
-        match trust(&cd, Some("demo"), true) {
+        let evil = l(&["smoke_cmd: evil"]);
+        refused(gate(&cd, "demo", None, &evil));
+        let d = list_digest(&evil);
+        match trust(&cd, Some("demo"), Some(&d), true, &mut |_| {
+            panic!("not shown")
+        }) {
             Err(CbError::Refused(r)) => assert_eq!(r.rule, "toolchain-trust-in-wake"),
             other => panic!("{other:?}"),
         }

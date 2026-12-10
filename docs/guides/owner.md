@@ -203,7 +203,10 @@ The toolchain keys `required_tools`, `smoke_cmd` and `detect_tools` are in `.cre
 ([Tools per agent tag](agents.md#tools-per-agent-tag)). When you change one of them, each agent
 stops at its next `start` with `toolchain-changed` until the operator of its host confirms the
 new list ([An agent stops with `toolchain-changed`](agents.md#an-agent-stops-with-toolchain-changed)).
-Tell the operators before you merge such a change.
+Tell the operators before you merge such a change. When you remove both `required_tools` and
+`smoke_cmd`, the refusal comes one `start` late: the first `start` after the merge still runs
+the commands of the agent's copy and passes, and the `start` after it shows the lost lines
+(`-`) and stops until the operator confirms.
 
 ## Approve agents
 

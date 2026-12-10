@@ -12,17 +12,27 @@ This file lists the changes of crewboard, one section for each release.
   confirmed (`<agent dir>/<initiative>.toolchain.json`). `start`, `resume` and `join` refuse
   another list with the new rule `toolchain-changed` (exit 2) before any command of it runs,
   and print the confirmed list and the new one, each command on its own line. A person at the
-  host confirms with the new command `crewboard agent trust-toolchain --agent-dir <dir>`. Any
+  host confirms with the new command
+  `crewboard agent trust-toolchain --agent-dir <dir> --initiative <name> --list <id>`, which
+  the refusal prints. `--list` names the list that the person read: when another list waits by
+  then, the command confirms nothing (new rule `toolchain-other-list`). Any
   difference is a change, also a lost command. While a list waits, `wake` ends before its
   poll (the agent shows as late and then dead; nothing is posted), and `doctor --setup` has the
   fault `toolchain list`. `agent add` prints the list that it records for a new agent. An agent
-  must not confirm: the skill has a rule for it, a headless config dir refuses the command, and
-  a scheduled wake refuses it with the new rule `toolchain-trust-in-wake`. The limit: the
-  record is on the agent host, where the agent has a shell, so the branch rule stays the first
-  defence ([Security](docs/guides/security.md#residual-risks)).
+  must not confirm: the skill has a rule for it. Two guardrails, not boundaries, stand behind
+  the rule: a headless config dir refuses the command, and the model of a scheduled wake is
+  refused with the new rule `toolchain-trust-in-wake` (the variable `CREWBOARD_WAKE` marks it;
+  a `--wake-cmd` command does not have it, and a model with a shell can clear it). The limit:
+  the record and the confirm command are on the agent host, where the agent has a shell. A
+  model that ignores its rules can confirm a list itself, so the branch rule stays the first
+  defence ([Security](docs/guides/security.md#residual-risks)). A scheduled agent that stopped
+  does not come back by itself after the owner corrects the file: a person runs
+  `crewboard start` for it on its host.
   Upgrade: an agent from before this release has no record. Its first `start` records the
   list without a question when the board file has the same list as the local copy of the agent
-  (the usual case); it prints the list and one line on standard error. Read that list once. If
+  (the usual case); it prints the list and one line on standard error. Read that list once:
+  `crewboard agent trust-toolchain --agent-dir <dir>` prints the confirmed list of an agent
+  when no list waits, also for a scheduled agent whose `start` output nobody saw. If
   the toolchain keys of the board file changed since the last `start` of an agent, that agent
   stops with `toolchain-changed` at its first `start` after the update: confirm on its host.
   From now on, tell the operators of the agent hosts before you merge a change of

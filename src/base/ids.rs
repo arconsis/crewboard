@@ -220,8 +220,10 @@ catalog! {
             "The agent cannot run the build tools of the repo (PATH or a sandbox).";
         TOOLCHAIN_CHANGED = "toolchain-changed" :
             "The command list of the board file is not the one that the operator of this host confirmed; none of it ran.";
+        TOOLCHAIN_OTHER_LIST = "toolchain-other-list" :
+            "`agent trust-toolchain` names no list, or another list than the one that waits now; nothing is confirmed.";
         TOOLCHAIN_TRUST_IN_WAKE = "toolchain-trust-in-wake" :
-            "`agent trust-toolchain` is for a person at the host, never for a scheduled wake.";
+            "`agent trust-toolchain` is for a person at the host, never for the model of a scheduled wake (a guardrail, not a boundary).";
         SELFTEST_NEEDS_APPROVAL = "selftest-needs-approval" :
             "`selftest` needs an approved agent.";
         SELFTEST_FAILED = "selftest-failed" :
