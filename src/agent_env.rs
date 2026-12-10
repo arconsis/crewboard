@@ -569,14 +569,14 @@ pub fn load_as(
 
 static LOADED: OnceLock<Result<AgentEnv, CbError>> = OnceLock::new();
 
-/// Remove the four token variables from a child, when an env file is in force. A child that is
-/// not given the keys of the file (a job that `lock run` starts, a version probe) must not carry
-/// a token of the caller either.
+/// Remove the four token variables from a child that has no use for a token: a command of the
+/// toolchain (`smoke_cmd`, `required_tools`) and a version probe. It is removed always, also
+/// when the token comes from the environment of the caller and no env file is in force: such a
+/// command is text from the board file, and it must not get the token of the agent or of the
+/// owner.
 pub fn scrub_children(cmd: &mut Command) {
-    if current().is_some_and(|e| e.kind != FileKind::None) {
-        for v in TOKEN_VARS {
-            cmd.env_remove(v);
-        }
+    for v in TOKEN_VARS {
+        cmd.env_remove(v);
     }
 }
 
@@ -1115,6 +1115,23 @@ mod tests {
         let mut cmd = Command::new("true");
         none.apply(&mut cmd);
         assert_eq!(cmd.get_envs().count(), 0);
+    }
+
+    #[test]
+    fn a_toolchain_child_gets_no_token_variable_also_without_an_env_file() {
+        // no env file is loaded in this process: the token of the caller would pass
+        let mut cmd = Command::new("true");
+        scrub_children(&mut cmd);
+        let removed: Vec<String> = cmd
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        for v in TOKEN_VARS {
+            assert!(removed.iter().any(|r| r == v), "{v} stays: {removed:?}");
+        }
+        // nothing else is touched
+        assert_eq!(cmd.get_envs().count(), TOKEN_VARS.len());
     }
 
     #[test]
