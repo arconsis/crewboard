@@ -124,8 +124,9 @@ It must print `refused [rule=headless-scope]` and exit 2, with no request to Git
 
 The headless coordinator starts no model by default. The scheduler runs `crewboard wake --tick`
 as `cb-headless`. It runs `crewboard tick` under a lock and writes the tick lines to its log
-(`~/.local/state/crewboard/agents/<initiative>-<agent-dir>/wake.log` of `cb-headless`). This is
-the whole job:
+(`~/.local/state/crewboard/agents/<initiative>-<agent-dir>/wake.log` of `cb-headless`). The
+state dir has mode 0700 and the log mode 0600: only `cb-headless` reads them. A log over 10 MB
+becomes `wake.log.1` when a run starts; one old file is kept. This is the whole job:
 
 ```
 /usr/local/bin/crewboard wake --tick --initiative <initiative> \

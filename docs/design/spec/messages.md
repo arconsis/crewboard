@@ -197,6 +197,18 @@ or an owner command. The window is one pure function
 `watch` and `poll` read the feed 20 minutes before the cursor, so that a fresh copy finds its
 original.
 
+The sender checks its own message against the window. After a signed post it compares the
+signed `ts` with the `created_at` that GitHub gave the comment. A difference over half of the
+nearer limit (150 seconds after, 450 seconds before) prints a warning on standard error. Outside
+the window, `say`, `take`, `done`, `block`, `unblock` and `ask` end with a configuration error
+(exit 4): the text says that the comment is posted, that every reader will refuse it, and the
+measured difference. A post of the background (`poll`, `tick`, a later step of a command) prints
+the same text as a warning and goes on. The fault is not always the clock of the host: GitHub
+can give a wrong `created_at` for a time. So the rule is: compare the clock of the host with a
+time server. If the clock is wrong, set it and run the command again. If it is right, wait, do
+not change the clock, and do not run the command again now: each run posts one more comment
+that the readers refuse.
+
 A copy needs its original in the list that a reader checks. A copy is valid for at most 20
 minutes after its original (the 15 plus the 5 minutes of the window), so only that time
 matters. Two cases can hide the original: the original was deleted (the account that posted

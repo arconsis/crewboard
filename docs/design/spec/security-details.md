@@ -293,8 +293,10 @@ under their own account must not be a maintainer.
 
   An agent dir is a config dir that has `agent.env` (a file or a link), `bin/gh` or
   `gh-empty-config/`. The reason for "the file wins": an owner token that the caller carries must
-  not decide which account an agent acts as. A job that `lock run` starts, and the probes that
-  crewboard runs, lose the four token variables too when an env file or an agent dir is in force.
+  not decide which account an agent acts as. A job that `lock run` starts loses the four token
+  variables too when an env file or an agent dir is in force. The commands of the toolchain
+  (`required_tools`, `smoke_cmd`) and the version probes that crewboard runs lose them always,
+  whatever the token source is: such a command is text from the board file and needs no token.
   In a dir without `gh-empty-config/`, a plain `gh` still keeps the caller's login: only the shim
   and `gh-empty-config/` (made by `crewboard agent shim`) change that.
 - **The owner token.** An owner command (`init`, `approve`, `audit`,
