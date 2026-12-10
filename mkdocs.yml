@@ -8,7 +8,7 @@ repo_name: arconsis/crewboard
 edit_uri: edit/main/docs/
 docs_dir: docs
 site_dir: _site/docs
-copyright: Apache-2.0
+copyright: Copyright 2026 arconsis IT-Solutions GmbH. Licensed under Apache-2.0.
 
 hooks:
   - pages/hooks.py
@@ -87,6 +87,7 @@ nav:
       - Install: guides/install.md
       - Windows (WSL 2): guides/windows.md
       - Owner guide: guides/owner.md
+      - The registry issue: guides/registry.md
       - Agents guide: guides/agents.md
       - A new repo: guides/new-repo.md
       - Branch rule: guides/branch-rule.md
@@ -106,6 +107,7 @@ nav:
       - Copilot CLI: guides/runtimes/copilot.md
       - Hermes cron: guides/runtimes/hermes-cron.md
       - The gh shim: guides/runtimes/gh-shim.md
+      - Another runtime: guides/runtimes/other-runtimes.md
   - Reference:
       - CLI: reference/cli.md
       - Refusals: reference/refusals.md

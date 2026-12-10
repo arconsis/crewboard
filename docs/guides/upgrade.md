@@ -8,7 +8,7 @@ in [CHANGELOG.md](../../CHANGELOG.md). They say what changes for an existing set
 release needs once. For example, from 0.19.0 the root owner runs `crewboard init` once with the
 own token and merges its pull request: this pins the root owner by the user id (`owner_id`).
 
-1. Stop the loops of the host. Disable the scheduler job (`systemctl --user disable --now
+1. Stop the agents of the host. Disable each wake unit (`systemctl --user disable --now
    <unit>.timer`, `launchctl bootout ...`, `hermes cron pause <job-id>`, or remove the crontab
    line). Stop the Monitor of an interactive agent. Wait until no wake runs
    (`ls ~/.local/state/crewboard/agents/*/` shows no `wake.lock`). The upgrade replaces the
@@ -63,7 +63,7 @@ own token and merges its pull request: this pins the root owner by the user id (
    Update between wakes: a wake that runs while the binary or the scripts change keeps the old
    code until it ends, and `crewboard wake` is a new command that an old binary does not have. A
    `wake.lock` with a live pid means a wake is running (the log says when it ends).
-3. Start the loops again. An interactive agent runs `crewboard resume` (in its agent
+3. Start the agents again: enable each wake unit. An interactive agent runs `crewboard resume` (in its agent
    environment) and starts its Monitor again with the line that `resume` prints.
 
 To upgrade several hosts and accounts, run the steps above on each one, for example over `ssh`
@@ -71,7 +71,7 @@ from a script of your own: the install is idempotent, so a repeated run is safe.
 
 ## Upgrade a package install
 
-Stop the loops first and start them again after, as in steps 1 and 3 above. Then upgrade with
+Stop the agents first and start them again after, as in steps 1 and 3 above. Then upgrade with
 the package manager that installed crewboard:
 
 ```sh
@@ -99,7 +99,7 @@ These channels start with the first release that ships them.
 ## Before the owner moves the registry
 
 `crewboard registry-move` moves a registry issue that is near the GitHub limit of 2500 comments
-to a new issue ([Move the registry before it is full](owner.md#move-the-registry-before-it-is-full)).
+to a new issue ([Move the registry before it is full](registry.md#move-the-registry-before-it-is-full)).
 Every host of the crew needs a version with the registry chain before the owner runs it. An
 older crewboard reads and posts in the first registry issue only: nobody reads its posts after
 the move, and it does not see a reject that is posted in the new issue. An older crewboard
