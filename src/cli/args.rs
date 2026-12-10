@@ -965,6 +965,15 @@ pub enum WatchCmd {
         /// instead of the board.
         #[arg(long, conflicts_with = "verbose")]
         agents: bool,
+        /// Health check for a cron job or a CI job: the same read, then only the problems, one
+        /// line each with the fix or the command that shows more (an agent that is late, dead
+        /// or UNTRUSTED, a trust problem, foreign comments in the registry, an owner answer
+        /// that is overdue, a registry near the comment limit, this binary below
+        /// `min_version`). Exit 2 (`status-check-failed`) with a problem, else one `ok` line
+        /// and exit 0; exit 3 when GitHub does not answer. With `--json`: the full status,
+        /// which has `problems`.
+        #[arg(long, conflicts_with_all = ["verbose", "queue", "agents"])]
+        check: bool,
         /// With `--agents`: a requirement (repeatable, or comma separated): a declared tag, a bare
         /// architecture (`x86_64`, `arm64`), or `arch:`, `os:`, `tool:`, `cpu:`, `ram:`, `tier:`
         /// plus a value.

@@ -103,8 +103,13 @@ On a build without Unix process control, `lock`, `wake` and `repeat --lock` refu
 | `skill install` | 0, 1 (see above), 3 a failed step, 4 for `--link` without a clone. |
 | `update` | 0 (also "already installed"). 2 refused: no release for this platform, or a checksum, tarball or version check failed. 3 a failed step (a write or the download). 4 a token that GitHub refuses. 64 usage. |
 | `doctor --setup` | 0, or 2 when a check fails. |
+| `status --check` | 0 no problem (one `ok` line). 2 at least one problem (`status-check-failed`); each line of the output names one. 3 GitHub did not answer, 4 a setup error: the crew was not judged. 64. |
 | `hook post-tool-use` | Always 0. A failure is a line in the log. |
 | every other command | 0, 2, 3, 4, 64. |
+
+`status --check` and `doctor --setup` are checks: a finding is a refusal (2), with its lines on
+standard output. They do not return 1, because 1 means "nothing is wrong". A job that runs
+`status --check` reads 2 as "the crew needs a person" and 3 as "GitHub is down, try again".
 
 ## Three exceptions that scripts rely on
 

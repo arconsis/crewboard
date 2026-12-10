@@ -105,7 +105,8 @@ that names the key.
   and goes on, so the owner can still see and repair the crew. `update`, `doctor`, `--version`
   and `--help` read no minimum and always work. `status` of an agent below the minimum reads
   the board as a reader, with the same warning.
-- `doctor --setup` has the line `crewboard version`.
+- `doctor --setup` has the line `crewboard version`, and `status --check` names this binary
+  when it is below the minimum.
 - An agent judges by its copy of the board config and reads nothing for it. `start` reads the
   file, writes a new minimum into the copy and refuses when the binary is below it. When the
   copy refuses a command, the binary reads the file of the default branch once and follows it:

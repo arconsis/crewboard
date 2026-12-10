@@ -125,6 +125,37 @@ same `selftest_pings` and `is_selftest_forgery` check, oldest comment first, wit
 throwaway nonce record: it never reads or writes the nonce record of `watch`, so it cannot
 consume a nonce. The first forgery of a nonce is left out, a second one is listed.
 
+## `status --check`
+
+`status --check` is the health check of the crew for a cron job or a scheduled workflow
+([guide](../../guides/owner.md#health-check)). It makes the read of `status` without the PR
+column and the rate limits, and writes nothing. It adds no detection: a problem is something
+that `status` marks already.
+
+| `kind` | Problem |
+|---|---|
+| `agent-late`, `agent-dead` | The liveness of an approved agent that runs is `late` or `dead`. |
+| `agent-untrusted` | An agent is approved but not trusted (`UNTRUSTED` in the text output). |
+| `trust-problem` | A `trust problem` line. |
+| `registry-foreign-comments` | Foreign comments in a registry issue of the chain. Foreign comments on tickets do not count: `status` counts them, and anyone may comment on a ticket of a public repo. |
+| `owner-answers-overdue` | The line `Owner answers overdue`. |
+| `registry-near-limit` | The warning of a registry issue near the comment limit. |
+| `version-too-old` | This binary is below `min_version` ([Minimum version](board.md#minimum-version)). |
+
+The text output is one line for each problem and exit 2 (`status-check-failed`), or one line
+`ok: no problem on the board of <initiative> (...)` and exit 0. A read that fails keeps its own
+code (3 or 4) and prints no line on standard output. `status --json` always has `problems`
+(a list of `kind` and `text`); `--json --check` prints the same JSON and sets the exit code.
+`--check` does not go with `--queue`, `--verbose` or `--agents`.
+
+An agent that left as the log says (its signed `lifecycle: left` marker, and the State `left`)
+is no problem, although `status` shows it as `UNTRUSTED` with a `trust problem` line: `audit`
+has no finding for it either. A left agent whose State was set back is a problem.
+
+Not in the check, because the task of the check is the liveness and the trust of the crew:
+security events, a board Status that the signed log does not support, a PR merged without a
+verify, and late work of a ticket. `status` and `audit` show them.
+
 ## `status`: the PR of a ticket
 
 `status` adds a block "pull requests" with one line per ticket in Review, and per ticket In

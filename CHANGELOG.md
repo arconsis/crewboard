@@ -40,7 +40,8 @@ This file lists the changes of crewboard, one section for each release.
 Upgrade: nothing changes until the owner sets `min_version` in `.crewboard.toml`. Set it only
 after every host has this version or a newer one: an older crewboard ignores the key, so it
 binds only binaries from this version on. After the next `start` of each agent, `crewboard
-status` shows its version.
+status` shows its version. A job that reads the exit code of `crewboard status` keeps exit 0:
+only `status --check` returns 2 for an unhealthy crew.
 
 - New optional key `min_version = "X.Y.Z"` in `.crewboard.toml`: the oldest release that acts
   as an agent on the board. An older binary refuses every agent command and `join` with the new
@@ -54,6 +55,13 @@ status` shows its version.
   `--json`): `join` and `start` write the fact `crewboard:<version>` into the `Capabilities`
   field of the agent item. No new field, no new comment and no protocol change: an older
   crewboard reads the token as an unknown one and ignores it.
+- New option `crewboard status --check`, the health signal for a cron job or a scheduled
+  workflow: one line for each problem that `status` marks already (an agent that is late, dead
+  or UNTRUSTED, a trust problem, a foreign comment in the registry, an owner answer that is
+  overdue, a registry near the comment limit, a binary below `min_version`) and exit 2
+  (`status-check-failed`); else one `ok` line and exit 0. A read that fails keeps exit 3 or 4.
+  `status --json` has the same list in `problems`
+  ([Health check](docs/guides/owner.md#health-check)).
 - Tests: the live suite runs `crewboard registry-move` against GitHub, on a registry issue that
   the test makes for itself (`it_registry_move_makes_a_chain_that_readers_and_writers_follow`).
 Hardening of the host side, and clearer texts where a command stopped without the next step.

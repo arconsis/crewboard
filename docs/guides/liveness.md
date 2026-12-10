@@ -18,6 +18,8 @@ tickets with `crewboard stop --agent <name> --force`. The other events (`ci-fini
 work, the label `needs-owner`) are in [Events](../design/spec/events.md).
 
 When every agent is down, nobody posts a note: the `Heartbeat` column of the board shows it.
+`crewboard status --check` in a cron job or a scheduled workflow tells you: it exits 2 when an
+agent is late or dead ([Health check](owner.md#health-check)).
 
 ## Late work
 

@@ -600,6 +600,185 @@ fn read_extras(snap: &Snapshot) -> CbResult<Extras> {
     })
 }
 
+/// One finding of `status --check`, also an entry of `problems` in `status --json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// A stable word for scripts: `agent-late`, `agent-dead`, `agent-untrusted`,
+    /// `trust-problem`, `registry-foreign-comments`, `owner-answers-overdue`,
+    /// `registry-near-limit` or `version-too-old`.
+    pub kind: &'static str,
+    /// One line: what is wrong, and the fix or the command that shows more.
+    pub text: String,
+}
+
+impl Problem {
+    fn new(kind: &'static str, text: impl Into<String>) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({"kind": self.kind, "text": self.text})
+    }
+}
+
+/// The agents that `status` marks: late, dead, or approved but not trusted. An agent that does
+/// not run (liveness `-`) is not late. Pure.
+pub fn agent_problems(rows: &[AgentRow]) -> Vec<Problem> {
+    let mut out = Vec::new();
+    for r in rows {
+        let seen = r.heartbeat_age.map_or("no heartbeat".to_string(), |a| {
+            format!("last heartbeat {} ago", fmt_age(a))
+        });
+        match r.liveness.as_str() {
+            "late" => out.push(Problem::new(
+                "agent-late",
+                format!(
+                    "agent {} is late ({seen}): check its host; `crewboard status` shows its tickets",
+                    r.name
+                ),
+            )),
+            "dead" => out.push(Problem::new(
+                "agent-dead",
+                format!(
+                    "agent {} is dead ({seen}): start it again on its host, or end it with `crewboard stop --agent {} --force`",
+                    r.name, r.name
+                ),
+            )),
+            _ => {}
+        }
+        if trust_word(r) == "UNTRUSTED" {
+            out.push(Problem::new(
+                "agent-untrusted",
+                format!(
+                    "agent {} is approved but UNTRUSTED: `crewboard status` names the trust problem",
+                    r.name
+                ),
+            ));
+        }
+    }
+    out
+}
+
+/// The problems of the health check: what `status` already knows and marks, and nothing else.
+/// No read of GitHub.
+fn problems(snap: &Snapshot) -> Vec<Problem> {
+    let cfg = &snap.ctx.cfg;
+    // An agent that left as the log says (a signed left marker, and the State `left`) stays
+    // UNTRUSTED with a trust problem line in `status` for ever. It is no problem of the crew:
+    // the judgement of `audit`, which has no finding for it.
+    let gone: BTreeSet<&str> =
+        snap.rows
+            .iter()
+            .filter(|r| r.state.as_deref() == Some("left"))
+            .filter(|r| {
+                snap.world.reg.agents.get(&r.name).is_some_and(|e| {
+                    matches!(e.departure, Some(crate::registry::Departure::Left(_)))
+                })
+            })
+            .map(|r| r.name.as_str())
+            .collect();
+    let here: Vec<AgentRow> = snap
+        .rows
+        .iter()
+        .filter(|r| !gone.contains(r.name.as_str()))
+        .cloned()
+        .collect();
+    let mut out = agent_problems(&here);
+    for p in &snap.world.trust.problems {
+        // a trust problem starts with the name of its agent (`registry::build_trust`)
+        if !gone
+            .iter()
+            .any(|n| p.strip_prefix(n).is_some_and(|r| r.starts_with(": ")))
+        {
+            out.push(Problem::new("trust-problem", format!("trust problem: {p}")));
+        }
+    }
+    let in_registry = snap
+        .foreign_list
+        .iter()
+        .filter(|f| {
+            f.issue
+                .rsplit_once('#')
+                .is_some_and(|(repo, n)| n.parse().is_ok_and(|n| cfg.is_registry(repo, n)))
+        })
+        .count();
+    if in_registry > 0 {
+        out.push(Problem::new(
+            "registry-foreign-comments",
+            format!(
+                "{in_registry} foreign comment(s) in the registry of {}: `crewboard status --verbose` lists them",
+                cfg.main_repo()
+            ),
+        ));
+    }
+    let overdue = crate::ticket::owner_wait::labelled(&owner_overdue(snap), cfg.repos.len() == 1);
+    if let Some(l) = crate::ticket::owner_wait::overdue_line(&overdue, snap.owner_wait_days) {
+        out.push(Problem::new(
+            "owner-answers-overdue",
+            format!("{}: answer in a comment on the ticket", l.trim_end()),
+        ));
+    }
+    if let Some(w) = cfg.registry_warning() {
+        out.push(Problem::new("registry-near-limit", w));
+    }
+    if let Some(what) = cfg.too_old() {
+        out.push(Problem::new(
+            "version-too-old",
+            format!("{what}. Fix: {}", crate::config::version::TOO_OLD_FIX),
+        ));
+    }
+    out
+}
+
+/// `status --check`: the same read as `status`, then only the problems, one line each, and a
+/// refusal `status-check-failed` (exit 2) when there is one; else one `ok` line. A failed read
+/// keeps its own error (exit 3 or 4), so a job can tell "GitHub is down" from "the crew is
+/// unhealthy". With `json_out` the text is the full `status --json`, which has `problems`.
+pub fn check(g: &Global, json_out: bool) -> (String, CbResult<()>) {
+    let read = read_snapshot(g).and_then(|snap| {
+        let text = if json_out {
+            Some(render_json(&snap, &read_extras(&snap)?, false))
+        } else {
+            None
+        };
+        Ok((snap, text))
+    });
+    let (snap, json_text) = match read {
+        Ok(r) => r,
+        Err(e) => return (String::new(), Err(e)),
+    };
+    let found = problems(&snap);
+    let text = json_text.unwrap_or_else(|| {
+        if found.is_empty() {
+            format!(
+                "ok: no problem on the board of {} ({} agent(s), {} ticket(s))\n",
+                snap.ctx.cfg.initiative,
+                snap.rows.len(),
+                snap.tickets.len()
+            )
+        } else {
+            found.iter().map(|p| format!("{}\n", p.text)).collect()
+        }
+    });
+    if found.is_empty() {
+        return (text, Ok(()));
+    }
+    (
+        text,
+        Err(crate::error::CbError::refused(
+            crate::base::ids::STATUS_CHECK_FAILED,
+            format!(
+                "{} problem(s) on the board of {}; each line names the fix or the command that shows more",
+                found.len(),
+                snap.ctx.cfg.initiative
+            ),
+        )),
+    )
+}
+
 pub fn run(g: &Global, json_out: bool, verbose: bool, queue: bool) -> CbResult<String> {
     let snap = read_snapshot(g)?;
     if queue && !json_out {
@@ -729,6 +908,7 @@ fn render_json(snap: &Snapshot, ex: &Extras, queue: bool) -> String {
         "registry": registry_json(&snap.ctx.cfg),
         "crewboard_version": crate::config::version::BINARY,
         "min_version": ctx.cfg.min_version,
+        "problems": problems(snap).iter().map(Problem::to_json).collect::<Vec<_>>(),
         "maintainers": maintainers_json(&snap.ctx.cfg.maintainers()),
         "rate_limit": {"core": {"remaining": ex.core.remaining, "limit": ex.core.limit},
                        "graphql": {"remaining": ex.gql.remaining, "limit": ex.gql.limit}},
@@ -1188,6 +1368,53 @@ mod tests {
             ..row(None)
         };
         assert_eq!(trust_word(&untrusted), "UNTRUSTED");
+    }
+
+    #[test]
+    fn the_health_check_names_a_late_a_dead_and_an_untrusted_agent_and_no_other() {
+        let with = |name: &str, liveness: &str, trusted: bool| AgentRow {
+            name: name.into(),
+            liveness: liveness.into(),
+            trusted,
+            heartbeat_age: Some(7200),
+            ..row(None)
+        };
+        let rows = [
+            with("ok@x", "alive", true),
+            with("late@x", "late", true),
+            with("dead@x", "dead", true),
+            with("stopped@x", "-", true),
+            with("odd@x", "alive", false),
+        ];
+        let found = agent_problems(&rows);
+        let kinds: Vec<&str> = found.iter().map(|p| p.kind).collect();
+        assert_eq!(kinds, ["agent-late", "agent-dead", "agent-untrusted"]);
+        assert!(
+            found[0]
+                .text
+                .contains("late@x is late (last heartbeat 2h ago)"),
+            "{}",
+            found[0].text
+        );
+        assert!(
+            found[1]
+                .text
+                .contains("crewboard stop --agent dead@x --force"),
+            "{}",
+            found[1].text
+        );
+        assert!(found[2].text.contains("odd@x"), "{}", found[2].text);
+        // control: a pending and a rejected agent are not UNTRUSTED, and a healthy crew is empty
+        let pending = AgentRow {
+            approved: false,
+            trusted: false,
+            ..row(None)
+        };
+        let rejected = AgentRow {
+            rejected: true,
+            ..pending.clone()
+        };
+        assert!(agent_problems(&[pending, rejected, row(None)]).is_empty());
     }
 
     #[test]
