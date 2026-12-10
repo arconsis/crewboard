@@ -244,13 +244,17 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
     // only then the file becomes the copy, and a tool of `detect_tools` is probed. A new agent
     // dir has no record: the list is recorded (first use). A re-join with another list than the
     // confirmed one is refused.
+    // An agent dir that holds an agent config of the same main repo under another initiative
+    // name is no new agent dir (a board file that renames the initiative sends the operator
+    // here): the list of that config is the witness.
+    let witness = match &existing {
+        Some(e) => Some(crate::toolchain::lines_of(&e.board)),
+        None => super::toolchain_gate::renamed_witness(&cd, &cfg),
+    };
     let toolchain_out = super::toolchain_gate::gate(
         &cd,
         &cfg.initiative,
-        existing
-            .as_ref()
-            .map(|e| crate::toolchain::lines_of(&e.board))
-            .as_deref(),
+        witness.as_deref(),
         &crate::toolchain::lines_of(&cfg),
     )?;
 

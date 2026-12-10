@@ -190,10 +190,18 @@ You, a person at the host, do this:
 
 1. Read the new list in the refusal (run `crewboard start` as the agent to see it again). A
    command there runs as the OS user of the agent.
-2. The list is right: `crewboard agent trust-toolchain --agent-dir <agent-dir>`. It prints what
-   it confirms. Then run `crewboard start` again; a scheduled agent goes on at its next wake.
-3. The list is not right: do not confirm. Tell the owner, who corrects `.crewboard.toml`. The
-   next `start` with the confirmed list passes by itself.
+2. The list is right: run the confirm command that the refusal prints
+   (`crewboard agent trust-toolchain --agent-dir <agent-dir> --initiative <name> --list <id>`).
+   `--list` names the list that you read. If the file changed again meanwhile, the command
+   confirms nothing and shows the list of now. It prints both lists. Then run `crewboard start`
+   again; a scheduled agent goes on at its next wake.
+3. The list is not right: do not confirm. Tell the owner, who corrects `.crewboard.toml`. Then
+   run `crewboard start` for the agent on its host again: it passes with the confirmed list. A
+   scheduled agent does not come back by itself, because its wakes read no board file while a
+   list waits.
+
+`crewboard agent trust-toolchain --agent-dir <agent-dir>` with no list waiting prints the
+confirmed list of an agent.
 
 The agent never runs the confirm command; its skill says so. Do not put the command in a script
 that an agent can start ([confirmed command list](../design/spec/agents.md#confirmed-command-list);

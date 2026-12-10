@@ -194,12 +194,14 @@ commands on the host, so it runs none of a changed list.
 confirms. If the list is right:
 
 ```sh
-crewboard agent trust-toolchain --agent-dir <agent-dir>
+crewboard agent trust-toolchain --agent-dir <agent-dir> --initiative <name> --list <id>   # as the refusal prints it
 crewboard agent exec --agent-dir <agent-dir> -- crewboard start
 ```
 
-If the list is not right, do not confirm: the owner corrects the file in a pull request, and the
-next `start` passes by itself ([the steps](agents.md#an-agent-stops-with-toolchain-changed)).
+If the list is not right, do not confirm: the owner corrects the file in a pull request. Then
+run the second command on the host: `start` passes with the confirmed list, and the wakes go
+on. A scheduled agent does not come back by itself
+([the steps](agents.md#an-agent-stops-with-toolchain-changed)).
 
 ## The board and the registry
 

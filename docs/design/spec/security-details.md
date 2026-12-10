@@ -307,7 +307,8 @@ under their own account must not be a maintainer.
   user. So each agent dir keeps the command list that the operator of the host confirmed
   (`<agent dir>/<initiative>.toolchain.json`). Another list is refused with `toolchain-changed`
   before any command of it runs; the refusal prints both lists, and only
-  `crewboard agent trust-toolchain` on that host makes the new one valid. A new agent dir, and
+  `crewboard agent trust-toolchain` on that host makes the new one valid (its `--list` names the
+  list that the operator read, and a later list is not confirmed by it). A new agent dir, and
   an agent dir from before this check whose local copy of the board config has the same list,
   record the list at the first use and print it. The record is a file of the agent's OS user: a
   model with a shell can run the confirm command or edit the file, which the skill forbids. The

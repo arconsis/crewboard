@@ -50,11 +50,13 @@ pub(super) fn token_cmd(
     }))
 }
 
-/// `agent trust-toolchain`: the operator of the host confirms the command list that waits. A
-/// scheduled wake (`CREWBOARD_WAKE`) is refused.
+/// `agent trust-toolchain`: the operator of the host confirms the command list that waits and
+/// that `list` names. The model of a scheduled wake (`CREWBOARD_WAKE`) is refused: a guardrail,
+/// not a boundary. The lists are printed before the record is written.
 pub(super) fn trust_toolchain_cmd(
     dir: Option<&std::path::Path>,
     initiative: Option<&str>,
+    list: Option<&str>,
 ) -> Outcome {
     let in_wake = std::env::var_os("CREWBOARD_WAKE").is_some_and(|v| !v.is_empty());
     // the guard of `dispatch` reads `--config-dir`; this command also names its dir with `--agent-dir`
@@ -65,7 +67,9 @@ pub(super) fn trust_toolchain_cmd(
             dir,
         )
         .and_then(|()| crate::config::ConfigDir::resolve(dir))
-        .and_then(|cd| ops::toolchain_gate::trust(&cd, initiative, in_wake)),
+        .and_then(|cd| {
+            ops::toolchain_gate::trust(&cd, initiative, list, in_wake, &mut |t| print!("{t}"))
+        }),
     )
 }
 

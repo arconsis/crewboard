@@ -11,6 +11,10 @@ use crate::wake::policy::{self, NetBackoff};
 use crate::wake::state;
 use std::path::{Path, PathBuf};
 
+/// While a changed command list waits for the operator, the log gets its line once in this
+/// many seconds.
+const TOOLCHAIN_NOTE_SECS: i64 = 3600;
+
 /// How the run goes on after the checks.
 pub enum Preflight {
     /// Go on to the precheck.
@@ -92,8 +96,12 @@ impl Flow<'_, '_> {
     /// A `start` of this agent was refused with `toolchain-changed`, and the operator of the
     /// host did not confirm the new command list yet (spec/agents#confirmed-command-list).
     /// `true`: no poll and no wake command, so no heartbeat and no write: the board shows the
-    /// agent late and then dead, and `doctor --setup` names the cause. One line goes to the log.
-    /// The confirm command, or a `start` that finds the confirmed list again, ends the wait.
+    /// agent late and then dead, and `doctor --setup` names the cause. One line goes to the log
+    /// at the first such wake and then once per hour ([`TOOLCHAIN_NOTE_SECS`]; the file
+    /// `toolchain-wait` of the state dir holds the time of the last line). The wake reads no
+    /// board here, so only a person ends the wait: with the confirm command, or with a `start`
+    /// that finds the confirmed list again after the owner corrected the file. A unit that
+    /// names no config dir is not checked.
     fn toolchain_waits(&self) -> bool {
         let Some(dir) = &self.s.config_dir else {
             return false;
@@ -107,14 +115,23 @@ impl Flow<'_, '_> {
                 .iter()
                 .any(|i| cd.load_toolchain_record(i).pending.is_some()),
         };
+        let note = self.s.paths.dir.join("toolchain-wait");
         if !waits {
+            if note.exists() {
+                best_effort_cleanup(std::fs::remove_file(&note));
+            }
             return false;
         }
-        self.log.line(&format!(
-            "toolchain-changed: a changed command list of {} waits for the operator of this host; no poll and no wake until a person confirms it (crewboard agent trust-toolchain --agent-dir {}) or the list is the confirmed one again at a `crewboard start`",
-            crate::config::INITIATIVE_FILE,
-            crate::base::shell::quote_if_needed(&dir.display().to_string())
-        ));
+        let now = self.clock.now();
+        let last = state::read_text(&note).and_then(|t| t.trim().parse::<i64>().ok());
+        if last.is_none_or(|l| now - l >= TOOLCHAIN_NOTE_SECS) {
+            self.log.line(&format!(
+                "toolchain-changed: a changed command list of {} waits for the operator of this host; no poll and no wake until a person runs `crewboard start` for this agent: it prints both lists and the confirm command, or it passes when the owner corrected the file (agent dir {})",
+                crate::config::INITIATIVE_FILE,
+                dir.display()
+            ));
+            self.put(&note, now.to_string().as_bytes());
+        }
         true
     }
 

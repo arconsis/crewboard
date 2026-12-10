@@ -98,6 +98,27 @@ fn refused(o: &Out) {
     assert!(o.stderr.contains("rule=toolchain-changed"), "{}", o.all());
 }
 
+/// The `--list` value of the confirm command that a refusal printed.
+fn list_id(o: &Out) -> String {
+    o.stderr
+        .split("--list ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no confirm command in: {}", o.all()))
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+/// The operator confirms the list of the refusal `o`.
+fn confirm(fake: &FakeBoard, a: &Agent, o: &Out) -> Out {
+    run_ok(
+        fake,
+        a,
+        &["agent", "trust-toolchain", "--list", &list_id(o)],
+    )
+}
+
 fn agent(fake: &FakeBoard) -> Agent {
     fake.agent("claude@fake-a", Role::Dev)
 }
@@ -207,8 +228,18 @@ fn the_confirmed_list_runs_and_a_changed_list_runs_nothing_until_the_operator_co
         "{}",
         o.all()
     );
-    refused(&start(&fake, &a, &m));
+    let last = start(&fake, &a, &m);
+    refused(&last);
     assert!(m.left().is_empty(), "{:?}", m.left());
+    // a confirm that names no list confirms nothing
+    let o = fake.run(&a.dir, &["agent", "trust-toolchain"]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(
+        o.stderr.contains("rule=toolchain-other-list"),
+        "{}",
+        o.all()
+    );
+    refused(&start(&fake, &a, &m));
 
     // the operator confirms: the command prints the list, and makes no request
     let requests = fake.requests().len();
@@ -221,6 +252,8 @@ fn the_confirmed_list_runs_and_a_changed_list_runs_nothing_until_the_operator_co
             a.dir.to_str().unwrap(),
             "--initiative",
             INITIATIVE,
+            "--list",
+            &list_id(&last),
         ],
     );
     assert_eq!(o.code, 0, "{}", o.all());
@@ -337,7 +370,7 @@ fn an_agent_from_before_the_check_starts_and_a_first_command_after_it_is_a_chang
         o.stderr
     );
     assert!(m.left().is_empty(), "{:?}", m.left());
-    run_ok(&fake, &a, &["agent", "trust-toolchain"]);
+    confirm(&fake, &a, &o);
     assert_eq!(start(&fake, &a, &m).code, 0);
     assert_eq!(m.left(), ["smoke1"]);
 }
@@ -417,10 +450,12 @@ fn a_wake_of_an_agent_with_a_list_that_waits_ends_quietly_without_a_request() {
         FILE,
         &format!("{}smoke_cmd = 'true'\n", FakeBoard::board_toml()),
     );
-    refused(&fake.run(&b.dir, &["start"]));
+    let refusal = fake.run(&b.dir, &["start"]);
+    refused(&refusal);
 
     // each wake ends with exit 0 before the poll: no request (so no heartbeat and no write), no
-    // wake command, one line in the log. An event waits for the agent all the time.
+    // wake command. The log gets one line for the wait, not one per wake. An event waits for
+    // the agent all the time.
     let st = tempfile::tempdir().unwrap();
     let s = st.path();
     let requests = fake.requests().len();
@@ -437,12 +472,12 @@ fn a_wake_of_an_agent_with_a_list_that_waits_ends_quietly_without_a_request() {
     assert_eq!(
         logs.matches("toolchain-changed: a changed command list")
             .count(),
-        2,
+        1,
         "{logs}"
     );
 
     // the operator confirms: the next wake polls and wakes
-    run_ok(&fake, &b, &["agent", "trust-toolchain"]);
+    confirm(&fake, &b, &refusal);
     let o = wake(&fake, &b, s);
     assert_eq!(o.code, 0, "{}", o.all());
     assert!(fake.requests().len() > requests);
@@ -555,11 +590,142 @@ fn a_binary_below_the_minimum_judges_no_list_and_the_changed_list_is_still_refus
         assert_eq!(cd.load_agent(INITIATIVE).unwrap().board.smoke_cmd, None);
     }
     // confirmed: the start runs the command and writes the copy, with the minimum of the file
-    run_ok(&fake, &a, &["agent", "trust-toolchain"]);
+    let o = start(&fake, &a, &m);
+    refused(&o);
+    confirm(&fake, &a, &o);
     let o = start(&fake, &a, &m);
     assert_eq!(o.code, 0, "{}", o.all());
     assert_eq!(m.left(), ["smoke1"]);
     let copy = cd.load_agent(INITIATIVE).unwrap().board;
     assert_eq!(copy.min_version.as_deref(), Some("0.0.1"));
     assert!(copy.smoke_cmd.is_some());
+}
+
+/// The confirm command of a refusal confirms the list of that refusal only: when another `start`
+/// was refused with a later list, the command of the first refusal confirms nothing.
+#[test]
+fn the_confirm_command_of_the_first_refusal_does_not_confirm_a_later_list() {
+    let fake = FakeBoard::new();
+    let a = agent(&fake);
+    let m = Marks::new();
+    fake.set_file(REPO, FILE, FakeBoard::board_toml());
+    assert_eq!(start(&fake, &a, &m).code, 0);
+    let with = |name: &str| {
+        format!(
+            "{}smoke_cmd = 'touch {}'\n",
+            FakeBoard::board_toml(),
+            m.at(name).display()
+        )
+    };
+    // list A is refused, and the operator reads it
+    fake.set_file(REPO, FILE, &with("smoke1"));
+    let first = start(&fake, &a, &m);
+    refused(&first);
+    // the file changes to B, and another start of the agent dir is refused
+    fake.set_file(REPO, FILE, &with("smoke2"));
+    let second = start(&fake, &a, &m);
+    refused(&second);
+    assert_ne!(list_id(&first), list_id(&second));
+
+    // the command of the first refusal: refused, the list of now is shown with its command
+    let o = fake.run(
+        &a.dir,
+        &["agent", "trust-toolchain", "--list", &list_id(&first)],
+    );
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(
+        o.stderr.contains("rule=toolchain-other-list")
+            && o.stderr.contains("Nothing is confirmed")
+            && o.stderr.contains(&format!(
+                "  + smoke_cmd: touch {}\n",
+                m.at("smoke2").display()
+            ))
+            && o.stderr.contains(&format!("--list {}", list_id(&second))),
+        "{}",
+        o.all()
+    );
+    assert_eq!(o.stdout, "", "no list is printed as confirmed");
+    refused(&start(&fake, &a, &m));
+    assert!(m.left().is_empty(), "{:?}", m.left());
+    // the command of the second refusal confirms B
+    confirm(&fake, &a, &second);
+    assert_eq!(start(&fake, &a, &m).code, 0);
+    assert_eq!(m.left(), ["smoke2"]);
+}
+
+/// A board file that renames the initiative sends the operator to `join` (the identity refusal
+/// of `start` says so). That `join` writes a new agent config in the same agent dir: it is no
+/// first use. The list of the old config is the witness, so a new command is refused before
+/// `join` probes a tool of `detect_tools`.
+#[test]
+fn a_join_under_a_renamed_initiative_is_no_first_use_in_an_agent_dir_that_has_a_list() {
+    let fake = FakeBoard::new();
+    let a = agent(&fake);
+    let m = Marks::new();
+    fake.set_file(REPO, FILE, FakeBoard::board_toml());
+    assert_eq!(start(&fake, &a, &m).code, 0);
+    let renamed = format!(
+        "{}detect_tools = ['zzprobe1']\n",
+        FakeBoard::board_toml().replace("initiative = \"fake\"", "initiative = \"fake2\"")
+    );
+    assert!(renamed.contains("fake2"));
+    fake.set_file(REPO, FILE, &renamed);
+    let o = start(&fake, &a, &m);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(
+        o.stderr.contains("rule=board-identity-changed"),
+        "{}",
+        o.all()
+    );
+
+    let join = || {
+        fake.run_env(
+            &a.dir,
+            &a.dir,
+            &[
+                "join",
+                "--agent",
+                &a.name,
+                "--runtime",
+                "codex",
+                "--repo",
+                REPO,
+            ],
+            &[("PATH", &m.path_env())],
+        )
+    };
+    let o = join();
+    refused(&o);
+    assert!(
+        o.stderr.contains("  + detect_tools: zzprobe1\n"),
+        "{}",
+        o.stderr
+    );
+    assert!(
+        o.stderr.contains("--initiative fake2 --list "),
+        "{}",
+        o.stderr
+    );
+    assert!(m.left().is_empty(), "the probe ran: {:?}", m.left());
+    let cd = ConfigDir(a.dir.clone());
+    assert!(
+        !cd.agent_config_path("fake2").exists(),
+        "the refused join wrote an agent config"
+    );
+    // control: after the confirm the same join passes the gate and probes the tool
+    run_ok(
+        &fake,
+        &a,
+        &[
+            "agent",
+            "trust-toolchain",
+            "--initiative",
+            "fake2",
+            "--list",
+            &list_id(&o),
+        ],
+    );
+    let o = join();
+    assert!(!o.stderr.contains("toolchain-changed"), "{}", o.all());
+    assert_eq!(m.left(), ["probe1"], "{}", o.all());
 }

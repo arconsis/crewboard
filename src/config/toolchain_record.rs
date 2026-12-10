@@ -23,6 +23,10 @@ pub struct ToolchainRecord {
     /// The list of the last refused `start`, which waits for the operator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<Vec<String>>,
+    /// The list that `pending` was compared with when there was no confirmed list: the list of
+    /// the local copy of the board config. The confirm command shows it as the old list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_against: Option<Vec<String>>,
 }
 
 impl ConfigDir {
@@ -61,13 +65,14 @@ mod tests {
         let r = ToolchainRecord {
             confirmed: Some(vec!["smoke_cmd: make test".into()]),
             pending: Some(vec![]),
+            pending_against: Some(vec!["smoke_cmd: old".into()]),
         };
         cd.save_toolchain_record("demo", &r).unwrap();
         assert_eq!(cd.load_toolchain_record("demo"), r);
         // an empty confirmed list is a record: it is not the same as no record
         let empty = ToolchainRecord {
             confirmed: Some(vec![]),
-            pending: None,
+            ..ToolchainRecord::default()
         };
         cd.save_toolchain_record("demo", &empty).unwrap();
         assert_eq!(cd.load_toolchain_record("demo"), empty);

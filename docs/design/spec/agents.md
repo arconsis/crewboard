@@ -49,8 +49,9 @@ command list is shown and does not run until the operator of the host confirms i
 **The command list.** One line for each string of the board file that crewboard runs on the
 agent host, in the order of the file:
 
-- `required_tools: <cmd>`, with ` [tags: a, b]` for a tagged entry (the tags decide on which
-  hosts the command runs);
+- `required_tools: <cmd>`, or `required_tools [tags: a, b]: <cmd>` for a tagged entry (the tags
+  decide on which hosts the command runs; they stand before the command, and a tag has only
+  `a-z`, `0-9` and `-`, so no text of a command makes the line of a tagged entry);
 - `smoke_cmd: <cmd>`;
 - `detect_tools: <name>` (crewboard runs the program `<name>` with a version flag,
   [Facts](profiles.md#facts)).
@@ -61,7 +62,8 @@ ASCII: a backslash is doubled, and each other character that is not printable AS
 is run on the agent host.
 
 **The record.** The file `<agent dir>/<initiative>.toolchain.json` holds the confirmed list
-(`confirmed`) and the list of the last refused `start` (`pending`).
+(`confirmed`) and the list of the last refused `start` (`pending`; with it `pending_against`,
+the list of the copy that it was compared with, when no list is confirmed yet).
 
 **The check.** `start` (so `resume`) and `join` compare the list that they are about to run
 with the confirmed one, before the copy of the board config changes and before a command runs:
@@ -70,7 +72,7 @@ with the confirmed one, before the copy of the board config changes and before a
 | --- | --- |
 | The same list | The commands run as before. Nothing is printed. |
 | No record, and the list is the one of the local copy of the board config (or there is no copy: a new agent dir) | First use: the list is recorded. `start` prints it, and one line on standard error says so. An empty list is recorded without a text. |
-| Any other list | Refusal `toolchain-changed` (exit 2). No command of the old or the new list runs, the copy of the board config stays, and nothing is written to the board. The refusal prints both lists, each command on its own line (`-` a line that the new list lost, `+` a new line), and the confirm command. The new list is kept as `pending`. |
+| Any other list | Refusal `toolchain-changed` (exit 2). No command of the old or the new list runs, the copy of the board config stays, and nothing is written to the board. The refusal prints both lists, each command on its own line (`-` a line that the new list lost, `+` a new line; one more line says so when only the order or the count changed), and the confirm command. The old list is named as it is: the confirmed list, or the list of the local copy when no list is confirmed yet (for example after an update). The new list is kept as `pending`. |
 
 Any difference is a change: a new command, a lost command, another order, other tags, a first
 command after an empty list. A lost or damaged record is no record: the local copy of the board
@@ -85,13 +87,27 @@ the copy stays in force for one `start`, and the `start` after it sees the chang
 `doctor --setup` runs the tools of the copy only when each of them is in the confirmed list, and
 its line `toolchain list` is a fault while a list waits.
 
-**The confirm command.** `crewboard agent trust-toolchain --agent-dir <dir> [--initiative <name>]`
-makes the `pending` list the confirmed one and prints both lists. With no `pending` list it
-prints the confirmed list and changes nothing. It reads no token and no board. It is a command
-of the operator of the host, a person: the skill tells an agent to stop at `toolchain-changed`
-and never to run it. A headless config dir refuses it (`headless-scope`), and so does a
-scheduled wake (`toolchain-trust-in-wake`). A `start` that finds the confirmed list again (the
-owner corrected the file) drops the `pending` list.
+**The confirm command.**
+`crewboard agent trust-toolchain --agent-dir <dir> --initiative <name> --list <id>` prints both
+lists and then makes the `pending` list the confirmed one. `<id>` is the first 12 hex
+characters of the SHA-256 of the lines of the list; the refusal prints the whole command. The
+command confirms that list only: when a later `start` was refused with another list, the list
+that waits has another id, and the command refuses with `toolchain-other-list`, confirms
+nothing and prints the list of now with its command. So the operator confirms the list that
+the operator read. A command without `--list` is refused in the same way while a list waits.
+With no `pending` list the command prints the confirmed list and changes nothing. It reads no
+token and no board. It is a command of the operator of the host, a person: the skill tells an
+agent to stop at `toolchain-changed` and never to run it. Two guardrails, not boundaries: a
+headless config dir refuses it (`headless-scope`), and so does the model of a scheduled wake
+(`toolchain-trust-in-wake`: the variable `CREWBOARD_WAKE` marks such a model; a `--wake-cmd`
+command does not have it, and a model with a shell can clear it). A `start` that finds the
+confirmed list again (the owner corrected the file) drops the `pending` list.
+
+**A renamed initiative.** A board file with another `initiative` is refused by `start`
+(`board-identity-changed`), and the fix is a new `join`. That `join` writes a second agent
+config in the same agent dir, so it is no first use: the confirmed list of the agent config of
+the same main repo under the other name (else the list of its copy) is the witness, and
+another list is refused before `join` probes a tool.
 
 **First use.** `agent add` runs `join`, which records the list of a new agent dir; `agent add`
 prints that list for the person who runs it. An agent dir from a version before this check has
@@ -99,8 +115,15 @@ no record: its next `start` records the list when it is the list of its copy, pr
 so on standard error.
 
 **Scheduled wakes.** While a list waits, `wake` ends before its poll with exit 0: no request, no
-heartbeat, no wake command, one line in the wake log. The board shows the agent late and then
-dead, and `doctor --setup` names the cause. Nothing is posted, so there is no loop of writes.
+heartbeat and no wake command. The wake log gets one line at the first such wake and then one
+per hour. The board shows the agent late and then dead, and `doctor --setup` names the cause.
+Nothing is posted, so there is no loop of writes. The wake reads no board file here, so a
+corrected file does not bring the agent back by itself: a person runs `crewboard start` for the
+agent on its host, which passes with the confirmed list and drops the `pending` list; the next
+wake then polls again. Two limits: the wake checks the config dir that its unit names
+(`--agent-dir` or `--config-dir`, as `wake install` writes it), so a unit that names none is
+not stopped; and the wake command of an agent whose `start` was not run is not stopped either,
+because no list waits then.
 
 **The limit.** The record and the confirm command are on the agent host, and an agent has a
 shell there. A model that ignores its rules can run the confirm command, edit the record, or run
