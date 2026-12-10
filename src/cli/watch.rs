@@ -318,6 +318,16 @@ pub(super) fn dispatch(cli: &Cli, c: &WatchCmd) -> Outcome {
         } => done(ops::agents::run(&global(cli, sel, false), can, *json)),
         WatchCmd::Status {
             json,
+            check: true,
+            sel,
+            ..
+        } => {
+            let (text, verdict) = ops::status::check(&global(cli, sel, false), *json);
+            print!("{text}");
+            done(verdict.map(|()| String::new()))
+        }
+        WatchCmd::Status {
+            json,
             verbose,
             queue,
             sel,
