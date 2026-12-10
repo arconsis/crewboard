@@ -323,7 +323,8 @@ protected_paths: [Makefile]
    backslash). No shell runs it: no variable, glob, pipe or `&&` works. A `#` starts a comment,
    as in every line of the front matter. A bad item is `authority-bad-front-matter`. The checks
    run on a host only when the operator of that host confirmed the checks list of the file
-   (the items, `check_env` and the sandbox keys): another list is `checks-changed`, and no check
+   (the items, `check_env`, the sandbox keys and `protected_paths`): another list is
+   `checks-changed`, and no check
    runs ([Confirmed checks list](agents.md#confirmed-checks-list)).
 2. **The command.** `crewboard verify <n> --run-check <name>` (repeatable; `--work-dir <git
    checkout of the repo>`, default the current directory). Not with `--local-run` or `--fail`.
@@ -438,7 +439,10 @@ same logs. The checks list of the default branch must be the confirmed one, as f
    signal stops, is `check-not-run`. A name of `check_env` that the process does not have is
    named in a note, and so is a command word that is a file of the repo outside
    `protected_paths`.
-6. **It writes nothing.** No comment, no board field, no state. A pass is backpressure, not
+6. **It writes nothing to the board.** No comment and no board field. On the host it writes the
+   logs and, for the checks of the default branch, the checks record of the agent dir: the
+   first list of a dir without a record, and the list of a refused run
+   ([Confirmed checks list](agents.md#confirmed-checks-list)). A pass is backpressure, not
    proof: the caller runs it on its own host. It is no evidence of a `done` and no part of a
    `verify`.
 7. **Under a scope.** A headless config dir, or a wake that a scheduler started, may run

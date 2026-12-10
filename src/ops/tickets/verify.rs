@@ -786,12 +786,7 @@ fn plan_verify(ac: &AgentCtx, l: &VerifyLoad, va: &VerifyArgs<'_>) -> CbResult<V
             repo: &pre.pr_url.repo,
             pr: pre.pr_url.number,
             auth: &pre.auth,
-            protected_paths: &pre.auth.protected_paths,
             guard: &ticket_guard,
-            env: &pre.auth.check_env,
-            timeout: pre.auth.check_timeout,
-            passes: pre.auth.check_passes,
-            sandbox: super::run_checks::SandboxRule::of(&pre.auth),
             after_fail: &after_fail,
         };
         match super::run_checks::run(ac, &target, &checks, run) {

@@ -322,11 +322,14 @@ under their own account must not be a maintainer.
   account that can change the file there would run code on each of these hosts, or take a
   check out of its sandbox, at the next run. So each agent dir keeps the checks list that the
   operator of the host confirmed (`<agent dir>/<initiative>.checks.json`): the items of
-  `checks`, `check_isolation`, `check_network`, `check_read` and `check_env`. Another list is
+  `checks`, `check_isolation`, `check_network`, `check_read`, `check_env` and
+  `protected_paths`. Another list is
   refused with `checks-changed` before a check runs; the refusal prints both lists, and only
   `crewboard agent trust-checks` on that host makes the new one valid (its `--list` names the
   list that the operator read). `start` records the first list of an agent dir and prints it. A
-  list that waits stops only the checks, not the agent. The record is a file of the agent's OS
+  list that waits stops only the checks, not the agent. A record file that cannot be read is an
+  error and no first use. The confirm commands of both lists need a terminal on standard input
+  and refuse the model of a wake, in every config dir. The record is a file of the agent's OS
   user, as the toolchain record is: the check stops the path where no one on the host does
   anything, and it is no boundary against the agent itself. See
   [ops/checks_gate.rs](../../../src/ops/checks_gate.rs) (`lines_of`, `gate_lines`) and

@@ -224,12 +224,16 @@ catalog! {
             "`agent trust-toolchain` names no list, or another list than the one that waits now; nothing is confirmed.";
         TOOLCHAIN_TRUST_IN_WAKE = "toolchain-trust-in-wake" :
             "`agent trust-toolchain` is for a person at the host, never for the model of a scheduled wake (a guardrail, not a boundary).";
+        TOOLCHAIN_TRUST_NO_TERMINAL = "toolchain-trust-no-terminal" :
+            "`agent trust-toolchain` confirms a list only when a person runs it in a terminal on the host (a guardrail, not a boundary).";
         CHECKS_CHANGED = "checks-changed" :
             "The checks list of AUTHORITY.md is not the one that the operator of this host confirmed; no check ran.";
         CHECKS_OTHER_LIST = "checks-other-list" :
             "`agent trust-checks` names no list, or another list than the one that waits now; nothing is confirmed.";
         CHECKS_TRUST_IN_WAKE = "checks-trust-in-wake" :
             "`agent trust-checks` is for a person at the host, never for the model of a scheduled wake (a guardrail, not a boundary).";
+        CHECKS_TRUST_NO_TERMINAL = "checks-trust-no-terminal" :
+            "`agent trust-checks` confirms a list only when a person runs it in a terminal on the host (a guardrail, not a boundary).";
         SELFTEST_NEEDS_APPROVAL = "selftest-needs-approval" :
             "`selftest` needs an approved agent.";
         SELFTEST_FAILED = "selftest-failed" :

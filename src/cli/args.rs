@@ -1211,8 +1211,12 @@ pub enum HostCmd {
     /// Any: run the named `checks` of AUTHORITY.md (all of them without a name) as `verify
     /// --run-check` runs them: without a shell, in a new work tree of exactly one commit, with
     /// the cut-down environment and the time limit of the file. A dev runs it before `done`. The
-    /// owner tries the checks of a draft with --authority-file. It writes nothing, and a pass is
-    /// no evidence of a `done` or a `verify`. Changes that no commit holds are not tested.
+    /// owner tries the checks of a draft with --authority-file. It writes nothing to the board,
+    /// and a pass is no evidence of a `done` or a `verify`. On the host it writes the logs and,
+    /// for the checks of the default branch, the checks record of the agent dir: the checks list
+    /// must be the one that the operator of the host confirmed, else the run is refused with
+    /// `checks-changed` (`crewboard agent trust-checks`). Changes that no commit holds are not
+    /// tested.
     #[command(display_order = 43)]
     Check {
         /// The names of the checks, in the order to run them (default: every check of the
@@ -1366,11 +1370,13 @@ pub enum AgentAction {
     /// the next `start` runs it. `--list` names the list, as the refusal printed it: when another
     /// list waits by now, nothing is confirmed (`toolchain-other-list`), and the command shows
     /// the list of now. No list waits: it prints the confirmed list and changes nothing. It
-    /// reads no token and no board. Two guardrails, not boundaries: a headless config dir
-    /// refuses it, and so does the model of a scheduled wake (`toolchain-trust-in-wake`; the
-    /// variable `CREWBOARD_WAKE` marks it, a `--wake-cmd` command does not have it, and a model
-    /// with a shell can clear it). The record is on the agent host, where the agent has a shell:
-    /// the branch rule stays the first defence.
+    /// reads no token and no board. Two guardrails, not boundaries: the model of a scheduled
+    /// wake is refused (`toolchain-trust-in-wake`; the variable `CREWBOARD_WAKE` marks it, a
+    /// `--wake-cmd` command does not have it, and a model with a shell can clear it), and a list
+    /// is confirmed only when standard input is a terminal (`toolchain-trust-no-terminal`). The
+    /// rule is the same in every config dir, also in the one of a headless coordinator. The
+    /// record is on the agent host, where the agent has a shell: the branch rule stays the first
+    /// defence.
     TrustToolchain {
         /// The agent dir: this option, else `--config-dir`, else a non-empty
         /// $CREWBOARD_CONFIG_DIR, else `~/.config/crewboard`.
@@ -1396,10 +1402,13 @@ pub enum AgentAction {
     /// is confirmed (`checks-other-list`), and the command shows the list of now. Without
     /// `--list` it confirms nothing and shows the list that waits with its confirm command. No
     /// list waits: it prints the confirmed list and changes nothing. It reads no token and no
-    /// board. Two guardrails, not boundaries: a headless config dir refuses it, and so does the
-    /// model of a scheduled wake (`checks-trust-in-wake`; the variable `CREWBOARD_WAKE` marks it,
-    /// a `--wake-cmd` command does not have it, and a model with a shell can clear it). The record
-    /// is on the agent host, where the agent has a shell: the branch rule stays the first defence.
+    /// board. Two guardrails, not boundaries: the model of a scheduled wake is refused
+    /// (`checks-trust-in-wake`; the variable `CREWBOARD_WAKE` marks it, a `--wake-cmd` command
+    /// does not have it, and a model with a shell can clear it), and a list is confirmed only
+    /// when standard input is a terminal (`checks-trust-no-terminal`). The rule is the same in
+    /// every config dir, also in the one of a headless coordinator, where `tick` runs the checks.
+    /// The record is on the agent host, where the agent has a shell: the branch rule stays the
+    /// first defence.
     TrustChecks {
         /// The agent dir: this option, else `--config-dir`, else a non-empty
         /// $CREWBOARD_CONFIG_DIR, else `~/.config/crewboard`.

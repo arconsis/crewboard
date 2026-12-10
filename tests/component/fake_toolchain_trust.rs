@@ -376,7 +376,7 @@ fn an_agent_from_before_the_check_starts_and_a_first_command_after_it_is_a_chang
 }
 
 #[test]
-fn a_headless_config_dir_cannot_confirm() {
+fn a_person_at_a_terminal_confirms_also_in_a_headless_config_dir_and_no_other_process_does() {
     let fake = FakeBoard::new();
     let a = agent(&fake);
     fake.set_file(REPO, FILE, FakeBoard::board_toml());
@@ -386,33 +386,64 @@ fn a_headless_config_dir_cannot_confirm() {
         FILE,
         &format!("{}smoke_cmd = 'true'\n", FakeBoard::board_toml()),
     );
-    refused(&fake.run(&a.dir, &["start"]));
+    let refusal = fake.run(&a.dir, &["start"]);
+    refused(&refusal);
+    let id = list_id(&refusal);
     let cfg = ConfigDir(a.dir.clone()).agent_config_path(INITIATIVE);
     let text = std::fs::read_to_string(&cfg).unwrap();
     std::fs::write(&cfg, format!("headless = true\n{text}")).unwrap();
-    // by `--config-dir` and by `--agent-dir`
+    let waits = || {
+        let rec = ConfigDir(a.dir.clone()).load_toolchain_record(INITIATIVE);
+        assert!(
+            rec.pending.is_some() && rec.confirmed == Some(vec![]),
+            "{rec:?}"
+        );
+    };
+    // by `--config-dir` and by `--agent-dir`: the headless scope does not refuse the command
+    // (the host of a headless coordinator needs the confirm too), and without `--list` it
+    // shows the list and confirms nothing
     let other = tempfile::tempdir().unwrap();
+    let by_agent_dir = [
+        "agent",
+        "trust-toolchain",
+        "--agent-dir",
+        a.dir.to_str().unwrap(),
+    ];
     for (dir, args) in [
-        (a.dir.as_path(), vec!["agent", "trust-toolchain"]),
+        (a.dir.as_path(), &["agent", "trust-toolchain"][..]),
+        (other.path(), &by_agent_dir[..]),
+    ] {
+        let o = fake.run(dir, args);
+        assert_eq!(o.code, 2, "{}", o.all());
+        assert!(
+            o.stderr.contains("rule=toolchain-other-list"),
+            "{}",
+            o.all()
+        );
+    }
+    waits();
+    // the model of a wake, and a process without a terminal, confirm nothing
+    for (env, rule) in [
+        (("CREWBOARD_WAKE", "1"), "rule=toolchain-trust-in-wake"),
         (
-            other.path(),
-            vec![
-                "agent",
-                "trust-toolchain",
-                "--agent-dir",
-                a.dir.to_str().unwrap(),
-            ],
+            ("CREWBOARD_TEST_TERMINAL", ""),
+            "rule=toolchain-trust-no-terminal",
         ),
     ] {
-        let o = fake.run(dir, &args);
+        let o = fake.run_env(
+            &a.dir,
+            &a.dir,
+            &["agent", "trust-toolchain", "--list", &id],
+            &[env],
+        );
         assert_eq!(o.code, 2, "{}", o.all());
-        assert!(o.stderr.contains("rule=headless-scope"), "{}", o.all());
+        assert!(o.stderr.contains(rule), "{}", o.all());
+        waits();
     }
+    // a person at a terminal confirms in the headless dir
+    run_ok(&fake, &a, &["agent", "trust-toolchain", "--list", &id]);
     let rec = ConfigDir(a.dir.clone()).load_toolchain_record(INITIATIVE);
-    assert!(
-        rec.pending.is_some() && rec.confirmed == Some(vec![]),
-        "{rec:?}"
-    );
+    assert!(rec.pending.is_none() && rec.confirmed.is_some_and(|c| c.len() == 1),);
 }
 
 fn wake(fake: &FakeBoard, who: &Agent, state: &Path) -> Out {

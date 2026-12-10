@@ -75,21 +75,13 @@ pub(super) struct Target<'a> {
     /// The repo and the number of the PR.
     pub repo: &'a str,
     pub pr: u64,
-    /// AUTHORITY.md of the default branch, which the checks and the keys below come from: its
-    /// checks list must be the one that the operator of this host confirmed.
+    /// AUTHORITY.md of the default branch. Its checks list must be the one that the operator
+    /// of this host confirmed, and every key of a run comes from this one value
+    /// (`protected_paths`, `check_env`, `check_timeout`, `check_passes` and the sandbox keys),
+    /// so the file that is judged is the file that runs.
     pub auth: &'a crate::authority::Authority,
-    /// `protected_paths` of AUTHORITY.md.
-    pub protected_paths: &'a [String],
     /// The signed guard of the ticket ([`crate::ticket::signed_guard`]).
     pub guard: &'a [String],
-    /// `check_env` of AUTHORITY.md: more variables that a check gets.
-    pub env: &'a [String],
-    /// `check_timeout` of AUTHORITY.md, in seconds.
-    pub timeout: u64,
-    /// `check_passes` of AUTHORITY.md: the runs in a row that each check must pass.
-    pub passes: u32,
-    /// `check_isolation`, `check_network` and `check_read` of AUTHORITY.md.
-    pub sandbox: SandboxRule<'a>,
     /// What the refusal of a failed check says after the log: the next step of the caller.
     pub after_fail: &'a str,
 }
@@ -144,7 +136,7 @@ pub(super) struct Job<'a> {
     /// `--must-fail-at`: a rev of the checkout. Each check runs on that commit first and must
     /// exit with a code that is not 0 there (the red run).
     pub must_fail_at: Option<&'a str>,
-    /// See [`Target::sandbox`].
+    /// `check_isolation`, `check_network` and `check_read` of AUTHORITY.md.
     pub sandbox: SandboxRule<'a>,
 }
 
@@ -654,16 +646,16 @@ pub(super) fn run(
         key,
         sha: t.sha,
         authority: &ac.ctx.cfg.authority,
-        protected_paths: t.protected_paths,
+        protected_paths: &t.auth.protected_paths,
         guard: t.guard,
-        env: t.env,
-        timeout: t.timeout,
-        passes: t.passes,
+        env: &t.auth.check_env,
+        timeout: t.auth.check_timeout,
+        passes: t.auth.check_passes,
         unattended: args.unattended,
         fetch_pr: Some(t.pr),
         after_fail: t.after_fail,
         must_fail_at: args.must_fail_at,
-        sandbox: t.sandbox,
+        sandbox: SandboxRule::of(t.auth),
     };
     let passed = run_job(&top, &job, checks, args.log_root)?;
     let text = tool_text(

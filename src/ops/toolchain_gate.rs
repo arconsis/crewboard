@@ -151,30 +151,59 @@ pub fn renamed_witness(cd: &ConfigDir, cfg: &crate::config::BoardConfig) -> Opti
         })
 }
 
+/// Who runs a confirm command (`agent trust-toolchain`, `agent trust-checks`). Both facts are
+/// guardrails, not boundaries: a model with a shell can change them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Caller {
+    /// The process is the model of a scheduled wake.
+    pub in_wake: bool,
+    /// Standard input is a terminal: a person types the command.
+    pub terminal: bool,
+}
+
+impl Caller {
+    /// A person at a terminal on the host.
+    #[cfg(test)]
+    pub const PERSON: Caller = Caller {
+        in_wake: false,
+        terminal: true,
+    };
+}
+
+/// The initiative of a confirm command: `--initiative` when it is an initiative name, else the
+/// only initiative of the agent dir. The name is part of a file name.
+pub fn confirm_initiative(cd: &ConfigDir, initiative: Option<&str>) -> CbResult<String> {
+    match initiative {
+        Some(i) if crate::config::valid_initiative_name(i) => Ok(i.to_string()),
+        Some(i) => Err(CbError::usage(format!(
+            "--initiative: '{i}' is not an initiative name (lower-case letters, digits and `-`, at most 40)"
+        ))),
+        None => Ok(cd.load_agent_auto(None)?.board.initiative),
+    }
+}
+
 /// `agent trust-toolchain`: the operator confirms the list that the last refused `start` kept.
 /// `list` is the `--list` of the confirm command that the refusal printed: it must name the list
 /// that waits now, so a list that came after the one that the operator read is never confirmed
 /// (the refusal `toolchain-other-list` shows the list of now and its command). `show` gets both
 /// lists before the record is written. No list waits: the text is the confirmed list, and
-/// nothing changes. It reads no token and no board. `in_wake`: the process is the model of a
-/// scheduled wake, which is refused; this is a guardrail, not a boundary.
+/// nothing changes. It reads no token and no board. `who`: the model of a scheduled wake is
+/// refused, and a list is confirmed only at a terminal (`toolchain-trust-no-terminal`), in a
+/// headless config dir too. Both are guardrails, not boundaries.
 pub fn trust(
     cd: &ConfigDir,
     initiative: Option<&str>,
     list: Option<&str>,
-    in_wake: bool,
+    who: Caller,
     show: &mut dyn FnMut(&str),
 ) -> CbResult<String> {
-    if in_wake {
+    if who.in_wake {
         return Err(CbError::refused(
             ids::TOOLCHAIN_TRUST_IN_WAKE,
             "`agent trust-toolchain` confirms commands that run on this host, and nobody watches a scheduled wake. Stop, and leave the confirm to the operator of the host",
         ));
     }
-    let initiative = match initiative {
-        Some(i) => i.to_string(),
-        None => cd.load_agent_auto(None)?.board.initiative,
-    };
+    let initiative = confirm_initiative(cd, initiative)?;
     let rec = cd.load_toolchain_record(&initiative);
     let Some(new) = rec.pending else {
         return Ok(match rec.confirmed {
@@ -203,6 +232,15 @@ pub fn trust(
             ids::TOOLCHAIN_OTHER_LIST,
             format!(
                 "{why}. Nothing is confirmed. The list that waits now:\n{diff}Read it. If it is right: {}",
+                confirm_command(cd, &initiative, &new)
+            ),
+        ));
+    }
+    if !who.terminal {
+        return Err(CbError::refused(
+            ids::TOOLCHAIN_TRUST_NO_TERMINAL,
+            format!(
+                "`agent trust-toolchain` confirms a list only when standard input is a terminal. Nothing is confirmed. A person runs the command in a terminal on this host: {}",
                 confirm_command(cd, &initiative, &new)
             ),
         ));
@@ -249,7 +287,7 @@ mod tests {
     fn confirm(cd: &ConfigDir) -> String {
         let d = list_digest(&pending(cd, "demo").unwrap());
         let mut shown = String::new();
-        trust(cd, Some("demo"), Some(&d), false, &mut |t| {
+        trust(cd, Some("demo"), Some(&d), Caller::PERSON, &mut |t| {
             shown.push_str(t)
         })
         .unwrap();
@@ -314,7 +352,7 @@ mod tests {
         assert_eq!(gate(&cd, "demo", None, &new).unwrap(), "");
         assert_eq!(pending(&cd, "demo"), None);
         // nothing waits: nothing changes, and the confirmed list is printed
-        let out = trust(&cd, Some("demo"), None, false, &mut |_| {
+        let out = trust(&cd, Some("demo"), None, Caller::PERSON, &mut |_| {
             panic!("nothing to show")
         })
         .unwrap();
@@ -338,9 +376,11 @@ mod tests {
         refused(gate(&cd, "demo", None, &b));
         let before = cd.load_toolchain_record("demo");
         for list in [Some(list_a.as_str()), None] {
-            let Err(CbError::Refused(r)) = trust(&cd, Some("demo"), list, false, &mut |_| {
-                panic!("not shown as confirmed")
-            }) else {
+            let Err(CbError::Refused(r)) =
+                trust(&cd, Some("demo"), list, Caller::PERSON, &mut |_| {
+                    panic!("not shown as confirmed")
+                })
+            else {
                 panic!("{list:?}: the confirm of another list must be refused");
             };
             assert_eq!(r.rule, "toolchain-other-list");
@@ -448,11 +488,36 @@ mod tests {
         let evil = l(&["smoke_cmd: evil"]);
         refused(gate(&cd, "demo", None, &evil));
         let d = list_digest(&evil);
-        match trust(&cd, Some("demo"), Some(&d), true, &mut |_| {
-            panic!("not shown")
-        }) {
-            Err(CbError::Refused(r)) => assert_eq!(r.rule, "toolchain-trust-in-wake"),
-            other => panic!("{other:?}"),
+        // the model of a wake, also with a terminal; and a process without a terminal
+        for (who, rule) in [
+            (
+                Caller {
+                    in_wake: true,
+                    terminal: true,
+                },
+                "toolchain-trust-in-wake",
+            ),
+            (
+                Caller {
+                    in_wake: false,
+                    terminal: false,
+                },
+                "toolchain-trust-no-terminal",
+            ),
+        ] {
+            match trust(&cd, Some("demo"), Some(&d), who, &mut |_| {
+                panic!("not shown")
+            }) {
+                Err(CbError::Refused(r)) => assert_eq!(r.rule, rule),
+                other => panic!("{other:?}"),
+            }
+        }
+        // a name that is no initiative name is no part of a file name
+        for bad in ["../x", "a/b", "", "A"] {
+            let r = trust(&cd, Some(bad), Some(&d), Caller::PERSON, &mut |_| {
+                panic!("not shown")
+            });
+            assert!(matches!(r, Err(CbError::Usage(_))), "{bad}: {r:?}");
         }
         assert_eq!(cd.load_toolchain_record("demo").confirmed, Some(vec![]));
     }

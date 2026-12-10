@@ -50,27 +50,38 @@ pub(super) fn token_cmd(
     }))
 }
 
+/// The hidden test variable: with a value, standard input counts as a terminal for the confirm
+/// commands. Not documented for users; the component tests use it. Only a build with debug
+/// assertions (the builds of `cargo test`) reads it; a release build ignores it.
+const TEST_TERMINAL_ENV: &str = "CREWBOARD_TEST_TERMINAL";
+
+/// Who runs a confirm command ([`ops::toolchain_gate::Caller`]): is the process the model of a
+/// scheduled wake (`CREWBOARD_WAKE`), and is standard input a terminal? Two guardrails, not
+/// boundaries.
+fn confirm_caller() -> ops::toolchain_gate::Caller {
+    use std::io::IsTerminal;
+    let seam = cfg!(debug_assertions)
+        && std::env::var_os(TEST_TERMINAL_ENV).is_some_and(|v| !v.is_empty());
+    ops::toolchain_gate::Caller {
+        in_wake: std::env::var_os("CREWBOARD_WAKE").is_some_and(|v| !v.is_empty()),
+        terminal: seam || std::io::stdin().is_terminal(),
+    }
+}
+
 /// `agent trust-toolchain`: the operator of the host confirms the command list that waits and
-/// that `list` names. The model of a scheduled wake (`CREWBOARD_WAKE`) is refused: a guardrail,
-/// not a boundary. The lists are printed before the record is written.
+/// that `list` names. The model of a scheduled wake is refused, and the confirm needs a
+/// terminal ([`confirm_caller`]); the rule is the same in a headless config dir. The lists are
+/// printed before the record is written.
 pub(super) fn trust_toolchain_cmd(
     dir: Option<&std::path::Path>,
     initiative: Option<&str>,
     list: Option<&str>,
 ) -> Outcome {
-    let in_wake = std::env::var_os("CREWBOARD_WAKE").is_some_and(|v| !v.is_empty());
-    // the guard of `dispatch` reads `--config-dir`; this command also names its dir with `--agent-dir`
-    done(
-        crate::headless::enforce(
-            "agent trust-toolchain",
-            crate::headless::ScopeVerdict::Deny(crate::headless::DENY_OWNER),
-            dir,
-        )
-        .and_then(|()| crate::config::ConfigDir::resolve(dir))
-        .and_then(|cd| {
-            ops::toolchain_gate::trust(&cd, initiative, list, in_wake, &mut |t| print!("{t}"))
-        }),
-    )
+    done(crate::config::ConfigDir::resolve(dir).and_then(|cd| {
+        ops::toolchain_gate::trust(&cd, initiative, list, confirm_caller(), &mut |t| {
+            print!("{t}")
+        })
+    }))
 }
 
 /// `agent trust-checks`: the operator of the host confirms the checks list of AUTHORITY.md that
@@ -80,18 +91,11 @@ pub(super) fn trust_checks_cmd(
     initiative: Option<&str>,
     list: Option<&str>,
 ) -> Outcome {
-    let in_wake = std::env::var_os("CREWBOARD_WAKE").is_some_and(|v| !v.is_empty());
-    done(
-        crate::headless::enforce(
-            "agent trust-checks",
-            crate::headless::ScopeVerdict::Deny(crate::headless::DENY_OWNER),
-            dir,
-        )
-        .and_then(|()| crate::config::ConfigDir::resolve(dir))
-        .and_then(|cd| {
-            ops::checks_gate::trust(&cd, initiative, list, in_wake, &mut |t| print!("{t}"))
-        }),
-    )
+    done(crate::config::ConfigDir::resolve(dir).and_then(|cd| {
+        ops::checks_gate::trust(&cd, initiative, list, confirm_caller(), &mut |t| {
+            print!("{t}")
+        })
+    }))
 }
 
 /// `skill install` and `skill path`. Exit 1 when a link was not made (a code outside `Exit`).

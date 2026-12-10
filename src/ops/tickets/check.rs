@@ -2,8 +2,10 @@
 //! (spec/ci#checks-before-a-delivery). It is the run of `verify --run-check` without a ticket:
 //! the same command lines, without a shell, in a new work tree of exactly one commit, with the
 //! same cut-down environment, the same time limit and the same count of passes in a row
-//! (`check_passes`). It writes nothing: no comment, no board field, no state. The logs stay in
-//! the state dir of crewboard.
+//! (`check_passes`). It writes nothing to the board: no comment and no board field. On the host
+//! it writes the logs (in the state dir of crewboard) and, for the checks of the default
+//! branch, the checks record of the agent dir: the first list of a dir without a record, and the
+//! list of a refused run that waits for the operator (spec/agents#confirmed-checks-list).
 //!
 //! Two uses. A dev runs it before `done`, so that a fault of a machine check costs minutes and
 //! not a round through Review. The owner runs it with `--authority-file` to try the `checks` of
@@ -150,7 +152,7 @@ fn report(
     let short = twelve(sha);
     let n = ran.len();
     out.push_str(&format!(
-        "{n} check{} passed on a clean checkout of {short}{first}. Checks from {from}. Logs: {}. Nothing was written\n",
+        "{n} check{} passed on a clean checkout of {short}{first}. Checks from {from}. Logs: {}. Nothing was written to the board\n",
         if n == 1 { "" } else { "s" },
         log_dir.display()
     ));
@@ -282,7 +284,7 @@ mod tests {
         let t = report(&ran, None, sha, "the file A.md", Path::new("/s/logs"));
         assert_eq!(
             t,
-            "ok    fmt: rc=0 2s\n1 check passed on a clean checkout of 0123456789ab. Checks from the file A.md. Logs: /s/logs. Nothing was written\n"
+            "ok    fmt: rc=0 2s\n1 check passed on a clean checkout of 0123456789ab. Checks from the file A.md. Logs: /s/logs. Nothing was written to the board\n"
         );
         // with a red run: its lines come first, and the last line names both commits
         let red = run_checks::Red {
@@ -298,7 +300,7 @@ mod tests {
         let t = report(&ran, Some(&red), sha, "the file A.md", Path::new("/s/logs"));
         assert_eq!(
             t,
-            "red   fmt: rc=1 3s at fedcba987654\nok    fmt: rc=0 2s\n1 check passed on a clean checkout of 0123456789ab and failed first on fedcba987654. Checks from the file A.md. Logs: /s/logs. Nothing was written\n"
+            "red   fmt: rc=1 3s at fedcba987654\nok    fmt: rc=0 2s\n1 check passed on a clean checkout of 0123456789ab and failed first on fedcba987654. Checks from the file A.md. Logs: /s/logs. Nothing was written to the board\n"
         );
     }
 }
