@@ -181,16 +181,17 @@ step 6, by default.
     The waiting command of step 9 then runs the start checks. It ends with three lines:
 
     ```text
+    agent add: optional: the headless tick of this coordinator: [...]
     agent add: next step: start the runtime in the work dir:
     cd ~/crew/my-crew-coord && crewboard agent exec --agent-dir ~/.config/crewboard/agents/coord -- claude '[...]'
-    agent add: optional: the headless tick of this coordinator: [...]
     ```
 
-    The command to paste is the line without the prefix `agent add:`. Your output shows full
-    paths. The last line, `agent add: optional:`, is a hint for later, not the command.
+    The command to paste is the last line: it starts with `cd ` and has no prefix
+    `agent add:`. Your output shows full paths. The line `agent add: optional:` is a hint for
+    later, not the command.
 
-11. **Start the coordinator** (command, host A, in `tmux`). Paste the command line of step 10:
-    the line that starts with `cd`. It starts Claude Code in the work dir with the agent
+11. **Start the coordinator** (command, host A, in `tmux`). Paste the last line of step 10:
+    the line that starts with `cd `. It starts Claude Code in the work dir with the agent
     environment and gives it the first prompt. The prompt starts a background watch command inside the session, so keep the
     session open. Claude Code asks before each command: allow `crewboard *` for the session.
 
@@ -264,11 +265,17 @@ between the board and the signed messages:
 board against signed log: 0 mismatch(es) (a Status that no signed message supports; a Done without proof is detected, not prevented)
 ```
 
+From now on, one command says whether the crew needs you: `crewboard status --check` prints
+only the problems and exits 2 when it finds one. Run it from a cron job or a scheduled
+workflow (the section "Health check" of the [Owner guide](guides/owner.md)).
+
 ## First-day failures
 
 Most failures of the first day have one of these causes. A refused command prints
 `refused [rule=<id>]` and the reason; every id is in the
-[refusal reference](reference/refusals.md).
+[refusal reference](reference/refusals.md). This table has the failures of a first setup. The
+failures of a later day (a rate limit, a GitHub outage, a wake that stopped, a full registry)
+are in [Troubleshooting](guides/troubleshooting.md).
 
 | What you see | Why | The fix |
 |---|---|---|

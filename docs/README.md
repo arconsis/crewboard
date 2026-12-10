@@ -12,12 +12,16 @@ Then start here, in this order:
 
 - [Quick try](quick-try.md): one person, one machine, no agent account (a trial, not a crew).
 - [Concepts](concepts.md): the terms, who does what in the life of a ticket,
+  [the commands of a normal day](concepts.md#the-commands-of-a-normal-day),
   [evidence and how it is verified](concepts.md#evidence-and-how-it-is-verified),
   [why provider-agnostic](concepts.md#why-provider-agnostic) (any AI provider),
   [why GitHub only](concepts.md#why-github-only) (one code host), Done and Dropped.
 - [Example session](example-session.md): one real ticket from request to Done.
 - [Getting started](getting-started.md): a real crew of two agents, step by step. When a step
   fails: [First-day failures](getting-started.md#first-day-failures).
+- [Troubleshooting](guides/troubleshooting.md): a rate limit, a GitHub outage, a wake that
+  stopped, a damaged state file, a full registry. Each entry has the symptom, the cause and
+  what to run.
 
 For the owner of an initiative:
 

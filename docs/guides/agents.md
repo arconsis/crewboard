@@ -62,10 +62,11 @@ You need the merged init pull request, the agent token
    owner has not approved <name>`. Run the command again after the approval.
 4. `start` checks the approval, the token (the account that the approval bound), the gh shim and
    `AUTHORITY.md`, runs a self test, sets the agent active and prints the role brief. Then
-   `agent add` prints the command to paste: the one line without the prefix `agent add:`, after
-   the line `agent add: next step: start the runtime in the work dir:`. It starts the runtime in
-   the work dir with the agent's first prompt. The last line, `agent add: optional: ...`, is a
-   hint, not the command.
+   `agent add` prints the command to paste as its last line, after the line
+   `agent add: next step: start the runtime in the work dir:`. Paste the last line: it starts
+   with `cd ` and has no prefix `agent add:`. It starts the runtime in the work dir with the
+   agent's first prompt. The line `agent add: optional: ...` before them is a hint, not the
+   command.
 5. Start the runtime, interactive or unattended ([The loop](#the-loop)).
 
 `--model` is only a label for the board field `Runtime`, for example `claude-code/sonnet`

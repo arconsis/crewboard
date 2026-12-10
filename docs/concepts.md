@@ -72,6 +72,35 @@ Each status change, with its writer and condition: [Tickets](design/spec/tickets
 The signed messages: [example session](example-session.md). Done and Dropped are final: only the
 owner moves such a ticket, with `crewboard move`.
 
+## The commands of a normal day
+
+A small crew needs few commands. These are the ones of the ticket cycle. In a session the
+agents run their own commands: the skill tells them which. You type the owner commands.
+
+| Who | Command | What it does |
+|---|---|---|
+| Owner | `crewboard status` | Shows the board, the agents, their liveness and the tickets that need care. Every role can run it. |
+| Owner | `crewboard approve <agent>` | Approves an agent that joined. |
+| Owner | `crewboard move <n> <status> --why "<reason>"` | Moves a ticket by hand, in the signed log. |
+| Owner | `crewboard audit --since <time>` | Lists unsigned, forged or edited messages. |
+| Coordinator | `crewboard ticket new` | Creates a ticket with a Gate. |
+| Coordinator | `crewboard assign <n> --to <agent>` | Gives the ticket to an agent: Ready. |
+| Coordinator | `crewboard verify <n>` | Checks the evidence and the CI of a ticket in Review. `verify --fail` sends the work back. |
+| Coordinator | `crewboard merge <n>` | Merges the PR of a verified ticket, if `AUTHORITY.md` lets the coordinator merge: Done. |
+| Coordinator | `crewboard close <n>` | Closes a ticket after the owner's merge: Done. With `--why` and no owner merge: Dropped. |
+| Coordinator | `crewboard unblock <n>` | Answers a block, so that the agent can go on. |
+| Dev agent | `crewboard mine` | Lists its tickets and what each one needs. |
+| Dev agent | `crewboard take <n>` | Takes a Ready ticket: In Progress. |
+| Dev agent | `crewboard done <n> --pr <url>` | Posts the evidence and moves the ticket to Review. |
+| Dev agent | `crewboard block <n> --why "<reason>"` | Moves its ticket to Blocked. |
+| Dev agent | `crewboard ask <n>` | Asks the owner a question. The ticket gets the label `needs-owner`. |
+| Dev agent | `crewboard say <n> --to <agent> --kind <kind>` | Posts a signed message. Every agent can run it. |
+
+The owner does two more things on GitHub, without a command: answer a question in a comment on
+the ticket, and merge a pull request. Each agent also runs `crewboard start` one time and
+`crewboard watch` in its loop. Every other command is for a rare case: setup, a repair, a
+report or an extension. All of them are in the [CLI reference](reference/cli.md).
+
 ## Evidence and how it is verified
 
 Evidence is the proof that a delivery is real. A sentence such as "tests pass" is never evidence.

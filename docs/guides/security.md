@@ -3,6 +3,32 @@
 Read this if you must decide whether to trust crewboard with an initiative. It says what
 crewboard protects, how you check it, and what it does not protect.
 
+## Checklist for a small team
+
+The limits that matter most, each with the place that has the detail.
+
+1. **Keep the branch rule on.** `.crewboard.toml` (the board file) and `AUTHORITY.md` are the
+   authority of the crew. A changed board file also changes the commands that run on the agent
+   hosts (`smoke_cmd`, `required_tools`). Without the rule, an agent account can push such a
+   change directly ([The default branch is not protected](#residual-risks)).
+2. **Keep the owner's `gh` login away from agent hosts.** An agent on a host with an owner
+   token can act as the owner: a headerless comment of the owner account is an owner message.
+   Run autonomous agents only on hosts without an owner token. If you accept the risk on one
+   machine, start each agent with `crewboard agent exec`: it puts the gh shim first on the
+   `PATH`. The shim stops mistakes, not an agent that uses your login on purpose
+   ([The owner's token on an agent host](#residual-risks)).
+3. **One agent account per agent, if you want to tell the agents apart on GitHub.** GitHub sees
+   one login for everything that the agents of one account do. All agents of a shared agent
+   account also share one token, and a stolen token has the write access of the account
+   ([A stolen agent token](#residual-risks)).
+4. **Revoke the token before you reject.** Any account with Write can delete a comment, also
+   your `/crew reject`, and a deleted message never arrived
+   ([A key or a token leaks](#a-key-or-a-token-leaks)).
+5. **Update every host together, then set `min_version`.** An old binary on one host is a risk
+   for the whole crew ([Upgrade](upgrade.md)).
+6. **Run `crewboard status --check` on a schedule.** It exits 2 when an agent is late, dead or
+   UNTRUSTED, so a cron job or a scheduled workflow tells you ([Owner guide](owner.md)).
+
 ## Summary
 
 **Threats that crewboard handles:** forged, edited and replayed messages, unknown senders,
@@ -26,7 +52,12 @@ to the wrong host, a model that merges a protected change, and ticket text that 
 - Through the CLI a ticket reaches Done only in the [two ways](../concepts.md#done-and-dropped):
   a merge after a passed verify, or the owner's merge. A ticket that ends without a merge is
   Dropped.
-- crewboard never stores or prints a token. It sends the token only to the GitHub API.
+- crewboard never prints a token, and it sends the token only to the GitHub API. It stores one
+  token: the agent token, which `agent token` or `agent add --token-stdin` writes as plain text
+  to the env file on the agent host (`~/.config/crewboard/<initiative>.env`, mode 600). The
+  agent dir reads that file through its link `agent.env`. In the trial this token is your own.
+  An owner command stores nothing: it reads your own `gh` login, or the `--env-file` that you
+  name ([Token handling](../design/spec/security-details.md#token-handling)).
 
 **What crewboard does not guarantee.**
 
@@ -71,13 +102,106 @@ roots, and [who holds which power](../design/spec/security-details.md#who-holds-
 | An owner command that runs with an agent's token. | An owner command reads `--env-file` or the owner's own `gh auth token`, ignores `GH_TOKEN` and `GITHUB_TOKEN`, and refuses any login but the root owner or a maintainer (`owner-command-not-owner`). In an agent's config dir it never runs `gh`. This stops mistakes, not an agent that runs `gh` itself. | [Token handling](../design/spec/security-details.md#token-handling); [ctx/mod.rs](../../src/ctx/mod.rs) (`new_owner_client`) |
 | A secret in a message. | Every signed post and `ticket new` scan the body against a pattern list and refuse to post. | [Token handling](../design/spec/security-details.md#token-handling); [secrets.rs](../../src/secrets.rs) |
 | A token sent to the wrong host. | The API base is fixed, and crewboard follows only URLs under it. | [Token handling](../design/spec/security-details.md#token-handling); [github/mod.rs](../../src/github/mod.rs) |
-| A model in the headless coordinator's dir that a text in a PR or an issue steers: it passes a ticket, releases a ticket that waits for you, or floods the board. | With `unattended_coordinator: off` (the default) a headless config dir makes no judgment: `unattended-off`. crewboard starts such a model only from a unit with `wake --tick --runtime`, only while the key is on, and at most 6 times per UTC day; its prompt and its judgment file hold ticket keys and words of crewboard, no text of a ticket. With `verify`, each command decides from the signed log of the ticket and not from a list or a board field. The model reads a ticket with `mine <ticket>`, which prints only what passed the signature check. It refuses a ticket with an open question to you, a ticket that the round limit stopped, a PR on the owner route and a ticket that the signed log does not give to the agent on the board. It cannot withdraw your question, create or reassign a ticket or run checks on the host (`verify --run-check`). crewboard takes no file path for a message text there (`--body-file <path>`); the text comes from `--body` or from standard input. It assigns only a ticket whose log has a signed assignment to copy, so it never signs a Gate, a guard or a CI line from an issue body; with `off` and `verify` a headless config dir merges only a ticket whose signed Gate is `ci`. With `verify-and-merge` (you write that value; no default has it) the tick also merges a ticket whose signed Gate is prose after a passing verify result of the unattended coordinator (a verify of an attended coordinator leads to no headless merge): so yes, in this mode the model can cause a merge of its own judgment, and that is what the mode is. What it still cannot cause: a merge without a counted CI run that is green for the SHA, a merge of a PR that changes a protected or a guarded path (the files are read at merge time, also behind another base branch), a merge with `coordinator_may_merge: false`, with an open question to you, after a stop at the round limit, of a `done` on the owner route, of a ticket that declares `CI: none`, or of a head that moved after the verdict (the pass is bound to the latest `done` and to the SHA of its evidence; a push or a new `done` ends it). A dev agent cannot write the pass: only a verified message of a coordinator is a verify result. The merge is the tick's and takes nothing from the budget; its notice ends with `verified-by: unattended`. A verify pass still reads the files of the PR, so a protected path goes to you. The verdicts have a budget per UTC day (`unattended_budget`), one ticket gets 2, and a day has at most 30 messages and 5 questions to you. Each message is reserved under the lock of the state file before the post, and a failed verify that stops a ticket at the round limit reserves its result and its question together. A count that cannot be read or saved refuses the command, and so does a stored count of a later day than today. A post that fails after the reservation stays counted. Every such message has the line `unattended: <n>/<budget>`, which only crewboard writes. Limits that stay: in the mode `verify-and-merge` green CI and the list of protected paths are what stands between a steered model and a merge, so a repo whose CI a PR can weaken without touching a protected path is not safe in that mode; in that mode a failed verify result or a stop at the round limit ends a pass while the message exists, and a hidden one is found only in part: GitHub lets every account with write access delete or edit the comments of others and write the board fields (the agent accounts have that access), so a fail can be deleted and the board set back to Review. The tick merges a pass at the second run that sees it, and it holds the merge when the ticket was not in Review at a tick or its board item changed after the first sight of the pass, when a verify result that a tick saw is gone (until a comment of yours or an attended assignment), and when a comment was edited or has a crew header that does not verify. Not detected: the fail, its deletion and the move back all happen before the first tick that sees the pass. That window is the time from the pass to that tick: one tick interval with a unit that runs, and never more than 2 hours, because a pass that is older at its first sight is not merged headless; a unit that was down, a lost state or a new host does not make it longer; a host that lost the state of its config dir starts from the signed log again. The reliable way to stop such a merge is a question to the owner on the ticket or a block, not a failed verify alone; the text of an answer, a question or a verdict is free text from the coordinator account, and a dev model reads it as the coordinator's word; a question to you stops the tick's verify and merge of that ticket until you answer; the counts that survive a deleted comment live in the state of one config dir on one host; two commands that run at the same time can both post a question on one ticket, because the lock holds the counts and not that rule; the day comes from the host clock and the count from GitHub's time, so a host clock that is ahead reads a new day with a count of 0; `agent exec`, `agent with-env`, `lock run` and `repeat` start a command in a headless config dir (inside a wake the first two are refused there, and `wake` starts no second wake; the variable `CREWBOARD_WAKE` that decides it is a guardrail, which a model with a full shell can clear), so a model with a shell can read a file of that OS user and pass it on standard input: what it can read is a limit of the runtime and the OS user, not of crewboard; and what that OS user does with its token outside crewboard ([residual risks](#residual-risks)). | [Unattended coordinator](../design/spec/agents.md#the-scope-of-the-unattended-coordinator); [unattended.rs](../../src/unattended.rs) (`check_act`) |
+| A model in the headless coordinator's dir that a text in a PR or an issue steers: it passes a ticket, releases a ticket that waits for you, or floods the board. | With `unattended_coordinator: off` (the default) a headless config dir makes no judgment: `unattended-off`. With `verify` or `verify-and-merge`, the signed log of the ticket, a budget per UTC day and the merge rules limit the model: [The unattended coordinator](#the-unattended-coordinator) has the rules and the limits that stay. | [Unattended coordinator](../design/spec/agents.md#the-scope-of-the-unattended-coordinator); [unattended.rs](../../src/unattended.rs) (`check_act`) |
 | A model in the headless coordinator's dir that leaves its scope: it removes the `headless` key or passes `--config-dir`. | Not stopped. The key is a guardrail against mistakes and prompt drift, not a boundary ([residual risks](#residual-risks)). | [Headless coordinator](../design/spec/agents.md#headless-coordinator) |
 | A coordinator model that merges a crew PR that edits a protected path. | `verify`, `close --verified` and `merge` (so also `tick`) refuse it with `protected-path-owner-merge`, whatever the keys say. A rename out of such a path counts. A file list of more than 1000 files, or one that cannot be read, is refused (fail closed), also by `done`. A PR whose base is not the default branch is also judged by the files that differ between the default branch and its head: the author of a PR chooses the base branch, and a base that already holds the change would hide the file. The command reads the open PR again after the file lists, for every base branch: a head that moved or a base branch that changed is `evidence-head-moved`. One window stays: a head or a base that changes and is back at its first value between the two reads is not seen; each try that misses the window is a visible refusal. `verify --fail` stays allowed. | [Protected paths](owner.md#protected-paths); [rules/protected.rs](../../src/rules/protected.rs) |
 | The holder of any agent token edits the issue body to turn a Gate into "CI green" or to add `CI: none`. | The headless "CI only" check reads the signed `gate:` line of the assignment, not the body. `assign` also signs `ci: none` or `ci: required`, and `done`, `verify` and `merge` read that line. Only the first assignment of a ticket signs the body. A later assignment (`reassign --to`, the move of a queued ticket, an `assign` after a `reassign`) copies the signed lines and warns when the body differs. Two limits remain. When the assignment comment is deleted or edited, the log has no assignment, and the next `assign` signs the body again: it prints the Gate that it signs, with a warning. A signed assignment without a `ci:` line (a ticket of an earlier version) lets the body decide about CI. | [Ticket content](../design/spec/tickets.md#ticket-content); [headless.rs](../../src/headless.rs) |
 | A dev model that is told "make the test pass" edits the test, a fixture, a golden file or the check script. | The ticket names these paths in `Guard:` lines (`ticket new --guard <glob>`). The assignment signs them as `guard:` lines, and every later assignment copies the signed lines; no reader takes the guard from the body. `done`, a verify pass, `close --verified` and `merge` (so also `tick`) refuse a PR that changes such a file with `guarded-path-changed`. A rename counts with both names. No flag overrides it. A base branch that hides the file does not help: the files that differ from the default branch count too. With `--must-fail-at`, a guarded file must be the same on the red commit and on the tested one. Four limits remain. The guard holds for the paths that the coordinator names, for the PR of that ticket and for a merge by the crewboard CLI: a second ticket without the guard or a direct push can change the file. Until the first `assign` the guard is unsigned body text; `assign` prints the guard that it signs, also `guard none`, and `ticket new --assign` signs at once. When the assignment comment is deleted or edited, the next `assign` signs the body again, with the guard that the body has then: the warning and the `signed from the body:` line name it. And a coordinator host with a version without guarded paths writes assignments without `guard:` lines, which ends the guard of a ticket without a warning: update every coordinator host before the first `--guard`. | [Guarded paths](../design/spec/tickets.md#guarded-paths); [rules/guard.rs](../../src/rules/guard.rs) |
 | The holder of any agent token writes the board `State` of an agent to mute it or to free its tickets. | The `State` is a mirror. The registry log decides who may act and who stops. The agent stays trusted and keeps its tickets. `status` shows a `trust problem` line, `audit` a `field-mismatch`, and the coordinator tells the owner once. | [Fields](../design/spec/board.md#fields); [registry.rs](../../src/registry.rs) (`build_trust`) |
 | A ticket text that tries to widen the scope of an agent. | Comments are task data. Only `AUTHORITY.md` and owner messages define what is allowed, and crewboard refuses commands that `AUTHORITY.md` forbids. | [Untrusted input](../design/spec/messages.md#untrusted-input); [authority.rs](../../src/authority.rs) |
+
+## The unattended coordinator
+
+The threat: a model in the headless coordinator's dir that a text in a PR or an issue steers.
+It passes a ticket, releases a ticket that waits for you, or floods the board. The key
+`unattended_coordinator` of `AUTHORITY.md` sets what such a model can do. The rules, with their
+source: [Unattended coordinator](../design/spec/agents.md#the-scope-of-the-unattended-coordinator);
+[unattended.rs](../../src/unattended.rs) (`check_act`).
+
+**`off` (the default).** A headless config dir makes no judgment: `unattended-off`.
+
+**The start of the model.** crewboard starts such a model only from a unit with
+`wake --tick --runtime`, only while the key is on, and at most 6 times per UTC day. Its prompt
+and its judgment file hold ticket keys and words of crewboard, no text of a ticket.
+
+**`verify`.** Each command decides from the signed log of the ticket and not from a list or a
+board field.
+
+- The model reads a ticket with `mine <ticket>`, which prints only what passed the signature
+  check.
+- It refuses a ticket with an open question to you, a ticket that the round limit stopped, a PR
+  on the owner route and a ticket that the signed log does not give to the agent on the board.
+- It cannot withdraw your question, create or reassign a ticket or run checks on the host
+  (`verify --run-check`).
+- crewboard takes no file path for a message text there (`--body-file <path>`); the text comes
+  from `--body` or from standard input.
+- It assigns only a ticket whose log has a signed assignment to copy, so it never signs a Gate,
+  a guard or a CI line from an issue body.
+- With `off` and `verify` a headless config dir merges only a ticket whose signed Gate is `ci`.
+
+**`verify-and-merge`.** You write that value; no default has it. The tick also merges a ticket
+whose signed Gate is prose after a passing verify result of the unattended coordinator (a
+verify of an attended coordinator leads to no headless merge). So yes, in this mode the model
+can cause a merge of its own judgment, and that is what the mode is. What it still cannot cause:
+
+- a merge without a counted CI run that is green for the SHA;
+- a merge of a PR that changes a protected or a guarded path (the files are read at merge time,
+  also behind another base branch);
+- a merge with `coordinator_may_merge: false`, with an open question to you, or after a stop at
+  the round limit;
+- a merge of a `done` on the owner route, or of a ticket that declares `CI: none`;
+- a merge of a head that moved after the verdict (the pass is bound to the latest `done` and to
+  the SHA of its evidence; a push or a new `done` ends it).
+
+A dev agent cannot write the pass: only a verified message of a coordinator is a verify result.
+The merge is the tick's and takes nothing from the budget; its notice ends with
+`verified-by: unattended`. A verify pass still reads the files of the PR, so a protected path
+goes to you.
+
+**The budget.** The verdicts have a budget per UTC day (`unattended_budget`), one ticket gets 2,
+and a day has at most 30 messages and 5 questions to you. Each message is reserved under the
+lock of the state file before the post, and a failed verify that stops a ticket at the round
+limit reserves its result and its question together. A count that cannot be read or saved
+refuses the command, and so does a stored count of a later day than today. A post that fails
+after the reservation stays counted. Every such message has the line
+`unattended: <n>/<budget>`, which only crewboard writes.
+
+### Limits that stay
+
+- **CI and the protected paths are the guard.** In the mode `verify-and-merge` green CI and the
+  list of protected paths are what stands between a steered model and a merge. A repo whose CI
+  a PR can weaken without touching a protected path is not safe in that mode.
+- **A hidden fail is found only in part.** In that mode a failed verify result or a stop at the
+  round limit ends a pass while the message exists. GitHub lets every account with write access
+  delete or edit the comments of others and write the board fields (the agent accounts have
+  that access), so a fail can be deleted and the board set back to Review. The tick merges a
+  pass at the second run that sees it. It holds the merge when the ticket was not in Review at
+  a tick or its board item changed after the first sight of the pass, when a verify result that
+  a tick saw is gone (until a comment of yours or an attended assignment), and when a comment
+  was edited or has a crew header that does not verify. Not detected: the fail, its deletion
+  and the move back all happen before the first tick that sees the pass. That window is the
+  time from the pass to that tick: one tick interval with a unit that runs, and never more than
+  2 hours, because a pass that is older at its first sight is not merged headless. A unit that
+  was down, a lost state or a new host does not make it longer; a host that lost the state of
+  its config dir starts from the signed log again. The reliable way to stop such a merge is a
+  question to the owner on the ticket or a block, not a failed verify alone.
+- **Free text.** The text of an answer, a question or a verdict is free text from the
+  coordinator account, and a dev model reads it as the coordinator's word.
+- **A question to you** stops the tick's verify and merge of that ticket until you answer.
+- **The counts are local.** The counts that survive a deleted comment live in the state of one
+  config dir on one host.
+- **Two commands at the same time** can both post a question on one ticket, because the lock
+  holds the counts and not that rule.
+- **The day.** The day comes from the host clock and the count from GitHub's time, so a host
+  clock that is ahead reads a new day with a count of 0.
+- **A model with a shell.** `agent exec`, `agent with-env`, `lock run` and `repeat` start a
+  command in a headless config dir. Inside a wake the first two are refused there, and `wake`
+  starts no second wake; the variable `CREWBOARD_WAKE` that decides it is a guardrail, which a
+  model with a full shell can clear. So a model with a shell can read a file of that OS user
+  and pass it on standard input: what it can read is a limit of the runtime and the OS user,
+  not of crewboard.
+- **The token outside crewboard.** What that OS user does with its token outside crewboard is
+  not limited ([residual risks](#residual-risks)).
 
 ## Residual risks
 

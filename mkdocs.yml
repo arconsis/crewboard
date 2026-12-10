@@ -95,6 +95,7 @@ nav:
       - CI and the host lock: guides/ci-and-host-lock.md
       - Headless setup: guides/headless-setup.md
       - Liveness and late work: guides/liveness.md
+      - Troubleshooting: guides/troubleshooting.md
       - From a repeated fault to a rule: guides/lessons.md
       - Security: guides/security.md
       - Extensions: guides/extensions.md

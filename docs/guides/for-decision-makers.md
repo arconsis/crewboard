@@ -143,8 +143,9 @@ subscription, and a record that everybody can read later
 - **Testing depth differs by runtime.** Only interactive Claude Code on macOS is fully tested.
   Scheduled Claude Code and Hermes are partly tested on macOS. Codex, the Copilot CLI and all
   runtimes on Linux are documented, not tested ([matrix](agents.md#supported-runtimes)).
-- **Status: 0.x, in active development.** Releases are frequent, and a release can change the
-  commands. Update every machine together. Security fixes go into the latest release only.
+- **Status: 0.x.** Release 0.26 is a stable line: until 2027-01-07 a 0.26.x release contains
+  fixes only, with no new command and no changed command. Security fixes go into the latest
+  0.26.x release. Update every machine together.
 - **Setup has manual steps,** because GitHub has no interface for programs to do some of them, for
   example to give an account access to a repository.
 
