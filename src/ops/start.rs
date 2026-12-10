@@ -164,7 +164,7 @@ pub fn toolchain_refusal(rep: &crate::toolchain::Report) -> CbError {
     CbError::refused(
         ids::TOOLCHAIN_UNREACHABLE,
         format!(
-            "this agent cannot run the build tools of the repo from {}: {}. A harness sandbox may hide them (a tool in the home directory outside the work folder). Fix PATH or the sandbox and run `crewboard start` again; `status` shows the note meanwhile",
+            "this agent cannot run the build tools of the repo from {}: {}. A harness sandbox may hide them (a tool in the home directory outside the work folder). These commands run without the GitHub token variables (GH_TOKEN, GITHUB_TOKEN and the two enterprise ones), so a command that needs a token fails here. Fix PATH or the sandbox and run `crewboard start` again; `status` shows the note meanwhile",
             std::env::current_dir()
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|_| ".".into()),
@@ -394,6 +394,12 @@ mod tests {
             CbError::Refused(r) => {
                 assert_eq!(r.rule, "toolchain-unreachable");
                 assert!(r.message.contains("cargo --version"), "{}", r.message);
+                assert!(
+                    r.message
+                        .contains("These commands run without the GitHub token variables"),
+                    "{}",
+                    r.message
+                );
             }
             other => panic!("{other:?}"),
         }

@@ -474,7 +474,7 @@ fn not_approved_text(name: &str, rejected: bool, initiative: &str) -> String {
         format!("{name} is not an approved agent: the owner rejected it")
     } else {
         format!(
-            "{name} is not an approved agent; the owner runs: crewboard approve {name} --initiative {initiative}"
+            "{name} is not an approved agent; the owner runs: crewboard approve {name} --initiative {initiative} (add --role coordinator for the coordinator)"
         )
     }
 }
@@ -514,7 +514,7 @@ mod tests {
     fn an_agent_that_waits_for_its_approval_gets_the_command_of_the_owner() {
         assert_eq!(
             not_approved_text("claude@a", false, "demo"),
-            "claude@a is not an approved agent; the owner runs: crewboard approve claude@a --initiative demo"
+            "claude@a is not an approved agent; the owner runs: crewboard approve claude@a --initiative demo (add --role coordinator for the coordinator)"
         );
         // a rejected name is final: no approve command
         assert_eq!(
