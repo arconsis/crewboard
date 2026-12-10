@@ -1053,11 +1053,11 @@ impl WatchCmd {
 pub enum HostCmd {
     /// Check this host, an agent, the board or a repo move.
     ///
-    /// Any: a local check of the headless scope. Prints whether the `headless` key of the config
-    /// dir (a guardrail) is on, and a note for a leftover system scope file that is not read any
-    /// more. Reads no board. `--repo-move` is the read-only dry run before and after a repo
-    /// transfer or rename. `--readiness` says what a repo still needs before agents work
-    /// unattended.
+    /// Any: a local check of this host. Prints the versions of `gh` and `git`, whether the
+    /// agent skill is installed, the isolation of checks, and whether the `headless` key of
+    /// the config dir (a guardrail) is on. Reads no board. `--setup` checks a new agent.
+    /// `--repo-move` is the read-only dry run before and after a repo transfer or rename.
+    /// `--readiness` says what a repo still needs before agents work unattended.
     #[command(display_order = 36)]
     Doctor {
         /// Also read the board and warn about built-in project workflows that write Status behind
