@@ -54,7 +54,7 @@ pub fn block(ac: &AgentCtx, issue_arg: &str, reason: &str, anyway: bool) -> CbRe
         after_post(
             e,
             &posted,
-            "The ticket is not Blocked. To finish, run the same `crewboard block` command again",
+            "The ticket is not Blocked. To finish, run the same `crewboard block` command again (it posts the message again)",
         )
     })?;
     write_idle_when_free(ac, &world, &t).map_err(|e| after_post(e, &posted, DOING_NOT_WRITTEN))?;
