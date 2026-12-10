@@ -2,6 +2,53 @@
 
 This file lists the changes of crewboard, one section for each release.
 
+## Unreleased
+
+Hardening of the host side, and clearer texts where a command stopped without the next step.
+
+Upgrade: three things change on an agent host. (1) The state dir of `wake` gets mode 0700 and
+`wake.log` mode 0600 at the next run, also when they exist, and also for a dir that
+`--state-dir` or `--lock-dir` names: another OS user that read the log cannot read it any
+more. A log over 10 MB is renamed to `wake.log.1` at the start of a run, and an older
+`wake.log.1` is replaced. (2) A command of `smoke_cmd` or `required_tools` never gets a GitHub
+token variable. A command that needs `gh` with a token fails now; before, it got the token only
+when no env file was in force. (3) `say`, `take`, `done`, `block`, `unblock` and `ask` end with
+exit 4 when the clock of the host is outside the replay window. Set the clock of the host
+(NTP), then run the command again.
+
+- The sender sees its own clock skew. After a signed post, crewboard compares the signed time
+  with the creation time that GitHub gave the comment. A skew over half of a limit of the
+  replay window (5 minutes ahead, 15 minutes behind) prints a warning on standard error. A
+  message outside the window was refused by every reader as `replayed-message`, and the
+  sender saw a success: now `say`, `take`, `done`, `block`, `unblock` and `ask` end with a
+  configuration error (exit 4) that says the message is posted, that every reader will refuse
+  it, the measured skew, and "Set the clock of this host". A post of the background (a late
+  note, an ack of an owner command, the posts of `tick`) prints the same text as a warning and
+  goes on, so a wrong clock does not stop a poll or a tick in the middle.
+- `wake`: the state dir is made with mode 0700 and the log with mode 0600, and an open dir or
+  log of an older release is tightened when it is opened. The log holds the output of the
+  model. A log over 10 MB is rotated at the start of a run; one old file `wake.log.1` is kept.
+- A command of the toolchain (`smoke_cmd`, `required_tools`) and a version probe never get
+  `GH_TOKEN`, `GITHUB_TOKEN` or the two enterprise token variables, also when the token comes
+  from the environment of the caller and not from an env file. A check of `AUTHORITY.md`
+  already ran with a clean environment. `agent exec` and the `gh` shim are not changed.
+- `take`, `done`, `block` and `ask`: when a write fails after the signed post, the error says
+  that the message is posted and what finishes the command (the same command again). The
+  exit code stays the one of the failure.
+- Refusal texts say the next step: `key-frozen` (join under a new agent name),
+  `text-field-too-long` (it names the field), `option-id-lost`, `option-field-full` (for the
+  `Agent` field: `crewboard prune`) and `evidence-head-moved`. The refusal of an agent that
+  waits for its approval (`sender-not-approved`, `agent-not-approved`) ends with the command of
+  the owner: `crewboard approve <name> --initiative <initiative>`.
+- `agent add`: the command to paste is the last line of the output; the optional hint comes
+  before it. A board file that cannot be read from the repo names the usual cause: the init
+  pull request is not merged yet. The fix text for a missing env file names the command of
+  the trial mode that works
+  (`gh auth token | crewboard agent token --initiative <initiative> --insecure-one-account`);
+  it said "do not run `agent token`".
+- `crewboard doctor --help` starts with what a plain `doctor` prints: the versions of `gh` and
+  `git`, the skill, the isolation of checks and the `headless` key.
+
 ## v0.25.0 (2026-12-09)
 
 The registry can go on in a new issue. GitHub refuses a comment on an issue with 2500 comments,
