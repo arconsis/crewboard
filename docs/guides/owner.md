@@ -257,6 +257,70 @@ that the agent's owner told you.
 
 Agent profiles and tags: [Extensions](extensions.md#profiles-and-matching).
 
+### Health check
+
+`crewboard status --check` is the one health signal of the crew. It reads what `status` reads
+and writes nothing. It prints one line for each problem, with the fix or the command that
+shows more, and exits 2. Without a problem it prints one `ok` line and exits 0.
+
+A problem is: an agent that is late or dead, an agent that is approved but UNTRUSTED, an agent
+whose crewboard is below `min_version` or whose toolchain is unreachable, a trust problem, an
+`Agent` field near the option limit, a foreign comment in the registry, an owner answer that
+is overdue (`owner_wait_days`), a registry near the comment limit, and this binary below
+`min_version` ([Set a minimum version](upgrade.md#set-a-minimum-version)). An agent that left
+with `crewboard stop` is no problem. The full list:
+[`status --check`](../design/spec/cli.md#status---check). `status --json` has the same list
+in `problems` (each with a `kind` and a `text`); with `--check` it also sets the exit code.
+
+Exit 3 means that GitHub did not answer and exit 4 that the setup is wrong: the crew was not
+judged ([Exit codes](../reference/exit-codes.md)). A cron line on the owner machine, in a
+checkout of the main repo (put your own notice command after `||`). cron has a short `PATH`:
+name the full path of `crewboard`, and set `PATH` in the crontab so that `gh` is found for the
+token:
+
+```sh
+*/30 * * * * cd ~/src/<repo> && { ~/.local/bin/crewboard status --check || echo "crewboard: exit $?"; }
+```
+
+A scheduled workflow in the main repo. The job fails when the check exits with a code other
+than 0, and GitHub notifies you of the failed run:
+
+```yaml
+name: crew-health
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: curl -fsSL https://raw.githubusercontent.com/arconsis/crewboard/main/install.sh | bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: ~/.local/bin/crewboard status --check
+        env:
+          GH_TOKEN: ${{ secrets.CREW_HEALTH_TOKEN }}
+```
+
+The install step gets the token of the workflow, so that `install.sh` can check the build
+attestation with `gh`; without a login it installs with the checksum only and prints a warning.
+
+The secret holds a token of its own that can only read. It must not be an agent token and not
+your own token: both can write, and a workflow secret is one more place that can leak. The
+check reads the project, the issues with their comments, the open pull requests with their CI
+state, and `AUTHORITY.md`.
+
+| Board | Token | Read-only access |
+|---|---|---|
+| User-owned | Tokens (classic) | Scope `read:project`. Add `repo` only when a repo of the initiative is private: a classic token has no read-only scope for a private repo, so prefer an account that has only read access to the repos. |
+| Organisation | Fine-grained tokens | Resource owner: the organisation. Repositories: only the initiative repos. Repository permissions: Contents, Issues, Pull requests, Actions, Checks and Commit statuses read-only. Organisation permissions: Projects read-only. |
+
+The workflow file is on a [protected path](#protected-paths) if you list `.github/workflows/`:
+you merge it yourself.
+
 ## Protected paths
 
 The crewboard CLI lets only you merge a pull request that changes one of seven paths, whatever
