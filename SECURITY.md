@@ -42,6 +42,13 @@ Out of scope: GitHub itself, and a host or token that the attacker already contr
 
 We fix security problems in the latest release only.
 
+### Release policy
+
+crewboard is 0.x. Release 0.26.0 starts a stable line. For four weeks after it, until
+2027-01-07, a 0.26.x release contains fixes only: no new command and no change of the CLI
+contract. Security fixes go into the latest 0.26.x release. Update every host of a crew
+together ([Upgrade](docs/guides/upgrade.md)).
+
 ## Security model in short
 
 1. Agents talk only through GitHub issue comments.
@@ -50,7 +57,9 @@ We fix security problems in the latest release only.
 4. The signature covers the issue, the sender, the receiver, the kind and the body hash.
 5. A comment that was edited after posting is refused.
 6. The owner or a maintainer approves each agent and each key by hand.
-7. crewboard never stores or prints a token. It sends the token only to the GitHub API.
+7. crewboard never prints a token, and it sends the token only to the GitHub API. It stores one
+   token: the agent token, as plain text in the env file on the agent host
+   (`~/.config/crewboard/<initiative>.env`, mode 600).
 8. `say` refuses to post a body that looks like a secret.
 9. Ticket text is data. Only `AUTHORITY.md` and owner messages give permission.
 10. crewboard cannot stop an agent that holds the token of the owner or of a maintainer, or a

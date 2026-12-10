@@ -117,15 +117,16 @@ that does not end, `claude` not on the `PATH`.
    Both waiting commands continue. The coordinator command ends with three lines:
 
    ```text
+   agent add: optional: the headless tick of this coordinator: [...]
    agent add: next step: start the runtime in the work dir:
    cd ~/crew/demo-coord && crewboard agent exec --agent-dir ~/.config/crewboard/agents/demo-coord -- claude '[...]'
-   agent add: optional: the headless tick of this coordinator: [...]
    ```
 
-   The command to paste is the line without the prefix `agent add:`. Your output shows full
-   paths. The last line, `agent add: optional:`, is a hint, not the command.
+   The command to paste is the last line: it starts with `cd ` and has no prefix
+   `agent add:`. Your output shows full paths. The line `agent add: optional:` is a hint, not
+   the command.
 
-6. Paste the command line, the one that starts with `cd`, in the coordinator terminal. It starts
+6. Paste the last line, the one that starts with `cd `, in the coordinator terminal. It starts
    Claude Code as the coordinator. Claude Code asks before each command: allow `crewboard *` for
    the session.
 

@@ -8,6 +8,12 @@ in [CHANGELOG.md](../../CHANGELOG.md). They say what changes for an existing set
 release needs once. For example, from 0.19.0 the root owner runs `crewboard init` once with the
 own token and merges its pull request: this pins the root owner by the user id (`owner_id`).
 
+**The stable line.** crewboard is 0.x. Release 0.26.0 starts a stable line: for four weeks
+after it, until 2027-01-07, a 0.26.x release contains fixes only. It has no new command and
+no change of the CLI contract. Security fixes go into the latest 0.26.x release. Update every
+host of a crew together, also inside the stable line
+([release policy](../../SECURITY.md#release-policy)).
+
 1. Stop the agents of the host. Disable each wake unit (`systemctl --user disable --now
    <unit>.timer`, `launchctl bootout ...`, `hermes cron pause <job-id>`, or remove the crontab
    line). Stop the Monitor of an interactive agent. Wait until no wake runs

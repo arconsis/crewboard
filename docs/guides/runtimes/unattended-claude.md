@@ -43,8 +43,8 @@ files. The log stays.
 `crewboard agent add --install-wake [--scheduler auto|launchd|systemd|cron] [--every 5m]
 [--allow <tool>]` runs `wake install` for a new dev agent after the start checks. It refuses when
 another job already wakes this agent, and prints the fix line. It never passes `--replace` on its
-own. For other options (`--model`) run `wake install` yourself: the last line of the second
-`agent add` run (without `--install-wake`) prints the command with your values.
+own. For other options (`--model`) run `wake install` yourself: the line `agent add: optional:`
+of the second `agent add` run (without `--install-wake`) prints the command with your values.
 
 - `--scheduler` takes `auto` (default), `launchd` (macOS), `systemd` or `cron` (Linux) and
   `hermes`. `auto` picks launchd on macOS, systemd when `systemctl --user` works, else cron.

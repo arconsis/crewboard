@@ -1,0 +1,259 @@
+# Troubleshooting
+
+Read this when a command fails or a crew stops after the first day. Each entry has the symptom,
+the cause and what to run. The failures of a first setup are in
+[First-day failures](../getting-started.md#first-day-failures).
+
+## Start here
+
+The exit code says which kind of failure it is ([Exit codes](../reference/exit-codes.md)):
+
+| Exit code | Meaning | What to do first |
+|---|---|---|
+| 2 | A rule refused the command. | Read the line `refused [rule=<id>]`: it names the fix. Every id: [refusal ids](../reference/refusals.md). |
+| 3 | GitHub or the network failed. | Wait some minutes and run the command again. See [A rate limit](#a-rate-limit) and [GitHub fails in the middle of a command](#github-fails-in-the-middle-of-a-command). |
+| 4 | The config, the key or the token is wrong. | Do not retry. Read the text, repair the cause, then run the command again. |
+| 64 | The command line is wrong. | Run `crewboard <command> --help`. |
+
+Three commands show the state of a crew. They only read:
+
+```sh
+crewboard status                                   # the board, the agents, their liveness
+crewboard agent exec --agent-dir <agent-dir> -- crewboard doctor --setup --work-dir <work-dir>
+crewboard wake status --agent-dir <agent-dir>      # the wake unit and its last run
+```
+
+`crewboard status --check` prints only the problems and exits 2 when the crew needs a person.
+Run it from a cron job or a scheduled workflow ([Owner guide](owner.md)).
+
+## GitHub and the network
+
+### A rate limit
+
+**Symptom.** A command prints a line like this on standard error and goes on:
+
+```text
+crewboard: GitHub secondary rate limit (HTTP 403): waiting 61 s, wait 1 of 3
+```
+
+Or it ends with exit 3 and a text that has `rate limited; retry after 60 s (secondary rate limit)`.
+
+**Cause.** GitHub limits the requests of an account. One call waits for a limit at most 3
+times, and only when the wait is at most 61 s. A limit that names a longer wait, or a fourth
+limit answer, ends the command with exit 3.
+
+**What to do.** Do nothing while the wait line shows. After an exit 3, wait the seconds that the
+text names, then run the same command again: a limit answer means that GitHub did not apply the
+request. `crewboard monitor` waits by itself and sends no request before the limit ends.
+`crewboard watch` returns 3 at once for a rate limit. Details:
+[GitHub API notes](../design/github-api-notes.md).
+
+### GitHub fails in the middle of a command
+
+**Symptom.** A command ends with exit 3 and a network error or `GitHub HTTP 500`, `502`, `503`
+or `504`.
+
+**Cause.** A fault at GitHub that ends by itself. crewboard tries a read and an idempotent write
+3 times (waits of 2 s and 5 s). It sends every other write one time, because GitHub does not
+say whether it applied the write. One exception: a comment post looks for its comment first and
+posts again only when the comment is not there.
+
+**What to run.** Read the text of the error first. Then:
+
+| What you see | State | What to run |
+|---|---|---|
+| Exit 3 from a command that only reads (`status`, `mine`, `audit`, `doctor`) | Nothing was written. | The same command again. |
+| `message <id> is posted in <repo>#<n>, but a later step failed` (`take`, `done`, `block`, `ask`) | The signed message is on the ticket. A later write (for example the Status) is missing. | The command that the text names. Most times it is the same command again, which posts the message again. |
+| `merge` stops with `merge-done-ticket-open` | The PR is merged. The ticket is not closed. | `crewboard close <n> --verified`. Do not run `merge` again. |
+| A command stops with `status-changed-meanwhile` | Somebody moved the ticket after the command read it. Nothing was written. | `crewboard status`, then decide again. |
+| `init`, `agent add` or `registry-move` stopped | Some steps are done. | The same command again. It is safe: `agent add` says `already done` for a step that is done. |
+| Exit 3 in a command that adds an option to a board field (`approve`, `assign`) or pins an issue | crewboard does not send such a write a second time. | The same command again. The second run finds what the first one did. |
+| Exit 3 in another command that writes | The exit code alone does not say which step is missing. | `crewboard status` and the ticket on GitHub show what is there. Run the command again when its step is missing. |
+
+The loops handle a short outage by themselves:
+
+- `crewboard monitor` runs `watch` again after an exit 3 that can end by itself (a network
+  error, HTTP 500, 502, 503 or 504, a rate limit), for at least 30 minutes. Each retry prints
+  one line on standard error. Then it prints one line `crewboard-watch: exit 3: ...` and ends.
+- `crewboard watch` ends with exit 3 when its last cycle failed, so a broken watcher and a
+  quiet board do not look alike.
+- A wake unit tries again at its next run and pauses after repeated failures
+  ([A wake stopped](#a-wake-stopped)).
+
+An agent that gets exit 3 three times tells the owner and stops. Details:
+[Exit codes](../reference/exit-codes.md#commands-that-return-1).
+
+## Messages
+
+### A message is posted, but every reader will refuse it
+
+**Symptom.** `say`, `take`, `done`, `block`, `unblock` or `ask` ends with exit 4. The text
+starts with `comment <id> is posted in <repo>#<n>, but every reader will refuse it`. On the
+other hosts, `watch` reports the security event `replayed-message` for that comment.
+
+**Cause.** The signed time of the message is outside the replay window: more than 5 minutes
+after, or more than 15 minutes before, the creation time that GitHub gave the comment. Either
+the clock of the sender host is wrong, or GitHub gave a wrong creation time. A warning on
+standard error comes earlier, at half of a limit.
+
+**What to do.** Compare the clock of the host with a time server (`date -u` prints the clock of
+the host).
+
+- The clock is wrong: set it, then run the command again.
+- The clock is right: the fault is at GitHub. Wait. Do not change the clock, and do not run the
+  command again now: each run posts one more comment that the readers refuse.
+
+Details: [Signature](../design/spec/messages.md#signature).
+
+## The agent host
+
+### The state file is damaged or lost
+
+**Symptom.** A command prints one warning and goes on:
+
+```text
+warning: state file <path> not valid JSON: <error>; a copy is in <path>.corrupt-<seconds>; starting with empty state
+```
+
+The state file is `<config dir>/state/<initiative>.<agent>.json`.
+
+**Cause.** The content of the file is not valid JSON or not valid UTF-8, or the file cannot be
+read. A file that somebody deleted gives no warning: a missing file is an empty state.
+
+**What crewboard does.** It reads the file a second time after a short pause. Then it goes on
+with an empty state. It copies a damaged file to `<name>.corrupt-<seconds>` and leaves the
+file in place; the next save replaces it. For a file that it cannot read (permissions, an I/O
+error) it copies nothing, and the warning says `the file is left in place`.
+
+**What is lost.** Most of the file is a cache: the next commands read the data from GitHub
+again. Five parts do not come back:
+
+- the used nonces of `selftest`: a second forged comment with a used nonce can stay quiet;
+- the events that a `poll --quiet` found and no wake handled yet;
+- the ids of the signed notes that this agent posted: a deletion of an earlier note of the
+  coordinator is not seen any more ([Deleted comments](security.md#residual-risks));
+- the memory of the registry chain: the host follows the chain that it finds at the next read;
+- the memory of the signatures of the last 40 minutes: a copy of a deleted message can count
+  one time.
+
+**What to do.** Nothing for the crew: the agent goes on. Find the cause on the host (disk
+space, the mode of the dir) when the warning comes again. crewboard does not read a
+`.corrupt-<seconds>` copy again: delete it when you do not need it.
+
+### A wake stopped
+
+**Symptom.** A scheduled agent does nothing, or `crewboard status` shows it as `late` or `dead`.
+
+**What to run.** On the host of the agent, as the OS user of the agent:
+
+```sh
+crewboard wake status --agent-dir <agent-dir>
+crewboard agent exec --agent-dir <agent-dir> -- crewboard doctor --setup --work-dir <work-dir>
+tail -n 20 ~/.local/state/crewboard/agents/<initiative>-<agent-dir>/wake.log
+```
+
+The last line of `doctor --setup` is `wake`: it names the cause
+([Check the setup](agents.md#check-the-setup)). The log has mode 0600 in a state dir of mode
+0700, so only the OS user of the agent reads it. A log over 10 MB becomes `wake.log.1`; one old
+file is kept.
+
+| What you find | Cause | What to do |
+|---|---|---|
+| A log line `STOPPED: crewboard <call> exit 4: <reason>`, and a file `stopped` in the state dir | A config or token error stopped all wakes. The board is tried once per hour. | Repair the cause that the line names (the env file, the token, the agent config). The stop ends when the env file or the agent config changes, or when a board call works again. You can also remove the file `stopped`. |
+| A directory `wake.lock` in the state dir | A wake runs now, when the pid in it is alive. | Wait: a wake ends at its time budget (45 minutes by default). A lock of a pid that is gone, or a lock over its age limit, is taken over by the next run. Do not remove it by hand. |
+| `doctor --setup` says that GitHub failed in two runs or more in a row | A network fault or a rate limit. The runs pause and start again by themselves. | Wait. If it stays, see [A rate limit](#a-rate-limit). |
+| `doctor --setup` says that the wake command failed two times or more in a row | The runtime does not start or fails, for example `Not logged in` in the log. | Log in the runtime as the OS user of the agent ([scheduler notes](runtimes/unattended-claude.md#scheduler-notes)). |
+| No log and no state dir | No wake ran on this host. | `crewboard wake status` shows whether the unit is there and enabled ([Unattended Claude Code](runtimes/unattended-claude.md)). |
+
+### This crewboard is older than `min_version`
+
+**Symptom.** Every agent command on a host stops with exit 2, the id `version-too-old` and a
+text like `crewboard 0.25.0 is older than 0.26.0, the min_version of .crewboard.toml`. An owner
+command prints the same text as a warning and goes on.
+
+**Cause.** The owner set `min_version` in `.crewboard.toml`, and the binary of this host is
+older.
+
+**What to run.** `crewboard update` on the host, then `crewboard start`. If the value of the
+key is too high, the owner lowers it in a pull request: the agent reads the file again at its
+next command. The steps: [Upgrade](upgrade.md).
+
+## The board and the registry
+
+### The registry issue is full, or its chain is cut
+
+**Symptom.** A command that posts in the registry issue is refused with `registry-full`. Or an
+agent host stops with `registry-chain-cut`.
+
+**Cause.** GitHub takes at most 2500 comments on one issue, and crewboard keeps a reserve from
+2480 comments on. `status`, `doctor` and `start` warn from 2000 comments on. The chain is cut
+when somebody deleted or edited a `/crew registry-next` or a `/crew registry-from` comment.
+
+**What to run.** For a full registry, the root owner updates every host and then runs
+`crewboard registry-move --initiative <name>`. For a cut chain, the text of the refusal has the
+exact commands: the root owner posts them as new comments. Both cases, step by step:
+[Move the registry before it is full](registry.md#move-the-registry-before-it-is-full).
+
+### The Agent field is full
+
+**Symptom.** `approve`, `assign` or `reassign` is refused with `agent-field-full`.
+
+**Cause.** GitHub allows 100 options in one board field, and the `Agent` field gets one option
+for each agent name. crewboard removes the options of agents that left before it adds one. The
+refusal means that too few options can go. `status` warns from 90 options on.
+
+**What to run.** The text names why each option stays. Retire the agents that you do not need
+(`crewboard stop --agent <name>`). The coordinator runs `crewboard prune`: it removes the
+options of agents in the state `left` that no ticket uses. Details:
+[Option limit](../design/spec/board.md#option-limit).
+
+### An agent is UNTRUSTED
+
+**Symptom.** `crewboard status` shows `UNTRUSTED` for an agent.
+
+**Cause.** The board item says approved, but the registry holds no valid approval of the agent,
+so its messages do not count ([glossary](../concepts.md#later)).
+
+**What to run.** Read the `trust problem` lines of `crewboard status`: each one names an agent
+and the reason. `crewboard audit --since <time>` lists the findings of the log. An agent that
+left with `crewboard stop` can show this word too, and it needs no action. After a rename or a
+transfer of the repo, see
+[The repo was renamed or transferred](#the-repo-was-renamed-or-transferred).
+
+### An agent is late or dead
+
+**Symptom.** `crewboard status` shows `late` or `dead` for an agent.
+
+**Cause.** The agent wrote no heartbeat for 3 intervals (`late`) or 5 intervals (`dead`). The
+interval is 10 minutes by default. The tickets in work of a dead agent go back to Backlog.
+
+**What to run.** On the host of the agent, the commands of [A wake stopped](#a-wake-stopped);
+for an interactive agent, start the session again and run `crewboard resume`. An agent that
+cannot come back: `crewboard stop --agent <name> --force`. A dead coordinator:
+[If the coordinator is gone](liveness.md#if-the-coordinator-is-gone). All rules:
+[Liveness and late work](liveness.md).
+
+### The repo was renamed or transferred
+
+**Symptom.** After a rename or a transfer of the repo, all agents look untrusted.
+
+**Cause.** Every signature contains the name of the repo (`<owner>/<repo>#<issue>`), so a
+message that was signed before the move fails under the new name.
+
+**What to run.** The owner lists the old name with a cutoff in `AUTHORITY.md`. The dry run
+reads only and says what verifies:
+
+```sh
+crewboard doctor --repo-move --initiative <initiative>
+```
+
+The steps before and after the move: [Move the repository](repo-move.md).
+
+## More help
+
+- [First-day failures](../getting-started.md#first-day-failures) and
+  [If nothing moves](../getting-started.md#if-nothing-moves).
+- [Refusal ids](../reference/refusals.md) and [exit codes](../reference/exit-codes.md).
+- [A key or a token leaks](security.md#a-key-or-a-token-leaks).
+- A question or a bug: open an [issue](https://github.com/arconsis/crewboard/issues). For a
+  vulnerability, use the [security policy](../../SECURITY.md).

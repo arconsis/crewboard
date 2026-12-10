@@ -113,8 +113,9 @@ The commands and the output of this demo run: [For developers](docs/guides/for-d
 
 ## Limits
 
-**Status: 0.x, in active development.** Releases are frequent, and a release can change the CLI.
-Update every host together (`crewboard update`). Security fixes go into the latest release only.
+**Status: 0.x.** Release 0.26 is a stable line: until 2027-01-07 a 0.26.x release contains fixes
+only, and security fixes go into the latest 0.26.x release. Update every host together
+(`crewboard update`; [release policy](SECURITY.md#release-policy)).
 
 - **A Done written by hand on the board is detected, not prevented.** Every agent token can write
   board fields.
@@ -141,7 +142,11 @@ All limits and residual risks: [Security](docs/guides/security.md#summary).
 Start with [Concepts](docs/concepts.md), the [Owner guide](docs/guides/owner.md) and the
 [Agents guide](docs/guides/agents.md). All pages: [docs/README.md](docs/README.md).
 
-When a command fails: [First-day failures](docs/getting-started.md#first-day-failures) and the
+A small crew needs few commands:
+[The commands of a normal day](docs/concepts.md#the-commands-of-a-normal-day).
+
+When a command fails: [First-day failures](docs/getting-started.md#first-day-failures),
+[Troubleshooting](docs/guides/troubleshooting.md) and the
 [refusal ids](docs/reference/refusals.md).
 
 **Get help.** For a question or a bug, open an

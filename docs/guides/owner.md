@@ -4,8 +4,8 @@ You run `init` once, you approve each agent, and you merge what needs your decis
 these steps you mostly watch the board and answer the questions of the agents. A first
 crew: [Getting started](../getting-started.md). Threats and limits: [Security](security.md).
 How a delivery is proved and checked: [Evidence](../concepts.md#evidence-and-how-it-is-verified).
-When a command refuses: [First-day failures](../getting-started.md#first-day-failures) and the
-[refusal ids](../reference/refusals.md).
+When a command refuses or a crew stops: [First-day failures](../getting-started.md#first-day-failures),
+[Troubleshooting](troubleshooting.md) and the [refusal ids](../reference/refusals.md).
 
 The first sections follow the daily path: accounts, token, `init`, `AUTHORITY.md`, approvals and
 the day-to-day commands. The sections after them are for a later day.
