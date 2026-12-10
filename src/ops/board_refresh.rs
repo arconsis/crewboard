@@ -6,6 +6,10 @@
 //! `board-identity-changed`: a moved board is a deliberate re-join. A failed read keeps the
 //! copy, prints one note and never stops `start`. `status` reads the file once and says when
 //! the copy differs.
+//!
+//! The command list of the file is judged here too, before the copy changes and before any of
+//! its commands runs (spec/agents#confirmed-command-list): a list that the operator of the host
+//! did not confirm is refused with rule `toolchain-changed`, and the copy stays as it is.
 
 use super::AgentCtx;
 use super::join::{FetchedBoard, fetch_board_file};
@@ -59,15 +63,29 @@ fn judge_first_pin(owner_login: &str, pin: u64, now: Option<u64>) -> CbResult<()
 /// Compare a fetched file with the copy and write the change. Pure apart from the file write
 /// and, for a first pin of the root owner, one read of the user id of `owner_login`
 /// (`user_id_of`).
+///
+/// The order is fixed: the identity check, then the minimum version
+/// (spec/board#minimum-version), then `gate`, which judges the command list of the file
+/// ([`toolchain_gate`]; its text comes first), then the write.
+///
+/// - A binary below the `min_version` of the file judges and records no command list. It writes
+///   only the new minimum into the copy, so every later command is judged by it
+///   (`ctx::agent_min_version`), and refuses with `version-too-old`. The rest of the copy stays:
+///   it is the witness of the command list for the first `start` of the updated binary.
+/// - A refused command list writes nothing. This binary meets the minimum of the file, so the
+///   minimum of the copy refuses no command that the new one would pass, and the next `start`
+///   reads the file and checks the version again.
 pub fn apply(
     ac: &AgentCtx,
     repo: &str,
     f: &FetchedBoard,
     user_id_of: &dyn Fn(&str) -> CbResult<Option<u64>>,
+    gate: &dyn Fn() -> CbResult<String>,
 ) -> CbResult<String> {
     let copy = &ac.agent.board;
     if &f.cfg == copy {
-        return Ok(String::new());
+        f.cfg.require_version()?;
+        return gate();
     }
     let mut ident = copy.identity_changes(&f.cfg);
     let mut pinned = String::new();
@@ -89,35 +107,55 @@ pub fn apply(
             ),
         ));
     }
+    if let Err(too_old) = f.cfg.require_version() {
+        if f.cfg.min_version != copy.min_version {
+            ac.ctx
+                .cd
+                .set_board_min_version(&ac.ctx.cfg.initiative, f.cfg.min_version.as_deref())?;
+        }
+        return Err(too_old);
+    }
+    let first_use = gate()?;
     let keys = copy.changed_keys(&f.cfg);
     ac.ctx
         .cd
         .update_board(&ac.ctx.cfg.initiative, &f.cfg, &f.sha)?;
     Ok(format!(
-        "board config updated from {repo}@{}: {}\n{pinned}",
+        "{first_use}board config updated from {repo}@{}: {}\n{pinned}",
         f.short_sha(),
         keys.join(", ")
     ))
+}
+
+/// The command list that this `start` runs (the file as read, else the copy), judged against
+/// the list that the operator confirmed. Without a record the copy is the witness of the list
+/// before.
+fn toolchain_gate(ac: &AgentCtx, fresh: Option<&BoardConfig>) -> CbResult<String> {
+    let copy = &ac.ctx.cfg;
+    super::toolchain_gate::gate(
+        &ac.ctx.cd,
+        &copy.initiative,
+        Some(&crate::toolchain::lines_of(copy)),
+        &crate::toolchain::lines_in_force(fresh, copy),
+    )
 }
 
 /// The refresh of `start`: one read of the file.
 pub fn refresh(ac: &AgentCtx) -> CbResult<Refresh> {
     let repo = ac.ctx.main_repo();
     match fetch_board_file(ac.ctx.client(), repo) {
-        Ok(f) => {
-            let text = apply(ac, repo, &f, &|login| {
-                super::join::user_id_of(ac.ctx.client(), login)
-            })?;
-            // the copy has the new minimum now: every later command is judged by it, and a
-            // refused one reads the file once more (`ctx::agent_min_version`)
-            f.cfg.require_version()?;
-            Ok(Refresh {
-                text,
-                fresh: Some(f.cfg),
-            })
-        }
+        Ok(f) => Ok(Refresh {
+            text: apply(
+                ac,
+                repo,
+                &f,
+                &|login| super::join::user_id_of(ac.ctx.client(), login),
+                &|| toolchain_gate(ac, Some(&f.cfg)),
+            )?,
+            fresh: Some(f.cfg),
+        }),
         Err(e) => Ok(Refresh {
-            text: read_note(repo, &e),
+            text: format!("{}{}", read_note(repo, &e), toolchain_gate(ac, None)?),
             fresh: None,
         }),
     }

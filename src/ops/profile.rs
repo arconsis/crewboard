@@ -133,6 +133,7 @@ pub fn write_facts(
     item_id: &crate::base::ItemId,
     item: Option<&ItemSnapshot>,
     tools: Option<&[String]>,
+    board_tools: &[String],
 ) -> CbResult<String> {
     if !board_has_field(ctx) {
         return Ok(format!(
@@ -142,7 +143,7 @@ pub fn write_facts(
             ctx.cfg.project_number
         ));
     }
-    let tool_names = facts::tool_list(tools, &ctx.cfg.detect_tools)?;
+    let tool_names = facts::tool_list(tools, board_tools)?;
     let found = facts::detect(&RealProbe, &tool_names);
     let old = caps_of(item);
     let mut tokens = found.tokens();

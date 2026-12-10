@@ -5,6 +5,8 @@
 //!   config dir (a copy of the board config plus the agent's name and item id).
 //! - `<config-dir>/keys/<agent>`: the Ed25519 private key, OpenSSH format, mode 600.
 //! - `<config-dir>/state/<initiative>.<agent>.json`: see `crate::state`.
+//! - `<config-dir>/<initiative>.toolchain.json`: [`ToolchainRecord`], the command list of the
+//!   board file that the operator of the host confirmed.
 
 //!
 //! Split by concern: `board` (the board TOML), `agent` (the agent TOML and its atomic
@@ -19,6 +21,7 @@ mod init_merge;
 mod keys;
 mod maintainers;
 mod registry_chain;
+mod toolchain_record;
 pub mod version;
 
 pub use agent::{AgentConfig, HEADLESS_KEY, LOOP_KEYS, LoopConfig, WakeConfig};
@@ -31,6 +34,7 @@ pub use init_merge::{INIT_KEYS, merge_init_keys};
 pub use keys::{load_key, load_or_create_key, public_line};
 pub use maintainers::{Group, MaintainerCell, MaintainerList, Member, Standing, epoch_of};
 pub use registry_chain::{Chain, ChainCell, Link, RegistryLimits};
+pub use toolchain_record::ToolchainRecord;
 
 use crate::error::CbError;
 

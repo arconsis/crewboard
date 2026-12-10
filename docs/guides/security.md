@@ -108,6 +108,7 @@ roots, and [who holds which power](../design/spec/security-details.md#who-holds-
 | The holder of any agent token edits the issue body to turn a Gate into "CI green" or to add `CI: none`. | The headless "CI only" check reads the signed `gate:` line of the assignment, not the body. `assign` also signs `ci: none` or `ci: required`, and `done`, `verify` and `merge` read that line. Only the first assignment of a ticket signs the body. A later assignment (`reassign --to`, the move of a queued ticket, an `assign` after a `reassign`) copies the signed lines and warns when the body differs. Two limits remain. When the assignment comment is deleted or edited, the log has no assignment, and the next `assign` signs the body again: it prints the Gate that it signs, with a warning. A signed assignment without a `ci:` line (a ticket of an earlier version) lets the body decide about CI. | [Ticket content](../design/spec/tickets.md#ticket-content); [headless.rs](../../src/headless.rs) |
 | A dev model that is told "make the test pass" edits the test, a fixture, a golden file or the check script. | The ticket names these paths in `Guard:` lines (`ticket new --guard <glob>`). The assignment signs them as `guard:` lines, and every later assignment copies the signed lines; no reader takes the guard from the body. `done`, a verify pass, `close --verified` and `merge` (so also `tick`) refuse a PR that changes such a file with `guarded-path-changed`. A rename counts with both names. No flag overrides it. A base branch that hides the file does not help: the files that differ from the default branch count too. With `--must-fail-at`, a guarded file must be the same on the red commit and on the tested one. Four limits remain. The guard holds for the paths that the coordinator names, for the PR of that ticket and for a merge by the crewboard CLI: a second ticket without the guard or a direct push can change the file. Until the first `assign` the guard is unsigned body text; `assign` prints the guard that it signs, also `guard none`, and `ticket new --assign` signs at once. When the assignment comment is deleted or edited, the next `assign` signs the body again, with the guard that the body has then: the warning and the `signed from the body:` line name it. And a coordinator host with a version without guarded paths writes assignments without `guard:` lines, which ends the guard of a ticket without a warning: update every coordinator host before the first `--guard`. | [Guarded paths](../design/spec/tickets.md#guarded-paths); [rules/guard.rs](../../src/rules/guard.rs) |
 | The holder of any agent token writes the board `State` of an agent to mute it or to free its tickets. | The `State` is a mirror. The registry log decides who may act and who stops. The agent stays trusted and keeps its tickets. `status` shows a `trust problem` line, `audit` a `field-mismatch`, and the coordinator tells the owner once. | [Fields](../design/spec/board.md#fields); [registry.rs](../../src/registry.rs) (`build_trust`) |
+| A changed `.crewboard.toml` on the default branch that names a new command (`required_tools`, `smoke_cmd`, `detect_tools`). `start` runs these commands on each agent host, so the change would run code there as the OS user of the agent, next to its key and its token. | Each agent dir keeps the command list that the operator of the host confirmed. `start` and `join` refuse another list with `toolchain-changed` before any command of it runs, and print both lists. A person at the host confirms the new list with `crewboard agent trust-toolchain`. A scheduled agent stops until then and shows as late and then dead. The limits are a [residual risk](#residual-risks). | [Confirmed command list](../design/spec/agents.md#confirmed-command-list); [toolchain_gate.rs](../../src/ops/toolchain_gate.rs) |
 | A ticket text that tries to widen the scope of an agent. | Comments are task data. Only `AUTHORITY.md` and owner messages define what is allowed, and crewboard refuses commands that `AUTHORITY.md` forbids. | [Untrusted input](../design/spec/messages.md#untrusted-input); [authority.rs](../../src/authority.rs) |
 
 ## The unattended coordinator
@@ -213,6 +214,22 @@ crewboard cannot remove these risks. Plan for them.
   `--no-branch-rule`, a token that is not admin, or a rule that you delete later. `start` and
   `doctor --board` warn when nothing protects the branch, and say `unknown` when they cannot
   read it.
+- **Commands from the board file.** `start` runs the commands of `.crewboard.toml`
+  (`required_tools`, `smoke_cmd`, the probes of `detect_tools`) on the agent host. A changed
+  list does not run until a person at the host confirms it (`toolchain-changed`,
+  `crewboard agent trust-toolchain`). Three limits stay. The first list of an agent dir is
+  recorded without a question: read the list that `agent add` or the first `start` prints. The
+  record and the confirm command are on the agent host, where the agent has a shell: a model
+  that ignores its rules can confirm a list itself, so the branch rule stays the first defence.
+  And a command that you confirmed runs code of the repo (`make test`): a merged PR changes
+  what it does without a change of the list. Keep the review of what merges, and keep agents on
+  hosts without secrets that they do not need
+  ([Confirmed command list](../design/spec/agents.md#confirmed-command-list)). The check does
+  not cover `AUTHORITY.md`: an account that can change that file on the default branch can
+  change the command line of a `checks` entry, `check_env` and the sandbox keys, and the next
+  `verify --run-check`, `done --run-check`, `check` or `tick` on a host runs the new line
+  without a question. Only the branch rule and your review of a PR that changes `AUTHORITY.md`
+  stand against that.
 - **A stolen agent token**, of the shared agent account or of a contributor. The holder has the write
   access of the account: it can change board fields, edit or delete comments, open PRs and read
   the repos. It needs an approved agent key to make a valid agent message. A holder who deletes

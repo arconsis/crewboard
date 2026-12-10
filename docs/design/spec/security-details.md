@@ -299,6 +299,22 @@ under their own account must not be a maintainer.
   whatever the token source is: such a command is text from the board file and needs no token.
   In a dir without `gh-empty-config/`, a plain `gh` still keeps the caller's login: only the shim
   and `gh-empty-config/` (made by `crewboard agent shim`) change that.
+- **Commands from the board file.** `required_tools`, `smoke_cmd` and the names of
+  `detect_tools` are text of `.crewboard.toml` on the default branch that `start` and `join` run
+  on the agent host, the first two through the shell. An account that can change the file there
+  (no branch rule, or a merge that nobody read) would run code on each agent host at the next
+  `start`, as the OS user of the agent: the signing key and the agent token are files of that
+  user. So each agent dir keeps the command list that the operator of the host confirmed
+  (`<agent dir>/<initiative>.toolchain.json`). Another list is refused with `toolchain-changed`
+  before any command of it runs; the refusal prints both lists, and only
+  `crewboard agent trust-toolchain` on that host makes the new one valid. A new agent dir, and
+  an agent dir from before this check whose local copy of the board config has the same list,
+  record the list at the first use and print it. The record is a file of the agent's OS user: a
+  model with a shell can run the confirm command or edit the file, which the skill forbids. The
+  check stops the path where no one on the host does anything; it is no boundary against the
+  agent itself. See [toolchain.rs](../../../src/toolchain.rs) (`command_lines`, `judge`),
+  [ops/toolchain_gate.rs](../../../src/ops/toolchain_gate.rs) and
+  [Confirmed command list](agents.md#confirmed-command-list).
 - **The owner token.** An owner command (`init`, `approve`, `audit`,
   and `pause`, `resume`, `stop` and `agent profile set` with `--agent`) never takes its token
   from the environment of an agent. See [ctx/mod.rs](../../../src/ctx/mod.rs)

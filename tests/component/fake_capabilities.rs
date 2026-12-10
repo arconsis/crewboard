@@ -536,11 +536,13 @@ fn agents_lists_the_agents_that_meet_the_needs_fewest_tickets_first() {
 }
 
 /// Set `required_tools` and `smoke_cmd` in the board config of the agent. The fake repo has no
-/// `.crewboard.toml`, so `start` keeps this copy.
+/// `.crewboard.toml`, so `start` keeps this copy. The toolchain record of the agent dir is
+/// removed, so the next `start` takes the list as a first use (the confirm of a changed list is
+/// the subject of `fake_toolchain_trust`).
 fn toolchain(a: &Agent, tools: &[&str], smoke: Option<&str>) {
+    toolchain_entries(a, tools.iter().map(|s| RequiredTool::all(*s)).collect());
     let cd = ConfigDir(a.dir.clone());
     let mut cfg = cd.load_agent(INITIATIVE).unwrap();
-    cfg.board.required_tools = tools.iter().map(|s| RequiredTool::all(*s)).collect();
     cfg.board.smoke_cmd = smoke.map(str::to_string);
     cd.save_agent(&cfg).unwrap();
 }
@@ -607,6 +609,10 @@ fn toolchain_entries(a: &Agent, tools: Vec<RequiredTool>) {
     cfg.board.required_tools = tools;
     cfg.board.smoke_cmd = None;
     cd.save_agent(&cfg).unwrap();
+    // a first use for the next `start` (see `toolchain`)
+    if let Err(e) = std::fs::remove_file(cd.toolchain_record_path(INITIATIVE)) {
+        assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}");
+    }
 }
 
 #[test]

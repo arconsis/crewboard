@@ -218,6 +218,10 @@ catalog! {
             "The agent is not an approved, running agent.";
         TOOLCHAIN_UNREACHABLE = "toolchain-unreachable" :
             "The agent cannot run the build tools of the repo (PATH or a sandbox).";
+        TOOLCHAIN_CHANGED = "toolchain-changed" :
+            "The command list of the board file is not the one that the operator of this host confirmed; none of it ran.";
+        TOOLCHAIN_TRUST_IN_WAKE = "toolchain-trust-in-wake" :
+            "`agent trust-toolchain` is for a person at the host, never for a scheduled wake.";
         SELFTEST_NEEDS_APPROVAL = "selftest-needs-approval" :
             "`selftest` needs an approved agent.";
         SELFTEST_FAILED = "selftest-failed" :

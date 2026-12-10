@@ -50,6 +50,25 @@ pub(super) fn token_cmd(
     }))
 }
 
+/// `agent trust-toolchain`: the operator of the host confirms the command list that waits. A
+/// scheduled wake (`CREWBOARD_WAKE`) is refused.
+pub(super) fn trust_toolchain_cmd(
+    dir: Option<&std::path::Path>,
+    initiative: Option<&str>,
+) -> Outcome {
+    let in_wake = std::env::var_os("CREWBOARD_WAKE").is_some_and(|v| !v.is_empty());
+    // the guard of `dispatch` reads `--config-dir`; this command also names its dir with `--agent-dir`
+    done(
+        crate::headless::enforce(
+            "agent trust-toolchain",
+            crate::headless::ScopeVerdict::Deny(crate::headless::DENY_OWNER),
+            dir,
+        )
+        .and_then(|()| crate::config::ConfigDir::resolve(dir))
+        .and_then(|cd| ops::toolchain_gate::trust(&cd, initiative, in_wake)),
+    )
+}
+
 /// `skill install` and `skill path`. Exit 1 when a link was not made (a code outside `Exit`).
 #[inline(never)]
 fn skill_cmd(action: &SkillAction) -> Outcome {

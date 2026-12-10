@@ -175,6 +175,8 @@ mod fake_text_limit;
 mod fake_ticket_guard;
 #[path = "component/fake_tickets.rs"]
 mod fake_tickets;
+#[path = "component/fake_toolchain_trust.rs"]
+mod fake_toolchain_trust;
 #[path = "component/fake_unattended.rs"]
 mod fake_unattended;
 #[path = "component/fake_unattended_merge.rs"]

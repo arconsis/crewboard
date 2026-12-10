@@ -1069,6 +1069,31 @@ fn judge_version(cfg: &crate::config::BoardConfig) -> CheckVerdict {
     }
 }
 
+/// The line `toolchain list` of `doctor --setup` (spec/agents#confirmed-command-list): a fault
+/// when a changed command list of the board file waits for the operator, or when the local copy
+/// of the board config has a command that is not confirmed. `None`: nothing to say, and the
+/// tools may run. It reads one local file.
+fn toolchain_standing(cd: &ConfigDir, cfg: &crate::config::BoardConfig) -> Option<CheckVerdict> {
+    use super::toolchain_gate::{Standing, confirm_command, standing};
+    let confirm = confirm_command(cd, &cfg.initiative);
+    match standing(cd, &cfg.initiative, &crate::toolchain::lines_of(cfg)) {
+        Standing::Clear => None,
+        Standing::Waiting => Some(fail(
+            format!(
+                "a changed command list of {} waits for the operator of this host: `start` is refused (toolchain-changed), no command of the list runs, and the scheduled wakes of this agent stop",
+                crate::config::INITIATIVE_FILE
+            ),
+            format!(
+                "a person runs `crewboard start` as the agent to read both lists, then confirms the new list ({confirm}) or asks the owner to correct the file"
+            ),
+        )),
+        Standing::NotConfirmed => Some(fail(
+            "the local copy of the board config has a command that the operator of this host did not confirm; no tool ran",
+            "a person runs `crewboard start` as the agent: it prints both lists and the confirm command",
+        )),
+    }
+}
+
 /// The agent config of the setup check. Without one the checks that need it are skipped.
 fn load_setup_agent(
     g: &Global,
@@ -1473,7 +1498,8 @@ fn check_board_side(
     rep.push("registry", v);
     // the tools of the repo that this agent needs, by its tags; the same check as
     // `start`, with the copy of the board config of the agent
-    if !cfg.required_tools.is_empty() {
+    // (only a command of the list that the operator of this host confirmed runs)
+    if !cfg.required_tools.is_empty() && toolchain_standing(cd, cfg).is_none() {
         rep.push("toolchain", judge_toolchain(cfg, tags.as_ref()));
     }
 }
@@ -1508,6 +1534,9 @@ pub fn setup(g: &Global, work_dir: &Path, extra: &ExtraChecks) -> (String, CbRes
     let shim = check_gh_shim(&mut rep, &cd, cfg, account.as_deref());
     check_git_identity(&mut rep, client, account.as_deref(), cfg, work_dir, &shim);
     check_runtime(&mut rep, &agent.runtime);
+    if let Some(v) = toolchain_standing(&cd, cfg) {
+        rep.push("toolchain list", v);
+    }
     let initiative = agent.board.initiative.clone();
     check_board_side(&mut rep, backend, &cd, &agent, account.as_deref());
     for (check, v) in extra(Some((&cd.0, &initiative))) {

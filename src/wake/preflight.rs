@@ -1,6 +1,7 @@
 //! The checks before the poll, in this order: an older version that still runs, the stop file of
-//! an earlier exit 4, and the net back-off of earlier exits 3. Each one that ends the run ends it
-//! with exit 0.
+//! an earlier exit 4, a changed command list of the board file that waits for the operator of
+//! the host, and the net back-off of earlier exits 3. Each one that ends the run ends it with
+//! exit 0.
 
 use super::flow::Flow;
 use crate::base::ignore::best_effort_cleanup;
@@ -24,6 +25,9 @@ impl Flow<'_, '_> {
             return Preflight::Done(code);
         }
         if self.stopped() {
+            return Preflight::Done(0);
+        }
+        if self.toolchain_waits() {
             return Preflight::Done(0);
         }
         if let Some(b) = state::read_text(&self.s.paths.net).map(|t| NetBackoff::parse(&t))
@@ -83,6 +87,35 @@ impl Flow<'_, '_> {
             lock.display()
         ));
         Some(0)
+    }
+
+    /// A `start` of this agent was refused with `toolchain-changed`, and the operator of the
+    /// host did not confirm the new command list yet (spec/agents#confirmed-command-list).
+    /// `true`: no poll and no wake command, so no heartbeat and no write: the board shows the
+    /// agent late and then dead, and `doctor --setup` names the cause. One line goes to the log.
+    /// The confirm command, or a `start` that finds the confirmed list again, ends the wait.
+    fn toolchain_waits(&self) -> bool {
+        let Some(dir) = &self.s.config_dir else {
+            return false;
+        };
+        let cd = crate::config::ConfigDir(dir.clone());
+        // the initiative of the unit, else each initiative of the agent dir
+        let waits = match &self.s.initiative {
+            Some(i) => cd.load_toolchain_record(i).pending.is_some(),
+            None => cd
+                .agent_initiatives()
+                .iter()
+                .any(|i| cd.load_toolchain_record(i).pending.is_some()),
+        };
+        if !waits {
+            return false;
+        }
+        self.log.line(&format!(
+            "toolchain-changed: a changed command list of {} waits for the operator of this host; no poll and no wake until a person confirms it (crewboard agent trust-toolchain --agent-dir {}) or the list is the confirmed one again at a `crewboard start`",
+            crate::config::INITIATIVE_FILE,
+            crate::base::shell::quote_if_needed(&dir.display().to_string())
+        ));
+        true
     }
 
     /// An earlier exit 4 stopped the wakes. `true`: still stopped, nothing to do. A change of the
