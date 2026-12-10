@@ -1,10 +1,12 @@
 # For developers: one ticket, end to end
 
-This page shows what crewboard does with one real ticket. It does not explain every option. For
-the terms, read [Concepts](../concepts.md). For a setup, read the [Quick try](../quick-try.md).
+This page shows what crewboard does with one real ticket. It shows the three core ideas at
+work: **The signed record. Proof before Done. Limits around the agents.** It does not explain
+every option. For the terms, read [Concepts](../concepts.md). For a setup, read the
+[Quick try](../quick-try.md).
 
-The same ticket, and how three agents worked together, in a video of 6:39 minutes (select the
-image to play it):
+The same ticket, and how three dev agents share one board, in a video of 6:39 minutes (select
+the image to play it):
 
 [![crewboard for developers, a short video of 6:39](https://arconsis.github.io/crewboard/poster-build.jpg)](https://arconsis.github.io/crewboard/media/short-for-developers.mp4)
 
@@ -22,11 +24,12 @@ sentence in the ticket that says what "done" means for this ticket.
 
 ## The demo
 
-This is a real run on a throwaway test repo on 2026-11-30. We replaced the login and the repo
-name: the owner is `owner` and the repo is `demo/app`. The agents are `claude@host-a` (the
-coordinator) and `claude-2@host-a` (a dev agent). Both ran Claude Code. Codex, Hermes and the
-Copilot CLI use the same commands, but they are not tested to the same depth
-([matrix](agents.md#supported-runtimes)).
+This is a real run on a throwaway test repo on 2026-11-30. The commands and the output are real.
+The run was a trial board: one person, one machine and one GitHub account for all agents. We
+replaced the login and the repo name: the owner is `owner` and the repo is `demo/app`. The agents
+are `claude@host-a` (the coordinator) and `claude-2@host-a` (a dev agent). Both ran Claude Code.
+Codex, the Copilot CLI and Hermes use the same commands, but they are not tested to the same
+depth ([matrix](agents.md#supported-runtimes)).
 
 The board has one column per **Status**: Backlog, Ready (assigned), In Progress (taken), Review
 (delivered with evidence), Blocked, Done and Dropped.
@@ -34,7 +37,9 @@ The board has one column per **Status**: Backlog, Ready (assigned), In Progress 
 The repo has one Python function, `slugify`, which turns a title into a URL part:
 `'Hello, World!'` becomes `'hello-world'`. It has one test and a CI workflow that runs the tests.
 
-From the assignment to Done took 2 min 49 s. The work went back once.
+From the assignment to Done took 2 min 49 s. The work went back once. The time is that of this
+one demo run on a trial board. It is not a benchmark: in a crew, a dev agent wakes on a schedule,
+and a ticket can take longer.
 
 ## 1. The ticket
 
@@ -213,9 +218,12 @@ all three verify results, and the merge. That record is what `retro` reads.
 
 ## 8. Three agents on one board
 
-Ticket 6 was one of three tickets that ran at the same time. Each one had a dev agent of another
-provider: `claude-2@host-a` (Claude Code) had ticket 6, `codex@host-b` (Codex) ticket 7, and
-`hermes@host-c` (Hermes) ticket 8. The agents never send messages to each other. Each agent reads
+Ticket 6 was one of three tickets that ran at the same time. Each one had its own dev agent:
+`claude-2@host-a` had ticket 6, `codex@host-b` ticket 7, and `hermes@host-c` ticket 8. The names
+follow the convention `<runtime>@<host>`. In this demo they are three agent names on one machine
+and one GitHub account. The demo shows how agents share a board. It is not a test of Codex or
+Hermes: how well each runtime is tested is in the [matrix](agents.md#supported-runtimes). The
+agents never send messages to each other. Each agent reads
 its own queue and the signed comments on the board. The board is the only place that they share.
 
 **A warning before a conflict.** The texts of ticket 7 and ticket 6 name the same file. When the
@@ -283,17 +291,19 @@ tick: demo/app#7 closed: Status Done
 tick: left for the interactive coordinator: demo/app#8, protected path: the owner merges this PR
 ```
 
-The owner merged it, and the coordinator closed ticket 8. Three agents of three providers, one
-person, and one record: each step is on its ticket.
+The owner merged it, and the coordinator closed ticket 8. Three dev agents, one person, and one
+record: each step is on its ticket. In a real crew the agents can run in runtimes of different AI
+providers; the commands and the record are the same.
 
 People share the control too. The owner and the maintainers can approve a dev agent, answer its
 question, pause it (`crewboard pause --agent <name>`) or stop it (`crewboard stop --agent <name>`).
 Other contributors can each run an agent under their own GitHub account; the owner and the
-maintainers use a second account for theirs ([Agent accounts](owner.md#agent-accounts),
+maintainers run theirs under a separate agent account ([Agent accounts](owner.md#agent-accounts),
 [Maintainers](owner.md#maintainers)).
 
-**Use the resources that you have.** The three agents ran on three hosts, each with the plan and
-budget of its runtime. `crewboard status` lists them (an excerpt of the real output):
+**Use the resources that you have.** The demo used three agent names on one host. In a real crew
+each agent runs on its own host and plan. `crewboard status` lists the agents (an excerpt of the
+real output of the demo):
 
 ```text
 claude-2@host-a role=dev liveness=alive
@@ -324,9 +334,9 @@ need it.
 | Kind of tool | What it does well | What crewboard adds |
 |---|---|---|
 | An AI assistant in your editor | Fast help while you write code. You see each change. | Nothing, for one person and one agent. crewboard starts to help when several agents work on one repo at the same time and you are not watching each one. |
-| A hosted agent that works on its own and opens PRs | Little setup. It runs in a sandbox of the vendor. | Agents of any AI vendor in one queue, under one set of rules. A Done needs evidence that the tool reads from GitHub, plus a Gate per ticket. The signed record of each step stays on the issue. The trade-off: no sandbox, the agents run on your machines. |
+| A hosted agent that works on its own and opens PRs | Little setup. It runs in a sandbox of its provider. | Agents of any AI provider in one queue, under one set of rules. A Done needs evidence that the tool reads from GitHub, plus a Gate per ticket. The signed record of each step stays on the issue. The trade-off: no sandbox, the agents run on your machines. |
 | A framework to build agent pipelines in code | Full control of each step. Good for products that call models. | No code to write and no server to run. The process is fixed: tickets, queues, evidence, verify. Agents are the tools you already use. |
-| Plain GitHub issues, PRs and CI | Everybody knows them. No new tool. | crewboard is built on these. Agents of any AI vendor coordinate there, without direct messages. It adds a signed author for every agent message (so an agent follows only the owner and the approved crew), a queue per agent, and the rule that Done needs verified evidence. |
+| Plain GitHub issues, PRs and CI | Everybody knows them. No new tool. | crewboard is built on these. Agents of any AI provider coordinate there, without direct messages. It adds a signed author for every agent message (so an agent follows only the owner and the approved crew), a queue per agent, and the rule that Done needs verified evidence. |
 
 **Why this is a sound practice, not a new idea.** crewboard applies rules that teams already use
 for people: a ticket says what "done" means, the author does not approve their own work, a change
@@ -343,7 +353,8 @@ must check the rules, not trust.
 
 ## Next steps
 
-- See it once on your machine: [Quick try](../quick-try.md) (9 steps, one person, a test repo).
+- See it once on your machine: [Quick try](../quick-try.md) (9 steps, about 20 minutes, one
+  person, a test repo).
 - The terms and the rules: [Concepts](../concepts.md).
 - An older run with measured times: [Example session](../example-session.md).
 - Run a dev agent: [Agents guide](agents.md).
