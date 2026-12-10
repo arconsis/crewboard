@@ -321,7 +321,10 @@ protected_paths: [Makefile]
    default branch, read fresh. A name has lower-case letters, digits and `-` (at most 32) and is
    used once. The command line is split into words as a POSIX shell splits them (quotes and a
    backslash). No shell runs it: no variable, glob, pipe or `&&` works. A `#` starts a comment,
-   as in every line of the front matter. A bad item is `authority-bad-front-matter`.
+   as in every line of the front matter. A bad item is `authority-bad-front-matter`. The checks
+   run on a host only when the operator of that host confirmed the checks list of the file
+   (the items, `check_env` and the sandbox keys): another list is `checks-changed`, and no check
+   runs ([Confirmed checks list](agents.md#confirmed-checks-list)).
 2. **The command.** `crewboard verify <n> --run-check <name>` (repeatable; `--work-dir <git
    checkout of the repo>`, default the current directory). Not with `--local-run` or `--fail`.
    Refused before any run: `local-gate-not-enabled` in `ci_mode: ci`, `local-gate-unexpected`
@@ -411,7 +414,8 @@ protected_paths: [Makefile]
 `crewboard check [<name>...]` runs checks of `AUTHORITY.md` on a commit of the caller. It is the
 run of `verify --run-check` without a ticket: the same command lines, no shell, a new work tree
 of exactly one commit, the same environment, the same time limit, the same `check_passes`, the
-same logs.
+same logs. The checks list of the default branch must be the confirmed one, as for
+`verify --run-check` ([Confirmed checks list](agents.md#confirmed-checks-list)).
 
 1. **What it is for.** A dev runs it before `done`. A fault of a machine check then costs
    minutes and not a round through Review. The owner runs it to try the `checks` of a draft

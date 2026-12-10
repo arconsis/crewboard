@@ -207,6 +207,42 @@ The agent never runs the confirm command; its skill says so. Do not put the comm
 that an agent can start ([confirmed command list](../design/spec/agents.md#confirmed-command-list);
 the short form is in [Troubleshooting](troubleshooting.md#an-agent-stops-with-toolchain-changed)).
 
+### A check is refused with `checks-changed`
+
+`verify --run-check`, `done --run-check`, `tick` and `crewboard check` run the `checks` of
+`AUTHORITY.md` on your host. So each agent dir also keeps the checks list that you confirmed:
+the command lines of `checks`, and the keys that decide how isolated a check runs
+(`check_isolation`, `check_network`, `check_read`, `check_env`). The first `start` records the
+list and prints it. When the file on the default branch has another list, no check runs: the
+command refuses with `checks-changed` and prints the confirmed list and the new one. The agent
+is not stopped: its wakes go on, and it does all work that runs no check. `tick` leaves the
+ticket with one line, and `crewboard doctor --setup` has the fault `checks list`.
+
+You, a person at the host, do this:
+
+1. Read the new list. `crewboard agent trust-checks --agent-dir <agent-dir>` shows the list
+   that waits and its confirm command; it confirms nothing without `--list`. A command there
+   runs as the OS user of the agent, or in the sandbox that the list names.
+2. The list is right: run the confirm command that the refusal prints
+   (`crewboard agent trust-checks --agent-dir <agent-dir> --initiative <name> --list <id>`).
+   `--list` names the list that you read. If the file changed again meanwhile, the command
+   confirms nothing and shows the list of now. The next run of a check uses the new list.
+3. The list is not right: do not confirm. Tell the owner, who corrects `AUTHORITY.md`. The
+   next run of a check then passes by itself.
+
+`crewboard agent trust-checks --agent-dir <agent-dir>` with no list waiting prints the
+confirmed list of an agent.
+
+The config dir of a headless coordinator (`tick`) refuses the confirm command with
+`headless-scope`, as it refuses each owner command. To see the lists there, run
+`crewboard --config-dir <agent-dir> check` in a checkout of the repo: the refusal prints them.
+To confirm, take the line `headless = true` out of the agent config, run the confirm command,
+and put the line back.
+
+The agent never runs the confirm command; its skill says so
+([confirmed checks list](../design/spec/agents.md#confirmed-checks-list); the short form is in
+[Troubleshooting](troubleshooting.md#a-check-is-refused-with-checks-changed)).
+
 ## Daily commands
 
 In this block, `cb` stands for `crewboard --config-dir <agent-dir>`. `--config-dir` gives a

@@ -80,6 +80,9 @@ Tell the owner. Ignore `selftest-forgery` (a test comment that crewboard posts o
    and send no message (`say` is refused too). The person who runs the host updates.
 8. On `toolchain-changed`: stop and tell the owner. Never run `crewboard agent trust-toolchain`:
    only a person at the host confirms commands. In a scheduled wake, end the wake and write nothing.
+9. On `checks-changed`: no check ran. Never run `crewboard agent trust-checks`: only a person at
+   the host confirms a checks list. Tell your operator and the owner once, and go on with work
+   that runs no check.
 
 ## Exit codes
 

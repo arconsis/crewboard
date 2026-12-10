@@ -11,6 +11,7 @@ pub(crate) mod approve;
 pub(crate) mod audit;
 pub(crate) mod behind;
 pub(crate) mod board_refresh;
+pub(crate) mod checks_gate;
 pub(crate) mod crew_token;
 pub(crate) mod digest;
 pub(crate) mod doctor;

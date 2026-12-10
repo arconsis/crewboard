@@ -7,6 +7,8 @@
 //! - `<config-dir>/state/<initiative>.<agent>.json`: see `crate::state`.
 //! - `<config-dir>/<initiative>.toolchain.json`: [`ToolchainRecord`], the command list of the
 //!   board file that the operator of the host confirmed.
+//! - `<config-dir>/<initiative>.checks.json`: [`ChecksRecord`], the checks list of AUTHORITY.md
+//!   that the operator of the host confirmed.
 
 //!
 //! Split by concern: `board` (the board TOML), `agent` (the agent TOML and its atomic
@@ -16,6 +18,7 @@
 
 mod agent;
 mod board;
+mod checks_record;
 mod dir;
 mod init_merge;
 mod keys;
@@ -29,6 +32,7 @@ pub use board::{
     BoardConfig, IDENTITY_KEYS, INITIATIVE_FILE, LATE_OFF, LateConfig, RequiredTool, StaleConfig,
     split_repo, valid_initiative_name,
 };
+pub use checks_record::ChecksRecord;
 pub use dir::{ConfigDir, JOIN_FIRST};
 pub use init_merge::{INIT_KEYS, merge_init_keys};
 pub use keys::{load_key, load_or_create_key, public_line};

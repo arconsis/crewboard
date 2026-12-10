@@ -217,7 +217,7 @@ pub fn detect_in_force<'a>(
 /// A command as one line of plain ASCII: a backslash is doubled, and every character that is not
 /// printable ASCII is written as an escape (`\n`, `\u{202e}`). Two different commands never give
 /// the same line, and no character of a command can hide or reorder text on a terminal.
-fn one_line(cmd: &str) -> String {
+pub fn one_line(cmd: &str) -> String {
     let mut s = String::new();
     for c in cmd.chars() {
         match c {

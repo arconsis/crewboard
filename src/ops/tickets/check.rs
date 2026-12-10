@@ -49,6 +49,9 @@ fn source(g: &Global, file: Option<&Path>) -> CbResult<(Authority, String, Strin
     let Some(file) = file else {
         let ctx = crate::ops::open_reader(g)?;
         let auth = crate::ctx::load_authority(&ctx)?;
+        // no check of a list that the operator of this host did not confirm
+        // (spec/agents#confirmed-checks-list). A draft file is the caller's own list: no gate
+        crate::ops::checks_gate::gate(&ctx.cd, &ctx.cfg.initiative, &auth)?;
         let name = ctx.cfg.authority.clone();
         let from = format!("{name} on the default branch of {}", ctx.main_repo());
         return Ok((auth, name, from));

@@ -1443,3 +1443,281 @@ fn the_tick_signs_a_pass_of_check_passes_runs_with_the_runs_clause() {
         "{line}"
     );
 }
+
+// The confirmed checks list (spec/agents#confirmed-checks-list): a check of AUTHORITY.md runs
+// only when the checks list of the file is the one that the operator of the host confirmed.
+
+/// The keys of AUTHORITY.md with one check `mark`, which leaves the file `to`.
+fn mark_keys(to: &Path, more: &str) -> String {
+    format!(
+        "ci_mode: local\ncheck_env: [IT_WORDS]\n{more}checks:\n  - mark: touch {}\n",
+        to.display()
+    )
+}
+
+fn set_keys(k: &Case, keys: &str) {
+    k.fake.file(
+        "AUTHORITY.md",
+        &authority_with("fake-owner", NEEDS_OWNER_ALL, keys),
+    );
+}
+
+fn checks_refused(o: &Out) {
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(o.stderr.contains("rule=checks-changed"), "{}", o.all());
+}
+
+/// The confirm command of a refusal: its last line, as the words after `crewboard`.
+fn confirm_words(o: &Out) -> Vec<String> {
+    let line = o.stderr.trim_end().lines().last().unwrap();
+    assert!(
+        line.starts_with("crewboard agent trust-checks --agent-dir "),
+        "the confirm command is the last line: {}",
+        o.all()
+    );
+    line.split_whitespace().skip(1).map(String::from).collect()
+}
+
+fn trust(k: &Case, words: &[String], env: &[(&str, &str)]) -> Out {
+    let args: Vec<&str> = words.iter().map(String::as_str).collect();
+    // another config dir: the command names its dir with `--agent-dir`
+    k.fake
+        .run_env(k.state.parent().unwrap(), &k.work, &args, env)
+}
+
+#[test]
+fn a_changed_checks_list_runs_no_check_until_the_operator_of_the_host_confirms_it() {
+    let marks = tempfile::tempdir().unwrap();
+    let (one, two) = (marks.path().join("one"), marks.path().join("two"));
+    let k = case_gate_with("the checks pass", &mark_keys(&one, ""));
+    let record = crewboard::config::ConfigDir(k.c.dir.clone()).checks_record_path("fake");
+    // first use: the list is recorded and named on standard error, and the check runs
+    assert!(!record.exists());
+    let o = check(&k, &k.c.dir, &["mark"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stderr.contains("checks: first use in this agent dir")
+            && o.stderr
+                .contains(&format!("    checks mark: touch {}\n", one.display()))
+            && o.stderr
+                .contains("    check_isolation: none\n    check_env: IT_WORDS\n"),
+        "{}",
+        o.all()
+    );
+    assert!(one.exists() && record.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&record).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    // the same list: no text
+    let o = check(&k, &k.c.dir, &["mark"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(!o.stderr.contains("first use"), "{}", o.all());
+
+    // the file on the default branch gets another command: `verify --run-check` and `check` run
+    // nothing and write nothing
+    set_keys(&k, &mark_keys(&two, ""));
+    let before = writes(&k.fake);
+    let trees = work_trees(&k);
+    let refusal = verify(&k, &["--run-check", "mark"]);
+    checks_refused(&refusal);
+    assert!(
+        refusal.stderr.contains("No check ran")
+            && refusal
+                .stderr
+                .contains(&format!("  - checks mark: touch {}\n", one.display()))
+            && refusal
+                .stderr
+                .contains(&format!("  + checks mark: touch {}\n", two.display())),
+        "{}",
+        refusal.all()
+    );
+    checks_refused(&check(&k, &k.c.dir, &["mark"]));
+    checks_refused(&check(&k, &k.c.dir, &[]));
+    assert!(!two.exists(), "a check of a list that waits ran");
+    assert_eq!(writes(&k.fake), before);
+    assert_eq!(work_trees(&k), trees);
+    assert!(gate_lines(&k).is_empty());
+    let words = confirm_words(&refusal);
+
+    // the model of a wake cannot confirm, and another list id confirms nothing
+    let o = trust(&k, &words, &[("CREWBOARD_WAKE", "1")]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(
+        o.stderr.contains("rule=checks-trust-in-wake"),
+        "{}",
+        o.all()
+    );
+    let mut wrong = words.clone();
+    *wrong.last_mut().unwrap() = "000000000000".to_string();
+    for w in [&wrong, &words[..words.len() - 2].to_vec()] {
+        let o = trust(&k, w, &[]);
+        assert_eq!(o.code, 2, "{}", o.all());
+        assert!(
+            o.stderr.contains("rule=checks-other-list")
+                && o.stderr.contains("Nothing is confirmed")
+                && o.stderr
+                    .contains(&format!("  + checks mark: touch {}\n", two.display())),
+            "{}",
+            o.all()
+        );
+        assert_eq!(confirm_words(&o), words);
+    }
+    checks_refused(&check(&k, &k.c.dir, &["mark"]));
+    assert!(!two.exists());
+
+    // the operator confirms the list of the refusal: both lists are printed, and the check runs
+    let o = trust(&k, &words, &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stdout
+            .contains(&format!("  + checks mark: touch {}\n", two.display()))
+            && o.stdout.contains("checks: confirmed for"),
+        "{}",
+        o.all()
+    );
+    let o = verify(&k, &["--run-check", "mark"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(two.exists());
+    assert_eq!(gate_lines(&k).len(), 1);
+}
+
+#[test]
+fn a_change_of_what_a_check_can_reach_alone_is_a_changed_checks_list() {
+    let marks = tempfile::tempdir().unwrap();
+    let one = marks.path().join("one");
+    let k = case_gate_with("the checks pass", &mark_keys(&one, ""));
+    assert_eq!(check(&k, &k.c.dir, &["mark"]).code, 0);
+    std::fs::remove_file(&one).unwrap();
+    // the same command line; a check now gets one more variable of the host
+    set_keys(
+        &k,
+        &mark_keys(&one, "").replace("[IT_WORDS]", "[IT_WORDS, IT_OTHER]"),
+    );
+    let o = check(&k, &k.c.dir, &["mark"]);
+    checks_refused(&o);
+    assert!(
+        o.stderr.contains("  + check_env: IT_OTHER\n"),
+        "{}",
+        o.all()
+    );
+    assert!(!one.exists());
+    // the sandbox key alone, in both directions
+    for keys in [
+        mark_keys(&one, "check_isolation: sandbox\n"),
+        mark_keys(&one, "check_isolation: sandbox\ncheck_network: true\n"),
+    ] {
+        set_keys(&k, &keys);
+        let o = check(&k, &k.c.dir, &["mark"]);
+        checks_refused(&o);
+        assert!(
+            o.stderr.contains("  + check_isolation: sandbox\n"),
+            "{}",
+            o.all()
+        );
+        assert!(!one.exists());
+    }
+    // the time limit and the count of passes are not part of the list; the owner took the
+    // other changes back, and the check runs without a confirm
+    set_keys(&k, &mark_keys(&one, "check_timeout: 30\ncheck_passes: 2\n"));
+    let o = check(&k, &k.c.dir, &["mark"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(one.exists());
+    let rec = crewboard::config::ConfigDir(k.c.dir.clone()).load_checks_record("fake");
+    assert!(rec.pending.is_none() && rec.confirmed.is_some(), "{rec:?}");
+}
+
+#[test]
+fn the_headless_tick_runs_no_check_of_a_changed_list_and_goes_on_after_the_confirm() {
+    let marks = tempfile::tempdir().unwrap();
+    let (one, two) = (marks.path().join("one"), marks.path().join("two"));
+    let k = case_gate_with("checks: mark", &mark_keys(&one, ""));
+    let h = headless_of(&k);
+    let cd = crewboard::config::ConfigDir(h.path().to_path_buf());
+    // the operator of this host confirmed the list with `one`; the file now has `two`
+    assert_eq!(check(&k, h.path(), &["mark"]).code, 0);
+    std::fs::remove_file(&one).unwrap();
+    set_keys(&k, &mark_keys(&two, ""));
+    let before = writes(&k.fake);
+    for _ in 0..2 {
+        let o = tick(&k, h.path(), true);
+        assert_eq!(o.code, 0, "{}", o.all());
+        assert!(
+            o.stdout.contains("no check ran [rule=checks-changed]"),
+            "{}",
+            o.all()
+        );
+        // one line for the ticket: the lists are for a person, not for a log
+        assert!(!o.stdout.contains("confirmed list:"), "{}", o.all());
+    }
+    assert!(!one.exists() && !two.exists());
+    assert_eq!(writes(&k.fake), before);
+    assert!(gate_lines(&k).is_empty());
+    // a headless config dir cannot confirm
+    let pending = cd.load_checks_record("fake").pending.expect("a list waits");
+    let o = k.fake.run(h.path(), &["agent", "trust-checks"]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(o.stderr.contains("rule=headless-scope"), "{}", o.all());
+    // a person confirms (here: the record as the confirm command writes it); the refused runs
+    // did not count, so the next tick runs the check and verifies
+    cd.save_checks_record(
+        "fake",
+        &crewboard::config::ChecksRecord {
+            confirmed: Some(pending),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let o = tick(&k, h.path(), true);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(two.exists(), "{}", o.all());
+    assert_eq!(gate_lines(&k).len(), 1, "{}", o.all());
+}
+
+#[test]
+fn start_records_the_first_checks_list_and_a_check_that_comes_later_is_a_change() {
+    let marks = tempfile::tempdir().unwrap();
+    let one = marks.path().join("one");
+    // AUTHORITY.md has no checks when the agent starts: the empty list is recorded, no text
+    let k = case_gate_with("the checks pass", "ci_mode: local\n");
+    let cd = crewboard::config::ConfigDir(k.c.dir.clone());
+    let o = k.fake.run(&k.c.dir, &["start"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(!o.all().contains("first use"), "{}", o.all());
+    assert_eq!(cd.load_checks_record("fake").confirmed, Some(vec![]));
+    // the first check of the file is a change: nothing runs
+    set_keys(&k, &mark_keys(&one, ""));
+    checks_refused(&verify(&k, &["--run-check", "mark"]));
+    assert!(!one.exists());
+    // `start` is not refused for it and does not confirm it
+    let o = k.fake.run(&k.c.dir, &["start"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert_eq!(cd.load_checks_record("fake").confirmed, Some(vec![]));
+    // a draft file of the caller is not judged
+    let draft = marks.path().join("AUTHORITY.md");
+    std::fs::write(
+        &draft,
+        authority_with("fake-owner", NEEDS_OWNER_ALL, &mark_keys(&one, "")),
+    )
+    .unwrap();
+    let o = check(
+        &k,
+        &k.c.dir,
+        &["--authority-file", &draft.to_string_lossy()],
+    );
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(one.exists());
+    // an agent dir without a record and a file with checks: `start` prints the list
+    std::fs::remove_file(cd.checks_record_path("fake")).unwrap();
+    let o = k.fake.run(&k.c.dir, &["start"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stdout.contains("checks: first use in this agent dir")
+            && o.stdout
+                .contains(&format!("    checks mark: touch {}\n", one.display())),
+        "{}",
+        o.all()
+    );
+}

@@ -625,6 +625,7 @@ fn run_checks_for_done(
         sha: head,
         repo: &l.pr_url.repo,
         pr: l.pr_url.number,
+        auth: &pre.auth,
         protected_paths: &pre.auth.protected_paths,
         guard: &guard,
         env: &pre.auth.check_env,

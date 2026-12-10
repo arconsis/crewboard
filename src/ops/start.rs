@@ -276,6 +276,16 @@ pub fn run(ac: &AgentCtx) -> CbResult<String> {
             ac.ctx.main_repo()
         )),
     }
+    // The first checks list of this agent dir is recorded here (spec/agents#confirmed-checks-list),
+    // so a check that the file gets later is a change. `start` judges no changed list: only a run
+    // of a check is refused. The text of the file is the one that `check_authority` read.
+    if let Some(a) = crate::ctx::load_authority_quiet(&ac.ctx) {
+        out.push_str(&super::checks_gate::first_use(
+            &ac.ctx.cd,
+            &ac.ctx.cfg.initiative,
+            &a,
+        )?);
+    }
     // The default branch: can the agent account push to it? One line; a warning only when the
     // readable answers show that nothing protects the branch (never on a guess).
     out.push_str(&crate::services::branch_guard::guard_line(
