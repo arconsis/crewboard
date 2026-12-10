@@ -30,7 +30,7 @@ Before the move:
 
 After that:
 
-1. **Pause the agents.** Pause or remove the scheduler jobs and stop the Monitor of each
+1. **Pause the agents.** Pause or remove the wake units and stop the Monitor of each
    interactive agent ([Day-to-day commands](owner.md#day-to-day-commands)). Wait until no wake runs.
 2. **Transfer or rename the repo on GitHub.** Note the time (UTC). Check that every agent account
    still has access, and that the project still lists the issues. (This guide does not check

@@ -132,7 +132,7 @@ Windows sleep stops the wakes in both ways. Keep the machine awake while the age
 
 ### Way A (recommended): Windows Task Scheduler starts the wake
 
-`crewboard wake install` writes a wrapper script. Each scheduler unit runs the same command:
+`crewboard wake install` writes a wrapper script. Each wake unit runs the same command:
 `/bin/bash <wrapper>`. The wrapper holds the `PATH` of the shell that ran `wake install` and the
 options of the wake. A Windows task runs that command through `wsl.exe`. WSL starts for the run
 and stops after it.

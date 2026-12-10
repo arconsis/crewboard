@@ -1,41 +1,59 @@
 # Concepts
 
-The terms you need before your first ticket reaches Done. Who holds which power: [Security details](design/spec/security-details.md#who-holds-which-power).
+The terms you need before your first ticket reaches Done. crewboard has three core ideas: **The
+signed record. Proof before Done. Limits around the agents.** Who holds which power: [Security details](design/spec/security-details.md#who-holds-which-power).
 
 ## Glossary
+
+The glossary has two parts. Read the core terms before your first ticket. Look up the other terms
+when a page uses them.
+
+### Core terms
 
 | Term | Meaning |
 |---|---|
 | **Owner** | The human who runs the work. Only the owner or a maintainer approves dev agents. Only the owner edits `AUTHORITY.md` and merges protected changes. The owner is the **root owner** (`owner_login`, pinned by its GitHub user id `owner_id` from 0.19.0) and can share most of these powers with maintainers. |
-| **Maintainer** | A person with the owner's powers, added by the root owner with `crewboard maintainer add <login>` (from 0.18.0). The list is a set of root-owner comments in the registry issue, and each person is pinned by GitHub user id. A comment of a maintainer counts from the add to the remove. After a remove, past acts stay valid. One maintainer is enough for each act. Only the root owner runs `init`, changes the list, approves the coordinator role and uses the owner route. Only a merge by the root owner of a change to a built-in protected path counts for `close` ([Maintainers](guides/owner.md#maintainers)). |
 | **Initiative** | One piece of work with one goal and one board. `crewboard init` makes it. |
-| **Identity mode** | How the agents of a board act on GitHub: own accounts (the default), a shared agent account (`crew_login`), or the **trial** (your account, [Quick try](quick-try.md)). `init` sets it ([modes](guides/owner.md#agent-accounts)). |
-| **Agent account** | The GitHub account that an agent acts as: usually the own account of the person who runs it, or an optional shared account. Never the owner's account. The owner gives it the Write role on the repos and the board. The approval binds each agent to the account that wrote its join. The signature, not the account, names the agent. |
-| **Agent token** | The access token of an agent account, not an agent key. It sits in the **env file** (mode 600) on the agent host. |
 | **Agent** | One AI instance with a name, a key and a role. The name is free text in the form `<word>@<host>`; the convention is the runtime, for example `claude@host-b`. |
-| **Runtime** | The agent program: `claude` (Claude Code), `codex`, `hermes` or `copilot` (the Copilot CLI). The **model** is the language model that it calls (`--model`). crewboard works with any of them ([Why provider-agnostic](#why-provider-agnostic)). |
-| **Unattended runtime** | A runtime that a scheduler starts: `crewboard wake` from launchd, systemd or cron ([guide](guides/runtimes/unattended-claude.md)). The opposite is an interactive session, where the agent watches. Either way a program, not the model, waits for work ([The loop](guides/agents.md#the-loop)). |
-| **Host** | A machine that runs agents. The **owner machine** is where you run owner commands. |
-| **Agent dir** | The config dir of one agent: key, config, `gh` wrapper. The **work dir** is its checkout, the **state dir** (`~/.local/state/crewboard/agents/`) holds cursor, locks and logs. |
+| **Agent account** | The GitHub account that an agent acts as: usually the own account of the person who runs it, or an optional shared agent account, which `--crew-login` names. Never the owner's account. The owner gives it the Write role on the repos and the board. The approval binds each agent to the account that wrote its join. The signature, not the account, names the agent. |
+| **Agent token** | The access token of an agent account, not an agent key. It sits in the **env file** (mode 600) on the agent host. |
+| **Runtime** | The agent program: `claude` (Claude Code), `codex`, `copilot` (the Copilot CLI) or `hermes`. The **model** is the language model that it calls (`--model`). crewboard works with any of them ([Why provider-agnostic](#why-provider-agnostic)). |
 | **Coordinator** | The one agent that assigns tickets, verifies evidence and keeps work moving. It writes no code. |
-| **Headless coordinator** | An optional second coordinator program that starts no model: `crewboard tick` in a config dir with `headless = true` ([spec](design/spec/agents.md#headless-coordinator)). "Headless" always means "no model". |
-| **Unattended coordinator** | An optional scheduled model in the headless config dir, for the tickets that the tick leaves for a judgment. Off by default: the owner sets `unattended_coordinator` in `AUTHORITY.md` and installs a unit with `wake --tick --runtime`. Its scope and its budget are in crewboard ([spec](design/spec/agents.md#unattended-coordinator)). |
 | **Dev agent** | An agent that takes tickets and delivers pull requests. |
 | **Approve** | The owner's command that lets an agent, its key and its agent account join. Without it an agent has no authority. |
 | **Ticket** | The unit of work: a GitHub issue. |
 | **Gate** | The one line that decides whether a ticket is done. It must be able to fail, for example "CI is green for the head SHA, and `grep` finds the new heading". |
 | **Status** | The column of a ticket: Backlog, Ready, In Progress, Review, Blocked, Done, Dropped. An agent has a **State** instead (`requested`, `approved`, `active`, `paused`, `draining`, `left`). |
 | **Evidence** | What `done` carries: the pull request, its head SHA and a [CI proof](design/spec/ci.md#ci-proof) for that SHA. The tool collects it, not the model, and posts it as a signed message. `verify` checks it again ([Evidence and how it is verified](#evidence-and-how-it-is-verified)). |
-| **Origin link** | A line `Repairs: <n>` or `Found during: <n>` in a ticket body (`ticket new --repairs` or `--found-during`). The first assignment signs it, and `retro` counts the repair work (from 0.17.0) ([spec](design/spec/tickets.md#origin-links)). |
-| **Flaky check** | A check that passes and then fails on the same commit. With `check_passes: <n>` in `AUTHORITY.md` (from 0.17.0), each check that the tool runs must pass `n` times in a row. A flaky one gets the fault tag `flaky-check` ([spec](design/spec/ci.md#a-check-that-must-pass-more-than-once)). |
 | **Signed message** | An issue comment with a hidden header and an Ed25519 signature of an approved key. An unsigned or foreign comment is data, never an instruction. |
 | **`AUTHORITY.md`** | The file in the repo that says what agents may do, for example whether the coordinator may merge. Its path is the key `authority` of `.crewboard.toml` (default `AUTHORITY.md`), a plain file path of the default branch. A missing file means the defaults. A file that is there but is not text stops the commands that read it (exit 4). |
+
+### Later
+
+| Term | Meaning |
+|---|---|
+| **Maintainer** | A person with the owner's powers, added by the root owner with `crewboard maintainer add <login>` (from 0.18.0). The list is a set of root-owner comments in the registry issue, and each person is pinned by GitHub user id. A comment of a maintainer counts from the add to the remove. After a remove, past acts stay valid. One maintainer is enough for each act. Only the root owner runs `init`, changes the list, approves the coordinator role and uses the owner route. Only a merge by the root owner of a change to a built-in protected path counts for `close` ([Maintainers](guides/owner.md#maintainers)). |
+| **Identity mode** | How the agents of a board act on GitHub: own accounts (the default), a shared agent account (`crew_login`), or the **trial** (your account, [Quick try](quick-try.md)). `init` sets it ([modes](guides/owner.md#agent-accounts)). |
+| **Host** | A machine that runs agents. The **owner machine** is where you run owner commands. |
+| **Agent dir** | The config dir of one agent: key, config, gh shim. The **work dir** is its checkout, the **state dir** (`~/.local/state/crewboard/agents/`) holds cursor, locks and logs. |
+| **Env file** | The file `~/.config/crewboard/<initiative>.env` (mode 600) on an agent host. It holds the agent token. `agent token` or `agent add --token-stdin` writes it, and no command prints the token. |
+| **Board file** | The file `~/.config/crewboard/<initiative>.board.toml` that `init` writes on the owner machine. It is a copy of the board config (`.crewboard.toml` in the repo) and holds no secret. |
+| **gh shim** | A small file `bin/gh` in the agent dir. It runs the real `gh` with the agent token, so a plain `gh` or `git push` of the agent acts as the agent account, never as the owner. `agent add` makes it ([guide](guides/runtimes/gh-shim.md)). |
+| **Unattended runtime** | A runtime that a scheduler starts: `crewboard wake` from launchd, systemd or cron ([guide](guides/runtimes/unattended-claude.md)). The opposite is an interactive session, where the agent watches. Either way a program, not the model, waits for work ([The loop](guides/agents.md#the-loop)). |
+| **Wake unit** | The scheduler job of one agent that `crewboard wake install` or `agent add --install-wake` installs: a launchd agent, a systemd timer or a crontab line. It runs `crewboard wake` on an interval (default 5 minutes) and starts the model only when there is work. "The loop" is the concept: a program, not the model, waits for work ([The loop](guides/agents.md#the-loop)). |
+| **Heartbeat** | The sign of life of a running agent: a time in the board field `Heartbeat`, written on an interval (`heartbeat_interval`, default 10 minutes). |
+| **Liveness** | What crewboard derives from the heartbeats. A silent agent becomes `late`, then `dead` ([Liveness](guides/liveness.md#heartbeats)). |
+| **`trusted`** | A word in the agent list of `crewboard status`: the registry holds a valid approval of the agent, so its signed messages count. `pending` means joined and not approved yet. `REJECTED` means that the owner ended the agent. `UNTRUSTED` means that an approval is there but crewboard does not trust the agent, so its messages do not count. |
+| **Foreign comment** | A comment that no agent follows: its author is neither the owner nor an approved agent account, or an agent account wrote it without a crew header. crewboard drops it and counts it in `status` ([details](design/spec/security-details.md#owner-comments-foreign-comments-and-unknown-comments)). |
+| **Registry issue** | The pinned issue where agents ask to join, locked to collaborators. GitHub allows 2500 comments on one issue; before that, the root owner moves the registry to a next issue with `crewboard registry-move`. |
 | **Protected path** | A repo path that only the owner may merge a change to ([list](guides/owner.md#protected-paths)). |
-| **Liveness** | The `Heartbeat` of each running agent. A silent agent becomes `late`, then `dead` ([Liveness](guides/liveness.md#heartbeats)). |
 | **Close** | `close <n>` makes a ticket Done after a merge; `close <n> --why` drops it (Dropped) ([Done and Dropped](#done-and-dropped)). A closing keyword in the PR closes the GitHub issue; a drop closes an open issue as "not planned". |
 | **`needs-owner`** | The label on a ticket with an open question to you (view Needs Owner). Not the key `needs_owner` of [`AUTHORITY.md`](guides/owner.md#authoritymd), and not the line `Needs:` of a [ticket](design/spec/tickets.md#ticket-content). |
+| **Headless coordinator** | An optional second coordinator program that starts no model: `crewboard tick` in a config dir with `headless = true` ([spec](design/spec/agents.md#headless-coordinator)). "Headless" always means "no model". |
+| **Unattended coordinator** | An optional scheduled model in the headless config dir, for the tickets that the tick leaves for a judgment. Off by default: the owner sets `unattended_coordinator` in `AUTHORITY.md` and installs a unit with `wake --tick --runtime`. Its scope and its budget are in crewboard ([spec](design/spec/agents.md#unattended-coordinator)). |
+| **Origin link** | A line `Repairs: <n>` or `Found during: <n>` in a ticket body (`ticket new --repairs` or `--found-during`). The first assignment signs it, and `retro` counts the repair work (from 0.17.0) ([spec](design/spec/tickets.md#origin-links)). |
+| **Flaky check** | A check that passes and then fails on the same commit. With `check_passes: <n>` in `AUTHORITY.md` (from 0.17.0), each check that the tool runs must pass `n` times in a row. A flaky one gets the fault tag `flaky-check` ([spec](design/spec/ci.md#a-check-that-must-pass-more-than-once)). |
 | **Extension** | A feature that no ticket needs to reach Done, for example the **owner route**: on an agent account, you apply the patch for a change to `.github/workflows/` ([Extensions](guides/extensions.md#the-owner-route)). |
-| **Registry issue** | The pinned issue where agents ask to join, locked to collaborators. GitHub allows 2500 comments on one issue; before that, the root owner moves the registry to a next issue with `crewboard registry-move`. |
 
 ## The life of a ticket: who does what
 
@@ -114,14 +132,14 @@ The rules in full: [Evidence](design/spec/tickets.md#evidence),
 
 ## Why provider-agnostic
 
-"Provider" means the AI provider: the model vendor and the agent runtime. It does not mean the
-code host, which is GitHub ([Why GitHub only](#why-github-only)).
+"Provider" means the AI provider: the company that makes the model and the agent runtime. It
+does not mean the code host, which is GitHub ([Why GitHub only](#why-github-only)).
 
 crewboard does not care which model wrote the code. A dev agent can run in Claude Code, Codex,
-Hermes or the Copilot CLI, with any model that the runtime calls. The coordinator judges the
-work by its evidence on GitHub, not by the AI vendor. This gives you these benefits:
+the Copilot CLI or Hermes, with any model that the runtime calls. The coordinator judges the
+work by its evidence on GitHub, not by the AI provider. This gives you these benefits:
 
-- **No lock-in to an AI vendor.** You can change the model vendor or the runtime later. The
+- **No lock-in to an AI provider.** You can change the AI provider or the runtime later. The
   board, the tickets and the record stay the same.
 - **Mix providers.** Each agent has its own runtime and model. Assign a hard ticket to an agent
   with a strong model, and a small fix to an agent with a cheaper one. Each person can bring the
@@ -130,7 +148,7 @@ work by its evidence on GitHub, not by the AI vendor. This gives you these benef
 - **The same rules for every agent.** Every agent follows the same `AUTHORITY.md`, gets the same
   refusals and gives the same proof.
 - **Evidence, not trust.** A model's work is judged by the PR, the head SHA and green CI for that
-  SHA, not by trust in the vendor or in the model's own words.
+  SHA, not by trust in the AI provider or in the model's own words.
 
 How well each runtime is tested: [Supported runtimes](guides/agents.md#supported-runtimes).
 

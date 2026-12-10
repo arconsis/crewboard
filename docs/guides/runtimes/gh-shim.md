@@ -17,7 +17,7 @@ You need the shim when ONE of these is true:
   from the owner login without a header is an owner message to the coordinator. This is a
   security problem, not a style one.
 - You do not know. `crewboard start` tells you: it refuses an agent whose plain `gh` is not its
-  agent account (rule `agent-gh-not-crew`). That refusal means "install the shim". Its message prints the commands of the Steps below with your initiative and crew login filled in. Replace `<agent-dir>` and `<work-dir>`, then run them.
+  agent account (rule `agent-gh-not-crew`). That refusal means "install the shim". Its message prints the commands of the Steps below with your initiative and the login of the agent account filled in. Replace `<agent-dir>` and `<work-dir>`, then run them.
 
 You can skip it when the runtime keeps `GH_TOKEN` and the env file is always loaded. Claude
 Code does keep it ([unattended-claude.md](unattended-claude.md)). The shim is still a good safety
@@ -33,9 +33,9 @@ crewboard agent shim --agent-dir ~/.config/crewboard/agents/<agent-dir> --work-d
 
 The command needs the env file of the agent account: `<agent-dir>/agent.env` (made by
 `crewboard agent add`), or `--env-file <file>`. It finds the real `gh` as the first `gh` on the
-PATH that is not the shim; `--real-gh <path>` names it. It reads the crew login and its id from
+PATH that is not the shim; `--real-gh <path>` names it. It reads the login of the agent account and its id from
 `<agent-dir>/crew-id` (written by `agent add`); `--crew-login <login>` names the login. It refuses
-to overwrite a `bin/gh` that is not a crewboard stub. A second run says `already done`.
+to overwrite a `bin/gh` that is not a gh shim of crewboard. A second run says `already done`.
 
 The shim is a file of three lines. Its last line runs
 `crewboard agent with-env --env-file <agent-dir>/agent.env -- <real gh> "$@"`. It needs no `HOME` and no other variable: a runtime that strips the environment of the model's commands (Hermes) still gets the agent token for each `gh` call. If you move the
@@ -84,9 +84,9 @@ Run these in the environment that the wake script gives the agent:
 
 ```sh
 command -v gh                    # the shim
-gh api user --jq .login          # the crew login
+gh api user --jq .login          # the login of the agent account
 <real gh path> api user          # fails: not logged in
-git -C <work-dir> config user.email   # the crew noreply address
+git -C <work-dir> config user.email   # the noreply address of the agent account
 ```
 
 Do not write "your token is in the environment" in a wake prompt for a runtime that strips it.
