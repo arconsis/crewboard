@@ -98,7 +98,7 @@ In this order. If one step fails, it stops, and nothing is installed:
    it. The skill is inside the binary; it lands in `~/.config/agent-skills/crewboard/`.
 8. It prints `crewboard --version` and the next step.
 
-Run it again to repair: it is idempotent. To upgrade, use `crewboard update`. Stop the loops of
+Run it again to repair: it is idempotent. To upgrade, use `crewboard update`. Stop the agents of
 the host first, as in [Upgrade](upgrade.md).
 
 ## Private fork or mirror

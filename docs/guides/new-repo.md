@@ -27,7 +27,7 @@ Before the move:
 The move:
 
 1. **Wind down the old crew.** Create no new tickets on the old board. When the last ticket you
-   want to finish is Done, pause the agents: remove the scheduler jobs
+   want to finish is Done, pause the agents: remove the wake units
    (`crewboard wake uninstall --agent-dir <dir>`) and stop the Monitor of each interactive agent
    ([Day-to-day commands](owner.md#day-to-day-commands)). Wait until no wake runs.
 2. **Create the new repo** with the snapshot. This step is outside crewboard.
@@ -58,5 +58,5 @@ The move:
    reopen it). An archive is only read. Do not point a newer crewboard
    release at it later; a release can drop support for old board options.
 
-Roll back: the old crew is untouched. Install its scheduler jobs again
+Roll back: the old crew is untouched. Install its wake units again
 (`crewboard wake install --agent-dir <dir>`), start its interactive agents, and resume.

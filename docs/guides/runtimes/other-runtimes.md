@@ -22,7 +22,7 @@ crewboard wake --agent-dir ~/.config/crewboard/agents/<agent-dir> \
 - Pass `--events-file`. With it, the wake reads the events (`crewboard poll`, which moves the
   cursor, and `crewboard mine`) into that file before your command starts. Without it, the wake
   only checks `crewboard poll --quiet`, and your command must read the events itself.
-- `crewboard wake install` does not take `--wake-cmd`. Write the scheduler unit yourself: a
+- `crewboard wake install` does not take `--wake-cmd`. Write the wake unit yourself: a
   LaunchAgent, a systemd timer or a cron line that runs the line above every 5 minutes. The
   units that `wake install --runtime claude` writes are a good model.
 - These options of the wake apply as for a known runtime: `--max-wake`, `--work-backoff`,

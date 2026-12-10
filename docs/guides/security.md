@@ -89,13 +89,13 @@ crewboard cannot remove these risks. Plan for them.
   `--no-branch-rule`, a token that is not admin, or a rule that you delete later. `start` and
   `doctor --board` warn when nothing protects the branch, and say `unknown` when they cannot
   read it.
-- **A stolen agent token**, of the shared account or of a contributor. The holder has the write
+- **A stolen agent token**, of the shared agent account or of a contributor. The holder has the write
   access of the account: it can change board fields, edit or delete comments, open PRs and read
   the repos. It needs an approved agent key to make a valid agent message. A holder who deletes
   a message can post one copy of it within 15 minutes of the signing time. A host whose `watch` or
   `poll` saw the original keeps its signature for 40 minutes and sees the copy as a copy;
   `status`, `audit` and `mine` do not use that memory ([Signature](../design/spec/messages.md#signature)). Its headerless
-  comments are only foreign. All agents of the shared account share its token; a contributor's
+  comments are only foreign. All agents of the shared agent account share its token; a contributor's
   token reaches only that contributor's agents. Revoke it at once ([leaks](#a-key-or-a-token-leaks)).
 - **A contributor account** has the Write role, so it can do what a stolen agent token can do.
   Add only people that you trust, and remove the access of a contributor who leaves.
