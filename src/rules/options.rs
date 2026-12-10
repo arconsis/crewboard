@@ -163,7 +163,10 @@ pub fn verify_ids_kept(before: &[OptionEntry], after: &[OptionEntry]) -> Verdict
     } else {
         Err(Refusal::new(
             ids::OPTION_ID_LOST,
-            format!("option ids lost by the write: {}", lost.join(", ")),
+            format!(
+                "option ids lost by the write: {}. An item that had one of these options has no value in this field now. Look at the board (`crewboard status`) and set the value of these items again. If nobody changed the options of the field by hand, this is an error in crewboard: report it",
+                lost.join(", ")
+            ),
         ))
     }
 }
@@ -347,7 +350,12 @@ pub fn check_option_limit(field: &str, count: usize) -> Verdict {
     Err(Refusal::new(
         ids::OPTION_FIELD_FULL,
         format!(
-            "field {field} would have {count} options; GitHub allows at most {OPTION_LIMIT} per single-select field"
+            "field {field} would have {count} options; GitHub allows at most {OPTION_LIMIT} per single-select field. {}",
+            if field == "Agent" {
+                "The coordinator runs `crewboard prune`: it removes the options of agents that left and that no ticket uses"
+            } else {
+                "Remove options that no item uses in the settings of the project"
+            }
         ),
     ))
 }
@@ -751,6 +759,28 @@ mod tests {
         assert_eq!(e.rule, "option-field-full");
         assert!(
             e.message.contains("101") && e.message.contains("100"),
+            "{e}"
+        );
+        // the fix: `prune` is the command for the Agent field only
+        assert!(e.message.contains("`crewboard prune`"), "{e}");
+        let e = check_option_limit("Kind", 101).unwrap_err();
+        assert!(
+            !e.message.contains("prune") && e.message.contains("Remove options that no item uses"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_lost_option_id_says_what_to_do() {
+        let o = |id: &str| OptionEntry {
+            id: id.into(),
+            name: id.into(),
+        };
+        let e = verify_ids_kept(&[o("a1"), o("b2")], &[o("a1")]).unwrap_err();
+        assert_eq!(e.rule, "option-id-lost");
+        assert!(
+            e.message.starts_with("option ids lost by the write: b2. ")
+                && e.message.contains("set the value of these items again"),
             "{e}"
         );
     }

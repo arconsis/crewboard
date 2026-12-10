@@ -411,8 +411,8 @@ pub fn judge_evidence(i: &EvidenceInput<'_>) -> Result<Evidence, Refusal> {
         return Err(Refusal::new(
             ids::EVIDENCE_HEAD_MOVED,
             format!(
-                "the PR head is {}, not {c}: it moved after the work that you name",
-                pr.head_sha
+                "the PR head is {}, not {c}: it moved after the work that you name. Look at the new commits; then the assignee runs `crewboard done` again for the head {}",
+                pr.head_sha, pr.head_sha
             ),
         ));
     }
@@ -420,7 +420,7 @@ pub fn judge_evidence(i: &EvidenceInput<'_>) -> Result<Evidence, Refusal> {
         return Err(Refusal::new(
             ids::EVIDENCE_HEAD_MOVED,
             format!(
-                "the PR head moved from {} to {} while the evidence was collected",
+                "the PR head moved from {} to {} while the evidence was collected. Wait until the pushes are over, then run the command again",
                 pr.head_sha, i.head_after
             ),
         ));
@@ -747,6 +747,11 @@ mod tests {
         let mut i = input(&p, &c, false, &r);
         i.claimed_sha = Some("ffffffffffffffffffffffffffffffffffffffff");
         assert_eq!(rule(judge_evidence(&i)), "evidence-head-moved");
+        let text = judge_evidence(&i).unwrap_err().message;
+        assert!(
+            text.ends_with(&format!("runs `crewboard done` again for the head {SHA}")),
+            "{text}"
+        );
         // control: naming the head itself passes (any letter case)
         let upper = SHA.to_uppercase();
         i.claimed_sha = Some(&upper);
@@ -755,6 +760,8 @@ mod tests {
         let mut j = input(&p, &c, false, &r);
         j.head_after = "ffffffffffffffffffffffffffffffffffffffff";
         assert_eq!(rule(judge_evidence(&j)), "evidence-head-moved");
+        let text = judge_evidence(&j).unwrap_err().message;
+        assert!(text.ends_with("then run the command again"), "{text}");
     }
 
     #[test]

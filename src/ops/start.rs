@@ -218,7 +218,7 @@ pub fn run(ac: &AgentCtx) -> CbResult<String> {
     let mut cache = ac.load_cache();
     let world = load_world(&ac.ctx, std::slice::from_ref(&ac.agent.item_id), &mut cache)?;
     ac.save_cache(&mut cache);
-    let trusted = require_approved(&world, &me)?;
+    let trusted = require_approved(&world, &me, Some(&ac.ctx.cfg.initiative))?;
     let role = trusted.role;
     let item = world.items.get(&ac.agent.item_id).ok_or_else(|| {
         CbError::config(format!(
