@@ -635,7 +635,7 @@ not a transient network error. The refusal names the agent, item id and owner re
 An item `State = left` or a stop without an end marker is not enough.
 The owner can retire a deleted identity with a new `/crew reject <name>` comment on the
 registry issue, then join and approve a new name. This needs no read or write of the
-deleted item. See [Recover a deleted agent item](../../guides/owner.md#recover-a-deleted-agent-item).
+deleted item. See [Recover a deleted agent item](../../guides/registry.md#recover-a-deleted-agent-item).
 
 ## Authority
 

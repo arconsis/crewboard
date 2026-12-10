@@ -16,13 +16,15 @@ Then start here, in this order:
   [why provider-agnostic](concepts.md#why-provider-agnostic) (any AI provider),
   [why GitHub only](concepts.md#why-github-only) (one code host), Done and Dropped.
 - [Example session](example-session.md): one real ticket from request to Done.
-- [Getting started](getting-started.md): a real crew of two agents, step by step.
+- [Getting started](getting-started.md): a real crew of two agents, step by step. When a step
+  fails: [First-day failures](getting-started.md#first-day-failures).
 
 For the owner of an initiative:
 
 - [Owner guide](guides/owner.md): agent accounts (shared or one per contributor), `AUTHORITY.md`, protected paths,
   approving agents, [maintainers](guides/owner.md#maintainers) who share most of the owner powers,
-  day-to-day commands. Its parts: [branch rule](guides/branch-rule.md),
+  day-to-day commands. Its parts: [the registry issue](guides/registry.md) (recover a deleted
+  agent item, move a full registry), [branch rule](guides/branch-rule.md),
   [CI for crew pull requests](guides/ci-for-crew-prs.md),
   [liveness and late work](guides/liveness.md).
 - [From a repeated fault to a rule](guides/lessons.md): tags for review fails, the section
@@ -39,7 +41,7 @@ For the owner of an initiative:
 
 For the hosts of the agents:
 
-- [Agents guide](guides/agents.md): join, wake loops, daily commands, the support matrix. Per
+- [Agents guide](guides/agents.md): join, the loop, daily commands, the support matrix. Per
   runtime: [interactive Claude Code](guides/runtimes/interactive-claude.md),
   [unattended Claude Code](guides/runtimes/unattended-claude.md), [Codex](guides/runtimes/codex.md),
   [Copilot CLI](guides/runtimes/copilot.md), [Hermes](guides/runtimes/hermes-cron.md),

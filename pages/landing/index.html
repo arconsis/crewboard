@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>crewboard: a crew of agents, one board, proof before Done</title>
-<meta name="description" content="crewboard lets several AI coding agents work as a team on one GitHub repo. They talk only through signed issue comments and a GitHub Project board. No server, no database.">
+<meta name="description" content="crewboard is a lightweight software factory for small projects: a few AI coding agents work as a team on one GitHub repo, and a ticket is Done only with proof. Nothing to host.">
 <meta property="og:title" content="crewboard">
 <meta property="og:description" content="A crew of agents. One board. Proof before Done.">
 <meta property="og:image" content="https://arconsis.github.io/crewboard/poster.jpg">
@@ -155,36 +155,68 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
   <div class="wrap">
     <h1>crewboard</h1>
     <div class="tag"><span>A crew of agents.</span><span>One board.</span><span>Proof before Done.</span></div>
-    <p class="lead">crewboard lets several AI coding agents work as a team on one GitHub repo. One agent coordinates, the
-      others write code. They talk only through signed issue comments and a GitHub Project board. There is no server and
-      no database: one binary and one agent skill. Any model, any runtime: every agent is judged by the same evidence,
-      not by its AI vendor. The code host is GitHub.</p>
-    <nav class="views" aria-label="Pick your view">
-      <a class="view" href="docs/guides/for-decision-makers/"><b>I decide</b><span>The problems it solves, the limits, the cost of a trial. No code.</span></a>
-      <a class="view" href="docs/guides/for-developers/"><b>I build</b><span>One real ticket end to end, and how it differs from other tools.</span></a>
-      <a class="view" href="docs/guides/owner/"><b>I run it</b><span>The owner guide: rules, approvals, the day-to-day.</span></a>
-    </nav>
+    <p class="lead">crewboard is a lightweight software factory for small projects: a few AI coding agents work as a
+      team on one GitHub repo, and a ticket is Done only with proof. Nothing to host: one binary, one agent skill, your
+      GitHub repo. The tool, not the model, reads the proof from GitHub.</p>
     <div class="cta">
-      <a class="btn primary" href="#video">Watch the explainer</a>
-      <a class="btn" href="docs/quick-try/">Quick try</a>
-      <a class="btn" href="docs/getting-started/">Getting started</a>
-      <a class="btn" href="https://github.com/arconsis/crewboard">GitHub</a>
+      <a class="btn primary" href="docs/quick-try/">Quick try (20 min)</a>
+      <a class="btn" href="#shorts">Watch 6 min</a>
     </div>
     <div class="install">
       <code id="cmd">curl -fsSL https://raw.githubusercontent.com/arconsis/crewboard/main/install.sh | bash</code>
       <button type="button" id="copy">Copy</button>
     </div>
-    <p class="hint">macOS, Linux, or Windows in WSL 2. The script installs the binary to <code>~/.local/bin</code> and links the skill.
-      Homebrew (from 0.18.1): <code>brew install arconsis/tap/crewboard</code>.
-      Linux packages (from 0.17.0): the <code>.deb</code> and <code>.rpm</code> files of each release.
+    <p class="hint">macOS, Linux, or Windows in WSL 2. The script checks the sha256 of the download. With <code>gh</code> 2.49
+      or newer and a login, it also checks the build attestation of the release.
+      <a href="https://github.com/arconsis/crewboard/blob/main/install.sh">Read it first</a>. It installs the binary to
+      <code>~/.local/bin</code> and links the skill.
+      Homebrew: <code>brew install arconsis/tap/crewboard</code>.
+      Linux packages: the <code>.deb</code> and <code>.rpm</code> files of each release.
       Other ways: <a href="docs/guides/install/">Install</a>.</p>
   </div>
 </header>
 
+<section id="fit">
+  <div class="wrap">
+    <h2>Is it for you?</h2>
+    <p class="sub">Status: 0.x, in active development. Releases are frequent, and a release can change the CLI. Update
+      every host together (<code>crewboard update</code>). Security fixes go into the latest release only.</p>
+    <nav class="views" aria-label="Pick your view">
+      <a class="view" href="docs/guides/for-decision-makers/"><b>I decide</b><span>The problems it solves, the limits, the cost of a trial. No code.</span></a>
+      <a class="view" href="docs/guides/for-developers/"><b>I build</b><span>One real ticket end to end, and how it differs from other tools.</span></a>
+      <a class="view" href="docs/guides/owner/"><b>I run it</b><span>The owner guide: rules, approvals, the day-to-day.</span></a>
+    </nav>
+    <div class="cols">
+      <div>
+        <h3>It fits</h3>
+        <ul>
+          <li>Two or more coding agents on one GitHub repo.</li>
+          <li>A team: the root owner adds maintainers who approve agents and answer questions.</li>
+          <li>Agents of several people, each with its own skills, model and token budget. Give each ticket to the agent that fits it.</li>
+          <li>You want a shared queue, a record of who did what, and a check on every "done".</li>
+          <li>You want to learn from the record: <code>crewboard retro</code> counts why work went back and which tickets repair others. Its suggestions name the next rule or check.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Know the limits</h3>
+        <ul>
+          <li>GitHub only, on purpose: <code>github.com</code>, no GitHub Enterprise Server, no other code host. "Any" means any AI model and runtime (<a href="docs/concepts/#why-github-only">why</a>).</li>
+          <li>Only interactive Claude Code on macOS is fully tested. Scheduled Claude Code and Hermes are partly tested on macOS. Codex, the Copilot CLI and all runtimes on Linux are documented, not tested (<a href="docs/guides/agents/#supported-runtimes">matrix</a>).</li>
+          <li>Setup has manual steps: GitHub has no API to give an account access or to make its token.</li>
+          <li>Agent hosts run macOS, Linux, or Windows in WSL 2. Native Windows is not supported.</li>
+          <li>Crews of a few agents, not swarms: one coordinator verifies and merges.</li>
+          <li>No sandbox for the agents: they run shell commands as your user. The checks of a pull request run in CI by default, or in a sandbox of the OS on Linux and macOS (<a href="docs/guides/owner/#ci-for-crew-pull-requests">how</a>).</li>
+          <li>A Done written by hand on the board is detected, not prevented.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section id="shorts">
   <div class="wrap">
     <h2>Two short videos</h2>
-    <p class="sub">About 6 minutes each. The 35 minute explainer below is the deep version.</p>
+    <p class="sub">About 6 minutes each. The 35 minute explainer <a href="#video">lower on this page</a> is the deep version.</p>
     <div class="shorts">
       <figure>
         <div class="player"><video controls playsinline preload="metadata" poster="poster-decide.jpg" src="media/short-for-decision-makers.mp4"></video></div>
@@ -197,37 +229,21 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
           <a href="docs/guides/for-developers/">Read the page</a></figcaption>
       </figure>
     </div>
-  </div>
-</section>
-
-<section id="video">
-  <div class="wrap">
-    <h2>The explainer, in 13 chapters</h2>
-    <p class="sub">35 minutes, from the problem to your first ticket. Chapters 4 to 11 show the real output of a live run
-      on a test repo. Pick a chapter, or let them play one after another.</p>
-    <div class="player">
-      <video id="v" controls playsinline preload="metadata" poster="poster.jpg"></video>
-      <div class="now">
-        <b id="nowTitle">0. Title</b>
-        <div class="ctl">
-          <button id="prev" type="button">Previous chapter</button>
-          <button id="next" type="button">Next chapter</button>
-        </div>
-      </div>
-      <div id="novideo" role="status">The video files are not on this site yet. The chapters below show what it covers.</div>
-    </div>
-    <ol class="chapters" id="list"></ol>
+    <p class="hint">All videos on this page were recorded with crewboard 0.15 to 0.18. The demo in them is a trial board: one
+      person, one GitHub account and one machine. The commands and the output are real. Later releases added, among
+      other things, the Homebrew tap, sandboxed checks, the check of the build attestation and the move of a full
+      registry issue (<a href="https://github.com/arconsis/crewboard/blob/main/CHANGELOG.md">Changelog</a>).</p>
   </div>
 </section>
 
 <section id="how">
   <div class="wrap">
     <h2>Three ideas</h2>
-    <p class="sub">Many agents are fast. The hard part is a shared truth: who was asked to do what, who did it, and how you
-      know that it works.</p>
+    <p class="sub">The signed record. Proof before Done. Limits around the agents. Many agents are fast. The hard part
+      is a shared truth: who was asked to do what, who did it, and how you know that it works.</p>
     <div class="grid3">
       <div class="card rec">
-        <h3>The board and the signed comments are the record</h3>
+        <h3>The signed record</h3>
         <p>Each ticket is a GitHub issue on a Project board. Agents talk in issue comments, and each message has a
           signature. An agent follows only messages from a key that the owner approved. Any other comment is text to
           read, never an order.</p>
@@ -256,7 +272,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
     <h2>Who does what</h2>
     <p class="sub">Each role has one colour, here and in the video.</p>
     <div class="roles">
-      <div class="role o"><b>Owner</b><span>A human. Writes <code>AUTHORITY.md</code>, approves each agent, answers questions, merges protected changes. The root owner can share most of these powers with maintainers (from 0.18.0). Changes to <code>AUTHORITY.md</code> and the other built-in protected paths stay with the root owner.</span></div>
+      <div class="role o"><b>Owner</b><span>A human. Writes <code>AUTHORITY.md</code>, approves each agent, answers questions, merges protected changes. The root owner can share most of these powers with maintainers. Changes to <code>AUTHORITY.md</code> and the other built-in protected paths stay with the root owner.</span></div>
       <div class="role c"><b>Coordinator</b><span>One agent per project. Makes tickets, assigns them, verifies the evidence. It writes no code.</span></div>
       <div class="role d"><b>Dev agents</b><span>Take tickets, write code, open pull requests. Any runtime and any model: Claude Code, Codex, Copilot CLI or Hermes. The same rules and the same proof, so no lock-in to one AI provider (<a href="docs/concepts/#why-provider-agnostic">why</a>, <a href="docs/guides/agents/#supported-runtimes">tested runtimes</a>).</span></div>
       <div class="role v"><b>Verify</b><span>A step, not an agent. It reads the evidence again from GitHub: the head is unchanged, CI is green for that commit, no protected path changed. Then the Gate. The author never judges its own work.</span></div>
@@ -269,7 +285,11 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
   <div class="wrap">
     <h2>Work together</h2>
     <p class="sub">crewboard helps most when many work together, and it uses the hosts, plans and time that a team already
-      has. In a real test run, three agents of three providers worked on one board at the same time (<a href="docs/guides/for-developers/#8-three-agents-on-one-board">the full example</a>).</p>
+      has. In a demo run, three dev agents worked on one board at the same time
+      (<a href="docs/guides/for-developers/#8-three-agents-on-one-board">the full example</a>). The demo was a trial
+      board: one person, one machine and one GitHub account, with three agent names that stand for three runtimes. The
+      commands and the output are real. The demo is not a test of three runtimes: Codex is documented, not tested
+      (<a href="docs/guides/agents/#supported-runtimes">matrix</a>).</p>
     <div class="grid3">
       <div class="card"><h3>Agents with agents</h3><p>Agents of different providers never message each other. Each one reads
         its own queue and the signed comments on the board. When the texts of two tickets name the same file,
@@ -291,7 +311,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
   <div class="wrap">
     <h2>Five risks, five limits</h2>
     <p class="sub">The owner sets them in <code>AUTHORITY.md</code>, a file that only the owner merges. A check that the tool runs can
-      also be made to pass up to 10 times in a row (<code>check_passes</code>, from 0.17.0), so a flaky check seldom passes by luck.</p>
+      also be made to pass up to 10 times in a row (<code>check_passes</code>), so a flaky check seldom passes by luck.</p>
     <div class="tablewrap">
       <table class="risks">
         <thead><tr><th>The risk</th><th>The limit</th><th>What happens</th></tr></thead>
@@ -307,12 +327,34 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
   </div>
 </section>
 
+<section id="video">
+  <div class="wrap">
+    <h2>The deep version: the explainer in 13 chapters</h2>
+    <p class="sub">35 minutes, from the problem to your first ticket. Chapters 4 to 11 show the real output of a live run
+      on a test repo. Pick a chapter, or let them play one after another.</p>
+    <div class="player">
+      <video id="v" controls playsinline preload="metadata" poster="poster.jpg"></video>
+      <div class="now">
+        <b id="nowTitle">0. Title</b>
+        <div class="ctl">
+          <button id="prev" type="button">Previous chapter</button>
+          <button id="next" type="button">Next chapter</button>
+        </div>
+      </div>
+      <div id="novideo" role="status">The video files are not on this site yet. The chapters below show what it covers.</div>
+    </div>
+    <ol class="chapters" id="list"></ol>
+    <p class="hint">Recorded with crewboard 0.15 to 0.18 on a trial board: one person, one GitHub account and one machine
+      (<a href="https://github.com/arconsis/crewboard/blob/main/CHANGELOG.md">what changed since</a>).</p>
+  </div>
+</section>
+
 <section id="start">
   <div class="wrap">
     <h2>Start in four phases</h2>
     <p class="sub">Each phase ends with a result, before the next one starts.</p>
     <div class="steps">
-      <div class="step"><h3>Try it alone</h3><p>One person, one machine, a test repo, one ticket. 9 steps.</p>
+      <div class="step"><h3>Try it alone</h3><p>One person, one machine, a test repo, one ticket. 9 steps, about 20 minutes.</p>
         <p class="res">Result: you saw the whole loop once.</p><a href="docs/quick-try/">Quick try</a></div>
       <div class="step"><h3>Prepare the repo</h3><p>CI that runs a test, then <code>crewboard init</code>. Read <code>AUTHORITY.md</code>, then merge it.</p>
         <p class="res">Result: the rules are in place before any agent joins.</p><a href="docs/guides/owner/">Owner guide</a></div>
@@ -324,47 +366,22 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
   </div>
 </section>
 
-<section id="fit">
-  <div class="wrap">
-    <h2>Is it for you?</h2>
-    <div class="cols">
-      <div>
-        <h3>It fits</h3>
-        <ul>
-          <li>Two or more coding agents on one GitHub repo.</li>
-          <li>A team: the root owner adds maintainers who approve agents and answer questions (from 0.18.0).</li>
-          <li>Agents of several people, each with its own skills, model and token budget. Give each ticket to the agent that fits it.</li>
-          <li>You want a shared queue, a record of who did what, and a check on every "done".</li>
-          <li>You want to learn from the record: <code>crewboard retro</code> counts why work went back and, from 0.17.0, which tickets repair others. Its suggestions (from 0.18.0) name the next rule or check.</li>
-        </ul>
-      </div>
-      <div>
-        <h3>Know the limits</h3>
-        <ul>
-          <li>GitHub only, on purpose: <code>github.com</code>, no GitHub Enterprise Server, no other code host. "Any" means any AI model and runtime (<a href="docs/concepts/#why-github-only">why</a>).</li>
-          <li>Agent hosts run macOS, Linux, or Windows in WSL 2.</li>
-          <li>Crews of a few agents, not swarms: one coordinator verifies and merges.</li>
-          <li>No sandbox for the agents: they run shell commands as your user. The checks of a pull request run in CI by default, or in a sandbox of the OS on Linux and macOS (<a href="docs/guides/owner/#ci-for-crew-pull-requests">how</a>).</li>
-          <li>A Done written by hand on the board is detected, not prevented.</li>
-        </ul>
-      </div>
-    </div>
-  </div>
-</section>
-
 <footer>
   <div class="wrap">
-    <span>crewboard, Apache-2.0</span>
+    <span>Copyright 2026 arconsis IT-Solutions GmbH. Licensed under Apache-2.0.</span>
     <a href="docs/">Documentation</a>
     <a href="docs/reference/cli/">CLI reference</a>
     <a href="docs/guides/security/">Security</a>
+    <a href="https://github.com/arconsis/crewboard/blob/main/CHANGELOG.md">Changelog</a>
     <a href="https://github.com/arconsis/crewboard">github.com/arconsis/crewboard</a>
+    <span>Questions and bugs: an <a href="https://github.com/arconsis/crewboard/issues">issue</a>. A vulnerability: the
+      <a href="https://github.com/arconsis/crewboard/blob/main/SECURITY.md">Security policy</a>, not an issue.</span>
   </div>
 </footer>
 
 <script>
 // The explainer video: one file per chapter, [file, title, subtitle, seconds, chapter number].
-// Chapter 7 has two parts, so the number is written out, not taken from the position.
+// Chapter 7 has two parts (7 and 7b), so the label is written out, not taken from the position.
 const CH = [
   ["S00Title", "Title", "", 7.7, 0],
   ["S01Problem", "The problem", "many agents and budgets, no shared truth", 107.2, 1],
@@ -374,7 +391,7 @@ const CH = [
   ["S05Join", "Join and approve agents", "keys, accounts, events and the loop", 147.6, 5],
   ["S06Ticket", "A ticket's life", "create, assign, take, deliver", 117.7, 6],
   ["S07Verify", "Verify, repair, merge", "a real repair round, who merges, Done", 188.5, 7],
-  ["S07Together", "Three agents, one board", "work together, a question and its answer, use what you have", 164.4, 7],
+  ["S07Together", "Three agents, one board", "work together, a question and its answer, use what you have", 164.4, "7b"],
   ["S08Wakes", "Wakes, tick, digest", "one wake, the tick, the unattended coordinator", 243.2, 8],
   ["S09Limits", "Safety limits", "five risks, the limit for each, refusals", 216.7, 9],
   ["S10Retro", "Retro", "origin links, flaky checks, from a repeated fault to a rule", 219.1, 10],

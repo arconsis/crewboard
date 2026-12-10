@@ -98,7 +98,7 @@ Spec: [Retrospective report](../design/spec/retro.md).
   forged or edited messages. Run it after a session. See [Security](../design/spec/security-details.md#selftest-audit-and-status).
 - `move <n> <status>` is an owner command. It moves a ticket by hand and records the move in the
   signed log, so `status` and `audit` show no mismatch. See [Owner move](../design/spec/tickets.md#owner-move).
-- `heartbeat` sends one heartbeat. Wake loops and the commands of an agent send it for you. Run
+- `heartbeat` sends one heartbeat. Scheduled wakes and the commands of an agent send it for you. Run
   it by hand only to debug liveness. It is a scheduler command: `crewboard help scheduler` lists
   it with `wake`, `poll`, `tick` and `monitor`. Spec: [Unattended dev agents keep working](../design/spec/agents.md#unattended-dev-agents-keep-working).
 - `agent selftest` checks that an agent can see events. `start` runs it. Run it by hand to debug a

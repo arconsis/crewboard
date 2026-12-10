@@ -33,6 +33,8 @@ In scope:
 - the library crates (`crates/`)
 - the skill (`skill/`)
 - the scripts in `scripts/`
+- the install script `install.sh`
+- the release workflow (`.github/workflows/release.yml`) and the build workflow that it calls
 
 Out of scope: GitHub itself, and a host or token that the attacker already controls.
 

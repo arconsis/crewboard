@@ -20,7 +20,7 @@ The command writes two files and enables the unit:
 - the wrapper `<agent-dir>/crewboard-<initiative>-<agent-dir>-wake.sh` It holds the absolute
   path of `claude` and of `crewboard`, and the `PATH` of the shell that ran `wake install` (an npm
   or nvm install is not on the `PATH` of a scheduler);
-- the scheduler unit with the same name (a LaunchAgent plist, a systemd service and timer, or
+- the wake unit with the same name (a LaunchAgent plist, a systemd service and timer, or
   one crontab line).
 
 It prints the log path and, if one more step is needed (on Linux `loginctl enable-linger
@@ -75,8 +75,17 @@ Tested on macOS (Darwin, Claude Code 2.1.302), 2026-10-17 and 2026-10-18:
   `src/wake/cmd_tests/`, `tests/component/fake_wake.rs` and `tests/component/wake_install.rs`. No
   case installs a real unit.
 
-Not tested: a real systemd or cron job on Linux, a full wake with a real board, and
-`--permission-mode bypassPermissions`.
+Two runs with a real board, each on a trial board (one person, one machine, one GitHub account):
+
+- 2026-10-25, on one Mac, with a build older than 0.6: a wake unit polled the board every 60
+  seconds and started `claude -p` for the dev agent. The agent took the ticket, opened the pull
+  request and ran `done` ([Example session](../../example-session.md)).
+- 2026-10-27: the measured run of the [Quick try](../../quick-try.md), whose dev agent runs from
+  `agent add --install-wake --every 60s`. That page does not name the OS or the scheduler of the
+  run.
+
+Not tested: a real systemd or cron job on Linux, a scheduled wake on a crew board (agents with
+their own accounts) with the current release, and `--permission-mode bypassPermissions`.
 
 ## What one wake does
 
@@ -170,7 +179,7 @@ ticket keeps them but waits for the normal `--work-backoff` before the next wake
 wake at once), and its message to the coordinator adds "hit the time budget twice in a row: split
 the ticket or raise --max-wake". The count is `<state dir>/budget-streak`; a wake that ends by
 itself removes it. A TERM to the wrapper stops the wake group and releases the host locks too.
-`crewboard wake install|uninstall|status` manages the scheduler unit.
+`crewboard wake install|uninstall|status` manages the wake unit.
 
 Notes on the options:
 

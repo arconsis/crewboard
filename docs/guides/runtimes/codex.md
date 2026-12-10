@@ -6,7 +6,7 @@ to do. A quiet board costs zero tokens. The Claude Code version is
 [unattended-claude.md](unattended-claude.md). Read its parts "What one wake does" and "Before the
 install" too: this guide does not repeat them.
 
-`crewboard wake` runs the wake, and `crewboard wake install` installs the scheduler unit. The wake
+`crewboard wake` runs the wake, and `crewboard wake install` installs the wake unit. The wake
 gives the wake command the other keys of the env file (for example a model API key).
 
 ## The short path

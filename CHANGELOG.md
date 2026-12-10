@@ -37,6 +37,8 @@ This file lists the changes of crewboard, one section for each release.
   `crewboard: GitHub secondary rate limit (HTTP 403): waiting 61 s, wait 1 of 3`. A call
   waits at most 3 times and at most 61 s each time, as before. The error after that names the
   limit: `rate limited; retry after 60 s (secondary rate limit)`.
+- Tests: the live suite runs `crewboard registry-move` against GitHub, on a registry issue that
+  the test makes for itself (`it_registry_move_makes_a_chain_that_readers_and_writers_follow`).
 
 ## v0.25.0 (2026-12-09)
 
