@@ -92,6 +92,8 @@ mod fake_maintainers;
 mod fake_merge_first;
 #[path = "component/fake_merged_without_verify.rs"]
 mod fake_merged_without_verify;
+#[path = "component/fake_min_version.rs"]
+mod fake_min_version;
 #[path = "component/fake_mine.rs"]
 mod fake_mine;
 #[path = "component/fake_mine_digest.rs"]

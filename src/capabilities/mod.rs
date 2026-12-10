@@ -26,7 +26,9 @@ pub(crate) mod facts;
 pub const MAX_TAG_LEN: usize = 32;
 pub const MAX_DECLARED_TAGS: usize = 24;
 /// Prefixes of the tokens that crewboard detects. `tier:` is not here: it is declared.
-pub const FACT_KEYS: &[&str] = &["arch", "os", "cpu", "ram", "tool", "toolchain"];
+pub const FACT_KEYS: &[&str] = &["arch", "os", "cpu", "ram", "tool", "toolchain", VERSION_KEY];
+/// The fact `crewboard:<version>`: the binary that ran the last `join` or `start` of the agent.
+pub const VERSION_KEY: &str = "crewboard";
 pub const CUT_KEY: &str = "tools-cut";
 const TIER_KEY: &str = "tier";
 
@@ -127,6 +129,14 @@ impl Caps {
         self.facts = tokens;
         self.tools_cut = 0;
         self
+    }
+
+    /// The version of crewboard that ran the last `join` or `start` of the agent; `None` for an
+    /// agent of a build that does not write the fact.
+    pub fn crewboard_version(&self) -> Option<&str> {
+        self.facts
+            .iter()
+            .find_map(|t| t.strip_prefix(VERSION_KEY)?.strip_prefix(':'))
     }
 
     fn fact_of(&self, key: &str) -> Vec<&String> {

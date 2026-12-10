@@ -1058,6 +1058,17 @@ fn judge_toolchain(
     }
 }
 
+/// The version line of `doctor --setup`: this binary against `min_version` of the agent's copy
+/// of the board config (spec/board#minimum-version).
+fn judge_version(cfg: &crate::config::BoardConfig) -> CheckVerdict {
+    let v = crate::config::version::BINARY;
+    match (cfg.too_old(), &cfg.min_version) {
+        (Some(what), _) => fail(what, crate::config::version::TOO_OLD_FIX),
+        (None, Some(min)) => CheckVerdict::Ok(format!("{v} (the board needs {min} or newer)")),
+        (None, None) => CheckVerdict::Ok(format!("{v} (the board sets no min_version)")),
+    }
+}
+
 /// The agent config of the setup check. Without one the checks that need it are skipped.
 fn load_setup_agent(
     g: &Global,
@@ -1485,6 +1496,7 @@ pub fn setup(g: &Global, work_dir: &Path, extra: &ExtraChecks) -> (String, CbRes
         return rep.finish();
     };
     let cfg = &agent.board;
+    rep.push("crewboard version", judge_version(cfg));
     for (check, v) in judge_agent_env(&cd.0) {
         rep.push(check, v);
     }

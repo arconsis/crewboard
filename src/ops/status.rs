@@ -2,7 +2,7 @@
 //! state and heartbeat age, items that are known by id but missing from the item listing, foreign
 //! comment count, rate limit.
 
-use super::agent_row::{AgentRow, caps_of_row, declared_tags, tier_of};
+use super::agent_row::{AgentRow, caps_of_row, declared_tags, tier_of, version_of};
 use super::review_wait::ReviewWait;
 use super::{AgentCtx, Backend, Ctx, Global, load_world, resolve_board_config};
 use crate::backend::identity::Identity;
@@ -645,6 +645,7 @@ fn agents_json(rows: &[AgentRow]) -> Vec<Value> {
                    "liveness": r.liveness, "in_progress": r.busy,
                    "runtime": r.runtime, "host": r.host, "item_id": r.item_id, "login": r.login,
                    "tags": declared_tags(r), "tier": tier_of(r), "capabilities": r.capabilities,
+                   "crewboard_version": version_of(r),
                    "toolchain_unreachable": toolchain_unreachable(r)})
         })
         .collect()
@@ -726,6 +727,8 @@ fn render_json(snap: &Snapshot, ex: &Extras, queue: bool) -> String {
         "trust_problems": world.trust.problems,
         "registry_notes": world.reg.notes,
         "registry": registry_json(&snap.ctx.cfg),
+        "crewboard_version": crate::config::version::BINARY,
+        "min_version": ctx.cfg.min_version,
         "maintainers": maintainers_json(&snap.ctx.cfg.maintainers()),
         "rate_limit": {"core": {"remaining": ex.core.remaining, "limit": ex.core.limit},
                        "graphql": {"remaining": ex.gql.remaining, "limit": ex.gql.limit}},
@@ -800,7 +803,7 @@ fn agents_text(snap: &Snapshot, s: &mut String) {
     let interval = snap.ctx.hb_interval;
     for r in &snap.rows {
         s.push_str(&format!(
-            "  {:<22} {:<9} role={:<11} state={:<9} {}liveness={:<6} heartbeat={}{}  tags={}  login={}\n",
+            "  {:<22} {:<9} role={:<11} state={:<9} {}liveness={:<6} heartbeat={}{}  crewboard={}  tags={}  login={}\n",
             r.name,
             trust_word(r),
             r.role.as_deref().unwrap_or("-"),
@@ -811,6 +814,7 @@ fn agents_text(snap: &Snapshot, s: &mut String) {
             r.heartbeat_age
                 .map(|a| format!(" ({a}s ago)"))
                 .unwrap_or_default(),
+            version_of(r).as_deref().unwrap_or("?"),
             tags_text(r),
             r.login.as_deref().unwrap_or("-")
         ));
@@ -1184,6 +1188,17 @@ mod tests {
             ..row(None)
         };
         assert_eq!(trust_word(&untrusted), "UNTRUSTED");
+    }
+
+    #[test]
+    fn the_version_of_an_agent_is_the_crewboard_fact_of_its_last_start() {
+        let r = row(Some("arch:arm64 os:macos-15 crewboard:0.26.0 tool:git"));
+        assert_eq!(version_of(&r).as_deref(), Some("0.26.0"));
+        // the fact is no tag
+        assert!(declared_tags(&r).is_empty());
+        // control: an agent of a build without the fact, and one without the field
+        assert_eq!(version_of(&row(Some("arch:arm64 tool:crewboard"))), None);
+        assert_eq!(version_of(&row(None)), None);
     }
 
     #[test]

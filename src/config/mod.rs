@@ -19,6 +19,7 @@ mod init_merge;
 mod keys;
 mod maintainers;
 mod registry_chain;
+pub mod version;
 
 pub use agent::{AgentConfig, HEADLESS_KEY, LOOP_KEYS, LoopConfig, WakeConfig};
 pub use board::{

@@ -86,6 +86,11 @@ pub struct BoardConfig {
     /// the list that blocks `start`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub detect_tools: Vec<String>,
+    /// The lowest release of crewboard that acts as an agent on this board, as `X.Y.Z`
+    /// (spec/board#minimum-version). An older binary refuses every agent command (rule
+    /// `version-too-old`); an owner command prints a warning and goes on. Absent: no minimum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_version: Option<String>,
     /// The optional `[stale]` table: after how long `status` and `poll` call work stale
     /// (spec/events#stale-work). Last in the struct, because TOML writes a table after the plain
     /// keys.
@@ -365,6 +370,13 @@ impl BoardConfig {
                 )));
             }
         }
+        if let Some(v) = &self.min_version
+            && !super::version::is_release(v)
+        {
+            return Err(CbError::config(format!(
+                "{INITIATIVE_FILE}: min_version {v:?} is not a release of crewboard: use X.Y.Z, for example \"0.25.0\""
+            )));
+        }
         if let Some(st) = &self.stale {
             for (k, v) in [
                 ("no_push", &st.no_push),
@@ -529,6 +541,26 @@ impl BoardConfig {
         }
     }
 
+    /// What is wrong when this binary is older than `min_version`, without the fix
+    /// ([`super::version::TOO_OLD_FIX`]); `None` when it meets the minimum or the board has none.
+    pub fn too_old(&self) -> Option<String> {
+        super::version::too_old(super::version::BINARY, self.min_version.as_deref())
+    }
+
+    /// The refusal `version-too-old` of an agent command of a binary below `min_version`.
+    pub fn require_version(&self) -> CbResult<()> {
+        match self.too_old() {
+            Some(what) => Err(CbError::refused(
+                crate::base::ids::VERSION_TOO_OLD,
+                format!(
+                    "{what}, so it does not act as an agent on this board. Fix: {}",
+                    super::version::TOO_OLD_FIX
+                ),
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// The warning of `doctor`, `status` and `start` for a registry issue that is near the
     /// comment limit of GitHub; `None` below the warning count or before a registry read.
     pub fn registry_warning(&self) -> Option<String> {
@@ -650,6 +682,47 @@ repos = ["example-org/app", "example-org/other"]
 owner_login = "owner-login"
 registry_issue = 2
 "#;
+
+    #[test]
+    fn min_version_is_optional_a_release_number_and_refuses_an_older_binary() {
+        let none = BoardConfig::parse(GOOD).unwrap();
+        assert_eq!(none.min_version, None);
+        assert!(!none.to_toml().contains("min_version"));
+        assert!(none.too_old().is_none() && none.require_version().is_ok());
+        // a minimum that this binary meets
+        let met = BoardConfig::parse(&format!("{GOOD}min_version = \"0.0.1\"\n")).unwrap();
+        assert_eq!(met.min_version.as_deref(), Some("0.0.1"));
+        assert_eq!(BoardConfig::parse(&met.to_toml()).unwrap(), met);
+        assert!(met.too_old().is_none() && met.require_version().is_ok());
+        // a minimum above this binary: the refusal names both versions and the fix
+        let above = BoardConfig::parse(&format!("{GOOD}min_version = \"999.0.0\"\n")).unwrap();
+        let CbError::Refused(r) = above.require_version().unwrap_err() else {
+            panic!("a refusal");
+        };
+        assert_eq!(r.rule, "version-too-old");
+        let text = r.to_string();
+        for part in [
+            super::super::version::BINARY,
+            "999.0.0",
+            "min_version",
+            "crewboard update",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        // a value that is no release number is a config error that names the key
+        for bad in ["latest", "v1.0.0", "1.0", "1.0.0-dev", ""] {
+            let e = BoardConfig::parse(&format!("{GOOD}min_version = \"{bad}\"\n")).unwrap_err();
+            assert!(matches!(e, CbError::Config(_)), "{bad}: {e}");
+            assert!(
+                e.to_string().contains("min_version") && e.to_string().contains("X.Y.Z"),
+                "{e}"
+            );
+        }
+        assert!(BoardConfig::parse(&format!("{GOOD}min_version = 1\n")).is_err());
+        // not an identity key: `start` applies a change of it
+        assert_eq!(none.changed_keys(&above), ["min_version"]);
+        assert!(none.identity_changes(&above).is_empty());
+    }
 
     #[test]
     fn former_names_apply_to_the_main_repo_only_and_are_not_a_key_of_the_file() {

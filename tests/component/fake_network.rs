@@ -36,6 +36,7 @@ fn agent_dir(root: &Path) {
         required_tools: vec![],
         smoke_cmd: None,
         detect_tools: vec![],
+        min_version: None,
         stale: None,
         late: None,
         former_repos: vec![],

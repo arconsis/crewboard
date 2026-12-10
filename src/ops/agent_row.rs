@@ -35,6 +35,11 @@ pub fn declared_tags(r: &AgentRow) -> Vec<String> {
     caps_of_row(r).declared.into_iter().collect()
 }
 
+/// The version of crewboard of the last `join` or `start` of the agent, if its build wrote it.
+pub fn version_of(r: &AgentRow) -> Option<String> {
+    caps_of_row(r).crewboard_version().map(str::to_string)
+}
+
 pub fn tier_of(r: &AgentRow) -> Option<String> {
     caps_of_row(r).tier
 }

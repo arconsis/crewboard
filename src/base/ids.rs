@@ -534,6 +534,8 @@ catalog! {
     "Setup, install and update" {
         SETUP_INCOMPLETE = "setup-incomplete" :
             "A setup check of `doctor --setup` failed.";
+        VERSION_TOO_OLD = "version-too-old" :
+            "This crewboard is older than `min_version` of the board config, so it does not act as an agent on the board. Run `crewboard update` on the host.";
         REPO_EMPTY_NO_PR = "repo-empty-no-pr" :
             "The repo has no commit, so no pull request can be opened.";
         REPORT_STATUS_COORDINATOR_ONLY = "report-status-coordinator-only" :

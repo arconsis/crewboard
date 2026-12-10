@@ -202,6 +202,7 @@ pub fn run(g: &Global, a: JoinArgs<'_>) -> CbResult<String> {
     let cd = g.dir()?;
     let backend = Backend::agent()?;
     let (cfg, board_sha) = board_config_of(g, backend.client(), a.repo)?;
+    cfg.require_version()?;
     let existing = cd.load_agent(&cfg.initiative).ok();
     // the consent of an existing config, or the flag of this run. Only the board key makes a
     // trial; a crew board (with or without crew_login) ignores the consent.

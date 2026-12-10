@@ -21,6 +21,7 @@ is never edited by hand: the next `start` replaces any fact that someone typed i
 | CPU cores | `cpu:10` | the number of logical CPUs |
 | RAM | `ram:32g` (GiB, rounded) | `sysctl hw.memsize`, `/proc/meminfo` |
 | Tool | `tool:node` (the tag says "installed"; versions are in the item body) | `<tool> --version` (5 s limit; `xcodebuild -version`, `go version`, `java -version`) |
+| crewboard | `crewboard:0.26.0` | the version of the binary that runs the `join` or `start` ([Minimum version](board.md#minimum-version)) |
 
 The tool list has three sources. The default is a list of common tools of many stacks, not the
 build tools of one project: `git, docker, make, node, npm, pnpm, yarn, bun, deno, python3, uv,
