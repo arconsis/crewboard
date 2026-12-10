@@ -157,12 +157,7 @@ impl Flow<'_, '_> {
             use std::os::unix::process::CommandExt;
             c.process_group(0);
         }
-        let open = || {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.s.paths.log)
-        };
+        let open = || super::state::open_log(&self.s.paths.log);
         match (open(), open()) {
             (Ok(o), Ok(e)) => {
                 c.stdout(o).stderr(e);

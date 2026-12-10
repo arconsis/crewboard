@@ -97,11 +97,7 @@ fn log_line(input: &Input, clock: &dyn Clock, msg: &str) {
         return;
     };
     let line = format!("{} wake-events-hook: {msg}\n", format_ts(clock.now()));
-    let r = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .and_then(|mut f| f.write_all(line.as_bytes()));
+    let r = super::state::open_log(path).and_then(|mut f| f.write_all(line.as_bytes()));
     if let Err(e) = r {
         // the hook has no other place to say it; Claude Code shows standard error of exit 0
         // only in its debug output

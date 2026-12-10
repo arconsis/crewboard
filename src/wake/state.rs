@@ -9,7 +9,8 @@
 //! net-backoff    "<failed runs> <epoch until which runs are skipped>"
 //! wake-fail      "<failed wakes in a row> <epoch before which no wake command starts>"
 //! stopped        "<ts> <call>: <reason>"; its presence stops all wakes (tried again each hour)
-//! wake.log       the log; wake.log.quiet counts the silent polls
+//! wake.log       the log (mode 0600); wake.log.1 is the log before the last rotation;
+//!                wake.log.quiet counts the silent polls
 //! last-tick      the output of the last `tick`
 //! coordinator-wakes  "<UTC day> <model wakes> <epoch of the last start> <list hash> <mode> <runtime>"
 //! judgment.txt   the judgment list for the model of the unattended coordinator
@@ -214,6 +215,67 @@ pub fn read_coord_wakes(p: &Path) -> Option<super::policy::CoordWakes> {
     super::policy::CoordWakes::parse(&read_text(p)?)
 }
 
+/// A log over this size is rotated at the start of a run: 10 MB.
+pub const LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Make the state dir, for the user only (mode 0700 on Unix). The dir holds the log with the
+/// output of the model, the events and the judgment list. A dir that exists with access for
+/// the group or for others is tightened; a dir of another user stays as it is (the change fails,
+/// and the next write shows the error). A missing dir shows as an error at the next write.
+pub fn private_dir(dir: &Path) {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir).ok(); // a missing dir shows as an error at the next write
+    tighten(dir, 0o700);
+}
+
+/// Take the access of the group and of others from `path`, when it has some. Best effort.
+#[cfg(unix)]
+fn tighten(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(m) = std::fs::metadata(path)
+        && m.permissions().mode() & 0o077 != 0
+    {
+        // a path of another user cannot be changed: it stays, and the write goes on
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).ok();
+    }
+}
+
+#[cfg(not(unix))]
+fn tighten(_path: &Path, _mode: u32) {}
+
+/// The name of the rotated log: `<log>.1`.
+pub fn rotated_log(log: &Path) -> PathBuf {
+    let mut name = log.as_os_str().to_os_string();
+    name.push(".1");
+    PathBuf::from(name)
+}
+
+/// Rotate a log that is over `max` bytes: it becomes `<log>.1` (an older `<log>.1` is replaced),
+/// and the next write starts a new file. Called once at the start of a run. A wake command that
+/// still holds the old file open goes on writing to `<log>.1`. Returns true after a rotation.
+pub fn rotate_log(log: &Path, max: u64) -> bool {
+    match std::fs::metadata(log) {
+        Ok(m) if m.is_file() && m.len() > max => std::fs::rename(log, rotated_log(log)).is_ok(),
+        _ => false,
+    }
+}
+
+/// Open the log to append, for the user only: a new file gets mode 0600 (Unix), and a file that
+/// exists with access for the group or for others is tightened. Every writer of the log opens it
+/// here: the run, the wake command (its standard output and standard error) and the events hook.
+pub fn open_log(log: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let f = o.open(log)?;
+    tighten(log, 0o600);
+    Ok(f)
+}
+
 /// The log of a run: `<UTC ts> poll-and-wake: <text>`. `say` also writes the line to standard
 /// error, `line` only to the file. A log that cannot be written is ignored.
 pub struct Log<'a> {
@@ -250,11 +312,7 @@ impl<'a> Log<'a> {
     }
 
     fn append(&self, line: &str) {
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-        {
+        if let Ok(mut f) = open_log(&self.path) {
             best_effort_output(f.write_all(line.as_bytes()));
         }
     }
@@ -265,6 +323,68 @@ mod tests {
     use super::*;
     use crate::clock::FakeClock;
     use std::rc::Rc;
+
+    #[cfg(unix)]
+    fn mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_state_dir_and_the_log_are_for_the_user_only_also_when_they_exist() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        // new: the dir (with its parents) and the log
+        let dir = d.path().join("agents").join("demo-dev");
+        private_dir(&dir);
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&d.path().join("agents")), 0o700);
+        let log = dir.join("wake.log");
+        open_log(&log).unwrap().write_all(b"one\n").unwrap();
+        assert_eq!(mode(&log), 0o600);
+        // open ones of an older release are tightened at the next open, and the text stays
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644)).unwrap();
+        private_dir(&dir);
+        open_log(&log).unwrap().write_all(b"two\n").unwrap();
+        assert_eq!((mode(&dir), mode(&log)), (0o700, 0o600));
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "one\ntwo\n");
+        // every writer of the log opens it this way: the lines of a run too
+        let clock = FakeClock::at(1_700_000_000);
+        let other = dir.join("other.log");
+        Log::with_err(other.clone(), &clock, Box::new(Vec::new())).line("x");
+        assert_eq!(mode(&other), 0o600);
+    }
+
+    #[test]
+    fn a_log_over_the_limit_becomes_the_one_old_file_and_a_small_one_stays() {
+        let d = tempfile::tempdir().unwrap();
+        let log = d.path().join("wake.log");
+        let old = rotated_log(&log);
+        assert_eq!(old, d.path().join("wake.log.1"));
+        // no log, and a log at the limit: nothing moves
+        assert!(!rotate_log(&log, 4));
+        std::fs::write(&log, "1234").unwrap();
+        assert!(!rotate_log(&log, 4));
+        assert!(!old.exists());
+        // over the limit: it becomes wake.log.1, and the next write starts a new log
+        std::fs::write(&log, "12345").unwrap();
+        assert!(rotate_log(&log, 4));
+        assert!(!log.exists());
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "12345");
+        open_log(&log).unwrap().write_all(b"new").unwrap();
+        // the next rotation replaces the old file: one old file, never more
+        std::fs::write(&log, "abcdef").unwrap();
+        assert!(rotate_log(&log, 4));
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "abcdef");
+        let names: Vec<_> = std::fs::read_dir(d.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("wake.log.1")]);
+        assert_eq!(LOG_MAX_BYTES, 10 * 1024 * 1024);
+    }
 
     #[test]
     fn s2_the_state_dir_follows_the_agent() {
