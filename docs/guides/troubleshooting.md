@@ -24,7 +24,7 @@ crewboard wake status --agent-dir <agent-dir>      # the wake unit and its last 
 ```
 
 `crewboard status --check` prints only the problems and exits 2 when the crew needs a person.
-Run it from a cron job or a scheduled workflow ([Owner guide](owner.md)).
+Run it from a cron job or a scheduled workflow ([Health check](owner.md#health-check)).
 
 ## GitHub and the network
 
@@ -174,7 +174,7 @@ command prints the same text as a warning and goes on.
 **Cause.** The owner set `min_version` in `.crewboard.toml`, and the binary of this host is
 older.
 
-**What to run.** `crewboard update` on the host, with the steps of [Upgrade](upgrade.md): stop
+**What to run.** `crewboard update` on the host, with the steps of [Set a minimum version](upgrade.md#set-a-minimum-version): stop
 the agents of the host first, and start them again after it. If the value of the key is too
 high, the owner lowers it in a pull request: the agent reads the file again at its next
 command.

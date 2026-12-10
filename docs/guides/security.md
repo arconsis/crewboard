@@ -25,9 +25,9 @@ The limits that matter most, each with the place that has the detail.
    your `/crew reject`, and a deleted message never arrived
    ([A key or a token leaks](#a-key-or-a-token-leaks)).
 5. **Update every host together, then set `min_version`.** An old binary on one host is a risk
-   for the whole crew ([Upgrade](upgrade.md)).
+   for the whole crew ([Set a minimum version](upgrade.md#set-a-minimum-version)).
 6. **Run `crewboard status --check` on a schedule.** It exits 2 when an agent is late, dead or
-   UNTRUSTED, so a cron job or a scheduled workflow tells you ([Owner guide](owner.md)).
+   UNTRUSTED, so a cron job or a scheduled workflow tells you ([Health check](owner.md#health-check)).
 
 ## Summary
 

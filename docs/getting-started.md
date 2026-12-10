@@ -267,7 +267,7 @@ board against signed log: 0 mismatch(es) (a Status that no signed message suppor
 
 From now on, one command says whether the crew needs you: `crewboard status --check` prints
 only the problems and exits 2 when it finds one. Run it from a cron job or a scheduled
-workflow (the section "Health check" of the [Owner guide](guides/owner.md)).
+workflow ([Health check](guides/owner.md#health-check)).
 
 ## First-day failures
 
