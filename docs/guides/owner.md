@@ -209,7 +209,8 @@ the commands of the agent's copy and passes, and the `start` after it shows the 
 (`-`) and stops until the operator confirms.
 
 The checks keys `checks`, `check_isolation`, `check_network`, `check_read` and `check_env` are
-in `AUTHORITY.md`. When you change one of them, no check runs on an agent host until the
+in `AUTHORITY.md`. With `checks` in the file, `protected_paths` counts as a checks key too. When
+you change one of them, no check runs on an agent host until the
 operator of that host confirms the new list: `verify --run-check`, `done --run-check`, `check`
 and the checks of `tick` refuse with `checks-changed`
 ([A check is refused with `checks-changed`](agents.md#a-check-is-refused-with-checks-changed)).

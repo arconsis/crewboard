@@ -1082,7 +1082,7 @@ fn toolchain_standing(cd: &ConfigDir, cfg: &crate::config::BoardConfig) -> Optio
                 "a changed command list of {} waits for the operator of this host: `start` is refused (toolchain-changed), no command of the list runs, and the scheduled wakes of this agent stop",
                 crate::config::INITIATIVE_FILE
             ),
-            "a person runs `crewboard start` as the agent: the refusal prints both lists and the confirm command (`crewboard agent trust-toolchain ... --list <id>`). If the new list is not right, the owner corrects the file, and the person then runs `crewboard start` again: it passes and the wakes go on. A scheduled agent does not come back by itself",
+            "a person runs `crewboard start` as the agent: the refusal prints both lists and the confirm command (`crewboard agent trust-toolchain ... --list <id>`), which the person runs in a terminal on this host. If the new list is not right, the owner corrects the file, and the person then runs `crewboard start` again: it passes and the wakes go on. A scheduled agent does not come back by itself",
         )),
         Standing::NotConfirmed => Some(fail(
             "the local copy of the board config has a command that the operator of this host did not confirm; no tool ran",
@@ -1101,17 +1101,25 @@ fn checks_standing(
 ) -> Option<CheckVerdict> {
     use super::checks_gate::{Standing, standing};
     let dir = crate::base::shell::quote_if_needed(&cd.0.display().to_string());
+    let show = format!(
+        "a person runs `crewboard agent trust-checks --agent-dir {dir} --initiative {initiative}` in a terminal on this host: it prints both lists and the confirm command (`... --list <id>`), also in the config dir of a headless coordinator. If the new list is not right, the owner corrects the file: the next run of a check then passes"
+    );
     match standing(cd, initiative, a) {
-        Standing::Clear => None,
-        Standing::Waiting => Some(fail(
+        Ok(Standing::Clear) => None,
+        Ok(Standing::Waiting) => Some(fail(
             "a changed checks list of AUTHORITY.md waits for the operator of this host: each run of a check is refused (checks-changed), and no check runs. The other work of the agent goes on",
+            show,
+        )),
+        Ok(Standing::NotConfirmed) => Some(fail(
+            "the checks list of AUTHORITY.md on the default branch is not the list that the operator of this host confirmed: the next run of a check is refused (checks-changed), and no check runs",
             format!(
-                "a person runs `crewboard agent trust-checks --agent-dir {dir} --initiative {initiative}`: it prints both lists and the confirm command (`... --list <id>`). If the new list is not right, the owner corrects the file: the next run of a check then passes"
+                "a person runs `crewboard --config-dir {dir} check` in a checkout of the repo: the refusal prints both lists and the confirm command, which needs a terminal. If the new list is not right, the owner corrects the file"
             ),
         )),
-        Standing::NotConfirmed => Some(fail(
-            "the checks list of AUTHORITY.md on the default branch is not the list that the operator of this host confirmed: the next run of a check is refused (checks-changed), and no check runs",
-            "a person runs `crewboard check` as the agent in a checkout of the repo: the refusal prints both lists and the confirm command. If the new list is not right, the owner corrects the file",
+        // the text of the error names the file and the fix
+        Err(e) => Some(fail(
+            e.to_string(),
+            "repair or remove the file as the text says, then run `crewboard start` as the agent",
         )),
     }
 }

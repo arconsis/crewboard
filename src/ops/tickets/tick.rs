@@ -1324,6 +1324,19 @@ fn merge_step(
     }
 }
 
+/// The line for a ticket whose checks did not run because the checks list of AUTHORITY.md waits
+/// for the operator. Nobody reads two lists here: one line, and the tick goes on with its other
+/// tickets. `doctor --setup` names the fault, and the guide has the steps.
+fn checks_wait(key: &str) -> String {
+    left(
+        key,
+        &format!(
+            "no check ran [rule={}]: a changed checks list of AUTHORITY.md waits for the operator of this host (docs/guides/agents.md#a-check-is-refused-with-checks-changed)",
+            ids::CHECKS_CHANGED
+        ),
+    )
+}
+
 /// One Review ticket whose Gate is a list of checks (`checks: a, b`): the tool runs them on a
 /// clean checkout of the head of the `done` and writes the verify. A check that fails is a fact,
 /// not a judgment: the tick records a failed verify with the check, its exit code and the log,
@@ -1366,6 +1379,17 @@ fn one_checks(
             "the Gate names checks, and this tick has no checkout to run them in (`tick --work-dir <git checkout>`)",
         ));
     };
+    // The checks list of AUTHORITY.md must be the one that the operator of this host confirmed
+    // (spec/agents#confirmed-checks-list). The gate comes before the memo: a list that waits, or
+    // a record that cannot be read, leaves no memo and counts no run.
+    let auth = crate::ctx::load_authority(&ac.ctx)?;
+    match crate::ops::checks_gate::gate(&ac.ctx.cd, &ac.ctx.cfg.initiative, &auth) {
+        Ok(()) => {}
+        Err(CbError::Refused(r)) if r.rule == ids::CHECKS_CHANGED => {
+            return Ok(checks_wait(key));
+        }
+        Err(e) => return Err(e),
+    }
     // Once per `done`, and a few times per ticket: a `done` costs the dev one line, and a run
     // costs this host minutes. The memo is written before the run, so a failure after it (the
     // post, the network) does not start the checks again.
@@ -1415,15 +1439,7 @@ fn one_checks(
                 ac.save_cache_required(&mut cache)?;
             }
             if r.rule == ids::CHECKS_CHANGED {
-                // nobody reads two lists here: one line, and the tick goes on with its other
-                // tickets. `doctor --setup` names the fault, and the guide has the steps
-                return Ok(left(
-                    key,
-                    &format!(
-                        "no check ran [rule={}]: a changed checks list of AUTHORITY.md waits for the operator of this host (docs/guides/agents.md#a-check-is-refused-with-checks-changed)",
-                        ids::CHECKS_CHANGED
-                    ),
-                ));
+                return Ok(checks_wait(key));
             }
             Ok(left(key, &format!("verify refused: {r}")))
         }

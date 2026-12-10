@@ -65,7 +65,8 @@ pub(super) fn verdict(c: &Command) -> ScopeVerdict {
             ..
         }) => Deny(headless::DENY_OWNER),
         // `check` runs the commands of AUTHORITY.md on the default branch as `tick` runs them
-        // (no check whose command line names a file that a PR can change), and writes nothing
+        // (no check whose command line names a file that a PR can change). It writes nothing to
+        // the board; on the host it writes the logs and the checks record of the agent dir
         Command::Host(HostCmd::Check { .. }) => Allow,
         // local work: `exec` and `env` set up a shell, `with-env` runs a command that its own
         // guard judges
@@ -81,10 +82,12 @@ pub(super) fn verdict(c: &Command) -> ScopeVerdict {
             action: AgentAction::Token { .. },
         }) => Deny(headless::DENY_OWNER),
         // `agent trust-toolchain` and `agent trust-checks` confirm commands that run on this
-        // host: the operator, a person, never a model
+        // host: the operator, a person, never a model. The commands judge that themselves, in
+        // every config dir: no wake, and a terminal on standard input. The host of a headless
+        // coordinator needs the confirm too, so the headless scope does not refuse them
         Command::Host(HostCmd::Agent {
             action: AgentAction::TrustToolchain { .. } | AgentAction::TrustChecks { .. },
-        }) => Deny(headless::DENY_OWNER),
+        }) => Allow,
         // `agent selftest` proves that the agent sees events
         Command::Host(HostCmd::Agent {
             action: AgentAction::Selftest { .. },
@@ -387,7 +390,7 @@ mod tests {
         (&["hook", "post-tool-use", "--every", "0"], A),
         // the gate runs a command of the repo and writes no board field
         (&["repeat", "--times", "1", "--", "true"], A),
-        // it runs commands of AUTHORITY.md, as `tick` does, and writes nothing
+        // it runs commands of AUTHORITY.md, as `tick` does, and writes nothing to the board
         (&["check", "fmt"], A),
         (&["check", "fmt", "--must-fail-at", "abc"], A),
         // the command lines of a local file: owner work

@@ -92,9 +92,11 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `toolchain-changed` | The command list of the board file is not the one that the operator of this host confirmed; none of it ran. |
 | `toolchain-other-list` | `agent trust-toolchain` names no list, or another list than the one that waits now; nothing is confirmed. |
 | `toolchain-trust-in-wake` | `agent trust-toolchain` is for a person at the host, never for the model of a scheduled wake (a guardrail, not a boundary). |
+| `toolchain-trust-no-terminal` | `agent trust-toolchain` confirms a list only when a person runs it in a terminal on the host (a guardrail, not a boundary). |
 | `checks-changed` | The checks list of AUTHORITY.md is not the one that the operator of this host confirmed; no check ran. |
 | `checks-other-list` | `agent trust-checks` names no list, or another list than the one that waits now; nothing is confirmed. |
 | `checks-trust-in-wake` | `agent trust-checks` is for a person at the host, never for the model of a scheduled wake (a guardrail, not a boundary). |
+| `checks-trust-no-terminal` | `agent trust-checks` confirms a list only when a person runs it in a terminal on the host (a guardrail, not a boundary). |
 | `selftest-needs-approval` | `selftest` needs an approved agent. |
 | `selftest-failed` | The selftest message did not come back as expected. |
 

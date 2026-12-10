@@ -192,7 +192,8 @@ command.
 commands on the host, so it runs none of a changed list.
 
 **What to run.** A person at the host reads the new list in the refusal. The agent never
-confirms. If the list is right:
+confirms. If the list is right, in a terminal on the host (the confirm needs a terminal, also
+on the host of a headless coordinator):
 
 ```sh
 crewboard agent trust-toolchain --agent-dir <agent-dir> --initiative <name> --list <id>   # as the refusal prints it
@@ -212,10 +213,13 @@ stops with exit 2, the id `checks-changed` and two lists. `tick` leaves a ticket
 fault `checks list`.
 
 **Cause.** The checks keys of `AUTHORITY.md` (`checks`, `check_isolation`, `check_network`,
-`check_read`, `check_env`) are not the list that a person confirmed on this host. crewboard
+`check_read`, `check_env`, `protected_paths`) are not the list that a person confirmed on this
+host. crewboard
 runs these commands on the host, so it runs none of a changed list.
 
-**What to run.** A person at the host reads the new list. The agent never confirms.
+**What to run.** A person at the host reads the new list. The agent never confirms. The
+commands need a terminal, and they work in every config dir, also on the host of a headless
+coordinator.
 
 ```sh
 crewboard agent trust-checks --agent-dir <agent-dir>                                    # shows the list that waits; confirms nothing
@@ -225,6 +229,10 @@ crewboard agent trust-checks --agent-dir <agent-dir> --initiative <name> --list 
 If the list is not right, do not confirm: the owner corrects the file in a pull request. The
 next run of a check then passes by itself
 ([the steps](agents.md#a-check-is-refused-with-checks-changed)).
+
+A config error (exit 4) that says that the checks record cannot be used means that the file
+`<agent-dir>/<initiative>.checks.json` is damaged. No check runs. Read the `checks` of
+`AUTHORITY.md`; if they are right, remove the file and run `crewboard start` for the agent.
 
 ## The board and the registry
 

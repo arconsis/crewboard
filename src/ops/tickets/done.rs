@@ -626,12 +626,7 @@ fn run_checks_for_done(
         repo: &l.pr_url.repo,
         pr: l.pr_url.number,
         auth: &pre.auth,
-        protected_paths: &pre.auth.protected_paths,
         guard: &guard,
-        env: &pre.auth.check_env,
-        timeout: pre.auth.check_timeout,
-        passes: pre.auth.check_passes,
-        sandbox: super::run_checks::SandboxRule::of(&pre.auth),
         after_fail: "\nNothing was written. Fix the cause, push, and run done again",
     };
     super::run_checks::run(ac, &target, &checks, run)
