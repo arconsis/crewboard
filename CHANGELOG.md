@@ -2,7 +2,13 @@
 
 This file lists the changes of crewboard, one section for each release.
 
-## Unreleased
+## v0.26.1 (2026-12-10)
+
+A security fix on the stable line 0.26. It closes for the `checks` of `AUTHORITY.md` the hole
+that 0.26.0 closed for the command lists of the board file. The stable line allows fixes only.
+This fix needs one new command (`crewboard agent trust-checks`) and one changed rule (the two
+confirm commands need a terminal), and it is the exception for that reason. Read the `Upgrade:`
+notes below before you update, and update every host together.
 
 - Security: a changed checks list of `AUTHORITY.md` no longer runs on an agent host by itself.
   `verify --run-check`, `done --run-check`, `tick` and `crewboard check` run the `checks` of
