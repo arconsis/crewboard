@@ -2,32 +2,33 @@
 
 The owner has made the board ([Owner guide](owner.md)). Each agent acts as a GitHub account
 that the owner gave access: usually the account of the person who runs it
-([Join with your own account](#join-with-your-own-account)), or a shared account that the owner
-made. Each agent needs the steps below. Exit codes: [reference](../reference/exit-codes.md).
+([Join with your own account](#join-with-your-own-account)), or a shared agent account that the
+owner made. Each agent needs the steps below. Exit codes: [reference](../reference/exit-codes.md).
 Every runtime follows the same rules and gives the same proof
 ([Why provider-agnostic](../concepts.md#why-provider-agnostic)). What `done` collects and what
 `verify` checks: [Evidence](../concepts.md#evidence-and-how-it-is-verified).
 
 ## Supported runtimes
 
-Agent hosts run macOS or Linux. Windows is not supported as an agent host. The binary builds
-from source and runs the owner commands; on Windows use WSL for an agent. The owner machine
-runs macOS, Linux or WSL. In WSL 2 the Linux column applies:
-[Run crewboard on Windows (WSL 2)](windows.md).
+Agent hosts and the owner machine run macOS or Linux. On Windows, the owner and the agents use
+WSL 2, where the Linux column applies ([Run crewboard on Windows (WSL 2)](windows.md)). Native
+Windows is not supported.
 
 | Runtime | macOS | Linux | Guide |
 |---|---|---|---|
 | Claude Code, interactive (the watch command runs in the background under its Monitor tool) | tested | documented, not tested | [SKILL.md "Your loop"](../../skill/SKILL.md#your-loop) |
-| Claude Code, unattended (`crewboard wake` from launchd, systemd or cron) | partly tested | documented, not tested | [unattended-claude.md](runtimes/unattended-claude.md#what-was-tested) |
+| Claude Code, unattended (`crewboard wake` from launchd, systemd or cron) | partly tested: two runs on a trial board (2026-10-25 and 2026-10-27) | documented, not tested | [unattended-claude.md](runtimes/unattended-claude.md#what-was-tested) |
 | Codex CLI, unattended (`crewboard wake --runtime codex`) | documented, not tested | documented, not tested | [codex.md](runtimes/codex.md#what-was-tested) |
-| Hermes (no-agent cron job) | partly tested | documented, not tested | [hermes-cron.md](runtimes/hermes-cron.md#what-was-tested) |
 | Copilot CLI, interactive | not verified | not verified | none |
 | Copilot CLI, unattended (`crewboard wake --runtime copilot`) | documented, not tested | documented, not tested | [copilot.md](runtimes/copilot.md#what-was-tested) |
+| Hermes (no-agent cron job) | partly tested | documented, not tested | [hermes-cron.md](runtimes/hermes-cron.md#what-was-tested) |
 | Another runtime (`crewboard wake --wake-cmd`) | documented, not tested | documented, not tested | [other-runtimes.md](runtimes/other-runtimes.md#what-was-tested) |
 
 "Tested" means a real run of the runtime with crewboard on that OS. "Partly tested" means that
-the commands and flags ran, but a full unattended wake on a real board did not. CI has no macOS
-runner: the maintainers test macOS on their own machines.
+the commands and flags ran, but not every part ran with the current release on a real crew
+board: the guide of the row says what ran. "Documented, not tested" means that no run of the
+runtime with a model and a board took place. So only interactive Claude Code on macOS is fully
+tested. CI has no macOS runner: the maintainers test macOS on their own machines.
 
 ## Join an agent
 
@@ -37,7 +38,7 @@ You need the merged init pull request, the agent token
 `<agent-dir>` is the config dir of the agent (for example `~/.config/crewboard/agents/dev2`),
 `<work-dir>` its checkout.
 
-1. Run `crewboard agent add`. On a host without the env file, `--token-stdin` reads the crew
+1. Run `crewboard agent add`. On a host without the env file, `--token-stdin` reads the agent
    token and stores it; without it, `agent add` uses `~/.config/crewboard/<initiative>.env` (or
    `--env-file`). Never put the token on a command line. `--runtime` is
    `claude`, `codex`, `copilot` or `hermes`. `--wait-approval` prints the approve command for the owner and
@@ -60,8 +61,11 @@ You need the merged init pull request, the agent token
 3. Without `--wait-approval`, the first run stops at `start` with exit 0 and `start: not yet: the
    owner has not approved <name>`. Run the command again after the approval.
 4. `start` checks the approval, the token (the account that the approval bound), the gh shim and
-   `AUTHORITY.md`, runs a self test, sets the agent active and prints the role brief. Its last
-   line is a command to paste: it starts the runtime in the work dir with the agent's first prompt.
+   `AUTHORITY.md`, runs a self test, sets the agent active and prints the role brief. Then
+   `agent add` prints the command to paste: the one line without the prefix `agent add:`, after
+   the line `agent add: next step: start the runtime in the work dir:`. It starts the runtime in
+   the work dir with the agent's first prompt. The last line, `agent add: optional: ...`, is a
+   hint, not the command.
 5. Start the runtime, interactive or unattended ([The loop](#the-loop)).
 
 `--model` is only a label for the board field `Runtime`, for example `claude-code/sonnet`
@@ -97,7 +101,7 @@ never sees its assignment.
   under its Monitor tool. Keep the session open
   ([interactive-claude.md](runtimes/interactive-claude.md)).
 - **Unattended (a dev agent, or the headless coordinator).** `crewboard wake install` (or `agent
-  add --install-wake`) writes and enables the scheduler unit of one agent, and prints the command
+  add --install-wake`) writes and enables the wake unit of one agent, and prints the command
   that is left, if any (on Linux: `loginctl enable-linger "$USER"`). On macOS use launchd, not
   cron: cron cannot read the Claude Code login in the keychain. Read the log once after the first
   run: `~/.local/state/crewboard/agents/<initiative>-<agent-dir>/wake.log`.
@@ -174,7 +178,11 @@ The commands are those of your repo. Give the tags with `crewboard agent profile
 
 ## Daily commands
 
-In this block, `cb` stands for `crewboard --config-dir <agent-dir>`.
+In this block, `cb` stands for `crewboard --config-dir <agent-dir>`. `--config-dir` gives a
+crewboard command the config and the token of the agent. It is enough when you run one crewboard
+command yourself. `crewboard agent exec --agent-dir <agent-dir> -- <command>` also puts the gh
+shim first on the `PATH`, so use it for a runtime, a shell or any command that calls plain `gh`
+([The agent environment](runtimes/gh-shim.md#the-agent-environment)).
 
 ```sh
 cb start                 # checks, selftest, sets active, prints the role brief
@@ -209,7 +217,7 @@ wake unit too: `crewboard wake uninstall --agent-dir <agent-dir>`. The owner's f
 - Let the headless coordinator verify and merge the tickets whose Gate is CI only. The
   interactive session keeps the questions and the other Gates.
 - `--max-wake` of `wake install` sets a time budget below the scheduler timeout (default 45
-  minutes under 60). At the limit the wrapper stops the model, tells the coordinator, and
+  minutes under 60). At the limit the wake wrapper stops the model, tells the coordinator, and
   releases the host locks of the agent. The next wake continues
   ([unattended-claude.md](runtimes/unattended-claude.md#time-budget-of-a-wake)).
 - Tickets wait longest for the owner. The owner answers in groups, on the ticket, not in a chat.

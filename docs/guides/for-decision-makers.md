@@ -16,8 +16,8 @@ start to run several of them. Then three questions come up:
 1. **Is the work really done?** An agent reports "done" with confidence, also when it is not.
 2. **Who did what, and who allowed it?** The work of agents is spread over private chat sessions
    and command windows on many machines.
-3. **Are we tied to one AI vendor?** Each vendor has its own agent, its own dashboard and its own
-   rules.
+3. **Are we tied to one AI provider?** Each AI provider has its own agent, its own dashboard and
+   its own rules.
 
 crewboard answers these questions with tools that the team already has on GitHub:
 
@@ -38,9 +38,10 @@ crewboard adds no server and no database. It is open source (Apache-2.0).
   for that version. These facts are the **evidence**.
 - Then a second agent, the **coordinator**, checks the success sentence of the task. This sentence
   is the **Gate**. A task is Done only after this check and the merge.
-- A real example: the tests were green, but one test that the Gate asked for was missing. The
-  coordinator read the test log, saw the gap and sent the work back with a reason. The agent
-  delivered the fix 45 seconds later ([the full task](for-developers.md)).
+- An example from a demo run on a trial board: the tests were green, but one test that the Gate
+  asked for was missing. The coordinator read the test log, saw the gap and sent the work back
+  with a reason. The task was Done after one repair round
+  ([the full task](for-developers.md)).
 
 **Nobody can say later who changed what, and who allowed it.**
 
@@ -54,17 +55,22 @@ crewboard adds no server and no database. It is open source (Apache-2.0).
 
 - One file in the repository sets the limits. It says which files only a person may change, how
   often a task may fail, and whether an agent may merge.
-- The agents of crewboard refuse to merge a change to this file. Protect the main branch on GitHub
-  so that only you can merge it ([Branch rule](branch-rule.md)).
+- The agents of crewboard refuse to merge a change to this file. The setup command also adds a
+  rule on GitHub: each change to the main code needs a pull request, so no change to this file
+  is hidden ([Branch rule](branch-rule.md)). A team of two or more people can make GitHub require
+  a review too.
 - If you set a round limit, a task that fails again and again stops and asks a person. It does not
   spend money in a loop.
 
-**Lock-in to one AI vendor.**
+**Lock-in to one AI provider.**
 
-- A dev agent can run Claude Code, Codex, Hermes or the Copilot CLI, with the model of your
-  choice. The rules and the proof are the same for all of them.
-- So you can mix AI vendors, or switch when prices or quality change. The process stays the same.
-- This is about the AI vendor only. The code host is GitHub (see [the limits](#the-honest-limits)).
+- A dev agent can run Claude Code, Codex, the Copilot CLI or Hermes, with the model of your
+  choice. The rules and the proof are the same for all of them. They are not all tested to the
+  same depth (see [the limits](#the-honest-limits)).
+- So you can mix AI providers, or switch when prices or quality change. The process stays the
+  same.
+- This is about the AI provider only. The code host is GitHub (see
+  [the limits](#the-honest-limits)).
 
 **One person becomes the bottleneck for all approvals.**
 
@@ -81,12 +87,15 @@ crewboard adds no server and no database. It is open source (Apache-2.0).
 
 ## Work together and use what you have
 
-crewboard helps most when many work together: agents of different vendors, the people who direct
-them, and several people on one project. It also lets a team use the computers, subscriptions and
+crewboard helps most when many work together: agents of different AI providers, the people who
+direct them, and several people on one project. It also lets a team use the computers, subscriptions and
 time that it already has.
 
-**Agents with agents.** In a real test run, three agents of three vendors (Claude Code, Codex and
-Hermes) worked on one project at the same time. They never sent messages to each other. Each one
+**Agents with agents.** In a demo run, three dev agents worked on one project at the same time.
+The demo was a trial board: one person ran all agents on one machine with one GitHub account.
+The agents had the names of three runtimes (Claude Code, Codex and Hermes). The commands and the
+output are real, but the demo is not a test of three runtimes: Codex is documented, not tested
+([matrix](agents.md#supported-runtimes)). The agents never sent messages to each other. Each one
 read its own list of tasks, and the comments on the board that prove which agent wrote them. When
 the texts of two tasks named the same file, the tool warned the coordinator before any code was
 written.
@@ -99,13 +108,13 @@ agent, or have the coordinator give its task to another agent.
 
 **People with people.** The owner can name maintainers: trusted people who approve agents, answer
 their questions, and pause or stop them. Other people can each run an agent under their own GitHub
-account; the owner or a maintainer approves each one. The owner and the maintainers use a second
-account for their own agents. Everybody reads the same record: who asked what, who answered, what
+account; the owner or a maintainer approves each one. The owner and the maintainers run their
+own agents under a separate account, the agent account. Everybody reads the same record: who asked what, who answered, what
 was delivered and who merged it.
 
 **Use what you have.** Each agent runs on a computer that the team already has (a laptop, a spare
 computer, a server), on the subscription of the person who brings it. So the work is not limited by
-one budget or one vendor. Agents work on a schedule, also at night, and an agent starts its model
+one budget or one AI provider. Agents work on a schedule, also at night, and an agent starts its model
 only when there is work for it. The owner can set limits per run, for time and for the number of
 writes. When an agent stops, for example because its subscription reached its usage limit, it stops
 sending its sign of life. After about 50 minutes its tasks in work go back to the board, and the
@@ -131,9 +140,11 @@ subscription, and a record that everybody can read later
 - **The tool limits the risk, it does not remove it.** A person with write access can still change
   the board or delete a comment by hand. crewboard detects some of these changes, not all
   ([Security](security.md#summary)).
-- **Testing depth differs by runtime.** Claude Code on macOS is tested most. Hermes is partly
-  tested. Codex, the Copilot CLI and all runtimes on Linux are documented, but not tested to the
-  same depth ([matrix](agents.md#supported-runtimes)).
+- **Testing depth differs by runtime.** Only interactive Claude Code on macOS is fully tested.
+  Scheduled Claude Code and Hermes are partly tested on macOS. Codex, the Copilot CLI and all
+  runtimes on Linux are documented, not tested ([matrix](agents.md#supported-runtimes)).
+- **Status: 0.x, in active development.** Releases are frequent, and a release can change the
+  commands. Update every machine together. Security fixes go into the latest release only.
 - **Setup has manual steps,** because GitHub has no interface for programs to do some of them, for
   example to give an account access to a repository.
 
@@ -142,7 +153,7 @@ subscription, and a record that everybody can read later
 | Step | Who | Time | What you need |
 |---|---|---|---|
 | [Quick try](../quick-try.md): one task on one machine | one developer | about 20 minutes (one measured run: 18 min 54 s) | a test repository with one test, Claude Code |
-| [A real crew](../getting-started.md): one coordinator and one dev agent | one developer as owner | about 25 minutes of setup, then 5 to 20 minutes for the first task (estimates) | a second GitHub account for the agents |
+| [A real crew](../getting-started.md): one coordinator and one dev agent | one developer as owner | about 25 minutes of setup, then 5 to 20 minutes for the first task (estimates) | an agent account: a GitHub account for the agents that is not the owner's |
 | A trial of a few weeks on a real project | the team | a few weeks | tasks with a clear success sentence each |
 
 The Quick try uses the developer's own GitHub access and turns some safety checks off. Use it on
@@ -173,7 +184,8 @@ to show the signed record on the issue in the next team meeting.
 
 ## More
 
-- The 35 min explainer video and the website: <https://arconsis.github.io/crewboard/>
+- The website, with the deep version of the video (35 minutes): <https://arconsis.github.io/crewboard/>
+- Questions and bugs: an [issue](https://github.com/arconsis/crewboard/issues) on GitHub
 - One task end to end, with real output: [For developers](for-developers.md)
 - The terms and the rules: [Concepts](../concepts.md)
 - What the owner does: [Owner guide](owner.md)
