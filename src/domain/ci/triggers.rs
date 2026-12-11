@@ -1,8 +1,9 @@
 //! Do the workflows of a repo run for crew branches? (spec/ci#ci-must-run-for-crew-branches)
 //!
-//! `done` needs a CI run for the head of the PR. If no workflow triggers on a push to a
-//! `dev_branch_prefix` branch, and none on `pull_request`, no crew PR can reach Review, and
-//! the agents find out only when the first PR waits. `init`, `start` and `selftest` read the
+//! `done` needs a CI run for the head of the PR, unless the ticket declares `CI: none`. If no
+//! workflow triggers on a push to a `dev_branch_prefix` branch, and none on `pull_request`, a
+//! ticket that expects CI cannot reach Review, and the agents find out only when the first PR
+//! waits. `init`, `start` and `selftest` read the
 //! workflow files and warn.
 //!
 //! The YAML reader is minimal on purpose (the repo has no YAML crate). It reads the `on:` key
@@ -840,7 +841,7 @@ pub fn warning(repo: &str, v: &TriggerVerdict, prefix: &str) -> Option<String> {
     match v {
         TriggerVerdict::Covered => None,
         TriggerVerdict::Missing(why) => Some(format!(
-            "warning: CI of {repo} does not run for crew branches: {why}. `done` needs a CI run for the PR head, so no crew PR can reach Review. Add `pull_request` (or `push` with `branches: ['{prefix}**']`) to a workflow\n"
+            "warning: CI of {repo} does not run for crew branches: {why}. `done` needs a CI run for the PR head, so a ticket that expects CI cannot reach Review. A ticket that declares `CI: none` can. Add `pull_request` (or `push` with `branches: ['{prefix}**']`) to a workflow\n"
         )),
         TriggerVerdict::Unsure(why) => Some(format!(
             "warning: cannot confirm that CI of {repo} runs for crew branches ({why}). Check the triggers for {prefix}** and pull_request by hand\n"
@@ -1051,6 +1052,21 @@ mod tests {
         .unwrap();
         assert!(m.contains("o/r") && m.contains("crew/**"), "{m}");
         assert!(warning("o/r", &TriggerVerdict::Covered, "crew/").is_none());
+    }
+
+    #[test]
+    fn the_warning_does_not_say_that_a_ticket_with_ci_none_cannot_reach_review() {
+        let m = warning(
+            "o/r",
+            &TriggerVerdict::Missing("no workflow".into()),
+            "crew/",
+        )
+        .unwrap();
+        assert!(
+            m.contains("so a ticket that expects CI cannot reach Review. A ticket that declares `CI: none` can."),
+            "{m}"
+        );
+        assert!(!m.contains("no crew PR can reach Review"), "{m}");
     }
 
     fn pj(yaml: &str) -> PathsVerdict {
