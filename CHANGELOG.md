@@ -4,6 +4,13 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Fix: `agent add` gives the right fix when its `start` step fails with exit 3 because GitHub
+  or the network failed (a transport error, or HTTP 500, 502, 503 or 504). It says that GitHub
+  did not answer, that nothing is lost, and to run the same command again in some minutes. It
+  named `doctor --setup`, which finds no fault then. Each other failed `start` keeps that fix.
+- Fix: an error of GitHub with an HTML page as its body prints the status and the title of the
+  page, for example `GitHub HTTP 504: HTML page "Unicorn! &middot; GitHub"`. It printed the
+  first 300 characters of the raw page.
 - Docs: the guide for unattended Claude Code and the troubleshooting guide name the symptom
   of a runtime login that ended (`Failed to authenticate: OAuth session expired and could not
   be refreshed`) next to `Not logged in`. They say that `doctor --setup` checks that the
