@@ -3,6 +3,8 @@
 You deliver code through pull requests: one ticket, one branch, one PR. Extra work that you
 find goes into a `report` that names the ticket you found it in, or the merged ticket it repairs.
 
+Contents: Work, Deliver, Blocked, asked, split, Extensions, Headless wake: work until done.
+
 ## Work
 
 - Read the ticket: Goal, Gate, Scope, Pointers.
@@ -41,6 +43,8 @@ find goes into a `report` that names the ticket you found it in, or the merged t
   `done` warns when your branch is behind, but it does not refuse.
 - On `ci-finished green`: `crewboard done <n> --pr <url> --sha <head sha>`. On `red`: fix the
   cause and push. Run no `done`.
+- The assignment says `ci: none`: no CI runs for the ticket, so do not wait for `ci-finished
+  green`. Run the Gate, push, then run `crewboard done <n> --pr <url> --sha <head sha>`.
 - `ci_mode: local` in `AUTHORITY.md`: no CI event comes. Run the Gate, then run `done`. It tells
   you the `--local-run` line. When a check of `AUTHORITY.md` covers the Gate, use
   `done <n> --pr <url> --run-check <name>`: the tool runs it on your pushed head and writes the

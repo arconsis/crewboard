@@ -245,3 +245,9 @@ name = "coordinator: owner workflow route"
 role = "coordinator"
 situation = "a ticket that changes `.github/workflows/**`"
 action = "`Route: owner-workflow` in its body. Write it"
+
+[[case]]
+name = "dev: a ticket with ci: none"
+role = "dev"
+situation = "The assignment says `ci: none`"
+action = "Run the Gate, push, then run `crewboard done <n> --pr <url> --sha <head sha>`"
