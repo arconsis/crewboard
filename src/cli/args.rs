@@ -75,7 +75,8 @@ pub struct Cli {
         help = "Env file with the agent token (mode 600)",
         long_help = "Load this env file (`KEY=VALUE` lines; it must define GH_TOKEN or GITHUB_TOKEN and \
                      have mode 600). Its token wins over the token variables of the caller. Without \
-                     it, the `agent.env` of the config dir is loaded when there is one. An owner \
+                     it, the `agent.env` of the config dir is loaded when there is one. For `agent \
+                     token` and `agent add --token-stdin` it is the file that the command writes. An owner \
                      command (init, approve, audit, move, and pause, resume, stop or agent profile \
                      set with --agent) outside an agent dir reads only this file: without it, it runs \
                      with your own gh login and ignores GH_TOKEN and GITHUB_TOKEN."
@@ -1343,13 +1344,14 @@ pub enum AgentAction {
     /// Any: the token of the agent account goes into the env file of the initiative, without a
     /// text editor and without a command line that holds the token. It reads the token from
     /// standard input (typed without echo on a terminal, or piped), asks GitHub whose token it
-    /// is and which scopes it has, and only then writes `~/.config/crewboard/<initiative>.env`
-    /// (mode 600, by a rename; a dir that crewboard creates gets mode 700, an existing dir keeps
-    /// its mode). A token without the scopes `repo` and `project`, or with `workflow`, is refused
+    /// is and which scopes it has, and only then writes the env file (mode 600, by a rename; a
+    /// dir that crewboard creates gets mode 700, an existing dir keeps its mode). The env file
+    /// is the global `--env-file`, else `~/.config/crewboard/<initiative>.env`: here, as for
+    /// `agent add --token-stdin`, `--env-file` names the file to write. A token without the scopes `repo` and `project`, or with `workflow`, is refused
     /// and nothing is written. The token is never printed. Exit 2 for a refused token, 3 for a network failure, 4 for a bad input.
     Token {
         /// The initiative: it names the env file `~/.config/crewboard/<initiative>.env`
-        /// (default: the only initiative in the config dir).
+        /// (default: the only initiative in the config dir). Not needed with `--env-file`.
         #[arg(long)]
         initiative: Option<String>,
         /// Refuse a token that belongs to another account than this login.

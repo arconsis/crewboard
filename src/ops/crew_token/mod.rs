@@ -2,7 +2,7 @@
 //!
 //! The token comes from standard input: typed without echo on a terminal, or piped. It is checked
 //! against the GitHub API first (whose token it is, which scopes it has). Only a good token is
-//! written, to `~/.config/crewboard/<initiative>.env` with mode 600, by a rename,
+//! written, to the global `--env-file`, else to `~/.config/crewboard/<initiative>.env`, with mode 600, by a rename,
 //! so the file is never half written. A directory that crewboard creates gets mode 700. An
 //! existing directory keeps its mode. The token is never printed, and it is never an
 //! argument of a command. `agent add --token-stdin` uses the same functions for a second host.
@@ -24,6 +24,9 @@ const MAX_INPUT: u64 = 4096;
 /// The options of `agent token`.
 pub struct SetArgs<'a> {
     pub initiative: Option<&'a str>,
+    /// The global `--env-file`: the file to write, in place of the default file of the
+    /// initiative. `agent add --token-stdin` reads the option the same way.
+    pub env_file: Option<&'a Path>,
     /// The login the token must belong to (`--crew-login`).
     pub crew_login: Option<&'a str>,
     /// `--insecure-one-account`: a one-person trial, the token is the owner's, so the
@@ -186,10 +189,10 @@ pub fn store(token: &str, path: &Path, want_login: Option<&str>, trial: bool) ->
     ))
 }
 
-/// `agent token`: read the token, check it, write the env file of the initiative.
+/// `agent token`: read the token, check it, write the env file: `--env-file`, else the default
+/// file of the initiative.
 pub fn run_set(a: &SetArgs) -> CbResult<String> {
-    let initiative = initiative_of(a.initiative)?;
-    let path = default_env_file(&initiative)?;
+    let path = target_file(a.env_file, a.initiative)?;
     let token = read_token()?;
     let mut out = store(&token, &path, a.crew_login, a.trial)?;
     out.push_str(&format!(
@@ -197,6 +200,21 @@ pub fn run_set(a: &SetArgs) -> CbResult<String> {
         path.display()
     ));
     Ok(out)
+}
+
+/// The file that `agent token` writes: the global `--env-file` as an absolute path, else
+/// `~/.config/crewboard/<initiative>.env`. An initiative name is checked also when the file is
+/// given, so a bad name is never passed over.
+fn target_file(env_file: Option<&Path>, initiative: Option<&str>) -> CbResult<PathBuf> {
+    match env_file {
+        Some(f) => {
+            if initiative.is_some() {
+                initiative_of(initiative)?;
+            }
+            Ok(crate::ops::agent::absolute(f))
+        }
+        None => default_env_file(&initiative_of(initiative)?),
+    }
 }
 
 /// The initiative of the command: the flag, else the only initiative in the config dir.
@@ -217,7 +235,7 @@ fn initiative_of(flag: Option<&str>) -> CbResult<String> {
     match names.as_slice() {
         [one] => Ok(one.clone()),
         _ => Err(CbError::config(
-            "pass --initiative <name>: it names the env file ~/.config/crewboard/<name>.env",
+            "pass --initiative <name>: it names the env file ~/.config/crewboard/<name>.env. Or pass --env-file <file> before `agent`: the file to write",
         )),
     }
 }
@@ -225,6 +243,26 @@ fn initiative_of(flag: Option<&str>) -> CbResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_env_file_option_names_the_file_to_write() {
+        // the option wins over the default file of the initiative, and needs no initiative
+        for init in [None, Some("my-crew")] {
+            assert_eq!(
+                target_file(Some(Path::new("/x/./mine.env")), init).unwrap(),
+                PathBuf::from("/x/mine.env")
+            );
+        }
+        // a relative path is under the current dir
+        let rel = target_file(Some(Path::new("sub/mine.env")), None).unwrap();
+        assert!(
+            rel.is_absolute() && rel.ends_with("sub/mine.env"),
+            "{rel:?}"
+        );
+        // red proof: a bad initiative name is still refused
+        let e = target_file(Some(Path::new("/x/mine.env")), Some("no/name")).unwrap_err();
+        assert_eq!(e.exit(), crate::exit::Exit::Usage);
+    }
 
     #[test]
     fn a_token_is_the_first_line_without_decoration() {

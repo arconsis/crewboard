@@ -27,6 +27,7 @@ pub(super) fn run(cli: &Cli, action: &AgentAction) -> Outcome {
             insecure_one_account,
         } => host::token_cmd(
             initiative.as_deref(),
+            cli.env_file.as_deref(),
             crew_login.as_deref(),
             *insecure_one_account,
         ),

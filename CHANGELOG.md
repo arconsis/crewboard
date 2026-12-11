@@ -4,6 +4,10 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Fix: `agent token` writes the file of the global option `--env-file <file>`, as
+  `agent add --token-stdin` does. It wrote `~/.config/crewboard/<initiative>.env` and ignored
+  the option without a word. With `--env-file`, `--initiative` is not needed. Without the
+  option nothing changes.
 - Fix: `agent add` gives the right fix when its `start` step fails with exit 3 because GitHub
   or the network failed (a transport error, or HTTP 500, 502, 503 or 504). It says that GitHub
   did not answer, that nothing is lost, and to run the same command again in some minutes. It

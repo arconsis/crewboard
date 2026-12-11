@@ -99,6 +99,59 @@ fn a_good_token_is_checked_and_written_private() {
 }
 
 #[test]
+fn the_global_env_file_option_is_the_file_that_is_written() {
+    let s = Setup::new("crew-bot", "project, repo");
+    let target = s.home.path().join("elsewhere/agent-b.env");
+    let o = s.run(
+        &["--env-file", target.to_str().unwrap(), "agent", "token"],
+        &format!("{TOKEN}\n"),
+        &["--initiative", "my-crew"],
+    );
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stdout
+            .contains(&format!("wrote {} (mode 600)", target.display())),
+        "{}",
+        o.all()
+    );
+    assert!(
+        o.stdout
+            .contains(&format!("--env-file {} ", target.display())),
+        "the next step names another file:\n{}",
+        o.all()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        format!("GH_TOKEN={TOKEN}\n")
+    );
+    assert_eq!(mode(&target), 0o600);
+    // red proof: the default file of the initiative is not written
+    assert!(!s.env_file().exists());
+    // the option needs no initiative, also after `agent token`, and replaces the file
+    let o = s.set(
+        "ghp_otherTOKEN0987654321\n",
+        &["--env-file", target.to_str().unwrap()],
+    );
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(o.stdout.contains("replaced"), "{}", o.all());
+    assert!(
+        std::fs::read_to_string(&target)
+            .unwrap()
+            .contains("otherTOKEN")
+    );
+    assert!(!s.env_file().exists());
+    // red proof: a refused token writes nothing to the named file either
+    let s = Setup::new("crew-bot", "repo");
+    let target = s.home.path().join("refused.env");
+    let o = s.set(
+        &format!("{TOKEN}\n"),
+        &["--env-file", target.to_str().unwrap()],
+    );
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(!target.exists());
+}
+
+#[test]
 fn a_second_run_replaces_the_file() {
     let s = Setup::new("crew-bot", "project, repo");
     assert_eq!(
