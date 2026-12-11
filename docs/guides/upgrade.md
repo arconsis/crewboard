@@ -10,7 +10,8 @@ own token and merges its pull request: this pins the root owner by the user id (
 
 **The stable line.** crewboard is 0.x. Release 0.26.0 starts a stable line: for four weeks
 after it, until 2027-01-07, a 0.26.x release contains fixes only. It has no new command and
-no change of the CLI contract. Security fixes go into the latest 0.26.x release. Update every
+no change of the CLI contract. Security fixes go into the latest 0.26.x release. A security
+fix can be the exception: 0.26.1 added `crewboard agent trust-checks`, because its fix needs it. Update every
 host of a crew together, also inside the stable line
 ([release policy](../../SECURITY.md#release-policy)).
 
@@ -74,6 +75,31 @@ host of a crew together, also inside the stable line
 
 To upgrade several hosts and accounts, run the steps above on each one, for example over `ssh`
 from a script of your own: the install is idempotent, so a repeated run is safe.
+
+## After an upgrade to 0.26: the lists that an operator confirms
+
+From 0.26.0, an agent host runs the command lists of the board file (`smoke_cmd`,
+`required_tools`) only after the operator of the host confirmed them. From 0.26.1, the same
+holds for the `checks` of `AUTHORITY.md` and their sandbox settings. Do this once on each
+agent host after the upgrade:
+
+1. Start each agent again (step 3 above). The first `start` or `resume` records the two lists
+   that are current and prints them. It asks no question.
+2. Read the two lists. These commands print them again:
+
+   ```sh
+   crewboard agent trust-toolchain --agent-dir <agent-dir>
+   crewboard agent trust-checks --agent-dir <agent-dir>
+   ```
+
+3. If a list has a command that you do not know, stop the agent and ask the owner.
+
+After this, a changed list does not run on the host. The agent or the check stops with a
+refusal that prints the new list and the confirm command. A person runs that command in a
+terminal on the host; an agent and a wake cannot. The owner tells the operators before a merge
+that changes one of the lists
+([command list](agents.md#an-agent-stops-with-toolchain-changed),
+[checks list](agents.md#a-check-is-refused-with-checks-changed)).
 
 ## Upgrade a package install
 
