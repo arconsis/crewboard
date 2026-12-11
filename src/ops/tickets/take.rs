@@ -18,7 +18,7 @@ use crate::rules::status::{BlockReason, Status, Transition, check_status_transit
 use crate::rules::text::shell_quote;
 use crate::rules::{Refusal, Role};
 use crate::services::ticket_loader::{Ticket, load_ticket};
-use crate::ticket::question_open;
+use crate::ticket::{ci_none_declared, question_open};
 
 /// The State check of `take` for a new ticket: only an `active` dev agent takes work. A
 /// paused agent gets `agent-paused`, every other State gets `agent-not-active`. Whether the
@@ -286,6 +286,7 @@ fn next_steps_after_take(ac: &AgentCtx, me: &Me, t: &Ticket) -> String {
         t.issue,
         &t.info.title,
         crate::owner_route::declared(&t.info.body),
+        ci_none_declared(&t.msgs, &t.info.body),
     )
 }
 
@@ -432,11 +433,23 @@ fn adopted_next_steps(t: &Ticket, a: &Adopted) -> String {
             t.issue
         ));
     }
-    s.push_str(&format!(
-        "  done:   after the event `ci-finished green`: crewboard done {} --pr {} --sha <head sha>\n",
-        t.issue, a.url
+    s.push_str(&done_step(
+        ci_none_declared(&t.msgs, &t.info.body),
+        t.issue,
+        &a.url,
     ));
     s
+}
+
+/// The `done` line of the next steps. `ci_none`: the ticket declares `CI: none` (the signed
+/// `ci:` line of the assignment), so no CI run and no `ci-finished green` event come. Pure.
+fn done_step(ci_none: bool, issue: u64, pr: &str) -> String {
+    let when = if ci_none {
+        "the ticket says `ci: none`, so do not wait for a CI event: run the Gate, then"
+    } else {
+        "after the event `ci-finished green`:"
+    };
+    format!("  done:   {when} crewboard done {issue} --pr {pr} --sha <head sha>\n")
 }
 
 /// The slug of a branch name from the ticket title: a-z, 0-9 and single `-`, at most 40
@@ -471,6 +484,7 @@ fn take_next_steps(
     issue: u64,
     title: &str,
     owner_route: bool,
+    ci_none: bool,
 ) -> String {
     let slug = branch_slug(title);
     let (branch, note) = match prefix {
@@ -494,15 +508,37 @@ fn take_next_steps(
         shell_quote(title),
         shell_quote(&format!("{keyword} #{issue}"))
     ));
-    s.push_str(&format!(
-        "  done:   after the event `ci-finished green`: crewboard done {issue} --pr <PR URL> --sha <head sha>\n"
-    ));
+    s.push_str(&done_step(ci_none, issue, "<PR URL>"));
     s
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_done_step_of_a_ticket_with_ci_none_names_the_gate_and_no_ci_event() {
+        let with_ci = take_next_steps(Ok("crew/"), "a@x", "o/r", 6, "A title", false, false);
+        assert!(
+            with_ci.ends_with(
+                "  done:   after the event `ci-finished green`: crewboard done 6 --pr <PR URL> --sha <head sha>\n"
+            ),
+            "{with_ci}"
+        );
+        let none = take_next_steps(Ok("crew/"), "a@x", "o/r", 6, "A title", false, true);
+        assert!(
+            none.ends_with(
+                "  done:   the ticket says `ci: none`, so do not wait for a CI event: run the Gate, then crewboard done 6 --pr <PR URL> --sha <head sha>\n"
+            ),
+            "{none}"
+        );
+        assert!(!none.contains("ci-finished"), "{none}");
+        // the adopted PR has the same line, with its URL
+        assert_eq!(
+            done_step(true, 6, "https://x/pull/9"),
+            "  done:   the ticket says `ci: none`, so do not wait for a CI event: run the Gate, then crewboard done 6 --pr https://x/pull/9 --sha <head sha>\n"
+        );
+    }
 
     #[test]
     fn take_state_matrix() {

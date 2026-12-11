@@ -4,6 +4,10 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Fix: `take` prints the right `done` step for a ticket whose assignment says `ci: none`: run
+  the Gate, then `crewboard done`. It told the agent to wait for the event `ci-finished
+  green`, which does not come for such a ticket. The dev reference of the skill has the same
+  rule.
 - Docs: a new page,
   [Example session with real models (0.26)](docs/example-session-0.26-models.md), shows a run
   of 2026-12-11 with crewboard 0.26.2 and two unattended Claude Code agents on a trial board. A
