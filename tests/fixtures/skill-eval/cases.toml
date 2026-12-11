@@ -251,3 +251,9 @@ name = "dev: a ticket with ci: none"
 role = "dev"
 situation = "The assignment says `ci: none`"
 action = "Run the Gate, push, then run `crewboard done <n> --pr <url> --sha <head sha>`"
+
+[[case]]
+name = "coordinator: gh pr view asks for read:org"
+role = "coordinator"
+situation = "`gh pr view <n>` fails with `The 'login' field requires ... 'read:org'`"
+action = "Read the PR with `gh api repos/<owner>/<repo>/pulls/<n>` and `gh pr diff <n>`"

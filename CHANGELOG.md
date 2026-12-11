@@ -4,6 +4,10 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Docs: the coordinator reference of the skill and the troubleshooting guide say what to do
+  when plain `gh pr view <n>` fails on a repo of an organization with `The 'login' field
+  requires ... 'read:org'`. The agent token has the scopes `repo` and `project` only. Do not
+  add the scope: read the PR with `gh api repos/<owner>/<repo>/pulls/<n>` and `gh pr diff <n>`.
 - Fix: the text output of `status` shows an agent that left with `crewboard stop` as `left`,
   and prints no `trust problem` line for it. It showed `UNTRUSTED` and `trust problem: ...
   the registry log ended this agent (left marker)`, which reads like an attack. No check
