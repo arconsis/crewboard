@@ -202,8 +202,34 @@ fn parse_scope_message(msg: &str) -> Option<(Vec<String>, Vec<String>)> {
 }
 
 fn snippet(s: &str) -> String {
+    if let Some(page) = html_page(s) {
+        return page;
+    }
     let t: String = s.chars().take(300).collect();
     t.replace('\n', " ")
+}
+
+/// An HTML body (the error page of a proxy or of GitHub itself) as a few words: `HTML page`,
+/// with the text of its `<title>` when it has one. `None`: the text is no HTML page. The raw
+/// page is never part of an error text.
+fn html_page(s: &str) -> Option<String> {
+    let head: String = s.trim_start().chars().take(4096).collect();
+    let lower = head.to_ascii_lowercase();
+    if !(lower.starts_with("<!doctype html") || lower.starts_with("<html")) {
+        return None;
+    }
+    // the lower-case copy has the same byte offsets: only ASCII letters change
+    let title = lower.find("<title").and_then(|at| {
+        let open = at + lower[at..].find('>')? + 1;
+        let end = open + lower[open..].find("</title")?;
+        let words: Vec<&str> = head[open..end].split_whitespace().collect();
+        let text: String = words.join(" ").chars().take(80).collect();
+        (!text.is_empty()).then_some(text)
+    });
+    Some(match title {
+        Some(t) => format!("HTML page \"{t}\""),
+        None => "HTML page".to_string(),
+    })
 }
 
 /// Run `f`; on a temporary conflict, wait and run it again, at most `max_retries` times.
@@ -1079,6 +1105,35 @@ mod tests {
         assert_eq!(d["viewer"]["login"], "x");
         // an empty errors array is no failure either
         assert!(parse_graphql(200, r#"{"data":{"a":1},"errors":[]}"#).is_ok());
+    }
+
+    #[test]
+    fn an_html_error_body_is_named_by_its_title_and_never_printed() {
+        let page = "<!DOCTYPE html>\n<html>\n  <head>\n    <meta charset=\"utf-8\">\n    <title>Unicorn! &middot; GitHub</title>\n    <style>body { color: red }</style>\n  </head>\n  <body><p>No server is currently available</p></body>\n</html>\n";
+        let e = parse_graphql(504, page).unwrap_err();
+        assert!(e.is_transient());
+        assert_eq!(
+            with_attempts(e, 3).to_string(),
+            "GitHub HTTP 504: HTML page \"Unicorn! &middot; GitHub\" (after 3 attempts)"
+        );
+        // a page without a title, and a title over several lines
+        assert_eq!(
+            snippet("<html><body>bad gateway</body></html>"),
+            "HTML page"
+        );
+        assert_eq!(
+            snippet("  <HTML><HEAD><TITLE>\n 502 Bad\n Gateway </TITLE></HEAD></HTML>"),
+            "HTML page \"502 Bad Gateway\""
+        );
+        // red proof: a JSON or a plain text body stays as it is
+        assert_eq!(
+            snippet("{\"message\":\"<html>\"}"),
+            "{\"message\":\"<html>\"}"
+        );
+        assert_eq!(
+            snippet("upstream <title>x</title>"),
+            "upstream <title>x</title>"
+        );
     }
 
     #[test]
