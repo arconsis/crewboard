@@ -282,6 +282,13 @@ The usual cause is a cron job. If a LaunchAgent shows it, check that the job run
 who logged in to `claude`, with the same `HOME`. Start one run at once with
 `launchctl kickstart gui/$(id -u)/crewboard-<initiative>-<agent-dir>`.
 
+**A login that ended.** On each scheduler, the symptom of a login that is no longer valid is
+`Failed to authenticate: OAuth session expired and could not be refreshed` in the wake log
+(Claude Code 2.1.332). Log in to `claude` again as the user that the scheduler runs as.
+`doctor --setup` checks that the program of the runtime is there, not that its login is valid.
+The first sign of a login that ended is thus the wake log, and then the line
+`the wake command failed <n> times in a row` of `doctor --setup`.
+
 **Linux, systemd.** `wake install` runs `systemctl --user daemon-reload`, `enable` and `restart`
 for `crewboard-<initiative>-<agent-dir>.timer`. If linger is off it prints
 `loginctl enable-linger "$USER"`: run it, so that the timer runs after logout. See the runs with
