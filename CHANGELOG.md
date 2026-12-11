@@ -4,6 +4,9 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Fix: the `optional:` line of `agent add` for a dev agent names the model. After
+  `agent add --model <m>` the `wake install` command of that line has `--model <m>` too. It
+  had no model, so a wake that was installed from it ran the default model of the runtime.
 - Docs: the coordinator reference of the skill and the troubleshooting guide say what to do
   when plain `gh pr view <n>` fails on a repo of an organization with `The 'login' field
   requires ... 'read:org'`. The agent token has the scopes `repo` and `project` only. Do not

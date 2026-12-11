@@ -127,8 +127,15 @@ pub(super) fn after_start_lines(p: &Plan, initiative: &str) -> [String; 3] {
             sq(&head),
         )
     } else {
+        // the model of `agent add --model`: without it the wake runs the default model of the
+        // runtime, and the board shows the model that `join` wrote
+        let model = p
+            .model
+            .as_ref()
+            .map(|m| format!(" --model {}", sq(m)))
+            .unwrap_or_default();
         format!(
-            "optional: an unattended agent: crewboard wake install --scheduler {} --runtime {} --agent-dir {dir} --initiative {initiative} --env-file {env} --work-dir {wd} --shim-dir {}",
+            "optional: an unattended agent: crewboard wake install --scheduler {} --runtime {} --agent-dir {dir} --initiative {initiative} --env-file {env} --work-dir {wd} --shim-dir {}{model}",
             scheduler_for(p.runtime),
             p.runtime.name(),
             sq(&p.agent_dir.join("bin").display().to_string()),
