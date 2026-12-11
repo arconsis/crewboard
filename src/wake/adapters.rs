@@ -357,7 +357,7 @@ pub fn prompt(
     if let Some(c) = config_dir {
         // a runtime may run the model's commands in another process that lacks the wake env
         p.push_str(&format!(
-            " Your agent dir is {d}: if a crewboard command says \"no agent config\", add --config-dir {d}; run gh and git push only through the gh shim in {d}/bin (or `crewboard --config-dir {d} agent exec -- <cmd>`).",
+            " Your agent dir is {d}: if a crewboard command says \"no agent config\", add --config-dir {d}. gh and git are on the PATH of this wake and act as your agent account: call them by name (`gh ...`, `git push`), never by a path. If one of them acts as another account, run it as `crewboard --config-dir {d} agent exec -- <cmd>`.",
             d = c.display()
         ));
     }
@@ -950,8 +950,9 @@ mod tests {
             Some(Path::new("/cfg/a")),
             None,
         );
-        assert!(with.contains(" Your agent dir is /cfg/a: if a crewboard command says \"no agent config\", add --config-dir /cfg/a;"));
-        assert!(with.contains("through the gh shim in /cfg/a/bin (or `crewboard --config-dir /cfg/a agent exec -- <cmd>`)."));
+        assert!(with.contains(" Your agent dir is /cfg/a: if a crewboard command says \"no agent config\", add --config-dir /cfg/a. gh and git are on the PATH of this wake and act as your agent account: call them by name (`gh ...`, `git push`), never by a path. If one of them acts as another account, run it as `crewboard --config-dir /cfg/a agent exec -- <cmd>`."));
+        // the prompt names no path of a program: the agent dir has `bin/gh` and no `bin/git`
+        assert!(!with.contains("/cfg/a/bin"), "{with}");
         let without = prompt("a", "i", Path::new("/e"), Path::new("/s"), &[], None, None);
         assert!(!without.contains("agent dir") && !without.contains("--config-dir"));
     }

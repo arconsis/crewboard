@@ -4,6 +4,11 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Fix: the wake prompt of a dev agent says that `gh` and `git` are on the PATH of the wake and
+  act as the agent account, and that the model calls them by name, never by a path. It said
+  to run them "only through the gh shim in `<agent-dir>/bin`". A model read that as a path and
+  called `<agent-dir>/bin/git`, which does not exist. The form with `crewboard agent exec`
+  stays as the way out when a command acts as another account.
 - Fix: the warning of `start`, `resume`, `init` and `agent selftest` for a repo where CI does
   not run for crew branches says what is true: a ticket that expects CI cannot reach Review,
   and a ticket that declares `CI: none` can. It said that no crew PR can reach Review. The PR
