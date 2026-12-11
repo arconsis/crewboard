@@ -4,6 +4,12 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Fix: the refusal `crew-token-scopes` of a trial (`--insecure-one-account`) names the scopes
+  `repo`, `project` and `workflow` in its fix. It named `repo` and `project` only, and the
+  trial with `init --with-ci` needs `workflow`. The refusals reference now says that the rule
+  also refuses a token with a scope that only the owner keeps. The Quick try says that a login
+  with `delete_repo` or an `admin:` scope is refused in step 1, and how to go on.
+
 Tests and docs only. No command and no rule changes.
 
 - A live test drives one ticket through the whole line on real GitHub, with `crewboard merge`

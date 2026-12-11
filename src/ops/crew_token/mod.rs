@@ -118,10 +118,16 @@ pub fn check(token: &str, want_login: Option<&str>, trial: bool) -> CbResult<Che
     let scopes = match judge_scopes_in(client.token_scopes().as_deref(), trial) {
         CheckVerdict::Ok(text) => text,
         CheckVerdict::Fail { what, .. } => {
+            // the trial keeps `workflow` (`init --with-ci` needs it), so the fix names it there
+            let scopes = if trial {
+                "repo, project and workflow only"
+            } else {
+                "repo and project only"
+            };
             return Err(CbError::refused(
                 ids::CREW_TOKEN_SCOPES,
                 format!(
-                    "{what}; nothing was written. Make a new classic token as {login} with the scopes repo and project only, then run this command again"
+                    "{what}; nothing was written. Make a new classic token as {login} with the scopes {scopes}, then run this command again"
                 ),
             ));
         }
