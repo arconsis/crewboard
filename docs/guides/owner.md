@@ -108,7 +108,8 @@ fine-grained tokens first, and approve the token if approval is on.
 
 Store the token with `agent token` or with `agent add --token-stdin`
 ([Agents guide](agents.md#join-an-agent)). Both read standard input, check the account and the
-scopes, and write `~/.config/crewboard/<initiative>.env` (mode 600) only for a right token. Run
+scopes, and write `~/.config/crewboard/<initiative>.env` (mode 600) only for a right token. With
+the global option `--env-file <file>`, both write that file. Run
 them in your own terminal, not through an agent. `doctor --setup` checks the token later
 ([Agents](agents.md#check-the-setup)).
 

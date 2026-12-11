@@ -40,11 +40,13 @@ fn repeat_cmd(cli: &Cli, a: &RepeatArgs) -> Outcome {
 /// `agent token` (old name `crew-token set`): read the token, check it, write the env file.
 pub(super) fn token_cmd(
     initiative: Option<&str>,
+    env_file: Option<&std::path::Path>,
     crew_login: Option<&str>,
     trial: bool,
 ) -> Outcome {
     done(ops::crew_token::run_set(&ops::crew_token::SetArgs {
         initiative,
+        env_file,
         crew_login,
         trial,
     }))
