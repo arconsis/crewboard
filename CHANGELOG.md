@@ -4,6 +4,9 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Docs: the upgrade guide has a section on the two lists that an operator confirms after an
+  upgrade to 0.26. The release policy and the upgrade guide say that a security fix can be the
+  exception to "no new command" on the stable line, as 0.26.1 was.
 - The package descriptions (the crate, the Homebrew formula, the .deb and .rpm files) use the
   positioning of the README: a lightweight software factory for small projects.
 - Docs: the owner guide says that the owner commands run in a checkout of the main repo, also
