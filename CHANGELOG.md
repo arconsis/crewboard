@@ -4,6 +4,8 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.26.2 (2026-12-11)
+
 - Fix: `agent token` writes the file of the global option `--env-file <file>`, as
   `agent add --token-stdin` does. It wrote `~/.config/crewboard/<initiative>.env` and ignored
   the option without a word. With `--env-file`, `--initiative` is not needed. Without the
