@@ -78,7 +78,7 @@ Tested on macOS (Darwin, Claude Code 2.1.302), 2026-10-17 and 2026-10-18:
   `src/wake/cmd_tests/`, `tests/component/fake_wake.rs` and `tests/component/wake_install.rs`. No
   case installs a real unit.
 
-Two runs with a real board, each on a trial board (one person, one machine, one GitHub account):
+Three runs with a real board, each on a trial board (one person, one machine, one GitHub account):
 
 - 2026-10-25, on one Mac, with a build older than 0.6: a wake unit polled the board every 60
   seconds and started `claude -p` for the dev agent. The agent took the ticket, opened the pull
@@ -86,6 +86,15 @@ Two runs with a real board, each on a trial board (one person, one machine, one 
 - 2026-10-27: the measured run of the [Quick try](../../quick-try.md), whose dev agent runs from
   `agent add --install-wake --every 60s`. That page does not name the OS or the scheduler of the
   run.
+- 2026-12-11, on one Mac, with crewboard 0.26.2 and Claude Code 2.1.345: a launchd unit from
+  `wake install --every 60s --max-wake 20m --allow 'Bash(python3 *)'` started `claude -p` for
+  the dev agent. In one wake of 2 min 39 s the agent took the ticket, pushed a branch, opened
+  the pull request and ran `done` on a ticket with `CI: none`. A second wake read the merge
+  events and ran no command. One `claude -p` run with the allow list of this guide, started by
+  hand through `crewboard agent exec`, did the work of the coordinator: it ran the Gate test on
+  the head of the pull request, then `verify` and `merge`. The account did not allow the model
+  of `--model`: Claude Code printed one line in the wake log and used another model
+  ([Example session with real models](../../example-session-0.26-models.md)).
 
 Not tested: a real systemd or cron job on Linux, a scheduled wake on a crew board (agents with
 their own accounts) with the current release, and `--permission-mode bypassPermissions`.
