@@ -4,6 +4,12 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Fix: the text output of `status` shows an agent that left with `crewboard stop` as `left`,
+  and prints no `trust problem` line for it. It showed `UNTRUSTED` and `trust problem: ...
+  the registry log ended this agent (left marker)`, which reads like an attack. No check
+  changed: the commands of a left agent stay refused. A left agent whose State was set back
+  to another value still shows `UNTRUSTED` with the trust problem line. The JSON output is
+  the same as before.
 - Fix: the wake prompt of a dev agent says that `gh` and `git` are on the PATH of the wake and
   act as the agent account, and that the model calls them by name, never by a path. It said
   to run them "only through the gh shim in `<agent-dir>/bin`". A model read that as a path and

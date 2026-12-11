@@ -692,24 +692,37 @@ pub fn agent_problems(rows: &[AgentRow], min: Option<&str>) -> Vec<Problem> {
     out
 }
 
+/// The agents that left as the log says: a signed left marker, and the State `left` or no
+/// readable item any more. Such an agent is not trusted for ever (`registry::build_trust`
+/// refuses its commands), and that is no problem of the crew: the judgement of `audit`, which
+/// has no finding for it. A left agent whose State was set back is not in this set.
+fn gone(snap: &Snapshot) -> BTreeSet<&str> {
+    snap.rows
+        .iter()
+        .filter(|r| matches!(r.state.as_deref(), Some("left") | None))
+        .filter(|r| {
+            snap.world
+                .reg
+                .agents
+                .get(&r.name)
+                .is_some_and(|e| matches!(e.departure, Some(crate::registry::Departure::Left(_))))
+        })
+        .map(|r| r.name.as_str())
+        .collect()
+}
+
+/// True for the trust problem of an agent of `gone`. A trust problem starts with the name of
+/// its agent (`registry::build_trust`).
+fn of_gone(gone: &BTreeSet<&str>, problem: &str) -> bool {
+    gone.iter()
+        .any(|n| problem.strip_prefix(n).is_some_and(|r| r.starts_with(": ")))
+}
+
 /// The problems of the health check: what `status` already knows and marks, and nothing else.
 /// No read of GitHub.
 fn problems(snap: &Snapshot) -> Vec<Problem> {
     let cfg = &snap.ctx.cfg;
-    // An agent that left as the log says (a signed left marker, and the State `left` or no
-    // readable item any more) stays UNTRUSTED with a trust problem line in `status` for ever.
-    // It is no problem of the crew: the judgement of `audit`, which has no finding for it.
-    let gone: BTreeSet<&str> =
-        snap.rows
-            .iter()
-            .filter(|r| matches!(r.state.as_deref(), Some("left") | None))
-            .filter(|r| {
-                snap.world.reg.agents.get(&r.name).is_some_and(|e| {
-                    matches!(e.departure, Some(crate::registry::Departure::Left(_)))
-                })
-            })
-            .map(|r| r.name.as_str())
-            .collect();
+    let gone = gone(snap);
     let here: Vec<AgentRow> = snap
         .rows
         .iter()
@@ -727,11 +740,7 @@ fn problems(snap: &Snapshot) -> Vec<Problem> {
         out.push(Problem::new("agent-options-near-limit", w));
     }
     for p in &snap.world.trust.problems {
-        // a trust problem starts with the name of its agent (`registry::build_trust`)
-        if !gone
-            .iter()
-            .any(|n| p.strip_prefix(n).is_some_and(|r| r.starts_with(": ")))
-        {
+        if !of_gone(&gone, p) {
             out.push(Problem::new("trust-problem", format!("trust problem: {p}")));
         }
     }
@@ -1020,11 +1029,18 @@ fn maintainers_json(g: &crate::config::Group) -> Value {
 
 fn agents_text(snap: &Snapshot, s: &mut String) {
     let interval = snap.ctx.hb_interval;
+    let gone = gone(snap);
     for r in &snap.rows {
+        // an agent that left as the log says is `left`, not UNTRUSTED: nothing is wrong with it
+        let trust = if gone.contains(r.name.as_str()) {
+            "left"
+        } else {
+            trust_word(r)
+        };
         s.push_str(&format!(
             "  {:<22} {:<9} role={:<11} state={:<9} {}liveness={:<6} heartbeat={}{}  crewboard={}  tags={}  login={}\n",
             r.name,
-            trust_word(r),
+            trust,
             r.role.as_deref().unwrap_or("-"),
             r.state.as_deref().unwrap_or("?"),
             busy_text(r),
@@ -1221,7 +1237,14 @@ fn render_text(snap: &Snapshot, ex: &Extras, verbose: bool) -> String {
     late_text(snap, &mut s);
     s.push_str(&super::pr_state::render_block(&ex.pr_entries));
     findings_text(snap, verbose, &mut s);
-    for p in &snap.world.trust.problems {
+    let gone = gone(snap);
+    for p in snap
+        .world
+        .trust
+        .problems
+        .iter()
+        .filter(|p| !of_gone(&gone, p))
+    {
         s.push_str(&format!("trust problem: {p}\n"));
     }
     for n in &snap.world.reg.notes {
