@@ -461,6 +461,29 @@ fn b2_rerun_all_already_done_and_no_second_join() {
 }
 
 #[test]
+fn b3b_the_optional_wake_install_line_names_the_model_of_agent_add() {
+    let s = Setup::new();
+    assert_eq!(s.add("agents/dev1", "work", &["--model", "m-1"]).code, 0);
+    s.approve(NAME, &[]);
+    let o = s.add("agents/dev1", "work", &["--model", "m-1"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    let hint = o
+        .stdout
+        .lines()
+        .find(|l| {
+            l.starts_with("agent add: optional: an unattended agent: crewboard wake install ")
+        })
+        .unwrap_or_else(|| panic!("no optional line: {}", o.stdout));
+    assert!(
+        hint.ends_with(&format!(
+            " --shim-dir '{}/bin' --model 'm-1'",
+            s.path("agents/dev1").display()
+        )),
+        "{hint}"
+    );
+}
+
+#[test]
 fn b3_rerun_after_approval_start_is_done_and_the_next_step_runs_the_runtime() {
     let s = Setup::new();
     assert_eq!(s.add("agents/dev1", "work", &[]).code, 0);
@@ -498,6 +521,8 @@ fn b3_rerun_after_approval_start_is_done_and_the_next_step_runs_the_runtime() {
         "{}",
         lines[n - 3]
     );
+    // no `--model` was given: the line names none
+    assert!(!lines[n - 3].contains("--model"), "{}", lines[n - 3]);
     assert!(
         lines[n - 3].contains(&format!(
             "--runtime claude --agent-dir '{d}' --initiative fake --env-file '{e}' --work-dir '{w}' --shim-dir '{d}/bin'",
