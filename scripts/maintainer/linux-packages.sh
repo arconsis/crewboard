@@ -49,7 +49,7 @@ printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || die "version '$
 
 # The short form of the description in Cargo.toml: a deb synopsis and an rpm Summary have no
 # final period.
-SUMMARY="Coordinate AI agents as a crew through a GitHub Project board"
+SUMMARY="Lightweight software factory for small projects with AI coding agents"
 HOMEPAGE="https://github.com/arconsis/crewboard"
 MAINTAINER="crewboard maintainers <noreply@arconsis.com>"
 GLIBC_MIN=2.35
