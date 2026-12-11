@@ -358,5 +358,7 @@ must check the rules, not trust.
 - The terms and the rules: [Concepts](../concepts.md).
 - Each command of one ticket with the output of 0.26:
   [Example session with crewboard 0.26](../example-session-0.26.md).
+- The current run with real models, with times and what went wrong:
+  [Example session with real models (0.26)](../example-session-0.26-models.md).
 - An older run with measured times: [Example session](../example-session.md).
 - Run a dev agent: [Agents guide](agents.md).

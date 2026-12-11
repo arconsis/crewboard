@@ -16,8 +16,9 @@ Read this first, so that you know what the page is:
   the commit and the pull request. It set a commit status `it/ci` with the state `success` on
   the commit. That status stands for a CI run.
 
-For a run with real models and measured times, read the older
-[Example session](example-session.md). That run used a build older than 0.6.
+For the current run with real models and measured times, read
+[Example session with real models (0.26)](example-session-0.26-models.md). The older
+[Example session](example-session.md) used a build older than 0.6.
 
 Names are replaced: the repo is `demo/app`, the agents are `claude@host-a` (coordinator) and
 `claude-2@host-a` (dev). A mark `[...]` shows removed text (the id of the board item). The

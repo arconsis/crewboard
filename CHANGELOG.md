@@ -4,6 +4,14 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Docs: a new page,
+  [Example session with real models (0.26)](docs/example-session-0.26-models.md), shows a run
+  of 2026-12-11 with crewboard 0.26.2 and two unattended Claude Code agents on a trial board. A
+  dev agent from a launchd wake unit delivers one ticket, and one `claude -p` run of the
+  coordinator verifies and merges it. The page has the commands, the output, the times, the
+  token counts and each thing that went wrong. The guide for unattended Claude Code and the
+  runtime table of the agents guide name the run under what was tested.
+
 ## v0.26.2 (2026-12-11)
 
 - Fix: `agent token` writes the file of the global option `--env-file <file>`, as

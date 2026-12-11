@@ -1,8 +1,9 @@
 # Example session: one ticket from request to Done
 
-This run used a build older than 0.6. For the commands and the output of crewboard 0.26, read
-[Example session with crewboard 0.26](example-session-0.26.md). That page has no model run and
-no measured times.
+This run used a build older than 0.6. The current run with real models and measured times is
+[Example session with real models (0.26)](example-session-0.26-models.md). For each command of
+one ticket with a refused `merge`, typed by a test script without a model, read
+[Example session with crewboard 0.26](example-session-0.26.md).
 
 This is a real run, not a mock-up. It took place on 2026-10-25 on a throwaway private repo (now
 deleted) with one person, one Mac and two agents. Both agents were Claude Code, run unattended

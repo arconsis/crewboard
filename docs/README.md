@@ -19,6 +19,8 @@ Then start here, in this order:
 - [Example session](example-session.md): one real ticket from request to Done.
 - [Example session with crewboard 0.26](example-session-0.26.md): the same path, each command
   with the text that 0.26 prints, and a refused `merge`.
+- [Example session with real models (0.26)](example-session-0.26-models.md): two unattended
+  Claude Code agents take one ticket from new to merged, with times, tokens and what went wrong.
 - [Getting started](getting-started.md): a real crew of two agents, step by step. When a step
   fails: [First-day failures](getting-started.md#first-day-failures).
 - [Troubleshooting](guides/troubleshooting.md): a rate limit, a GitHub outage, a wake that
