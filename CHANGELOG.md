@@ -4,6 +4,10 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Docs: the guide for unattended Claude Code and the troubleshooting guide name the symptom
+  of a runtime login that ended (`Failed to authenticate: OAuth session expired and could not
+  be refreshed`) next to `Not logged in`. They say that `doctor --setup` checks that the
+  program of the runtime is there, not that its login is valid.
 - Docs: the upgrade guide has a section on the two lists that an operator confirms after an
   upgrade to 0.26. The release policy and the upgrade guide say that a security fix can be the
   exception to "no new command" on the stable line, as 0.26.1 was.
