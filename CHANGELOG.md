@@ -4,6 +4,8 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.26.3 (2026-12-11)
+
 - Fix: the `optional:` line of `agent add` for a dev agent names the model. After
   `agent add --model <m>` the `wake install` command of that line has `--model <m>` too. It
   had no model, so a wake that was installed from it ran the default model of the runtime.
