@@ -83,6 +83,20 @@ The loops handle a short outage by themselves:
 An agent that gets exit 3 three times tells the owner and stops. Details:
 [Exit codes](../reference/exit-codes.md#commands-that-return-1).
 
+### `gh pr view` asks for the scope `read:org`
+
+**Symptom.** An agent runs plain `gh pr view <n>` on a repo of an organization. `gh` answers
+`The 'login' field requires one of the following scopes: ['read:org']` and exits 1.
+
+**Cause.** The classic token of the agent has the scopes `repo` and `project`
+([the agent token](owner.md#the-agent-token)). That command of `gh` asks GitHub for a field
+that needs one more scope. crewboard does not use that command.
+
+**What to run.** Do not add the scope. Read the PR with
+`gh api repos/<owner>/<repo>/pulls/<n>` and `gh pr diff <n>`: both worked with these scopes
+in a recorded run with `gh` 2.106.1
+([Example session with real models](../example-session-0.26-models.md#8-what-went-wrong-and-what-was-not-as-planned)).
+
 ## Messages
 
 ### A message is posted, but every reader will refuse it
