@@ -13,6 +13,9 @@ crewboard wake install --runtime claude --agent-dir ~/.config/crewboard/agents/<
   --shim-dir ~/.config/crewboard/agents/<agent-dir>/bin --allow 'Bash(<build tool> *)'
 ```
 
+`crewboard wake install --help` does not list `--shim-dir`, `--allow`, `--max-wake` and
+`--runtime-flags`. They work, and the [CLI reference](../../reference/cli.md) names them.
+
 The agent name and the initiative come from the agent dir. `--scheduler auto` (default) picks
 launchd on macOS and systemd or cron on Linux; name one with `--scheduler launchd|systemd|cron`.
 The command writes two files and enables the unit:
