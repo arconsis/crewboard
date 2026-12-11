@@ -234,6 +234,25 @@ fn a_binary_below_the_minimum_is_a_problem_and_a_failed_read_keeps_exit_3() {
     }
 }
 
+/// The line of agent `name` in the agent list of `status`.
+fn agent_line(out: &str, name: &str) -> String {
+    out.lines()
+        .find(|l| l.trim_start().starts_with(name))
+        .unwrap_or_else(|| panic!("no agent line: {out}"))
+        .to_string()
+}
+
+/// A command of a left agent is refused: the registry log ended it.
+fn refused(fake: &FakeBoard, dir: &Path) {
+    let o = fake.run(dir, &["poll"]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(
+        o.stderr.contains("agent-left") && o.stderr.contains("the registry log ended"),
+        "{}",
+        o.all()
+    );
+}
+
 #[test]
 fn an_agent_that_left_as_the_log_says_is_no_problem() {
     let (fake, c, b) = crew();
@@ -242,14 +261,18 @@ fn an_agent_that_left_as_the_log_says_is_no_problem() {
         fake.item_field(&b.item_id, "State").as_deref(),
         Some("left")
     );
-    // `status` still shows it as UNTRUSTED with a trust problem line
+    // `status` shows it as a plain left agent: no UNTRUSTED word and no trust problem line
     let o = run_ok(&fake, &c, &["status"]);
+    let l = agent_line(&o.stdout, &b.name);
+    assert!(l.contains(" left ") && l.contains("state=left"), "{l}");
     assert!(
-        o.stdout.contains("UNTRUSTED") && o.stdout.contains("left marker"),
+        !o.stdout.contains("UNTRUSTED") && !o.stdout.contains("trust problem"),
         "{}",
         o.stdout
     );
     healthy(&check(&fake, &c.dir));
+    // no check is weaker: a command of the left agent is refused as before
+    refused(&fake, &b.dir);
 
     // the item of a left agent is gone: still no problem
     let (fake, c, b) = crew();
@@ -267,6 +290,19 @@ fn an_agent_that_left_as_the_log_says_is_no_problem() {
         "{}",
         o.all()
     );
+    // `status` names it: UNTRUSTED and the trust problem line, and its commands stay refused
+    let o = run_ok(&fake, &c, &["status"]);
+    assert!(
+        agent_line(&o.stdout, &b.name).contains(" UNTRUSTED "),
+        "{}",
+        o.stdout
+    );
+    assert!(
+        o.stdout.contains("trust problem: ") && o.stdout.contains("left marker"),
+        "{}",
+        o.stdout
+    );
+    refused(&fake, &b.dir);
     no_unhandled(&fake);
 }
 

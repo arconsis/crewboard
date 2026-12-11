@@ -272,7 +272,7 @@ so its messages do not count ([glossary](../concepts.md#later)).
 
 **What to run.** Read the `trust problem` lines of `crewboard status`: each one names an agent
 and the reason. `crewboard audit --since <time>` lists the findings of the log. An agent that
-left with `crewboard stop` can show this word too, and it needs no action. After a rename or a
+left with `crewboard stop` shows the word `left`, and it needs no action. After a rename or a
 transfer of the repo, see
 [The repo was renamed or transferred](#the-repo-was-renamed-or-transferred).
 

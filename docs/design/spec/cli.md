@@ -157,9 +157,10 @@ problems. Any other rule id means that a rule refused the read itself (for examp
 `registry-chain-cut`): standard output is empty, and the crew was not judged.
 
 An agent that left as the log says (its signed `lifecycle: left` marker, and the State `left`
-or no readable item any more) is no problem, although `status` shows it as `UNTRUSTED` with a
-`trust problem` line: `audit` has no finding for it either. A left agent whose State was set
-back is a problem.
+or no readable item any more) is no problem: the text output of `status` shows it with the
+word `left` and prints no `trust problem` line for it, and `audit` has no finding for it
+either. Its commands stay refused. A left agent whose State was set back is a problem:
+`status` shows it as `UNTRUSTED` with a `trust problem` line.
 
 Not in the check: security events, items that the item listing misses (the listing is
 eventually consistent), the note that `owner_wait_days` could not be read, a board Status that
