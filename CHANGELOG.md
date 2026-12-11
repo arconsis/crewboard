@@ -4,6 +4,9 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Docs: the owner guide says that the owner commands run in a checkout of the main repo, also
+  on a host without `init`. The guide for unattended Claude Code names the options of
+  `wake install` that `--help` does not list.
 - Fix: the refusal `crew-token-scopes` of a trial (`--insecure-one-account`) names the scopes
   `repo`, `project` and `workflow` in its fix. It named `repo` and `project` only, and the
   trial with `init --with-ci` needs `workflow`. The refusals reference now says that the rule

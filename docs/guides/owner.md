@@ -234,6 +234,9 @@ that the agent's owner told you.
 
 ## Day-to-day commands
 
+- **Run the owner commands in a checkout of the main repo.** crewboard finds the board through
+  the file `.crewboard.toml` of that checkout. This also works on a host where you did not run
+  `init`: clone the main repo there, and run the command in the clone.
 - **See the board** in the browser or the GitHub mobile app: the views Board, By Agent, Crew
   (agents and heartbeats) and Needs Owner. In a terminal, `crewboard status` shows agents,
   liveness, stale tickets and foreign comments. A foreign comment is a comment that no agent
