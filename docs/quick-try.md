@@ -24,6 +24,10 @@ new repo to the merged pull request.
   gh auth refresh -h github.com -s project -s workflow
   ```
 
+  The agents of the trial use this login. So a login with the scope `delete_repo` or an `admin:`
+  scope is refused in step 1 (`crew-token-scopes`). `gh auth status` shows the scopes. If yours
+  has one, make a classic token with the scopes `repo`, `project` and `workflow` on GitHub. Then
+  run the command of step 1 without `gh auth token |` and paste the token when it asks.
 - Claude Code, logged in once (run `claude` and sign in). Only Claude Code works in this trial.
 - A test repo with a commit and a test. This makes one:
 
@@ -43,7 +47,7 @@ without `GH_TOKEN` and `GITHUB_TOKEN`: `gh auth token` prints such a variable wh
 Use one terminal for the owner and one for each agent. If a step hangs or fails, see
 [If nothing moves](#if-nothing-moves) below, the table of
 [First-day failures](getting-started.md#first-day-failures) and the
-[refusal ids](reference/refusals.md). Usual causes: no `workflow` scope, a `--wait-approval`
+[refusal ids](reference/refusals.md). Usual causes: no `workflow` scope, a login with the scope `delete_repo`, a `--wait-approval`
 that does not end, `claude` not on the `PATH`.
 
 1. Store your token in an env file (mode 600). `--insecure-one-account` lets the token keep its

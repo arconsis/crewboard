@@ -181,7 +181,7 @@ catalog! {
         CREW_TOKEN_LOGIN = "crew-token-login" :
             "The token belongs to another account than the one that was named.";
         CREW_TOKEN_SCOPES = "crew-token-scopes" :
-            "The token lacks a scope that an agent needs.";
+            "The token lacks a scope that an agent needs, or it has a scope that only the owner keeps (for example `delete_repo`).";
         INIT_IDENTITY_MODE_CHANGE = "init-identity-mode-change" :
             "`init` would change the identity mode of an existing board.";
         BOARD_IDENTITY_CHANGED = "board-identity-changed" :

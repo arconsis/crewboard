@@ -66,7 +66,7 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `maintainer-login-refused` | The login cannot be a maintainer: it is unknown, not a user, the root owner, the shared agent account, the account of an agent, or a maintainer already. |
 | `maintainer-not-listed` | `maintainer remove`: the login is not a maintainer now. |
 | `crew-token-login` | The token belongs to another account than the one that was named. |
-| `crew-token-scopes` | The token lacks a scope that an agent needs. |
+| `crew-token-scopes` | The token lacks a scope that an agent needs, or it has a scope that only the owner keeps (for example `delete_repo`). |
 | `init-identity-mode-change` | `init` would change the identity mode of an existing board. |
 | `board-identity-changed` | The initiative file in the repo names another board; an agent never follows a moved board. |
 | `unknown-runtime` | The runtime is not one that crewboard knows. |
