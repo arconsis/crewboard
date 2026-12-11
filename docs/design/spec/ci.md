@@ -29,7 +29,8 @@ ticket ([Concepts](../../concepts.md#glossary)).
 ## CI must run for crew branches
 
 `done` needs a CI run for the head of the PR ([Evidence](tickets.md#evidence)). A repo can run CI only for pushes to
-`main` and `feat/**`, with no `pull_request` trigger. Then no crew PR can reach Review. A
+`main` and `feat/**`, with no `pull_request` trigger. Then a ticket that expects CI cannot
+reach Review. A ticket that declares `CI: none` can. A
 second trap: for a push, GitHub uses the workflow file of the pushed commit, so a crew branch
 made before a CI change gets no run until it merges the base branch.
 

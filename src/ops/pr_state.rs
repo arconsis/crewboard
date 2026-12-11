@@ -16,10 +16,10 @@ use crate::backend::hosting::Hosting;
 use crate::comments::Comment;
 use crate::config::BoardConfig;
 use crate::registry::Trust;
-use crate::rules::evidence::parse_pr_url;
+use crate::rules::evidence::{CiFacts, parse_pr_url};
 use crate::rules::status::Status;
 use crate::services::ci_evidence::{CiQuery, fetch_ci};
-use crate::ticket::{latest_done, verified_messages};
+use crate::ticket::{latest_done, signed_ci_none, verified_messages};
 use serde_json::{Value, json};
 
 /// The word for a value that could not be read.
@@ -100,7 +100,21 @@ pub fn to_json(ticket: &str, status: &str, v: &PrView) -> Value {
            "merge_dirty": is_dirty(v.merge.as_deref())})
 }
 
-/// The PR that the latest signed `done` of the assignee names, as `owner/repo` and number.
+/// The CI word of a head without a run, for a ticket whose signed assignment says `ci: none`.
+pub const CI_NONE: &str = "none (the ticket says CI: none)";
+
+/// The view for a ticket whose signed assignment says `ci: none` (`declared`): a head without
+/// a CI run is what the ticket expects, so the word is [`CI_NONE`], not `no run yet`. Each
+/// other word stays: a red or an unreadable CI is never hidden.
+pub fn with_declared_none(mut v: PrView, declared: bool) -> PrView {
+    if declared && v.ci.as_deref() == Some(ci_word(&CiFacts::NoCi(Vec::new())).as_str()) {
+        v.ci = Some(CI_NONE.into());
+    }
+    v
+}
+
+/// The PR that the latest signed `done` of the assignee names, as `owner/repo` and number, and
+/// whether the signed assignment of the ticket says `ci: none`.
 /// `None`: no `done` (nothing is guessed from branch names) or a PR URL that does not parse.
 pub fn done_pr(
     comments: &[Comment],
@@ -109,7 +123,7 @@ pub fn done_pr(
     repo: &str,
     issue: u64,
     assignee: &str,
-) -> Option<(String, u64)> {
+) -> Option<(String, u64, bool)> {
     let mine: Vec<Comment> = comments
         .iter()
         .filter(|c| c.issue == issue && crate::base::same_repo(&c.repo, repo))
@@ -117,7 +131,10 @@ pub fn done_pr(
         .collect();
     let msgs = verified_messages(&mine, cfg, trust);
     let (_, ev) = latest_done(&msgs, assignee)?;
-    parse_pr_url(&ev.pr).ok().map(|p| (p.repo, p.number))
+    let declared = signed_ci_none(&msgs) == Some(true);
+    parse_pr_url(&ev.pr)
+        .ok()
+        .map(|p| (p.repo, p.number, declared))
 }
 
 /// Read one PR: the PR (head, base, merge state) from `client`, and the CI of the head from
@@ -203,6 +220,26 @@ mod tests {
         assert!(g.contains("CI green"), "{g}");
         assert!(r.contains("CI not green: build"), "{r}");
         assert!(!r.contains("CI green"), "{r}");
+    }
+
+    #[test]
+    fn a_head_without_a_run_reads_none_for_a_ticket_that_says_ci_none() {
+        let no_run = || view(Some("abc1234"), Some("no run yet"), Some("clean"));
+        let l = render_line("a/b#1", "Review", &with_declared_none(no_run(), true));
+        assert!(l.contains("CI none (the ticket says CI: none)"), "{l}");
+        assert!(!l.contains("no run yet"), "{l}");
+        // control: a ticket that expects CI keeps `no run yet`
+        assert_eq!(with_declared_none(no_run(), false), no_run());
+        // `CI: none` never hides a red, a green or an unreadable CI
+        for ci in [
+            Some("not green: build"),
+            Some("green"),
+            Some("unreadable"),
+            None,
+        ] {
+            let v = view(Some("abc1234"), ci, Some("clean"));
+            assert_eq!(with_declared_none(v.clone(), true), v);
+        }
     }
 
     #[test]

@@ -575,9 +575,9 @@ fn read_extras(snap: &Snapshot) -> CbResult<Extras> {
             t.issue,
             agent,
         )
-        .map(|(repo, n)| {
+        .map(|(repo, n, ci_none)| {
             let c = ctx.client();
-            super::pr_state::read_pr(c, c, &repo, n)
+            super::pr_state::with_declared_none(super::pr_state::read_pr(c, c, &repo, n), ci_none)
         });
         pr_entries.push((t.key(), st.to_string(), view));
     }

@@ -4,6 +4,11 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Fix: the warning of `start`, `resume`, `init` and `agent selftest` for a repo where CI does
+  not run for crew branches says what is true: a ticket that expects CI cannot reach Review,
+  and a ticket that declares `CI: none` can. It said that no crew PR can reach Review. The PR
+  line of `status` shows `CI none (the ticket says CI: none)` for such a ticket when its head
+  has no CI run. It showed `CI no run yet`.
 - Fix: `take` prints the right `done` step for a ticket whose assignment says `ci: none`: run
   the Gate, then `crewboard done`. It told the agent to wait for the event `ci-finished
   green`, which does not come for such a ticket. The dev reference of the skill has the same
