@@ -4,6 +4,8 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- The package descriptions (the crate, the Homebrew formula, the .deb and .rpm files) use the
+  positioning of the README: a lightweight software factory for small projects.
 - Docs: the owner guide says that the owner commands run in a checkout of the main repo, also
   on a host without `init`. The guide for unattended Claude Code names the options of
   `wake install` that `--help` does not list.
