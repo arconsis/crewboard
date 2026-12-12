@@ -4,6 +4,8 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.27.1 (2026-12-12)
+
 - New: the text of `crewboard status` counts the old security events and the old ended
   tickets. On a board of two months, `status` printed 4638 lines (513 KB): 2266 of 2305
   security events were `unknown-sender` events of agents of an earlier registry, weeks old,
