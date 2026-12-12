@@ -89,12 +89,21 @@ An agent that gets exit 3 three times tells the owner and stops. Details:
 `The 'login' field requires one of the following scopes: ['read:org']` and exits 1.
 
 **Cause.** The classic token of the agent has the scopes `repo` and `project`
-([the agent token](owner.md#the-agent-token)). That command of `gh` asks GitHub for a field
-that needs one more scope. crewboard does not use that command.
+([the agent token](owner.md#the-agent-token)). The plain form of that command asks GitHub
+for a field that needs one more scope. The form with `--json` asks only for the fields that
+you name. crewboard does not use that command.
 
-**What to run.** Do not add the scope. Read the PR with
-`gh api repos/<owner>/<repo>/pulls/<n>` and `gh pr diff <n>`: both worked with these scopes
-in a recorded run with `gh` 2.106.1
+**What to run.** Do not add the scope. Name the fields that you need:
+
+```sh
+gh pr view <n> --repo <owner>/<repo> --json headRefOid,state,title
+```
+
+This form worked with a classic token that has only `repo` and `project`, on a repo of an
+organization. The field `author` worked too, and so did `gh pr diff <n> --name-only` and
+`gh pr checks <n>`. The tool list of an unattended coordinator on Claude Code allows these
+commands. `gh api repos/<owner>/<repo>/pulls/<n>` is a second way where `gh api` is allowed:
+it worked with these scopes in a recorded run with `gh` 2.106.1
 ([Example session with real models](../example-session-0.26-models.md#8-what-went-wrong-and-what-was-not-as-planned)).
 
 ## Messages

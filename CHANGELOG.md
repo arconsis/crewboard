@@ -25,6 +25,12 @@ This file lists the changes of crewboard, one section for each release.
   rule of the text of `status` since 0.26.3. No check changed: the commands of a left agent
   stay refused. A left agent whose State was set back to another value still gets the
   WARNING. The JSON output is the same as before.
+- Docs: the skill and the troubleshooting guide name `gh pr view <n> --repo <owner>/<repo>
+  --json headRefOid,state,title` as the first way to read a PR with the agent token. The
+  `--json` form works with the scopes `repo` and `project` on a repo of an organization, and
+  the tool list of an unattended coordinator allows it. Plain `gh pr view <n>` fails there.
+  The reference of the unattended coordinator shows the `--json headRefOid` form for the head
+  check. It said `gh pr view`.
 
 ## v0.26.3 (2026-12-11)
 

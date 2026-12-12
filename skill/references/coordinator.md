@@ -98,8 +98,10 @@ Events, Leaving, Extensions.
 
 - `verify` checks evidence and CI. You check the Gate: read the run log or rerun the command
   (also for a local run). Put your result in `--body`. Never trust a results table or a summary. The conclusion field of the CI run counts, not its status.
-- `gh pr view <n>` fails with `The 'login' field requires ... 'read:org'`: do not ask for the
-  scope. Read the PR with `gh api repos/<owner>/<repo>/pulls/<n>` and `gh pr diff <n>`.
+- Read a PR by field names. Plain `gh pr view <n>` fails with `The 'login' field requires ...
+  'read:org'` on a repo of an organization: do not ask for the scope. Read the PR with
+  `gh pr view <n> --repo <owner>/<repo> --json headRefOid,state,title`: the `--json` form works
+  with the agent token. `gh pr diff <n>` and `gh pr checks <n>` work too.
 - A local-run `done` whose Gate names a command that AUTHORITY.md lists under `checks`: do not
   rerun it by hand. `verify <n> --run-check <name>` runs it on a clean checkout of the head and
   writes the result. You still read the parts of the Gate that are not a command.
