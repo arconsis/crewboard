@@ -23,7 +23,7 @@ use crate::rules::status::Status;
 use crate::services::ci_evidence::{CiQuery, fetch_ci};
 use crate::services::ticket_index::discover_tickets;
 use crate::services::ticket_loader::read_messages;
-use crate::ticket::{TicketRow, needs_verify};
+use crate::ticket::{TicketRow, VMsg, latest_done, needs_verify, signed_ci_none};
 
 /// First words of the role brief that `start` prints last (see `start::brief`).
 const BRIEF_MARK: &str = "role brief for ";
@@ -34,9 +34,41 @@ pub struct PrLine {
     pub repo: String,
     pub number: u64,
     pub branch: String,
-    /// `green`, `no run yet`, `not green: ...` or `unreadable`.
+    /// `green`, `no run yet`, `none (the ticket says CI: none)`, `not green: ...` or
+    /// `unreadable`.
     pub ci: String,
 }
+
+/// The PR that the latest signed `done` of `assignee` names, when the signed assignment of the
+/// ticket says `ci: none`. Pure: `msgs` are the messages that `resume` reads for the verify
+/// list, so this costs no request.
+fn ci_none_pr(msgs: &[VMsg], assignee: &str) -> Option<(String, u64)> {
+    if signed_ci_none(msgs) != Some(true) {
+        return None;
+    }
+    let (_, ev) = latest_done(msgs, assignee)?;
+    let p = crate::rules::evidence::parse_pr_url(&ev.pr).ok()?;
+    Some((p.repo, p.number))
+}
+
+/// Gives the PRs of `declared` (tickets that say `ci: none`) the word of `status` for a head
+/// without a run. Each other word stays: a red or an unreadable CI is never hidden.
+fn with_declared_none(mut prs: Vec<PrLine>, declared: &[(String, u64)]) -> Vec<PrLine> {
+    let no_run = ci_word(&CiFacts::NoCi(Vec::new()));
+    for p in &mut prs {
+        let named = declared
+            .iter()
+            .any(|(repo, n)| *n == p.number && crate::base::same_repo(repo, &p.repo));
+        if named && p.ci == no_run {
+            p.ci = CI_NONE.into();
+        }
+    }
+    prs
+}
+
+/// The CI word of a head without a run, for a ticket whose signed assignment says `ci: none`
+/// (the PR line of `status` and the PR list of `resume`).
+pub const CI_NONE: &str = "none (the ticket says CI: none)";
 
 /// The CI state of a PR head in one short phrase.
 pub fn ci_word(f: &CiFacts) -> String {
@@ -348,6 +380,7 @@ pub fn run(ac: &AgentCtx) -> CbResult<String> {
     match role {
         Role::Coordinator => {
             let mut unverified = Vec::new();
+            let mut ci_none_prs = Vec::new();
             for r in rows.iter().filter(|r| r.in_status(Status::Review)) {
                 let Some(agent) = r.agent.as_deref() else {
                     continue;
@@ -356,11 +389,12 @@ pub fn run(ac: &AgentCtx) -> CbResult<String> {
                 if needs_verify(&msgs, agent, r.issue) {
                     unverified.push(r.key());
                 }
+                ci_none_prs.extend(ci_none_pr(&msgs, agent));
             }
             let prefix = crate::ctx::load_authority_quiet(&ac.ctx)
                 .unwrap_or_default()
                 .branch_prefix();
-            let prs = open_crew_prs(ac, &prefix)?;
+            let prs = with_declared_none(open_crew_prs(ac, &prefix)?, &ci_none_prs);
             out.push_str(&coordinator_block(&rows, &unverified, &prs, events, &rearm));
         }
         Role::Dev => out.push_str(&dev_block(&rows, ac.name.as_str(), events, &rearm)),
@@ -448,6 +482,58 @@ mod tests {
         let b = coordinator_block(&[], &[], &[], 0, REARM);
         assert!(b.contains("open PRs of crew branches (0): none"), "{b}");
         assert!(b.contains("events since the cursor: none"), "{b}");
+    }
+
+    #[test]
+    fn a_pr_of_a_ticket_with_ci_none_reads_none_and_not_no_run_yet() {
+        use crate::protocol::names::Kind;
+        use crate::rules::Role;
+        use crate::testkit::{agent, msg};
+        let line = |number: u64, ci: &str| PrLine {
+            repo: "a/b".into(),
+            number,
+            branch: format!("crew/h@x/{number}-foo"),
+            ci: ci.into(),
+        };
+        let assign = |ci: &str| {
+            msg(
+                1,
+                agent("c@x", Role::Coordinator),
+                "h@x",
+                Some(Kind::Request),
+                &format!("Assigned to you: Fix it\ngate: read it\n{ci}"),
+            )
+        };
+        let done = msg(
+            2,
+            agent("h@x", Role::Dev),
+            "c@x",
+            Some(Kind::Done),
+            "Done.\npr: https://github.com/A/b/pull/40\nsha: abc\nci: none\n",
+        );
+        // the messages that `resume` reads for the verify list name the PR
+        let declared: Vec<(String, u64)> = ci_none_pr(&[assign("ci: none\n"), done.clone()], "h@x")
+            .into_iter()
+            .collect();
+        assert_eq!(declared, vec![("A/b".to_string(), 40)]);
+        let prs = with_declared_none(
+            vec![
+                line(40, "no run yet"),
+                line(41, "no run yet"),
+                line(40, "not green: build"),
+            ],
+            &declared,
+        );
+        assert_eq!(prs[0].ci, "none (the ticket says CI: none)");
+        let b = coordinator_block(&[], &[], &prs[..1], 0, REARM);
+        assert!(b.contains("ci: none (the ticket says CI: none)"), "{b}");
+        assert!(!b.contains("no run yet"), "{b}");
+        // control: the PR of another ticket keeps its word, and a red CI is never hidden
+        assert_eq!(prs[1].ci, "no run yet");
+        assert_eq!(prs[2].ci, "not green: build");
+        // control: a ticket that expects CI names no PR, and so does one without a `done`
+        assert_eq!(ci_none_pr(&[assign(""), done], "h@x"), None);
+        assert_eq!(ci_none_pr(&[assign("ci: none\n")], "h@x"), None);
     }
 
     #[test]

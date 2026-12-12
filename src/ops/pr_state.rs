@@ -9,7 +9,7 @@
 //!
 //! Unreadable data prints `unreadable`; a missing value is never guessed.
 
-use super::restart::ci_word;
+use super::restart::{CI_NONE, ci_word};
 use super::tickets::merge::{Mergeable, judge_mergeable};
 use crate::backend::checks::Checks;
 use crate::backend::hosting::Hosting;
@@ -99,9 +99,6 @@ pub fn to_json(ticket: &str, status: &str, v: &PrView) -> Value {
            "head_sha": v.head, "ci": v.ci, "merge_state": v.merge,
            "merge_dirty": is_dirty(v.merge.as_deref())})
 }
-
-/// The CI word of a head without a run, for a ticket whose signed assignment says `ci: none`.
-pub const CI_NONE: &str = "none (the ticket says CI: none)";
 
 /// The view for a ticket whose signed assignment says `ci: none` (`declared`): a head without
 /// a CI run is what the ticket expects, so the word is [`CI_NONE`], not `no run yet`. Each

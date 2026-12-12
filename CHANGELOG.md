@@ -10,6 +10,12 @@ This file lists the changes of crewboard, one section for each release.
   that `--json` has no effect on the first line. No output changed. A live test read that
   line as JSON and failed on a slow GitHub. It now accepts the text line, and the full poll
   after it judges the events.
+- Fix: the PR list of `resume` for the coordinator shows `ci: none (the ticket says CI:
+  none)` for a head without a run, when the PR is the one that the latest `done` of a ticket
+  in Review names and the signed assignment says `ci: none`. It showed `ci: no run yet`, which
+  reads like a CI that is late. `resume` reads those messages for its verify list, so there is
+  no new request. The PR of a ticket in another Status keeps `no run yet`. A red or an
+  unreadable CI keeps its word.
 
 ## v0.26.3 (2026-12-11)
 
