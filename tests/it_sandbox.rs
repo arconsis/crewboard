@@ -2217,11 +2217,31 @@ fn it_a_late_agent_causes_no_traffic_and_wakes_nobody_but_a_real_message_does() 
     keep();
     expect_ok(&run_env(&x_dir, &["heartbeat"], env), "heartbeat of x");
     let o = run_env(&c_dir, &["poll", "--quiet", "--json"], env);
-    let quiet: Value = serde_json::from_str(o.stdout.lines().last().unwrap_or(""))
-        .unwrap_or_else(|e| panic!("poll --quiet --json is not JSON ({e}): {}", o.stdout));
+    assert!(matches!(o.code, 0 | 1), "{}{}", o.stdout, o.stderr);
+    // `poll --quiet` prints one line. With no events and `--json` it is a JSON object. With
+    // events pending it is the text `events pending: ...`, also with `--json`: on a slow GitHub
+    // an event that has nothing to do with x can be pending here. The full poll after it lists
+    // the events, and it judges them.
+    let last = o.stdout.lines().last().unwrap_or("");
+    let quiet: Option<Value> = if o.code == 1 {
+        Some(serde_json::from_str(last).unwrap_or_else(|e| {
+            panic!(
+                "poll --quiet --json with no events is not JSON ({e}): {}",
+                o.stdout
+            )
+        }))
+    } else {
+        assert!(
+            last.starts_with("events pending: "),
+            "poll --quiet with exit 0 prints the line `events pending:`: {}{}",
+            o.stdout,
+            o.stderr
+        );
+        None
+    };
     let (v, code) = poll_in(&c_dir, env);
     assert!(code <= 1, "{v}");
-    for v in [&quiet, &v] {
+    for v in quiet.iter().chain([&v]) {
         assert!(
             events_naming(v, &x).is_empty() && liveness_events(v, "agent-late").is_empty(),
             "{v}"

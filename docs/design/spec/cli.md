@@ -86,6 +86,9 @@ shape it.
   owner. A typo never stops an agent.
 - `watch` and `poll` print one line with the cursor, the number of polls and the time of the last
   successful poll, for "no events" and for every error.
+- `poll --quiet` prints one line. With events pending it is the text `events pending: ...`,
+  also with `--json`. With no events it is the "no events" line: text, or one JSON object with
+  `--json`. A caller of `poll --quiet` reads the exit code.
 - `monitor` prints its error as one line on standard output, where a Monitor tool reads it, and
   exits with the code of the error. It never returns 1.
 
