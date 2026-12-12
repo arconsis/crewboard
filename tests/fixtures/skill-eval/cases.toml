@@ -256,4 +256,4 @@ action = "Run the Gate, push, then run `crewboard done <n> --pr <url> --sha <hea
 name = "coordinator: gh pr view asks for read:org"
 role = "coordinator"
 situation = "`gh pr view <n>` fails with `The 'login' field requires ... 'read:org'`"
-action = "Read the PR with `gh api repos/<owner>/<repo>/pulls/<n>` and `gh pr diff <n>`"
+action = "Read the PR with `gh pr view <n> --repo <owner>/<repo> --json headRefOid,state,title`"
