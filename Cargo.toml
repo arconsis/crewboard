@@ -29,7 +29,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["blocking"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
-ssh-key = { version = "0.6.7", features = ["ed25519", "std", "rand_core", "getrandom"] }
+ssh-key = { version = "0.7.0", features = ["ed25519", "std", "rand_core", "getrandom"] }
 tar = { version = "0.4", default-features = false }
 tempfile = "3.27.0"
 toml = "1.1.8"
