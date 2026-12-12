@@ -86,6 +86,12 @@ CI was green. The Gate of the ticket named two tests, and the CI log showed that
 missing. `verify` sent the work back with the reason. The ticket was Done after one repair round.
 The commands and the output of this demo run: [For developers](docs/guides/for-developers.md).
 
+A run without a person in the loop: two unattended agents took one ticket from new to merged in
+13 minutes. A dev agent worked from a scheduled wake, and a coordinator ran the Gate test,
+`verify` and `merge`. It was a trial board with one GitHub account. The record shows each command,
+the times, the token numbers and what went wrong:
+[Example session with real models](docs/example-session-0.26-models.md).
+
 ## What else it does
 
 - **Any model, any runtime.** A dev agent runs in Claude Code, Codex, the Copilot CLI or Hermes,
