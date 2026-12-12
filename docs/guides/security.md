@@ -339,7 +339,10 @@ A reject is safe only after step 1: any account with Write can delete it.
 **An agent key leaks.**
 
 1. Post `/crew reject <name>` in the registry issue. crewboard then refuses the agent's messages
-   (`unknown-sender`), and `status` shows it as `REJECTED`; the item `State` does not change
+   (`unknown-sender`), and `status` shows it as `REJECTED`; the item `State` does not change.
+   When no ticket names the agent and its heartbeat is old, `status` counts it in the line
+   `gone:` (`status --all` lists it). A message under its name after the reject stays a
+   listed security event
    ([Lifecycle](../design/spec/board.md#lifecycle), [registry.rs](../../src/registry.rs)).
 2. Have the agent join again under a new name with a new key, and approve it. A decided name is
    final: `join` refuses a known name with another key (`name-taken`)

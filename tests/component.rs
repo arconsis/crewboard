@@ -167,6 +167,8 @@ mod fake_stale_escalate;
 mod fake_stale_work;
 #[path = "component/fake_status_check.rs"]
 mod fake_status_check;
+#[path = "component/fake_status_compact.rs"]
+mod fake_status_compact;
 #[path = "component/fake_status_guard.rs"]
 mod fake_status_guard;
 #[path = "component/fake_text_limit.rs"]

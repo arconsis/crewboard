@@ -330,12 +330,16 @@ pub(super) fn dispatch(cli: &Cli, c: &WatchCmd) -> Outcome {
             json,
             verbose,
             queue,
+            all,
             sel,
             ..
         } => done(ops::status::run(
             &global(cli, sel, false),
             *json,
-            *verbose,
+            ops::status::View {
+                verbose: *verbose,
+                all: *all,
+            },
             *queue,
         )),
         WatchCmd::Watch {

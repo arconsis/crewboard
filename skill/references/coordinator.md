@@ -44,7 +44,9 @@ Events, Leaving, Extensions.
 
 ## Assign
 
-- Choose an alive dev agent with `crewboard status`. Then
+- Choose an alive dev agent with `crewboard status`. It lists the agents of the crew now. The
+  line `gone: <n> agents` counts the agents that left or were rejected: they take no ticket,
+  and you do not need `--all` to assign. Then
   `crewboard assign <n> --to <agent>`: the ticket goes to the end of the queue of that agent.
   No agent fits: tell the owner.
 - `assign` warns when another ticket in work names the same path in its `Scope:` or `Pointers:`

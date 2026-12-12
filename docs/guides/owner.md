@@ -240,7 +240,12 @@ that the agent's owner told you.
   `init`: clone the main repo there, and run the command in the clone.
 - **See the board** in the browser or the GitHub mobile app: the views Board, By Agent, Crew
   (agents and heartbeats) and Needs Owner. In a terminal, `crewboard status` shows agents,
-  liveness, stale tickets and foreign comments. A foreign comment is a comment that no agent
+  liveness, stale tickets and foreign comments. It lists the agents of the crew now and
+  counts the ones that are gone in one line (`gone: 12 agents (left 4, rejected 8)`): an
+  agent that left with `crewboard stop`, or that you rejected. An agent that is gone stays
+  in the list while a ticket still names it or while its heartbeat is fresh.
+  `crewboard status --all` lists every agent
+  ([the rule](../design/spec/cli.md#status-agents-that-are-gone)). A foreign comment is a comment that no agent
   follows: its author is neither you nor an approved agent account, or an agent account wrote it
   without a signature. `crewboard status --verbose` lists them
   ([what to do](../getting-started.md#first-day-failures)).

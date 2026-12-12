@@ -189,6 +189,8 @@ struct State {
     page_size: Option<usize>,
     /// The page size of the comment feed of a repo ([`FakeBoard::page_comment_feed`]).
     feed_page_size: Option<usize>,
+    /// The page size of the comment list of one issue (`GET issues/{n}/comments`).
+    issue_page_size: Option<usize>,
     /// Workflow runs (`GET actions/runs`). Default: none, so a commit has no CI.
     runs: Vec<Value>,
     /// Check runs (jobs) of the commits, as `GET commits/{sha}/check-runs` answers them.
@@ -350,6 +352,7 @@ fn new_state(base: &str) -> State {
         timelines: BTreeMap::new(),
         page_size: None,
         feed_page_size: None,
+        issue_page_size: None,
         runs: Vec::new(),
         checks: Vec::new(),
         project: project::ProjectState::default(),
@@ -426,6 +429,9 @@ impl FakeBoard {
                 }
                 if let Some(n) = st.feed_page_size {
                     resp = one_page(&st.base, r, resp, n, is_comment_feed);
+                }
+                if let Some(n) = st.issue_page_size {
+                    resp = one_page(&st.base, r, resp, n, is_issue_comments);
                 }
                 if let Some(n) = st.commits_page_size {
                     resp = one_page(&st.base, r, resp, n, is_commit_list);
@@ -529,6 +535,13 @@ impl FakeBoard {
     /// comments with `Link: rel="next"`, as GitHub sends a feed of more than 100.
     pub fn page_comment_feed(&self, n: usize) {
         self.st.lock().unwrap().feed_page_size = Some(n.max(1));
+    }
+
+    /// From now on the comment list of one issue (`GET issues/{n}/comments`) comes in pages of
+    /// `n` comments with `Link: rel="next"`, as GitHub sends a list of more than 100: a long
+    /// registry issue.
+    pub fn page_issue_comments(&self, n: usize) {
+        self.st.lock().unwrap().issue_page_size = Some(n.max(1));
     }
 
     /// A user account that `init --crew-login` accepts: a user with write access to the repos.
@@ -1653,6 +1666,12 @@ fn is_comment_feed(path: &str) -> bool {
     matches!(seg.as_slice(), ["", "repos", _, _, "issues", "comments"])
 }
 
+/// The comment list of one issue, which [`FakeBoard::page_issue_comments`] cuts into pages.
+fn is_issue_comments(path: &str) -> bool {
+    let seg: Vec<&str> = path.split('/').collect();
+    matches!(seg.as_slice(), ["", "repos", _, _, "issues", n, "comments"] if n.parse::<u64>().is_ok())
+}
+
 /// The commit list of a repo, which [`FakeBoard::page_commits`] cuts into pages.
 fn is_commit_list(path: &str) -> bool {
     let seg: Vec<&str> = path.split('/').collect();
@@ -1821,7 +1840,8 @@ fn get_issue_comments(st: &State, repo: &str, num: &str, query: &str) -> Resp {
     let list: Vec<Value> = st
         .comments
         .iter()
-        .filter(|c| c.repo == repo && c.issue == n && page == 1)
+        // with `page_issue_comments` the pager cuts the whole list
+        .filter(|c| c.repo == repo && c.issue == n && (page == 1 || st.issue_page_size.is_some()))
         .map(|c| comment_json(st, c))
         .collect();
     let mut resp = ok(Value::Array(list));
