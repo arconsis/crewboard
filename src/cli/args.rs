@@ -957,6 +957,14 @@ pub enum WatchCmd {
     /// that has not ended names it, while its heartbeat is younger than the dead limit, while a
     /// late wait names it, or while it is rejected and a trust problem names it. A left agent
     /// whose State was set back is not gone. `--all` lists every agent.
+    ///
+    /// The text also counts what is old in one line each. A security event older than 14 days
+    /// is counted by kind (`older than 14 days: unknown-sender <n>, ... (<first day> to <last
+    /// day>)`); the line `security events: <n>` has the full count. An owner comment that
+    /// somebody else edited is listed at any age. A ticket that ended (Done or Dropped) and
+    /// whose board item did not change for more than 14 days is counted (`ended more than 14
+    /// days ago: Done <n>, Dropped <n>`); a ticket with a finding is listed at any age. `--all`
+    /// lists each event and each ticket.
     #[command(display_order = 26)]
     Status {
         /// Print the status (with `--agents`: the agent list) as JSON.
@@ -972,8 +980,10 @@ pub enum WatchCmd {
         #[arg(long, conflicts_with = "agents")]
         queue: bool,
         /// List also the agents that are gone, and each line about them (their `unknown-sender`
-        /// events from before they went, their registry notes, their item ids) in the text output. `--json` always has
-        /// every agent, and `gone_agents` names the ones that the text counts.
+        /// events from before they went, their registry notes, their item ids), each security
+        /// event older than 14 days and each ticket that ended more than 14 days ago in the
+        /// text output. `--json` always has every agent, event and ticket; `gone_agents` names
+        /// the agents and `old_security_events` counts the events that the text counts.
         #[arg(long, conflicts_with_all = ["queue", "agents", "check"])]
         all: bool,
         /// List the active agents that meet the `--can` requirements, fewest open tickets first,

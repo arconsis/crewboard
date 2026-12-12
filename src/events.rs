@@ -135,6 +135,14 @@ pub struct SecurityEvent {
 }
 
 impl SecurityEvent {
+    /// True for the event of an owner comment that somebody else edited ([`classify`]: an
+    /// `edited-message` without a claimed sender). The comment is not delivered and no command
+    /// in it acts, so the word of the owner is void until the owner posts it again. The default
+    /// text of `status` lists this event at any age.
+    pub fn voids_owner_comment(&self) -> bool {
+        self.reason == Reason::Edited && self.claimed_from.is_none()
+    }
+
     /// The text block of the event in the output of `poll`, `watch` and `tick`: the one format,
     /// starting with `!! SECURITY EVENT` (the line that `acted` and the skill look for).
     pub fn render(&self) -> String {

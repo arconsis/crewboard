@@ -565,6 +565,8 @@ Any: board summary, agents with derived liveness, stale tickets, foreign comment
 
 The text lists the agents of the crew now. It counts the agents that are gone in one line (`gone: <n> agents (left <n>, rejected <n>)`): an agent that left as the registry log says, or that the owner rejected. An agent that is gone stays in the list while a ticket that has not ended names it, while its heartbeat is younger than the dead limit, while a late wait names it, or while it is rejected and a trust problem names it. A left agent whose State was set back is not gone. `--all` lists every agent.
 
+The text also counts what is old in one line each. A security event older than 14 days is counted by kind (`older than 14 days: unknown-sender <n>, ... (<first day> to <last day>)`); the line `security events: <n>` has the full count. An owner comment that somebody else edited is listed at any age. A ticket that ended (Done or Dropped) and whose board item did not change for more than 14 days is counted (`ended more than 14 days ago: Done <n>, Dropped <n>`); a ticket with a finding is listed at any age. `--all` lists each event and each ticket.
+
 Usage: crewboard status [OPTIONS]
 
 Options:
@@ -578,7 +580,7 @@ Options:
           Only the queues: per dev agent In Progress, then Ready in order, with counts and a note when one agent has 3 or more Ready tickets than another that can take the same work. With `--json` the full status gets a `queue` key
 
       --all
-          List also the agents that are gone, and each line about them (their `unknown-sender` events from before they went, their registry notes, their item ids) in the text output. `--json` always has every agent, and `gone_agents` names the ones that the text counts
+          List also the agents that are gone, and each line about them (their `unknown-sender` events from before they went, their registry notes, their item ids), each security event older than 14 days and each ticket that ended more than 14 days ago in the text output. `--json` always has every agent, event and ticket; `gone_agents` names the agents and `old_security_events` counts the events that the text counts
 
       --agents
           List the active agents that meet the `--can` requirements, fewest open tickets first, instead of the board
