@@ -515,6 +515,40 @@ pub struct World {
     pub registry_comments: Vec<Comment>,
 }
 
+impl World {
+    /// The agents that left as the log says: a signed left marker, and the State `left` or no
+    /// readable item any more. Such an agent is not trusted for ever (`registry::build_trust`
+    /// refuses its commands), and that is no problem of the crew: the judgement of `audit`,
+    /// which has no finding for it. A left agent whose State was set back is not in this set.
+    /// The text of `status` and of `watch` uses it; no JSON output and no check does.
+    pub fn left_as_logged(&self) -> std::collections::BTreeSet<&str> {
+        self.reg
+            .agents
+            .values()
+            .filter(|e| matches!(e.departure, Some(crate::registry::Departure::Left(_))))
+            .filter(|e| {
+                let state = e
+                    .join
+                    .as_ref()
+                    .and_then(|j| self.items.get(&j.item_id))
+                    .and_then(|i| i.get(Field::State));
+                matches!(state, Some("left") | None)
+            })
+            .map(|e| e.name.as_str())
+            .collect()
+    }
+}
+
+/// True for the trust problem of an agent of `left` ([`World::left_as_logged`]). A trust
+/// problem starts with the name of its agent (`registry::build_trust`).
+pub fn of_left_agent<S: AsRef<str>>(left: impl IntoIterator<Item = S>, problem: &str) -> bool {
+    left.into_iter().any(|n| {
+        problem
+            .strip_prefix(n.as_ref())
+            .is_some_and(|r| r.starts_with(": "))
+    })
+}
+
 /// The hidden test variable `warn,reserve,full` (for example `3,5,6`): the comment counts of a
 /// registry issue from which crewboard warns, refuses a post, and takes the issue as full. Not
 /// documented for users; the component tests use it. Only a build with debug assertions (the

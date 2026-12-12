@@ -47,6 +47,9 @@ pub struct Collected {
     pub handled: Vec<(u64, i64)>,
     /// Approved agents that are not trusted (item key differs, item unreadable, ...).
     pub trust_problems: Vec<String>,
+    /// The agents that left as the log says ([`World::left_as_logged`]). The text output has no
+    /// WARNING for their trust problem; `trust_problems` and the JSON output keep it.
+    pub left: Vec<String>,
     /// The ticket snapshot to store once the events are printed (spec/events#watch-semantics).
     pub next_snaps: BTreeMap<String, TicketSnap>,
     /// The tickets that this cycle read, by id (the duties need them).
@@ -59,6 +62,15 @@ pub struct Collected {
 impl Collected {
     pub fn is_empty(&self) -> bool {
         self.events.is_empty() && self.security.is_empty()
+    }
+
+    /// The trust problems that the text output names: all but those of an agent that left as
+    /// the log says. A normal leave is no problem (the rule of the text of `status`); a left
+    /// agent whose State was set back is not in `left`, so its problem stays.
+    fn trust_warnings(&self) -> impl Iterator<Item = &String> {
+        self.trust_problems
+            .iter()
+            .filter(|p| !crate::ctx::of_left_agent(&self.left, p))
     }
 }
 
@@ -215,6 +227,11 @@ pub fn collect(
     let my_role = world.trust.get(&me).map(|t| t.role);
     let mut out = Collected {
         trust_problems: world.trust.problems.clone(),
+        left: world
+            .left_as_logged()
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
         ..Collected::default()
     };
     let feeds = read_feeds(ac, cursor, cache)?;
@@ -419,7 +436,7 @@ pub fn render_human(c: &Collected, me: &str, cursor_after: &str) -> String {
             e.body.trim_end()
         ));
     }
-    for p in &c.trust_problems {
+    for p in c.trust_warnings() {
         s.push_str(&format!("\nWARNING: trust problem: {p}\n"));
     }
     if !c.selftest_forgeries.is_empty() {
@@ -731,7 +748,7 @@ fn no_events_line(
             "no events: {} (foreign comments dropped this cycle: {}; trust problems: {})",
             status_line(&cursor.encode(), polls, Some(last_ok)),
             collected.foreign,
-            collected.trust_problems.len()
+            collected.trust_warnings().count()
         )
     }
 }
@@ -1237,6 +1254,38 @@ mod tests {
         let mut c = sample();
         c.events[0].verified = false;
         assert!(!render_human(&c, "hermes@b", "c").contains("(verified)"));
+    }
+
+    #[test]
+    fn the_text_has_no_warning_for_an_agent_that_left_as_the_log_says() {
+        let problem = "x@y: the registry log ended this agent (left marker)";
+        let mut c = sample();
+        c.trust_problems = vec![problem.into(), "z@y: Key field differs".into()];
+        // x@y left with a signed marker and its State is `left`: no WARNING for it
+        c.left = vec!["x@y".into()];
+        let t = render_human(&c, "hermes@b", "c1");
+        assert!(!t.contains("WARNING: trust problem: x@y"), "{t}");
+        assert!(t.contains("WARNING: trust problem: z@y"), "{t}");
+        let cursor = Cursor::at(0);
+        let line = no_events_line(&c, &cursor, 1, "t", false);
+        assert!(line.ends_with("trust problems: 1)"), "{line}");
+        // the JSON output is the same as before: it keeps both problems
+        let v: serde_json::Value = serde_json::from_str(&render_json(&c, "c1", 1, "t")).unwrap();
+        assert_eq!(v["trust_problems"].as_array().map(Vec::len), Some(2), "{v}");
+        assert_eq!(v["trust_problems"][0], problem);
+        assert!(v.get("left").is_none(), "{v}");
+        // control: a left agent whose State was set back is not in `left`: the WARNING stays
+        c.left.clear();
+        let t = render_human(&c, "hermes@b", "c1");
+        assert!(
+            t.contains(&format!("WARNING: trust problem: {problem}")),
+            "{t}"
+        );
+        let line = no_events_line(&c, &cursor, 1, "t", false);
+        assert!(line.ends_with("trust problems: 2)"), "{line}");
+        // control: a name that is only the start of another name hides nothing
+        c.left = vec!["x@".into()];
+        assert_eq!(c.trust_warnings().count(), 2);
     }
 
     #[test]

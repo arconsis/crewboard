@@ -20,6 +20,11 @@ This file lists the changes of crewboard, one section for each release.
   `AUTHORITY.md`. It says that no CI event comes, and it names `done ... --local-run` and
   `--run-check`. It said to wait for the event `ci-finished green`, which does not come in
   that mode. `take --continue-pr` prints the same line.
+- Fix: the text output of `watch` and `poll` prints no `WARNING: trust problem` for an agent
+  that left with `crewboard stop`, and the "no events" line does not count it. This is the
+  rule of the text of `status` since 0.26.3. No check changed: the commands of a left agent
+  stay refused. A left agent whose State was set back to another value still gets the
+  WARNING. The JSON output is the same as before.
 
 ## v0.26.3 (2026-12-11)
 

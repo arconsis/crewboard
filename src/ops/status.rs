@@ -692,30 +692,15 @@ pub fn agent_problems(rows: &[AgentRow], min: Option<&str>) -> Vec<Problem> {
     out
 }
 
-/// The agents that left as the log says: a signed left marker, and the State `left` or no
-/// readable item any more. Such an agent is not trusted for ever (`registry::build_trust`
-/// refuses its commands), and that is no problem of the crew: the judgement of `audit`, which
-/// has no finding for it. A left agent whose State was set back is not in this set.
+/// The agents that left as the log says ([`crate::ctx::World::left_as_logged`], the rule that
+/// the text of `watch` uses too).
 fn gone(snap: &Snapshot) -> BTreeSet<&str> {
-    snap.rows
-        .iter()
-        .filter(|r| matches!(r.state.as_deref(), Some("left") | None))
-        .filter(|r| {
-            snap.world
-                .reg
-                .agents
-                .get(&r.name)
-                .is_some_and(|e| matches!(e.departure, Some(crate::registry::Departure::Left(_))))
-        })
-        .map(|r| r.name.as_str())
-        .collect()
+    snap.world.left_as_logged()
 }
 
-/// True for the trust problem of an agent of `gone`. A trust problem starts with the name of
-/// its agent (`registry::build_trust`).
+/// True for the trust problem of an agent of `gone`.
 fn of_gone(gone: &BTreeSet<&str>, problem: &str) -> bool {
-    gone.iter()
-        .any(|n| problem.strip_prefix(n).is_some_and(|r| r.starts_with(": ")))
+    crate::ctx::of_left_agent(gone, problem)
 }
 
 /// The problems of the health check: what `status` already knows and marks, and nothing else.
