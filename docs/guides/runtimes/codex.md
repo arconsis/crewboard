@@ -83,6 +83,11 @@ Do not use `--sandbox read-only`: the agent cannot edit or push. Pass your own f
 Code and the Copilot CLI only. `--model <id>` picks the model (it works for every runtime). Other flag: `--ephemeral` keeps
 no session file.
 
+The model that ran: crewboard knows no output line of `codex exec` that names the model, because
+no recorded run has one. So `crewboard wake status` shows `model asked:` and `model ran: not
+reported by the runtime`
+([The model that a wake ran](../agents.md#the-model-that-a-wake-ran)).
+
 ## Session: a fresh `codex exec` per wake
 
 The same decision as for Claude Code: the board is the memory, so start a fresh `codex exec`

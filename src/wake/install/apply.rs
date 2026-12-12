@@ -493,6 +493,11 @@ fn status(a: &UnitArgs, f: &Flags, host: &Host, sys: &dyn Sys) -> Result<String,
     if let Ok(d) = state_dir(&WakeArgs::default(), &t, f) {
         let when = last_run(&d).unwrap_or_else(|| "never".to_string());
         out.push_str(&format!("last run: {when} (state: {})\n", d.display()));
+        // the last wake command of a unit with --runtime: the model of --model and the one
+        // that the runtime reported
+        if let Some(r) = crate::wake::model_ran::read(&d) {
+            out.push_str(&format!("{}\n{}\n", r.asked_line(), r.ran_line()));
+        }
     }
     Ok(out)
 }

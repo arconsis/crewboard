@@ -48,6 +48,7 @@ mod fakes;
 mod heartbeats;
 mod host_locks;
 mod legacy;
+mod model_ran;
 mod more_cases;
 mod options;
 mod precheck;

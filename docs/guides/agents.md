@@ -124,6 +124,37 @@ The options of `wake install` and the scheduler notes per runtime:
 [unattended-claude.md](runtimes/unattended-claude.md#install-from-agent-add),
 [codex.md](runtimes/codex.md), [hermes-cron.md](runtimes/hermes-cron.md).
 
+### The model that a wake ran
+
+`--model` is the model that you ask for. A runtime can run another model, for example when the
+account may not use the asked one. After each wake command of a unit with `--runtime`, crewboard
+reads the start of the output of that wake and writes what the runtime reported to the file
+`model-ran` in the state dir of the agent. crewboard reads only a line that a recorded run of
+the runtime proves. It never guesses a format.
+
+| Runtime | What crewboard reads from the output of a wake |
+|---|---|
+| Claude Code (`--runtime claude`) | The first line of the output, when it is `Model "<asked>" is restricted by your organization's settings. Using <model> instead.` Claude Code prints it when the account may not use the model of `--model`. A wake without that line names no model: not reported. |
+| Codex CLI (`--runtime codex`) | Not reported. crewboard knows no output line of `codex exec` that names the model: no recorded run has one. |
+| Copilot CLI (`--runtime copilot`) | Not reported. crewboard knows no output line of `copilot -p` that names the model: no recorded run has one. |
+| Hermes (`--runtime hermes`) | Not reported. crewboard knows no output line of `hermes chat` that names the model: no recorded run has one. |
+| Another runtime (`--wake-cmd`) | No record. crewboard does not know the runtime or its model option. |
+
+Where you see it:
+
+- `crewboard wake status --agent-dir <agent-dir>` prints `model asked: <model>` and `model ran:
+  <model> (at <time>)`, or `model ran: not reported by the runtime (<what the runtime reports>)`.
+- `doctor --setup` prints a warning in the line `wake model` when the last wake ran another
+  model than the declared one. The warning names both ways out
+  ([The wake ran another model](troubleshooting.md#the-wake-ran-another-model)).
+- The wake log gets one line at each such wake: `the runtime ran the model <model>, not <asked>
+  of --model; the agent declares <label> on the board. The fix: crewboard doctor --setup`.
+
+crewboard writes nothing to GitHub for this. The board field `Runtime` keeps the label that
+`join` wrote until you join again with the other model. The name is text that the runtime
+printed, so crewboard only shows it: a name counts when it has at most 80 characters of
+`A-Za-z0-9._:/-` and starts with a letter or a digit. It changes no trust, no tag and no check.
+
 ## The agent environment
 
 The model of an agent calls plain `gh` and `git`, and they must act as the approved account. On
@@ -137,10 +168,12 @@ agent dir, `agent exec`, `agent env`, `agent with-env` and several agents on one
 `doctor --setup` reads and changes nothing. It prints one line per check: `ok`, `FAIL` with the
 fix, or `skip`. It exits 2 if a check fails.
 
-The last line is `wake`: the scheduled wakes of this agent on this host. It fails when the wake
+The line `wake` is about the scheduled wakes of this agent on this host. It fails when the wake
 command failed two times or more in a row, when a refusal stopped the wakes, or when GitHub
 failed in two runs or more in a row. The board shows the first case as a late or dead agent,
-because such a wake writes no heartbeat; this line names the cause.
+because such a wake writes no heartbeat; this line names the cause. A line `wake model` comes
+after it when the last wake ran another model than the declared one
+([The model that a wake ran](#the-model-that-a-wake-ran)). It is a warning, not a fault.
 
 ```sh
 crewboard agent exec --agent-dir <agent-dir> -- crewboard doctor --setup --work-dir <work-dir>

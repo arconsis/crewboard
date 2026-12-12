@@ -87,7 +87,7 @@ impl Flow<'_, '_> {
         env_file: Option<&crate::agent_env::AgentEnv>,
         inherited: &dyn Fn(&str) -> Option<std::ffi::OsString>,
     ) -> Ended {
-        let mut child = match self.spawn_wake(cmd, reason, env_file, inherited) {
+        let (mut child, output_from) = match self.spawn_wake(cmd, reason, env_file, inherited) {
             Ok(c) => c,
             Err(e) => {
                 self.log
@@ -95,7 +95,10 @@ impl Flow<'_, '_> {
                 return Ended::Exit(127);
             }
         };
-        self.watch(&mut child)
+        let ended = self.watch(&mut child);
+        // the runtime may have run another model than the one of --model
+        self.note_model_ran(output_from);
+        ended
     }
 
     /// Each model wake of a dev agent starts its write count at 0: empty the count file. `None`
@@ -135,7 +138,7 @@ impl Flow<'_, '_> {
         reason: Reason,
         env_file: Option<&crate::agent_env::AgentEnv>,
         inherited: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-    ) -> std::io::Result<Child> {
+    ) -> std::io::Result<(Child, Option<u64>)> {
         let mut c = self.wake_child(cmd, reason, env_file);
         // the Copilot CLI takes GH_TOKEN as its model login when it has no login of its own:
         // the board token must not become it without a word
@@ -166,7 +169,10 @@ impl Flow<'_, '_> {
                 c.stdout(Stdio::null()).stderr(Stdio::null());
             }
         }
-        crate::spawn::spawn_retrying(&mut c)
+        // the output of the command starts at the end of the log: no line of this run comes
+        // between here and the start
+        let output_from = super::model_ran::log_end(&self.s.paths.log);
+        Ok((crate::spawn::spawn_retrying(&mut c)?, output_from))
     }
 
     /// Wait for the child, with the heartbeat ticker beside it. The budget is real elapsed time

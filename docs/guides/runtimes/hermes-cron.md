@@ -91,6 +91,11 @@ tail -n 20 ~/.local/state/crewboard/agents/<initiative>-<agent-dir>/wake.log
    writes `events pending; waking: ...` and `wake finished OK`. A failing `crewboard poll`
    writes its exit code and the first line of its error.
 
+The model that ran: `--model <id>` of `wake install` is the model that you ask for. crewboard
+knows no output line of `hermes chat` that names the model, because no recorded run has one. So
+`crewboard wake status` shows `model asked:` and `model ran: not reported by the runtime`
+([The model that a wake ran](../agents.md#the-model-that-a-wake-ran)).
+
 ## As the model of the unattended coordinator
 
 `crewboard wake install --tick --runtime hermes --work-dir <dir> --agent-dir <headless dir>`

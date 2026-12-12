@@ -44,6 +44,10 @@ copilot [--model <id>] --allow-tool=<rules> --deny-tool=<rules> --no-ask-user \
   --add-dir <state dir> [--add-dir <dir>...] -p <prompt>
 ```
 
+- `--model <id>` is the model that you ask for. crewboard knows no output line of `copilot -p`
+  that names the model, because no recorded run has one. So `crewboard wake status` shows
+  `model asked:` and `model ran: not reported by the runtime`
+  ([The model that a wake ran](../agents.md#the-model-that-a-wake-ran)).
 - `-p` runs one prompt and exits. The docs say: a nonzero exit when the run is interrupted or
   the final answer is empty. They give no other exit codes.
 - `--allow-tool` is an allow list, not `--allow-all`. In a `-p` run the Copilot CLI denies each

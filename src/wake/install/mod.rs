@@ -71,6 +71,10 @@ pub enum WakeAction {
     /// Removes the unit and the wrapper. The state and the log stay.
     Uninstall(UnitArgs),
     /// Show the unit of one agent, if it is enabled, and its last run.
+    ///
+    /// Show the unit of one agent, if it is enabled, and its last run. For a unit with
+    /// `--runtime`, two more lines show the model of `--model` (`model asked:`) and the model
+    /// that the runtime reported for the last wake command (`model ran:`).
     Status(UnitArgs),
 }
 

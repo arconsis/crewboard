@@ -1,7 +1,8 @@
 //! The parts of `crewboard wake`, the headless wake: the rules (`policy`), the files of the
 //! state dir (`state`), the events file of a wake (`events`), the result files of detached jobs
 //! (`results`), the event receipts (`receipts`), the wake lock (`lockdir`) and the calls to the
-//! board (`steps`), the wake command of a dev agent for each runtime (`adapters`, `words`), and
+//! board (`steps`), the wake command of a dev agent for each runtime (`adapters`, `words`), the model that a
+//! wake really ran (`model_ran`), and
 //! the events hook of a Claude wake (`hook`). `settings` reads the options once into plain data;
 //! `cmd` makes the calls and the log and runs the flow; `flow` is the run as a sequence of
 //! phases (`preflight`, `precheck`, the lock, `tick` or `wake_events` and `finish`, with `runtime`
@@ -26,6 +27,7 @@ pub mod hook_cmd;
 pub mod install;
 pub mod job;
 pub mod lockdir;
+pub mod model_ran;
 pub mod policy;
 pub mod precheck;
 pub mod preflight;

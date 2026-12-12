@@ -4,6 +4,23 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Feature: crewboard shows the model that a wake really ran. `--model` is the model that the
+  operator asks for, and a runtime can run another one. In a recorded run, the account did not
+  allow the asked model, Claude Code printed one line and ran another model, and crewboard did
+  not see it. Now the wake reads the start of the output of each wake command of a unit with
+  `--runtime` and writes the result to `model-ran` in the state dir. `crewboard wake status`
+  prints `model asked: <model>` and `model ran: <model> (at <time>)`, or `model ran: not
+  reported by the runtime (...)`. When the model is not the declared one, the wake log gets one
+  line at each wake, and `doctor --setup` prints a warning in a new line `wake model`. The
+  warning names both ways out: another `--model`, or the `join` command that declares the model
+  that ran. One function reads the output, with one row for each runtime, and it reads only a
+  line that a recorded run proves. Claude Code: the first line `Model "<asked>" is restricted
+  by your organization's settings. Using <model> instead.` Codex, the Copilot CLI and Hermes:
+  not reported, because no recorded run has such a line. A unit with `--wake-cmd` has no
+  record. The name is text of the runtime, so it is display information only: it counts when
+  it has at most 80 characters of `A-Za-z0-9._:/-` and starts with a letter or a digit, and it
+  changes no trust, no tag and no check. Nothing is written to GitHub.
+
 ## v0.26.4 (2026-12-12)
 
 - Docs: the README and the landing page name the run with two unattended agents (one ticket from
