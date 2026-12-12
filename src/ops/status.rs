@@ -703,6 +703,157 @@ fn of_gone(gone: &BTreeSet<&str>, problem: &str) -> bool {
     crate::ctx::of_left_agent(gone, problem)
 }
 
+/// The agents that the default text of `status` counts and does not list
+/// ([`hidden_agents`]). `--all` lists every agent: the set is empty then.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Hidden {
+    /// The names of the agents that are not listed.
+    pub names: BTreeSet<String>,
+    /// How many of them left as the log says.
+    pub left: usize,
+    /// How many of them the owner rejected.
+    pub rejected: usize,
+    /// For each of them the id of the registry comment that ended it (its left marker or its
+    /// reject). A comment with a lower id is from before the agent went.
+    pub went: std::collections::BTreeMap<String, u64>,
+}
+
+impl Hidden {
+    fn has(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
+    /// True for an `unknown-sender` event that says only that its sender is gone: the sender is
+    /// an agent that the text does not list, and the comment is from before that agent went.
+    /// An event from after that time is listed: somebody still uses the name.
+    fn folds(&self, x: &crate::events::SecurityEvent) -> bool {
+        x.reason == crate::events::Reason::UnknownSender
+            && x.claimed_from
+                .as_deref()
+                .and_then(|n| self.went.get(n))
+                .is_some_and(|at| x.comment_id < *at)
+    }
+
+    /// The line after the agent rows, or `None` when every agent is listed.
+    fn line(&self) -> Option<String> {
+        let n = self.names.len();
+        (n > 0).then(|| {
+            format!(
+                "  gone: {n} agent{} (left {}, rejected {}); show them with --all\n",
+                if n == 1 { "" } else { "s" },
+                self.left,
+                self.rejected
+            )
+        })
+    }
+
+    fn to_json(&self) -> Value {
+        json!({"count": self.names.len(), "left": self.left, "rejected": self.rejected,
+               "names": self.names})
+    }
+}
+
+/// What [`hidden_agents`] reads besides the agent rows.
+pub struct HiddenInput<'a> {
+    /// The agents that left as the log says ([`crate::ctx::World::left_as_logged`]).
+    pub left: &'a BTreeSet<&'a str>,
+    pub tickets: &'a [TicketLine],
+    /// The trust problems of the board (`Trust::problems`).
+    pub trust_problems: &'a [String],
+    /// The agents that a late wait names.
+    pub late: &'a BTreeSet<&'a str>,
+    /// The age in seconds from which a heartbeat is dead.
+    pub dead_after: i64,
+}
+
+/// The agents that are gone and need nothing from the owner: the default text counts them. An
+/// agent is gone when it left as the log says (a signed left marker, and the State `left` or no
+/// readable item) or when the owner rejected it. A left agent whose State was set back is not
+/// gone. An agent that is gone stays in the list while one of these holds:
+///
+/// - a ticket that has not ended (not Done, not Dropped) names it as its agent
+/// - its heartbeat is younger than the dead limit (something may still run under its name, or
+///   it went only a moment ago)
+/// - a late wait names it
+/// - it is rejected and a trust problem names it
+///
+/// Pure.
+pub fn hidden_agents(rows: &[AgentRow], inp: &HiddenInput<'_>) -> Hidden {
+    let mut out = Hidden::default();
+    for r in rows {
+        let name = r.name.as_str();
+        let left = inp.left.contains(name);
+        if !left && !r.rejected {
+            continue;
+        }
+        let holds_ticket = inp.tickets.iter().any(|t| {
+            t.agent.as_deref() == Some(name)
+                && !t
+                    .status
+                    .as_deref()
+                    .and_then(Status::parse)
+                    .is_some_and(Status::ended)
+        });
+        let fresh = r.heartbeat_age.is_some_and(|a| a < inp.dead_after);
+        // the one trust problem of an agent that left as the log says is that it left
+        let trust_problem = !left
+            && inp
+                .trust_problems
+                .iter()
+                .any(|p| crate::ctx::of_left_agent([name], p));
+        if holds_ticket || fresh || inp.late.contains(name) || trust_problem {
+            continue;
+        }
+        if left {
+            out.left += 1;
+        } else {
+            out.rejected += 1;
+        }
+        out.names.insert(r.name.clone());
+    }
+    out
+}
+
+/// [`hidden_agents`] of this read.
+fn hidden(snap: &Snapshot) -> Hidden {
+    let late: BTreeSet<&str> = snap
+        .late
+        .waits
+        .iter()
+        .filter_map(|l| match &l.subject {
+            crate::late::Subject::Agent { name, .. } => Some(name.as_str()),
+            crate::late::Subject::Ticket { .. } => None,
+        })
+        .collect();
+    let mut out = hidden_agents(
+        &snap.rows,
+        &HiddenInput {
+            left: &gone(snap),
+            tickets: &snap.tickets,
+            trust_problems: &snap.world.trust.problems,
+            late: &late,
+            dead_after: crate::late::liveness::DEAD_INTERVALS * snap.ctx.hb_interval,
+        },
+    );
+    for e in snap.world.reg.agents.values() {
+        if !out.has(&e.name) {
+            continue;
+        }
+        // the end of the last span (the first of marker and reject); an agent that was never
+        // approved has no span, and its reject ended it
+        let ended = e.spans.last().and_then(|s| s.to).or(match e.departure {
+            Some(
+                crate::registry::Departure::Left(at) | crate::registry::Departure::Rejected(at),
+            ) => Some(at),
+            _ => None,
+        });
+        if let Some(at) = ended {
+            out.went.insert(e.name.clone(), at);
+        }
+    }
+    out
+}
+
 /// The problems of the health check: what `status` already knows and marks, and nothing else.
 /// No read of GitHub.
 fn problems(snap: &Snapshot) -> Vec<Problem> {
@@ -812,7 +963,16 @@ pub fn check(g: &Global, json_out: bool) -> (String, CbResult<()>) {
     )
 }
 
-pub fn run(g: &Global, json_out: bool, verbose: bool, queue: bool) -> CbResult<String> {
+/// What the text of `status` shows.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct View {
+    /// `--verbose`: list each foreign comment.
+    pub verbose: bool,
+    /// `--all`: list also the agents that are gone, and every line about them.
+    pub all: bool,
+}
+
+pub fn run(g: &Global, json_out: bool, view: View, queue: bool) -> CbResult<String> {
     let snap = read_snapshot(g)?;
     if queue && !json_out {
         return Ok(queue_text(&snap));
@@ -821,7 +981,12 @@ pub fn run(g: &Global, json_out: bool, verbose: bool, queue: bool) -> CbResult<S
     Ok(if json_out {
         render_json(&snap, &extras, queue)
     } else {
-        render_text(&snap, &extras, verbose)
+        let hidden = if view.all {
+            Hidden::default()
+        } else {
+            hidden(&snap)
+        };
+        render_text(&snap, &extras, view.verbose, &hidden)
     })
 }
 
@@ -916,6 +1081,7 @@ fn render_json(snap: &Snapshot, ex: &Extras, queue: bool) -> String {
         "board_config_differs": snap.board_diff.as_ref().and_then(|d| d.as_ref().ok()).map(Option::is_some),
         "heartbeat_interval_s": ctx.hb_interval,
         "agents": agents_json(rows),
+        "gone_agents": hidden(snap).to_json(),
         "tickets": tickets_json(tickets, verify_limit),
         "owner_answers_overdue": {"days": snap.owner_wait_days, "note": snap.owner_wait_note,
             "tickets": owner_overdue(snap).iter().map(|(t, d)| json!({"ticket": t, "days": d})).collect::<Vec<_>>()},
@@ -953,14 +1119,17 @@ fn render_json(snap: &Snapshot, ex: &Extras, queue: bool) -> String {
 }
 
 /// The first lines of the text output: the board, then the identity and config notes.
-fn header_text(snap: &Snapshot) -> String {
+fn header_text(snap: &Snapshot, hidden: &Hidden) -> String {
     let ctx = &snap.ctx;
+    let all = snap.rows.len();
+    let count = if hidden.names.is_empty() {
+        all.to_string()
+    } else {
+        format!("{} of {all}", all - hidden.names.len())
+    };
     let mut s = format!(
-        "initiative {} - project {} of {}\n\nagents ({}):\n",
-        ctx.cfg.initiative,
-        ctx.cfg.project_number,
-        ctx.cfg.project_owner,
-        snap.rows.len()
+        "initiative {} - project {} of {}\n\nagents ({count}):\n",
+        ctx.cfg.initiative, ctx.cfg.project_number, ctx.cfg.project_owner,
     );
     if ctx.cfg.insecure_one_account {
         s.insert_str(
@@ -1012,10 +1181,10 @@ fn maintainers_json(g: &crate::config::Group) -> Value {
     })
 }
 
-fn agents_text(snap: &Snapshot, s: &mut String) {
+fn agents_text(snap: &Snapshot, hidden: &Hidden, s: &mut String) {
     let interval = snap.ctx.hb_interval;
     let gone = gone(snap);
-    for r in &snap.rows {
+    for r in snap.rows.iter().filter(|r| !hidden.has(&r.name)) {
         // an agent that left as the log says is `left`, not UNTRUSTED: nothing is wrong with it
         let trust = if gone.contains(r.name.as_str()) {
             "left"
@@ -1041,6 +1210,9 @@ fn agents_text(snap: &Snapshot, s: &mut String) {
         if toolchain_unreachable(r) {
             s.push_str("    note: toolchain unreachable at the last `start` (the agent cannot run the build tools of the repo); do not assign build tickets to it\n");
         }
+    }
+    if let Some(line) = hidden.line() {
+        s.push_str(&line);
     }
     s.push_str(&format!(
         "\n(heartbeat interval {interval} s: late after {} s, dead after {} s)\n",
@@ -1135,13 +1307,47 @@ fn late_text(snap: &Snapshot, s: &mut String) {
     }
 }
 
+/// The text of a list of item ids: the ids that no hidden agent owns through `shape`, then the
+/// count of the others. Empty for an empty list.
+fn ids_text(
+    ids: &[crate::base::ItemId],
+    of_hidden: &BTreeSet<&crate::base::ItemId>,
+    shape: impl Fn(String) -> String,
+) -> String {
+    let shown: Vec<&str> = ids
+        .iter()
+        .filter(|i| !of_hidden.contains(i))
+        .map(|i| i.as_str())
+        .collect();
+    let folded = ids.len() - shown.len();
+    let mut s = if shown.is_empty() {
+        String::new()
+    } else {
+        shape(shown.join(", "))
+    };
+    if folded > 0 {
+        s.push_str(&format!(
+            " ({}{folded} of gone agents; show them with --all)",
+            if shown.is_empty() { "" } else { "and " }
+        ));
+    }
+    s
+}
+
 /// The findings of the feed and the board: missing items, foreign comments, security events.
-fn findings_text(snap: &Snapshot, verbose: bool, s: &mut String) {
+fn findings_text(snap: &Snapshot, verbose: bool, hidden: &Hidden, s: &mut String) {
+    // the item ids of the agents that the text does not list: counted, not listed
+    let of_hidden: BTreeSet<&crate::base::ItemId> = snap
+        .rows
+        .iter()
+        .filter(|r| hidden.has(&r.name))
+        .filter_map(|r| r.item_id.as_ref())
+        .collect();
     let missing = &snap.missing;
     s.push_str(&format!(
         "\nitems known by id but missing from the item listing: {}{}\n(listing returned {} items; the listing is eventually consistent)\n",
         missing.len(),
-        if missing.is_empty() { String::new() } else { format!(" [{}]", missing.join(", ")) },
+        ids_text(missing, &of_hidden, |ids| format!(" [{ids}]")),
         snap.listed
     ));
     // A command that stopped half way (reassign, assign) can leave a Backlog ticket that still
@@ -1160,8 +1366,8 @@ fn findings_text(snap: &Snapshot, verbose: bool, s: &mut String) {
     }
     if !snap.world.unreadable.is_empty() {
         s.push_str(&format!(
-            "item ids that cannot be read at all: {}\n",
-            snap.world.unreadable.join(", ")
+            "item ids that cannot be read at all:{}\n",
+            ids_text(&snap.world.unreadable, &of_hidden, |ids| format!(" {ids}"))
         ));
     }
     let foreign = snap.foreign_list.len();
@@ -1173,7 +1379,17 @@ fn findings_text(snap: &Snapshot, verbose: bool, s: &mut String) {
         "security events: {} (comments that claim to be crew messages but are not valid; selftest forgeries excluded)\n",
         snap.security_list.len()
     ));
-    for x in &snap.security_list {
+    // An `unknown-sender` event from before its agent went says only that the agent is gone:
+    // counted. Every other event is listed.
+    let (folded, listed): (Vec<_>, Vec<_>) =
+        snap.security_list.iter().partition(|x| hidden.folds(x));
+    if !folded.is_empty() {
+        s.push_str(&format!(
+            "  unknown-sender of gone agents, from before they went: {}; show them with --all\n",
+            folded.len()
+        ));
+    }
+    for x in listed {
         s.push_str(&format!(
             "  {} {}#{} comment {} by {} claiming from={} at {}\n    {}\n",
             x.reason.as_str(),
@@ -1212,16 +1428,16 @@ fn registry_json(cfg: &crate::config::BoardConfig) -> serde_json::Value {
     })
 }
 
-fn render_text(snap: &Snapshot, ex: &Extras, verbose: bool) -> String {
-    let mut s = header_text(snap);
-    agents_text(snap, &mut s);
+fn render_text(snap: &Snapshot, ex: &Extras, verbose: bool, hidden: &Hidden) -> String {
+    let mut s = header_text(snap, hidden);
+    agents_text(snap, hidden, &mut s);
     if let Some(w) = &ex.option_warning {
         s.push_str(&format!("! {w}\n"));
     }
     tickets_text(snap, ex, &mut s);
     late_text(snap, &mut s);
     s.push_str(&super::pr_state::render_block(&ex.pr_entries));
-    findings_text(snap, verbose, &mut s);
+    findings_text(snap, verbose, hidden, &mut s);
     let gone = gone(snap);
     for p in snap
         .world
@@ -1232,8 +1448,21 @@ fn render_text(snap: &Snapshot, ex: &Extras, verbose: bool) -> String {
     {
         s.push_str(&format!("trust problem: {p}\n"));
     }
-    for n in &snap.world.reg.notes {
+    // a note that starts with the name of an agent is about its item (`ctx::load_world`)
+    let (folded, notes): (Vec<_>, Vec<_>) = snap
+        .world
+        .reg
+        .notes
+        .iter()
+        .partition(|n| crate::ctx::of_left_agent(&hidden.names, n));
+    for n in notes {
         s.push_str(&format!("registry note: {n}\n"));
+    }
+    if !folded.is_empty() {
+        s.push_str(&format!(
+            "registry notes of gone agents: {}; show them with --all\n",
+            folded.len()
+        ));
     }
     if let Some(w) = snap.ctx.cfg.registry_warning() {
         s.push_str(&format!("! {w}\n"));
@@ -1498,6 +1727,183 @@ mod tests {
         let found = agent_problems(&[broken], None);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].kind, "agent-toolchain-unreachable");
+    }
+
+    #[test]
+    fn an_agent_that_is_gone_is_hidden_only_when_nothing_about_it_is_open() {
+        let dead_after = 3000;
+        let gone_row = |name: &str, rejected: bool| AgentRow {
+            name: name.into(),
+            approved: !rejected,
+            rejected,
+            trusted: false,
+            state: Some(if rejected { "active" } else { "left" }.into()),
+            heartbeat_age: Some(dead_after),
+            liveness: "-".into(),
+            ..row(None)
+        };
+        let names = |h: &Hidden| h.names.iter().cloned().collect::<Vec<_>>().join(",");
+        let left: BTreeSet<&str> = ["left@x", "left-ticket@x", "left-late@x"].into();
+        let none = BTreeSet::new();
+        let rows = [
+            row(None), // a@x: a trusted agent of the crew
+            gone_row("left@x", false),
+            gone_row("rej@x", true),
+            // the left marker is there, but the State was set back: not in `left`
+            AgentRow {
+                state: Some("active".into()),
+                ..gone_row("back@x", false)
+            },
+            // a join that waits for the owner
+            AgentRow {
+                approved: false,
+                trusted: false,
+                name: "pending@x".into(),
+                ..row(None)
+            },
+            gone_row("left-ticket@x", false),
+            gone_row("rej-ticket@x", true),
+            AgentRow {
+                heartbeat_age: Some(dead_after - 1),
+                ..gone_row("rej-fresh@x", true)
+            },
+            gone_row("left-late@x", false),
+            gone_row("rej-trust@x", true),
+            // an ended ticket and no heartbeat at all hide nothing
+            AgentRow {
+                heartbeat_age: None,
+                ..gone_row("rej-done@x", true)
+            },
+        ];
+        let tickets = [
+            line("o/r#1", "Backlog", Some("left-ticket@x")),
+            line("o/r#2", "Review", Some("rej-ticket@x")),
+            line("o/r#3", "Done", Some("rej-done@x")),
+            line("o/r#4", "Dropped", Some("left@x")),
+            line("o/r#5", "Ready", Some("a@x")),
+        ];
+        let problems = vec![
+            "left@x: the registry log ended this agent (left marker); an item State cannot undo it"
+                .to_string(),
+            "rej-trust@x: something".to_string(),
+            // the name must match whole
+            "rej@xy: something".to_string(),
+        ];
+        let late: BTreeSet<&str> = ["left-late@x"].into();
+        let h = hidden_agents(
+            &rows,
+            &HiddenInput {
+                left: &left,
+                tickets: &tickets,
+                trust_problems: &problems,
+                late: &late,
+                dead_after,
+            },
+        );
+        assert_eq!(names(&h), "left@x,rej-done@x,rej@x");
+        assert_eq!((h.left, h.rejected), (1, 2));
+        assert_eq!(
+            h.line().as_deref(),
+            Some("  gone: 3 agents (left 1, rejected 2); show them with --all\n")
+        );
+        // a ticket without a Status that the board knows counts as open
+        let mut odd = line("o/r#9", "Somewhere", Some("rej@x"));
+        let h = hidden_agents(
+            &rows[..3],
+            &HiddenInput {
+                left: &left,
+                tickets: std::slice::from_ref(&odd),
+                trust_problems: &[],
+                late: &none,
+                dead_after,
+            },
+        );
+        assert_eq!(names(&h), "left@x");
+        assert_eq!(
+            h.line().as_deref(),
+            Some("  gone: 1 agent (left 1, rejected 0); show them with --all\n")
+        );
+        odd.status = None;
+        let h = hidden_agents(
+            &rows[..3],
+            &HiddenInput {
+                left: &left,
+                tickets: std::slice::from_ref(&odd),
+                trust_problems: &[],
+                late: &none,
+                dead_after,
+            },
+        );
+        assert_eq!(names(&h), "left@x");
+        // control: a crew without a gone agent hides nothing and has no line
+        let h = hidden_agents(
+            &rows[..1],
+            &HiddenInput {
+                left: &none,
+                tickets: &tickets,
+                trust_problems: &problems,
+                late: &none,
+                dead_after,
+            },
+        );
+        assert_eq!(h, Hidden::default());
+        assert_eq!(h.line(), None);
+    }
+
+    #[test]
+    fn an_unknown_sender_event_is_counted_only_from_before_its_agent_went() {
+        use crate::events::{Reason, SecurityEvent};
+        let event = |reason: Reason, from: Option<&str>, id: u64| SecurityEvent {
+            reason,
+            comment_id: id,
+            repo: "o/r".into(),
+            issue: 2,
+            url: String::new(),
+            author: "x".into(),
+            created_at: String::new(),
+            claimed_from: from.map(str::to_string),
+            detail: String::new(),
+        };
+        let h = Hidden {
+            names: ["rej@x".to_string(), "open@x".to_string()].into(),
+            rejected: 2,
+            // `open@x` has no end in the log that the read found
+            went: [("rej@x".to_string(), 50)].into(),
+            ..Hidden::default()
+        };
+        assert!(h.folds(&event(Reason::UnknownSender, Some("rej@x"), 49)));
+        // the comment of the reject itself and every later one are listed
+        assert!(!h.folds(&event(Reason::UnknownSender, Some("rej@x"), 50)));
+        assert!(!h.folds(&event(Reason::UnknownSender, Some("rej@x"), 51)));
+        // another reason, another agent, no readable sender
+        assert!(!h.folds(&event(Reason::BadSignature, Some("rej@x"), 49)));
+        assert!(!h.folds(&event(Reason::ForeignAuthor, Some("rej@x"), 49)));
+        assert!(!h.folds(&event(Reason::UnknownSender, Some("a@x"), 49)));
+        assert!(!h.folds(&event(Reason::UnknownSender, Some("open@x"), 49)));
+        assert!(!h.folds(&event(Reason::UnknownSender, None, 49)));
+        // `--all`: nothing is counted
+        assert!(!Hidden::default().folds(&event(Reason::UnknownSender, Some("rej@x"), 49)));
+    }
+
+    #[test]
+    fn item_ids_of_hidden_agents_are_counted_after_the_other_ids() {
+        let ids = |v: &[&str]| v.iter().map(|s| ItemId::from(*s)).collect::<Vec<_>>();
+        let all = ids(&["a", "g1", "b", "g2"]);
+        let (g1, g2) = (ItemId::from("g1"), ItemId::from("g2"));
+        let hidden: BTreeSet<&ItemId> = [&g1, &g2].into();
+        let none = BTreeSet::new();
+        let list = |ids: String| format!(" [{ids}]");
+        assert_eq!(
+            ids_text(&all, &hidden, list),
+            " [a, b] (and 2 of gone agents; show them with --all)"
+        );
+        assert_eq!(
+            ids_text(&ids(&["g1"]), &hidden, list),
+            " (1 of gone agents; show them with --all)"
+        );
+        // control: `--all` (nothing hidden) and an empty list
+        assert_eq!(ids_text(&all, &none, list), " [a, g1, b, g2]");
+        assert_eq!(ids_text(&[], &hidden, list), "");
     }
 
     #[test]

@@ -295,7 +295,7 @@ cb watch --timeout 30m   # blocks until events; exit 0 events, 1 none
 cb resume                # after any restart: the checks, a to-do block, the watch command to re-arm
 cb poll --quiet          # for cron: exit 0 events pending, 1 none; moves no cursor
 cb say 12 --to codex@host-c --kind report --body-file report.md
-cb status [--json] [--queue]
+cb status [--json] [--queue]   # --all lists also the agents that left or were rejected
 cb mine                  # dev: your In Progress and Ready tickets; the first Ready ticket is next
 cb mine 12               # dev: the signed thread of your ticket 12 since your assignment, newest first
 

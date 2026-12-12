@@ -278,7 +278,24 @@ fn deleted_items_of_ended_agents_do_not_blind_the_crew_or_erase_history() {
                 notes.contains(&old.name) && notes.contains(&rejected.name),
                 "{v}"
             );
+            // the two agents are gone: the default text counts them and their notes
             let o = fake.run(&agent.dir, &["status"]);
+            assert_eq!(o.code, 0, "{}", o.all());
+            assert!(
+                o.stdout
+                    .contains("gone: 2 agents (left 1, rejected 1); show them with --all")
+                    && o.stdout.contains("registry notes of gone agents: 2;"),
+                "{}",
+                o.all()
+            );
+            // the message that the left agent signed after it left stays a listed event
+            assert!(
+                o.stdout
+                    .contains(&format!("claiming from={} at ", old.name)),
+                "{}",
+                o.all()
+            );
+            let o = fake.run(&agent.dir, &["status", "--all"]);
             assert_eq!(o.code, 0, "{}", o.all());
             assert!(
                 o.stdout.contains(&format!("{}: agent item", old.name)),
@@ -359,6 +376,14 @@ fn a_missing_live_item_is_a_permanent_refusal_and_owner_reject_recovers() {
         }
         fake.owner_comment(REGISTRY, &format!("/crew reject {}", a.name));
         let o = fake.run(&b.dir, &["status"]);
+        assert_eq!(o.code, 0, "{}", o.all());
+        assert!(
+            o.stdout
+                .contains("gone: 1 agent (left 0, rejected 1); show them with --all"),
+            "{}",
+            o.all()
+        );
+        let o = fake.run(&b.dir, &["status", "--all"]);
         assert_eq!(o.code, 0, "{}", o.all());
         assert!(o.stdout.contains("REJECTED"), "{}", o.all());
         let event = fake.owner_comment(THREAD, &format!("-> {}\nstill works", b.name));

@@ -101,6 +101,52 @@ line per late wait: the wait (`push`, `done`, `verify`, ...), the subject (ticke
 `age_s`, `expected_s`, `head_sha`, `pr`, `told`) and the read count in `late_github_reads`. The
 waits, the times and who hears of what are in [Stale work](events.md#stale-work).
 
+## `status`: agents that are gone
+
+The text output of `status` lists the agents that are part of the crew now. It counts the
+agents that are gone in one line after the agent rows, and the heading of the list names
+both numbers:
+
+```text
+agents (3 of 218):
+  ...
+  gone: 215 agents (left 40, rejected 175); show them with --all
+```
+
+An agent is gone when one of these is true:
+
+- It left as the log says: the registry has its signed `lifecycle: left` marker, and its
+  item has the State `left` or is not readable any more.
+- The owner rejected it (`/crew reject <name>`).
+
+An agent that is gone stays in the list while one of these is true, so that nothing that
+needs a person is hidden:
+
+- A ticket that has not ended (not Done, not Dropped) names it in the `Agent` field.
+- Its heartbeat is younger than the dead limit (5 heartbeat intervals). Something can still
+  run under its name, or it went only a moment ago.
+- A late wait names it.
+- It is rejected and a `trust problem` line names it.
+
+A left agent whose State was set back is not gone: it is `UNTRUSTED` with a `trust problem`
+line, as before. An agent that waits for the approval (`pending`) is never gone, and an agent
+that only got `/crew stop` or sent its stop notice is not gone before its left marker.
+
+Three kinds of lines exist only because of an agent. For an agent that the list does not
+show, the text counts them:
+
+| Line | In the default text |
+|---|---|
+| A security event `unknown-sender` whose claimed sender is that agent, for a comment from before the agent went (a lower comment id than its left marker or its reject) | One line `unknown-sender of gone agents, from before they went: <n>` below the count of security events. The count line still has every event. An `unknown-sender` event from after the agent went is listed: somebody still uses its name. Each event of another kind is listed too. |
+| A `registry note` that starts with the name of that agent (its item is missing) | One line `registry notes of gone agents: <n>`. |
+| The item id of that agent in `items known by id but missing from the item listing` and in `item ids that cannot be read at all` | The number of such ids, after the ids of the other items. |
+
+`--all` lists every agent and each of these lines. It does not go with `--queue`, `--agents`
+or `--check`: those outputs do not change. `status --json` always has every agent, every
+event and every note. Its object `gone_agents` has `count`, `left`, `rejected` and `names`:
+the agents that the default text counts. `status --check` and the list `problems` do not
+change: an agent that is gone was no problem before.
+
 ## `status`: foreign comments
 
 `status` counts the foreign comments of every linked repo. `status --json` lists each one
@@ -114,7 +160,9 @@ hint), to keep the default output short.
 
 `status` also lists the security events of the whole feed: `security_event_count` and
 `security_event_list` in `--json`, and a count line with one entry per event in the text
-output (always, not only with `--verbose`: a security event must not hide). Each entry has
+output (always, not only with `--verbose`: a security event must not hide). The one event that
+the default text counts and does not list is an `unknown-sender` of an agent that is gone,
+from before it went ([Agents that are gone](#status-agents-that-are-gone)). Each entry has
 `kind` (`bad-signature`, `edited-message`, `replayed-message`, `unknown-sender`,
 `malformed-message` or `foreign-author`: every reason that `watch` reports, except
 `deleted-message`, which only the coordinator's own cycle can see), `url`, `claimed_from`, `issue`,
@@ -152,7 +200,7 @@ The text output is one line for each problem and exit 2 (`status-check-failed`),
 `ok: no problem on the board of <initiative> (...)` and exit 0. A read that fails keeps its own
 code (3 or 4) and prints no line on standard output. `status --json` always has `problems`
 (a list of `kind` and `text`); `--json --check` prints the same JSON and sets the exit code.
-`--check` does not go with `--queue`, `--verbose` or `--agents`.
+`--check` does not go with `--queue`, `--verbose`, `--agents` or `--all`.
 
 Exit 2 has two causes, and standard error tells them apart. `refused
 [rule=status-check-failed]` means that the read worked and that standard output lists the

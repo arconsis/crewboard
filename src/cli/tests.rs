@@ -888,6 +888,10 @@ fn the_options_of_status_agents_need_their_switch_and_watch_has_no_loop() {
         &["status", "--can", "x86_64"][..],
         &["status", "--agents", "--queue"],
         &["status", "--agents", "--verbose"],
+        // `--all` is a flag of the board text
+        &["status", "--all", "--queue"],
+        &["status", "--all", "--agents"],
+        &["status", "--all", "--check"],
         &["watch", "--pause", "1"],
         &["watch", "--max-cycles", "1"],
         &["watch", "--log", "/x/l"],

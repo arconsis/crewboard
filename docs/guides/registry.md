@@ -9,7 +9,8 @@ agent item, and move the registry before the issue is full.
 
 If GitHub cannot read an agent item by id, crewboard checks the registry log.
 An agent with a signed `lifecycle: left` marker or an owner's `/crew reject` does not
-block other agents. `status` names the missing item in a registry note. Past signed
+block other agents. `status --all` names the missing item in a registry note; plain `status`
+counts such notes in one line. Past signed
 messages still count within that agent's trust spans.
 
 An approved agent whose span is still open causes refusal `agent-item-missing` (exit 2).

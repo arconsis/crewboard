@@ -20,6 +20,20 @@ This file lists the changes of crewboard, one section for each release.
   record. The name is text of the runtime, so it is display information only: it counts when
   it has at most 80 characters of `A-Za-z0-9._:/-` and starts with a letter or a digit, and it
   changes no trust, no tag and no check. Nothing is written to GitHub.
+- New: the text of `crewboard status` lists the agents of the crew now and counts the agents
+  that are gone in one line, for example `gone: 212 agents (left 40, rejected 172); show them
+  with --all`. An agent is gone when it left as the registry log says (its signed left marker,
+  and the State `left` or no readable item) or when the owner rejected it. Such an agent stays
+  in the list while a ticket that has not ended names it, while its heartbeat is younger than
+  the dead limit, while a late wait names it, or while a trust problem names it. A left agent
+  whose State was set back stays `UNTRUSTED` with its `trust problem` line. The lines that
+  exist only because of a hidden agent are counted too: its `unknown-sender` security events
+  from before it went, the registry note of its missing item, and its item id
+  in the two lists of item ids. Every other security event is listed as before, also an `unknown-sender` event from after
+  the agent went. The new flag
+  `--all` prints every agent and each of these lines, as `status` did before. `status --json`
+  keeps every field and gets the object `gone_agents` (`count`, `left`, `rejected`, `names`).
+  `status --check`, the list `problems` and every trust check are the same as before.
 - Faster: `start` reads the registry and the agent items 1 time, and `resume` 3 times. They
   read them 3 times and 6 times: the selftest of `start` read them again two times, and
   `resume` read them two times in a row after `start`. The selftest now uses the read of

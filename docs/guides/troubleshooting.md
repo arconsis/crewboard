@@ -18,13 +18,18 @@ The exit code says which kind of failure it is ([Exit codes](../reference/exit-c
 Three commands show the state of a crew. They only read:
 
 ```sh
-crewboard status                                   # the board, the agents, their liveness
+crewboard status                                   # the board, the agents of the crew now, their liveness
 crewboard agent exec --agent-dir <agent-dir> -- crewboard doctor --setup --work-dir <work-dir>
 crewboard wake status --agent-dir <agent-dir>      # the wake unit and its last run
 ```
 
 `crewboard status --check` prints only the problems and exits 2 when the crew needs a person.
 Run it from a cron job or a scheduled workflow ([Health check](owner.md#health-check)).
+
+`crewboard status` counts the agents that are gone (left with `crewboard stop`, or rejected) in
+one line `gone: <n> agents (...)`. You look for such an agent, for its registry note or for
+its old `unknown-sender` events: `crewboard status --all` lists them
+([the rule](../design/spec/cli.md#status-agents-that-are-gone)).
 
 ## GitHub and the network
 
@@ -323,7 +328,8 @@ so its messages do not count ([glossary](../concepts.md#later)).
 
 **What to run.** Read the `trust problem` lines of `crewboard status`: each one names an agent
 and the reason. `crewboard audit --since <time>` lists the findings of the log. An agent that
-left with `crewboard stop` shows the word `left`, and it needs no action. After a rename or a
+left with `crewboard stop` needs no action: `status` counts it in the line `gone:`, and
+`status --all` shows it with the word `left`. After a rename or a
 transfer of the repo, see
 [The repo was renamed or transferred](#the-repo-was-renamed-or-transferred).
 

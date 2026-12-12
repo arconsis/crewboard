@@ -563,6 +563,8 @@ Show the board, the agents and tickets that need care.
 
 Any: board summary, agents with derived liveness, stale tickets, foreign comments. A ticket in Review shows how long it has waited since the latest `done`; over the `verify` time of the late-work table (30 minutes by default) it reads `waiting for verify since <t>`; a ticket that passed `verify` on the current PR head reads `verified, waiting for merge since <t>`. `--json` has `review_wait_s`, `review_done_at`, `waiting_for_verify` and `verified_waiting_since`. `--agents` lists the active agents instead (fewest open tickets first); `--can` keeps the ones that meet a requirement.
 
+The text lists the agents of the crew now. It counts the agents that are gone in one line (`gone: <n> agents (left <n>, rejected <n>)`): an agent that left as the registry log says, or that the owner rejected. An agent that is gone stays in the list while a ticket that has not ended names it, while its heartbeat is younger than the dead limit, while a late wait names it, or while it is rejected and a trust problem names it. A left agent whose State was set back is not gone. `--all` lists every agent.
+
 Usage: crewboard status [OPTIONS]
 
 Options:
@@ -574,6 +576,9 @@ Options:
 
       --queue
           Only the queues: per dev agent In Progress, then Ready in order, with counts and a note when one agent has 3 or more Ready tickets than another that can take the same work. With `--json` the full status gets a `queue` key
+
+      --all
+          List also the agents that are gone, and each line about them (their `unknown-sender` events from before they went, their registry notes, their item ids) in the text output. `--json` always has every agent, and `gone_agents` names the ones that the text counts
 
       --agents
           List the active agents that meet the `--can` requirements, fewest open tickets first, instead of the board
