@@ -4,6 +4,13 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Fix: the help of `poll --quiet` says what it prints. It prints one line. With events
+  pending the line is the text `events pending: ...`, and `--json` does not change it. With no
+  events the line is `no events: ...`, or one JSON object with `--json`. The help did not say
+  that `--json` has no effect on the first line. No output changed. A live test read that
+  line as JSON and failed on a slow GitHub. It now accepts the text line, and the full poll
+  after it judges the events.
+
 ## v0.26.3 (2026-12-11)
 
 - Fix: the `optional:` line of `agent add` for a dev agent names the model. After

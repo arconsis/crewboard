@@ -908,10 +908,12 @@ pub enum WatchCmd {
     #[command(hide = true, display_order = 5)]
     Poll {
         /// Only report whether events are pending (exit 0 / 1 / >=2). Prints no events and
-        /// does not move the cursor.
+        /// does not move the cursor. Prints one line. With events pending, the line is the text
+        /// `events pending: ...`, and `--json` does not change it. With no events, the line is
+        /// the text `no events: ...`, or one JSON object with `--json`.
         #[arg(long)]
         quiet: bool,
-        /// Print the events as JSON.
+        /// Print the events as JSON. With `--quiet` it changes only the line for no events.
         #[arg(long)]
         json: bool,
         /// Replace a damaged cursor with "now".

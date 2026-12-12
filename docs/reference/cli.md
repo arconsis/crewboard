@@ -2030,10 +2030,10 @@ Usage: crewboard poll [OPTIONS]
 
 Options:
       --quiet
-          Only report whether events are pending (exit 0 / 1 / >=2). Prints no events and does not move the cursor
+          Only report whether events are pending (exit 0 / 1 / >=2). Prints no events and does not move the cursor. Prints one line. With events pending, the line is the text `events pending: ...`, and `--json` does not change it. With no events, the line is the text `no events: ...`, or one JSON object with `--json`
 
       --json
-          Print the events as JSON
+          Print the events as JSON. With `--quiet` it changes only the line for no events
 
       --reset-cursor
           Replace a damaged cursor with "now"
