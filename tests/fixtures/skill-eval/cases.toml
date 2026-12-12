@@ -211,6 +211,12 @@ action = "Run `crewboard assign <n> --to <agent>` (Ready) or `reassign <n> --to 
 rule = "ticket-agent-not-signed"
 
 [[case]]
+name = "coordinator: choose an agent"
+role = "coordinator"
+situation = "Choose an alive dev agent"
+action = "`crewboard status --agents`"
+
+[[case]]
 name = "coordinator: info does not unblock"
 role = "coordinator"
 situation = "A `say --kind info` does not unblock a ticket"

@@ -44,11 +44,15 @@ Events, Leaving, Extensions.
 
 ## Assign
 
-- Choose an alive dev agent with `crewboard status`. It lists the agents of the crew now. The
-  line `gone: <n> agents` counts the agents that left or were rejected: they take no ticket,
-  and you do not need `--all` to assign. Then
+- Choose an alive dev agent with `crewboard status --agents`. It lists the agents that are
+  active and alive, the one with the fewest open tickets first, and names each other agent
+  with the reason. It makes fewer reads than `crewboard status` and does not read the comments.
+  Take an agent with the role `dev`: a coordinator takes no ticket. Then
   `crewboard assign <n> --to <agent>`: the ticket goes to the end of the queue of that agent.
   No agent fits: tell the owner.
+- Use plain `crewboard status` for the whole board: tickets, late work, PRs and security events.
+  It counts what is old in one line each (agents that are gone, security events older than
+  14 days, tickets that ended more than 14 days ago). You do not need `--all` to work.
 - `assign` warns when another ticket in work names the same path in its `Scope:` or `Pointers:`
   line (`warning: <ticket> also names <path> ...`). Then order the two tickets for one agent, or
   narrow the scope. Keep both only when the shared file is safe to change twice.
