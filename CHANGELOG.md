@@ -4,6 +4,8 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.26.4 (2026-12-12)
+
 - Docs: the README and the landing page name the run with two unattended agents (one ticket from
   new to merged in 13 minutes) and link to
   [Example session with real models](docs/example-session-0.26-models.md).
