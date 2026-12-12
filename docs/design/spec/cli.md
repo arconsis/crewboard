@@ -163,7 +163,10 @@ An agent that left as the log says (its signed `lifecycle: left` marker, and the
 or no readable item any more) is no problem: the text output of `status` shows it with the
 word `left` and prints no `trust problem` line for it, and `audit` has no finding for it
 either. Its commands stay refused. A left agent whose State was set back is a problem:
-`status` shows it as `UNTRUSTED` with a `trust problem` line.
+`status` shows it as `UNTRUSTED` with a `trust problem` line. The text output of `watch` and
+`poll` follows the same rule for its line `WARNING: trust problem: ...` and for the number of
+trust problems in its "no events" line. The JSON output of `status`, `watch` and `poll` lists
+the trust problem of every agent that is not trusted, also of one that left.
 
 Not in the check: security events, items that the item listing misses (the listing is
 eventually consistent), the note that `owner_wait_days` could not be read, a board Status that

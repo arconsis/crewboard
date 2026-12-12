@@ -307,6 +307,50 @@ fn an_agent_that_left_as_the_log_says_is_no_problem() {
 }
 
 #[test]
+fn watch_has_no_trust_warning_for_an_agent_that_left_as_the_log_says() {
+    // the leave of b is an event for the coordinator, so the poll prints its event block
+    let (fake, c, b) = crew();
+    run_ok(&fake, &b, &["stop"]);
+    let o = fake.run(&c.dir, &["poll"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(o.stdout.contains("== [1] "), "{}", o.all());
+    assert!(!o.stdout.contains("trust problem"), "{}", o.all());
+    // no check is weaker: a command of the left agent is refused as before
+    refused(&fake, &b.dir);
+
+    // the JSON output is the same as before: it keeps the trust problem of the left agent
+    let (fake, c, b) = crew();
+    run_ok(&fake, &b, &["stop"]);
+    let o = fake.run(&c.dir, &["poll", "--json"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    let v = json(&o);
+    let problems = v["trust_problems"].as_array().expect("trust_problems");
+    assert!(
+        problems.iter().any(|p| {
+            let p = p.as_str().unwrap_or("");
+            p.starts_with(&format!("{}: ", b.name)) && p.contains("left marker")
+        }),
+        "{v}"
+    );
+
+    // control: a left agent whose State was set back still gets the WARNING
+    let (fake, c, b) = crew();
+    run_ok(&fake, &b, &["stop"]);
+    fake.set_item(&b.item_id, "State", "active");
+    let o = fake.run(&c.dir, &["poll"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stdout
+            .contains(&format!("WARNING: trust problem: {}: ", b.name))
+            && o.stdout.contains("left marker"),
+        "{}",
+        o.all()
+    );
+    refused(&fake, &b.dir);
+    no_unhandled(&fake);
+}
+
+#[test]
 fn an_agent_below_the_minimum_is_told_to_update_not_to_start_again() {
     let (fake, _c, b) = crew();
     let owner = tempfile::tempdir().unwrap();
