@@ -632,6 +632,41 @@ fn status_names_the_unit_whether_it_is_enabled_and_the_last_run() {
         "{}",
         o.all()
     );
+    assert!(!o.stdout.contains("model "), "{}", o.all());
+    // the model of the last wake command: the asked one and the one that the runtime reported
+    let status = |record: &str| {
+        std::fs::write(state.join("model-ran"), record).unwrap();
+        let o = r.run(
+            "Linux",
+            &["wake", "status", "--agent-dir", &d, "--initiative", "demo"],
+        );
+        assert_eq!(o.code, 0, "{}", o.all());
+        o.stdout
+    };
+    let t = status("1797002452 claude claude-sonnet-5-5 claude-opus-4-6\n");
+    assert!(
+        t.ends_with(
+            ")\nmodel asked: claude-sonnet-5-5\nmodel ran: claude-opus-4-6 (at 2026-12-11T15:20:52Z)\n"
+        ),
+        "{t}"
+    );
+    let t = status("1797002452 codex gpt-x -\n");
+    assert!(
+        t.ends_with(
+            ")\nmodel asked: gpt-x\nmodel ran: not reported by the runtime (crewboard knows no output line of codex that names the model)\n"
+        ),
+        "{t}"
+    );
+    let t = status("1797002452 claude - -\n");
+    assert!(
+        t.ends_with(
+            ")\nmodel asked: none (the default model of the runtime)\nmodel ran: not reported by the runtime (claude names a model only when it replaces the model of --model)\n"
+        ),
+        "{t}"
+    );
+    // a record with a name that is no model name is not shown
+    let t = status("1797002452 claude a $(id)\n");
+    assert!(!t.contains("model "), "{t}");
 }
 
 #[test]

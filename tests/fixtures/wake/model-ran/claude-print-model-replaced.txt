@@ -1,0 +1,4 @@
+Model "claude-sonnet-5-5" is restricted by your organization's settings. Using claude-opus-4-6 instead.
+Ticket #423 is done and moved to Review.
+
+**Summary:** Added `clamp(value, lo, hi)` in `demo/clamp.py` with 4 unit tests (below range, in range, above range, ValueError). All tests pass. No more tickets to work on.

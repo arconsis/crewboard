@@ -249,7 +249,73 @@ fn wake_check(agent: Option<(&std::path::Path, &str)>) -> Vec<ops::doctor::Extra
     if let Some(at) = health::refused_inside_wake(&state) {
         checks.push(("wake environment".to_string(), inside_wake_verdict(&at)));
     }
+    if let (Some(rec), Some((dir, initiative))) = (crate::wake::model_ran::read(&state), agent) {
+        let declared = crate::config::ConfigDir(dir.to_path_buf())
+            .load_agent(initiative)
+            .ok()
+            .map(|a| Declared {
+                label: a.runtime.clone(),
+                name: a.name.clone(),
+                repo: a.board.main_repo().to_string(),
+            });
+        // a headless config dir refuses `join`: its label cannot be declared again from there
+        let can_join = !crate::headless::in_scope(Some(dir)).unwrap_or(true);
+        if let Some(v) = model_ran_verdict(&rec, declared.as_ref(), dir, can_join) {
+            checks.push(("wake model".to_string(), v));
+        }
+    }
     checks
+}
+
+/// What the agent config says about the declared runtime: the label, and the words of the
+/// `join` command that writes it again.
+struct Declared {
+    label: String,
+    name: String,
+    repo: String,
+}
+
+/// The warning for a last wake whose runtime reported another model than the one to expect
+/// (the declared model, else the model of `--model`), with the two ways out. The model name is
+/// text that the runtime printed: the record keeps only a name of the characters
+/// `A-Za-z0-9._:/-` that starts with a letter or a digit, and here it is only shown.
+fn model_ran_verdict(
+    rec: &crate::wake::model_ran::Record,
+    declared: Option<&Declared>,
+    dir: &std::path::Path,
+    can_join: bool,
+) -> Option<ops::doctor::CheckVerdict> {
+    use crate::wake::model_ran::shown_label;
+    let label = declared.and_then(|d| shown_label(Some(&d.label)));
+    let ran = rec.unexpected(label)?;
+    let asked = match &rec.asked {
+        Some(a) if a != ran => format!(", not {a} of --model"),
+        _ => String::new(),
+    };
+    let board = match label {
+        Some(l) => format!("The board shows {l}"),
+        None => "The declared runtime of the agent is not known here".to_string(),
+    };
+    let join = match declared {
+        Some(d) if can_join => format!(
+            "accept {ran} and declare it: crewboard --config-dir {} join --agent {} --runtime {} --model {ran} --repo {}",
+            dir.display(),
+            d.name,
+            rec.runtime.name(),
+            d.repo
+        ),
+        Some(_) => format!(
+            "accept {ran}: `join` is refused in a headless config dir, so the board keeps its label"
+        ),
+        None => format!(
+            "accept {ran} and declare it: crewboard join --agent <name> --runtime {} --model {ran} --repo <repo>",
+            rec.runtime.name()
+        ),
+    };
+    Some(ops::doctor::CheckVerdict::Ok(format!(
+        "warning: the last wake ({}) ran the model {ran}{asked}: the runtime replaced it, so the cost and the quality are those of {ran}. {board}. Fix: install the unit again with a model that the account may use (crewboard wake install ... --model <model>), or {join}. `agent profile set` has no option for the model",
+        crate::clock::format_ts(rec.at)
+    )))
 }
 
 /// The hint for a `wake` call that was refused inside a wake and no run of the unit after it.
@@ -710,6 +776,97 @@ mod wake_check_tests {
             verdict(Health::Network { fails: 3 }),
             CheckVerdict::Fail { .. }
         ));
+    }
+
+    #[test]
+    fn a_wake_that_ran_another_model_is_a_warning_with_both_ways_out() {
+        use crate::base::runtime::Runtime;
+        use crate::wake::model_ran::Record;
+        let rec = |asked: Option<&str>, ran: Option<&str>| Record {
+            at: 1_797_002_452,
+            runtime: Runtime::Claude,
+            asked: asked.map(str::to_string),
+            ran: ran.map(str::to_string),
+        };
+        let declared = |label: &str| super::Declared {
+            label: label.into(),
+            name: "dev@host-a".into(),
+            repo: "demo/app".into(),
+        };
+        let dir = Path::new("/c/demo-dev");
+        let text = |r: &Record, d: Option<&super::Declared>, can_join: bool| {
+            match super::model_ran_verdict(r, d, dir, can_join) {
+                Some(CheckVerdict::Ok(t)) => Some(t),
+                None => None,
+                Some(v) => panic!("{v:?}"),
+            }
+        };
+        let r = rec(Some("claude-sonnet-5-5"), Some("claude-opus-4-6"));
+        let d = declared("claude-code/claude-sonnet-5-5");
+        assert_eq!(
+            text(&r, Some(&d), true).as_deref(),
+            Some(
+                "warning: the last wake (2026-12-11T15:20:52Z) ran the model claude-opus-4-6, not claude-sonnet-5-5 of --model: the runtime replaced it, so the cost and the quality are those of claude-opus-4-6. The board shows claude-code/claude-sonnet-5-5. Fix: install the unit again with a model that the account may use (crewboard wake install ... --model <model>), or accept claude-opus-4-6 and declare it: crewboard --config-dir /c/demo-dev join --agent dev@host-a --runtime claude --model claude-opus-4-6 --repo demo/app. `agent profile set` has no option for the model"
+            )
+        );
+        // the operator declared the model that ran: no warning
+        assert_eq!(
+            text(&r, Some(&declared("claude-code/claude-opus-4-6")), true),
+            None
+        );
+        // nothing reported, or the asked model ran: no warning
+        assert_eq!(text(&rec(Some("m"), None), Some(&d), true), None);
+        assert_eq!(
+            text(
+                &rec(Some("m"), Some("m")),
+                Some(&declared("claude-code")),
+                true
+            ),
+            None
+        );
+        // a headless config dir cannot join again; no agent config gives placeholders
+        let t = text(&r, Some(&d), false).unwrap();
+        assert!(
+            t.contains("or accept claude-opus-4-6: `join` is refused in a headless config dir")
+                && !t.contains("join --agent"),
+            "{t}"
+        );
+        let t = text(&r, None, true).unwrap();
+        assert!(
+            t.contains("The declared runtime of the agent is not known here. Fix:")
+                && t.contains(
+                    "crewboard join --agent <name> --runtime claude --model claude-opus-4-6 --repo <repo>"
+                ),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn the_wake_check_reads_the_record_of_the_state_dir() {
+        // the record is in the state dir that `wake` picks for the agent dir
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("cfg/demo-dev");
+        let state =
+            crate::wake::health::state_dir(&dir, "demo", None, Some(home.path().to_str().unwrap()))
+                .unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(
+            state.join("model-ran"),
+            "1797002452 claude claude-sonnet-5-5 claude-opus-4-6\n",
+        )
+        .unwrap();
+        let rec = crate::wake::model_ran::read(&state).unwrap();
+        let v = super::model_ran_verdict(&rec, None, &dir, true);
+        assert!(
+            matches!(v, Some(CheckVerdict::Ok(t)) if t.starts_with("warning: the last wake (2026-12-11T15:20:52Z) ran the model claude-opus-4-6"))
+        );
+        // a record that a model changed to a name with other characters is no record
+        std::fs::write(
+            state.join("model-ran"),
+            "1797002452 claude claude-sonnet-5-5 $(id)\n",
+        )
+        .unwrap();
+        assert_eq!(crate::wake::model_ran::read(&state), None);
     }
 
     #[test]

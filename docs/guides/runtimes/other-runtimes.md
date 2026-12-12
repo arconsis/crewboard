@@ -71,6 +71,9 @@ it in the command when you need it:
 
 - the prompt: tell your model to read `$CREWBOARD_EVENTS_FILE`, and to read the thread of a
   ticket with `crewboard mine <n>` before it acts on it;
+- the model that ran: crewboard does not know your runtime or its model option, so a
+  `--wake-cmd` unit has no record of it and `wake status` shows no `model` lines
+  ([The model that a wake ran](../agents.md#the-model-that-a-wake-ran));
 - the permission flags of the tool: an unattended model needs a narrow allow list
   ([Permission flags](unattended-claude.md#permission-flags-for-an-unattended-run) shows the
   one for Claude Code);

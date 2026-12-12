@@ -14,6 +14,8 @@
 //! last-tick      the output of the last `tick`
 //! coordinator-wakes  "<UTC day> <model wakes> <epoch of the last start> <list hash> <mode> <runtime>"
 //! judgment.txt   the judgment list for the model of the unattended coordinator
+//! model-ran      "<epoch> <runtime> <asked model or -> <model that ran or ->": the last wake
+//!                command of a unit with `--runtime` (see `model_ran`)
 //! ```
 
 use crate::base::ignore::best_effort_output;
@@ -161,6 +163,8 @@ pub struct Paths {
     /// The board writes of the running model wake of a dev agent, one line each
     /// (spec/agents#write-cap-per-wake). Emptied before each model starts.
     pub wake_writes: PathBuf,
+    /// The model that the last wake command asked for and the one that the runtime reported.
+    pub model_ran: PathBuf,
     /// The dir is only the parent of `--lock-dir`: the user did not name it as a state dir (it
     /// can be a home dir or `/tmp`). A missing one is made, an existing one is never changed.
     pub keep_dir_mode: bool,
@@ -188,6 +192,7 @@ impl Paths {
             model_error: dir.join("model-error"),
             inside_wake: dir.join("inside-wake"),
             wake_writes: dir.join(crate::ctx::WAKE_WRITES_FILE),
+            model_ran: dir.join(super::model_ran::FILE),
             dir,
             keep_dir_mode: false,
         }

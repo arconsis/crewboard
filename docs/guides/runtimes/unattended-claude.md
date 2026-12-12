@@ -258,6 +258,16 @@ tickets). Without it the runtime's default applies. `wake install` stores it in 
 later change is one `wake install` again. The same option works for Codex, the Copilot CLI and
 Hermes.
 
+The model that ran: when the account may not use the model of `--model`, Claude Code prints
+`Model "<asked>" is restricted by your organization's settings. Using <model> instead.` as the
+first line of the output and runs the other model. crewboard reads that line after each wake.
+`crewboard wake status` then shows `model asked:` and `model ran:`, the wake log gets one line,
+and `doctor --setup` warns in the line `wake model`
+([The wake ran another model](../troubleshooting.md#the-wake-ran-another-model)). In a run
+without a replacement, `claude -p` prints no model, so `wake status` shows `model ran: not
+reported by the runtime`. What each runtime reports:
+[The model that a wake ran](../agents.md#the-model-that-a-wake-ran).
+
 ## Time budget of a wake
 
 `--max-wake 45m` is the default. Keep it below the time limit of the scheduler: Hermes cron

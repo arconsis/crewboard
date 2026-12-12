@@ -1994,7 +1994,9 @@ Options:
 #### `crewboard wake status`
 
 ```text
-Show the unit of one agent, if it is enabled, and its last run
+Show the unit of one agent, if it is enabled, and its last run.
+
+Show the unit of one agent, if it is enabled, and its last run. For a unit with `--runtime`, two more lines show the model of `--model` (`model asked:`) and the model that the runtime reported for the last wake command (`model ran:`).
 
 Usage: crewboard wake status [OPTIONS]
 

@@ -72,7 +72,8 @@ Model "claude-sonnet-5-5" is restricted by your organization's settings. Using c
 So `claude-opus-4-6` did all the model work of this page. crewboard did not see the change:
 `--model` is a value that `wake` gives to the runtime, and the join request of each agent
 still says `runtime=claude-code/claude-sonnet-5-5`. The only sign is that line in the wake
-log.
+log. From 0.27.0 crewboard reads that line: `wake status` shows `model ran: claude-opus-4-6`,
+and `doctor --setup` warns ([The wake ran another model](guides/troubleshooting.md#the-wake-ran-another-model)).
 
 ## 1. The agents join
 

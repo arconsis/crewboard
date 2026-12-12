@@ -1,0 +1,7 @@
+All three events are about ticket #423, which is complete:
+
+1. The coordinator verified the PR. All 4 tests passed.
+2. The coordinator squash-merged the PR.
+3. The ticket moved to Done.
+
+No owned tickets remain. Nothing to do.

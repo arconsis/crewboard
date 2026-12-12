@@ -73,6 +73,8 @@ pub struct Direct {
     pub path: Option<String>,
     /// The runtime.
     pub runtime: Runtime,
+    /// The model of `--model`: the one that the operator asked for.
+    pub model: Option<String>,
 }
 
 /// What the options are made from.
@@ -345,6 +347,7 @@ pub fn build(i: &Inputs) -> Result<Option<Direct>, String> {
         env,
         path,
         runtime,
+        model: a.model.clone().filter(|m| !m.is_empty()),
     }))
 }
 
@@ -431,6 +434,7 @@ fn build_coordinator(i: &Inputs, runtime: Runtime) -> Result<Direct, String> {
         env,
         path,
         runtime,
+        model: a.model.clone().filter(|m| !m.is_empty()),
     })
 }
 
