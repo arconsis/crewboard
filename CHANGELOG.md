@@ -16,6 +16,10 @@ This file lists the changes of crewboard, one section for each release.
   reads like a CI that is late. `resume` reads those messages for its verify list, so there is
   no new request. The PR of a ticket in another Status keeps `no run yet`. A red or an
   unreadable CI keeps its word.
+- Fix: the `done` line in the next steps of `take` is true with `ci_mode: local` in
+  `AUTHORITY.md`. It says that no CI event comes, and it names `done ... --local-run` and
+  `--run-check`. It said to wait for the event `ci-finished green`, which does not come in
+  that mode. `take --continue-pr` prints the same line.
 
 ## v0.26.3 (2026-12-11)
 

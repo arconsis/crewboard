@@ -271,14 +271,18 @@ fn park_current(ac: &AgentCtx, ct: &Ticket, body: &str) -> CbResult<String> {
 /// The exact next steps after a take (branch, PR command, done), so the agent needs no rule
 /// text for them. One read: AUTHORITY.md for the branch prefix.
 fn next_steps_after_take(ac: &AgentCtx, me: &Me, t: &Ticket) -> String {
-    let prefix = match crate::ctx::authority_text(&ac.ctx) {
-        Ok(None) => Ok(crate::authority::Authority::default().branch_prefix()),
+    let auth = match crate::ctx::authority_text(&ac.ctx) {
+        Ok(None) => Ok(crate::authority::Authority::default()),
         Ok(Some(text)) => match crate::authority::parse(&text) {
-            Ok(a) => Ok(a.unwrap_or_default().branch_prefix()),
+            Ok(a) => Ok(a.unwrap_or_default()),
             Err(e) => Err(e.to_string()),
         },
         Err(e) => Err(e.to_string()),
     };
+    // An unreadable AUTHORITY.md gives the line of the default mode; the branch line says that
+    // the file could not be read.
+    let local = auth.as_ref().is_ok_and(|a| a.ci_mode.is_local());
+    let prefix = auth.map(|a| a.branch_prefix());
     take_next_steps(
         prefix.as_deref().map_err(String::as_str),
         me.name.as_str(),
@@ -286,7 +290,7 @@ fn next_steps_after_take(ac: &AgentCtx, me: &Me, t: &Ticket) -> String {
         t.issue,
         &t.info.title,
         crate::owner_route::declared(&t.info.body),
-        ci_none_declared(&t.msgs, &t.info.body),
+        DoneWhen::of(local, ci_none_declared(&t.msgs, &t.info.body)),
     )
 }
 
@@ -402,7 +406,12 @@ fn act_take(ac: &AgentCtx, world: &World, me: &Me, plan: TakePlan) -> CbResult<S
     remember(ac, &t, Status::InProgress, t.agent());
     let label_line = sync_needs_owner(ac, &t, question_open(&t.msgs, t.agent()).is_some());
     let next = match &adopt {
-        Some(a) => adopted_next_steps(&t, a),
+        // `check_adopt` read AUTHORITY.md, and the context keeps the text: no new read.
+        Some(a) => adopted_next_steps(
+            &t,
+            a,
+            crate::ctx::load_authority_quiet(&ac.ctx).is_some_and(|a| a.ci_mode.is_local()),
+        ),
         None if resume => next_steps_after_take(ac, me, &t),
         None => format!(
             "{}{}",
@@ -422,7 +431,7 @@ fn act_take(ac: &AgentCtx, world: &World, me: &Me, plan: TakePlan) -> CbResult<S
 
 /// What `take --continue-pr` prints after the ack: the branch and the PR exist already, so only the
 /// check-out, the PR body and `done` are left. Pure.
-fn adopted_next_steps(t: &Ticket, a: &Adopted) -> String {
+fn adopted_next_steps(t: &Ticket, a: &Adopted, local: bool) -> String {
     let mut s = format!(
         "adopted the open PR of an earlier agent:\n  branch: {} (git fetch origin, then check it out; do not open a new PR)\n  PR:     {}\n",
         a.branch, a.url
@@ -434,22 +443,50 @@ fn adopted_next_steps(t: &Ticket, a: &Adopted) -> String {
         ));
     }
     s.push_str(&done_step(
-        ci_none_declared(&t.msgs, &t.info.body),
+        DoneWhen::of(local, ci_none_declared(&t.msgs, &t.info.body)),
         t.issue,
         &a.url,
     ));
     s
 }
 
-/// The `done` line of the next steps. `ci_none`: the ticket declares `CI: none` (the signed
-/// `ci:` line of the assignment), so no CI run and no `ci-finished green` event come. Pure.
-fn done_step(ci_none: bool, issue: u64, pr: &str) -> String {
-    let when = if ci_none {
-        "the ticket says `ci: none`, so do not wait for a CI event: run the Gate, then"
-    } else {
-        "after the event `ci-finished green`:"
-    };
-    format!("  done:   {when} crewboard done {issue} --pr {pr} --sha <head sha>\n")
+/// What tells the agent that it can run `done`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DoneWhen {
+    /// The event `ci-finished green` of the head.
+    CiEvent,
+    /// The ticket declares `CI: none` (the signed `ci:` line of the assignment): no CI run and
+    /// no `ci-finished green` event come.
+    CiNone,
+    /// `AUTHORITY.md` has `ci_mode: local` (spec/ci#local-run-ci_mode-local): `poll` and `watch`
+    /// give no `ci-finished`, and `done` needs `--local-run` or `--run-check`.
+    Local,
+}
+
+impl DoneWhen {
+    /// `local`: `ci_mode: local`. It comes first: `done` needs the local-run line in that mode
+    /// also for a ticket that says `ci: none`.
+    fn of(local: bool, ci_none: bool) -> Self {
+        match (local, ci_none) {
+            (true, _) => DoneWhen::Local,
+            (false, true) => DoneWhen::CiNone,
+            (false, false) => DoneWhen::CiEvent,
+        }
+    }
+}
+
+/// The `done` line of the next steps. Pure.
+fn done_step(when: DoneWhen, issue: u64, pr: &str) -> String {
+    let done = format!("crewboard done {issue} --pr {pr} --sha <head sha>");
+    match when {
+        DoneWhen::CiEvent => format!("  done:   after the event `ci-finished green`: {done}\n"),
+        DoneWhen::CiNone => format!(
+            "  done:   the ticket says `ci: none`, so do not wait for a CI event: run the Gate, then {done}\n"
+        ),
+        DoneWhen::Local => format!(
+            "  done:   AUTHORITY.md says `ci_mode: local`, so no CI event comes: run the Gate, then {done} --local-run \"<host>: <command> rc=0, log <path>\" (or --run-check <name> in place of --local-run, when a check of AUTHORITY.md covers the Gate)\n"
+        ),
+    }
 }
 
 /// The slug of a branch name from the ticket title: a-z, 0-9 and single `-`, at most 40
@@ -484,7 +521,7 @@ fn take_next_steps(
     issue: u64,
     title: &str,
     owner_route: bool,
-    ci_none: bool,
+    when: DoneWhen,
 ) -> String {
     let slug = branch_slug(title);
     let (branch, note) = match prefix {
@@ -508,7 +545,7 @@ fn take_next_steps(
         shell_quote(title),
         shell_quote(&format!("{keyword} #{issue}"))
     ));
-    s.push_str(&done_step(ci_none, issue, "<PR URL>"));
+    s.push_str(&done_step(when, issue, "<PR URL>"));
     s
 }
 
@@ -518,14 +555,30 @@ mod tests {
 
     #[test]
     fn the_done_step_of_a_ticket_with_ci_none_names_the_gate_and_no_ci_event() {
-        let with_ci = take_next_steps(Ok("crew/"), "a@x", "o/r", 6, "A title", false, false);
+        let with_ci = take_next_steps(
+            Ok("crew/"),
+            "a@x",
+            "o/r",
+            6,
+            "A title",
+            false,
+            DoneWhen::CiEvent,
+        );
         assert!(
             with_ci.ends_with(
                 "  done:   after the event `ci-finished green`: crewboard done 6 --pr <PR URL> --sha <head sha>\n"
             ),
             "{with_ci}"
         );
-        let none = take_next_steps(Ok("crew/"), "a@x", "o/r", 6, "A title", false, true);
+        let none = take_next_steps(
+            Ok("crew/"),
+            "a@x",
+            "o/r",
+            6,
+            "A title",
+            false,
+            DoneWhen::CiNone,
+        );
         assert!(
             none.ends_with(
                 "  done:   the ticket says `ci: none`, so do not wait for a CI event: run the Gate, then crewboard done 6 --pr <PR URL> --sha <head sha>\n"
@@ -535,8 +588,44 @@ mod tests {
         assert!(!none.contains("ci-finished"), "{none}");
         // the adopted PR has the same line, with its URL
         assert_eq!(
-            done_step(true, 6, "https://x/pull/9"),
+            done_step(DoneWhen::CiNone, 6, "https://x/pull/9"),
             "  done:   the ticket says `ci: none`, so do not wait for a CI event: run the Gate, then crewboard done 6 --pr https://x/pull/9 --sha <head sha>\n"
+        );
+    }
+
+    #[test]
+    fn the_done_step_in_ci_mode_local_names_the_local_run_and_no_ci_event() {
+        let local = take_next_steps(
+            Ok("crew/"),
+            "a@x",
+            "o/r",
+            6,
+            "A title",
+            false,
+            DoneWhen::of(true, false),
+        );
+        assert!(
+            local.ends_with(
+                "  done:   AUTHORITY.md says `ci_mode: local`, so no CI event comes: run the Gate, then crewboard done 6 --pr <PR URL> --sha <head sha> --local-run \"<host>: <command> rc=0, log <path>\" (or --run-check <name> in place of --local-run, when a check of AUTHORITY.md covers the Gate)\n"
+            ),
+            "{local}"
+        );
+        assert!(!local.contains("ci-finished"), "{local}");
+        // `done` needs the local-run line in this mode also for a ticket with `ci: none`
+        assert_eq!(DoneWhen::of(true, true), DoneWhen::Local);
+        // the adopted PR has the same line, with its URL
+        let adopted = done_step(DoneWhen::Local, 6, "https://x/pull/9");
+        assert!(
+            adopted
+                .contains("crewboard done 6 --pr https://x/pull/9 --sha <head sha> --local-run ")
+                && !adopted.contains("ci-finished"),
+            "{adopted}"
+        );
+        // control: the default mode keeps the CI event, and `ci: none` keeps its own line
+        assert_eq!(DoneWhen::of(false, false), DoneWhen::CiEvent);
+        assert_eq!(DoneWhen::of(false, true), DoneWhen::CiNone);
+        assert!(
+            done_step(DoneWhen::CiEvent, 6, "u").contains("after the event `ci-finished green`:")
         );
     }
 
