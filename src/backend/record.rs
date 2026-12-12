@@ -200,7 +200,10 @@ pub trait Record {
     ) -> Result<CommentsRead, BackendError>;
 
     /// The comments of every issue of `repo` that changed at or after `since_epoch`, newest
-    /// change first. With `tag`, `Unchanged` as for [`Record::issue_comments`].
+    /// change first, each comment one time. With `tag`, `Unchanged` as for
+    /// [`Record::issue_comments`]. The age of the repo is no reason for an error: a host that
+    /// bounds one list read reads a longer feed in more than one read. An error
+    /// ([`BackendError::PageLimit`]) is right only past a bound that stops a runaway read.
     fn comments_since(
         &self,
         repo: &str,

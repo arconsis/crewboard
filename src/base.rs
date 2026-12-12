@@ -146,7 +146,8 @@ pub enum BackendError {
     /// The answer has a different shape than expected.
     Shape(String),
     /// A list that the caller needs complete has more pages than crewboard reads
-    /// ([`MAX_PAGES`]). A repeat gives the same answer.
+    /// ([`MAX_PAGES`]; [`FEED_MAX_PAGES`] for the comment feed of a repo). A repeat gives the
+    /// same answer.
     PageLimit(String),
     /// "temporary conflict" after the retries were used up.
     ConflictExhausted(String),
@@ -158,6 +159,13 @@ pub enum BackendError {
 /// The most pages one list read of the backend follows (100 items each, so 5000 items). A list
 /// that is longer is an error, never a cut list.
 pub const MAX_PAGES: usize = 50;
+
+/// The most pages one read of the comment feed of a repo follows, over all its windows (100
+/// comments each, so about 40000 comments). The feed is the one list that grows for the whole
+/// life of a repo, so it is read in windows of [`MAX_PAGES`] pages
+/// (spec/events#polling-and-rate-limits). This bound stops a read that would use up the
+/// request budget; a feed that is longer is an error, never a cut feed.
+pub const FEED_MAX_PAGES: usize = 400;
 
 /// The start of the message of a rate limit error: `rate limited; retry after <N> s (<limit>)`.
 pub const RATE_LIMITED: &str = "rate limited; retry after ";

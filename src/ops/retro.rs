@@ -39,8 +39,8 @@ use super::audit::parse_since;
 use super::{Ctx, Global, load_world};
 use crate::backend::hosting::Hosting;
 use crate::base::BackendError;
-use crate::base::MAX_PAGES;
 use crate::base::TicketRef;
+use crate::base::{FEED_MAX_PAGES, MAX_PAGES};
 use crate::clock::{format_ts, now_epoch, parse_ts};
 use crate::comments::Comment;
 use crate::error::{CbError, CbResult};
@@ -74,20 +74,21 @@ fn open(g: &Global) -> CbResult<Ctx> {
     super::open_reader(g)
 }
 
-/// The error of a comment list that is longer than the page limit: a usage error (exit 64),
-/// because the fix is another command line (`--since`, or a later one), not a retry. Any other
-/// error stays as it is.
+/// The error of a comment list that is longer than the page limit (the feed of a repo:
+/// `FEED_MAX_PAGES` pages over all its windows; the list of one ticket: `MAX_PAGES` pages): a
+/// usage error (exit 64), because the fix is another command line (`--since`, or a later one),
+/// not a retry. Any other error stays as it is.
 fn too_many_comments(e: CbError, repo: &str, since: Option<i64>) -> CbError {
     let CbError::Network(BackendError::PageLimit(_)) = e else {
         return e;
     };
-    let limit = MAX_PAGES * 100;
+    let (feed, limit) = (FEED_MAX_PAGES * 100, MAX_PAGES * 100);
     CbError::usage(match since {
         None => format!(
-            "{repo} has more than {limit} comments, and retro without --since reads them all. Pass --since, for example `crewboard retro --since 30d`"
+            "{repo} has more than {feed} comments, and retro without --since reads them all. Pass --since, for example `crewboard retro --since 30d`"
         ),
         Some(t) => format!(
-            "more than {limit} comments of {repo} changed since {}, or one ticket has more than {limit} comments. Pass a later --since",
+            "more than {feed} comments of {repo} changed since {}, or one ticket has more than {limit} comments. Pass a later --since",
             format_ts(t)
         ),
     })
@@ -2254,7 +2255,7 @@ mod tests {
         assert_eq!(e.exit(), crate::exit::Exit::Usage);
         let text = e.to_string();
         assert!(
-            text.contains("a/b has more than 5000 comments")
+            text.contains("a/b has more than 40000 comments")
                 && text.contains("crewboard retro --since 30d"),
             "{text}"
         );
@@ -2262,7 +2263,9 @@ mod tests {
         assert_eq!(e.exit(), crate::exit::Exit::Usage);
         let text = e.to_string();
         assert!(
-            text.contains("changed since 1970-01-01T01:00:00Z") && text.contains("later --since"),
+            text.contains("more than 40000 comments of a/b changed since 1970-01-01T01:00:00Z")
+                && text.contains("one ticket has more than 5000 comments")
+                && text.contains("later --since"),
             "{text}"
         );
         // any other error keeps its kind and its exit code

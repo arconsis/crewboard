@@ -60,6 +60,40 @@ request. `crewboard monitor` waits by itself and sends no request before the lim
 `crewboard watch` returns 3 at once for a rate limit. Details:
 [GitHub API notes](../design/github-api-notes.md).
 
+### `list too long: comments of <repo>`
+
+**Symptom.** Up to release 0.27.0, `crewboard status` ended with exit 3 and this text on a
+repo with more than 5000 issue comments. `audit` and `retro` without `--since` ended in the
+same way:
+
+```text
+list too long: comments of <owner>/<repo> have more than 50 pages
+```
+
+**Cause.** These commands read the whole comment feed of each repo of the initiative. One
+list read follows at most 50 pages of 100 comments. The old releases treated a longer feed as
+an error. A repeat gave the same answer, because a repo does not get shorter.
+
+**What to do.** Update crewboard on every machine. A newer release reads a long feed in
+windows of 50 pages and judges every comment. Such a `status` costs one request for each 100
+comments of the repo.
+
+A newer release has an upper bound for one feed read: 400 pages, about 40000 comments. Past it
+the text is:
+
+```text
+list too long: comments of <owner>/<repo>: more than 400 pages (40000 comments) changed since <time>, and one feed read stops there. ...
+```
+
+`poll`, `watch`, `monitor` and `resume` read from the cursor of the agent, so the crew goes
+on. `retro --since 30d` reads from a time. `status` and `audit` read the whole feed and have
+no way around this bound in this release. If your repo comes near 40000 comments, open an issue
+for crewboard.
+
+The text `more than 50 pages of comments changed in the two seconds up to <time>` means that
+a window cannot move forward: more than 5000 comments have the same change time. This does not
+occur in normal use.
+
 ### GitHub fails in the middle of a command
 
 **Symptom.** A command ends with exit 3 and a network error or `GitHub HTTP 500`, `502`, `503`

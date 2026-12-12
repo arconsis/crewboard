@@ -474,20 +474,29 @@ fn a_feed_of_more_than_one_page_is_read_whole_and_a_feed_over_the_limit_names_si
         .count();
     assert!(pages > 1, "{pages} page(s)");
 
-    // pages of 1 comment and more than 50 comments: over the limit of one list read. No
-    // partial report: a usage error that names --since
+    // pages of 1 comment and more than 50 comments: more than one list read, so the feed is
+    // read in windows, and the report is the same (the comments are on no ticket of the crew)
     fake.page_comment_feed(1);
     let now = crewboard::clock::now_epoch();
     let old = now - 3 * 86400;
-    let other = fake.ticket_issue("IT retro flood", "Goal: none.\n", &["crew:work"]);
+    let other = fake.ticket_issue("IT retro flood", "Goal: none.\n", &[]);
     for n in 0..60 {
-        fake.comment_at(other, "mallory", &format!("noise {n}"), old, old);
+        fake.comment_at(other, "mallory", &format!("noise {n}"), old + n, old + n);
+    }
+    let o = retro(&fake, &c.dir, &["--json"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert_eq!(report(&o), one_page);
+
+    // more than 400 pages: over the upper bound of one feed read. No partial report: a usage
+    // error that names --since
+    for n in 60..460 {
+        fake.comment_at(other, "mallory", &format!("noise {n}"), old + n, old + n);
     }
     let o = retro(&fake, &c.dir, &[]);
     assert_eq!(o.code, 64, "{}", o.all());
     assert!(o.stdout.is_empty(), "{}", o.all());
     assert!(
-        o.stderr.contains("has more than 5000 comments") && o.stderr.contains("--since"),
+        o.stderr.contains("has more than 40000 comments") && o.stderr.contains("--since"),
         "{}",
         o.all()
     );

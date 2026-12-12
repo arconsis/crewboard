@@ -66,6 +66,8 @@ mod fake_done_events;
 mod fake_earlier_work;
 #[path = "component/fake_edited_owner.rs"]
 mod fake_edited_owner;
+#[path = "component/fake_feed_windows.rs"]
+mod fake_feed_windows;
 #[path = "component/fake_free_text.rs"]
 mod fake_free_text;
 #[path = "component/fake_handover.rs"]

@@ -4,6 +4,33 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Fix: `crewboard status` no longer fails on a repo with more than 5000 issue comments. It
+  ended with `list too long: comments of <owner>/<repo> have more than 50 pages` (exit 3),
+  and so did every command that reads the whole comment feed of a repo: `status`, `audit`
+  and `retro` without `--since`. A crew makes about 6 to 10 signed comments for each ticket,
+  so a repo reaches that number after some months, and then these commands failed each
+  time. `poll`, `watch`, `resume`, `assign` and the unattended tick read the feed from a
+  time (the cursor, the start of the day): they failed only when more than 5000 comments
+  changed since that time. Now a feed of more than 50 pages is read in windows. The first 50 pages
+  come newest first, as before, so the ETag of page 1 still answers "unchanged". The older
+  comments come oldest first (`direction=asc`), in windows of at most 50 pages. A new window
+  starts one second before the newest change time of the window before it, and a comment
+  that two reads have is kept one time. Every comment that a command judged before is
+  judged now: the security scan, the count of foreign comments and the check of the board
+  against the signed log see the whole feed. A feed of at most 5000 comments costs the same
+  requests as before, so `poll` and `watch` with a current cursor do not cost more.
+  - The cost on an old repo: `status` reads one page for each 100 comments, and about one
+    page more for each window. A repo with 6000 comments costs 61 requests for the feed.
+    crewboard does not store the feed between two commands yet.
+  - The upper bound: one feed read follows at most 400 pages (about 40000 comments). Past
+    it the command ends with exit 3 and the text `list too long: comments of <repo>: more
+    than 400 pages (40000 comments) changed since <time>, and one feed read stops there`.
+    `poll`, `watch`, `resume` and `retro --since` read from a time and go on. `status` and
+    `audit` have no way around this bound yet.
+  - `retro` without `--since` names `--since` past 40000 comments now, not past 5000.
+  - The comment list of ONE issue keeps its bound of 50 pages (5000 comments; GitHub takes
+    at most 2500 comments on an issue).
+
 ## v0.27.1 (2026-12-12)
 
 - New: the text of `crewboard status` counts the old security events and the old ended

@@ -427,9 +427,6 @@ impl FakeBoard {
                 if let Some(n) = st.page_size {
                     resp = one_page(&st.base, r, resp, n, pageable);
                 }
-                if let Some(n) = st.feed_page_size {
-                    resp = one_page(&st.base, r, resp, n, is_comment_feed);
-                }
                 if let Some(n) = st.issue_page_size {
                     resp = one_page(&st.base, r, resp, n, is_issue_comments);
                 }
@@ -532,7 +529,8 @@ impl FakeBoard {
     }
 
     /// From now on the comment feed of a repo (`GET issues/comments`) comes in pages of `n`
-    /// comments with `Link: rel="next"`, as GitHub sends a feed of more than 100.
+    /// comments with `Link: rel="next"`, not in pages of 100 as GitHub sends it: a small `n`
+    /// makes a feed of many pages from few comments.
     pub fn page_comment_feed(&self, n: usize) {
         self.st.lock().unwrap().feed_page_size = Some(n.max(1));
     }
@@ -1660,12 +1658,6 @@ fn pageable(path: &str) -> bool {
     )
 }
 
-/// The comment feed of a repo, which [`FakeBoard::page_comment_feed`] cuts into pages.
-fn is_comment_feed(path: &str) -> bool {
-    let seg: Vec<&str> = path.split('/').collect();
-    matches!(seg.as_slice(), ["", "repos", _, _, "issues", "comments"])
-}
-
 /// The comment list of one issue, which [`FakeBoard::page_issue_comments`] cuts into pages.
 fn is_issue_comments(path: &str) -> bool {
     let seg: Vec<&str> = path.split('/').collect();
@@ -1961,8 +1953,21 @@ fn patch_comment(st: &mut State, repo: &str, id: &str, body: &str) -> Resp {
     Resp::json(200, &comment_json(st, &c).to_string())
 }
 
-/// `GET /repos/{repo}/issues/comments?since=...`: the feed, newest update first.
+/// `GET /repos/{repo}/issues/comments?since=...&sort=updated&direction=...`: the feed of the
+/// comments that changed at or after `since`, by the time of the last change: newest first
+/// with `direction=desc` (the default of GitHub), oldest first with `direction=asc`. It comes
+/// in pages with `Link: rel="next"`, as GitHub sends it: 100 comments (the `per_page` of every
+/// request of crewboard), or the size of [`FakeBoard::page_comment_feed`]. The handler cuts the
+/// page before it builds the JSON, so a feed of thousands of comments stays fast.
 fn get_comment_feed(st: &State, repo: &str, query: &str) -> Resp {
+    let asc = query.split('&').any(|p| p == "direction=asc");
+    let size = st.feed_page_size.unwrap_or(100);
+    let page: usize = query
+        .split('&')
+        .find_map(|p| p.strip_prefix("page="))
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(1)
+        .max(1);
     let since = query
         .split('&')
         .find_map(|p| p.strip_prefix("since="))
@@ -1973,10 +1978,30 @@ fn get_comment_feed(st: &State, repo: &str, query: &str) -> Resp {
         .iter()
         .filter(|c| c.repo == repo && c.updated >= since)
         .collect();
-    list.sort_by_key(|c| std::cmp::Reverse((c.updated, c.id)));
-    ok(Value::Array(
-        list.into_iter().map(|c| comment_json(st, c)).collect(),
-    ))
+    list.sort_by_key(|c| (c.updated, c.id));
+    if !asc {
+        list.reverse();
+    }
+    let more = list.len() > page * size;
+    let items = list.into_iter().skip((page - 1) * size).take(size);
+    let mut resp = ok(Value::Array(items.map(|c| comment_json(st, c)).collect()));
+    if more {
+        let mut q: Vec<&str> = query
+            .split('&')
+            .filter(|p| !p.is_empty() && !p.starts_with("page="))
+            .collect();
+        let next = format!("page={}", page + 1);
+        q.push(&next);
+        resp.headers.push((
+            "link".into(),
+            format!(
+                "<{}/repos/{repo}/issues/comments?{}>; rel=\"next\"",
+                st.base,
+                q.join("&")
+            ),
+        ));
+    }
+    resp
 }
 
 /// `GET /repos/{repo}/issues?labels=...&state=open`
