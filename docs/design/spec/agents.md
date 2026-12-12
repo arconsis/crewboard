@@ -381,7 +381,11 @@ or what waited meanwhile.
    has no verify result for exactly that message); tickets in Review and Blocked;
    open PRs of crew branches (head branch starts with `dev_branch_prefix`) with the CI state of
    the head (`green`, `no run yet`, `not green: ...`, `unreadable`); the number of events since
-   the cursor; the re-arm command.
+   the cursor; the re-arm command. A head without a run reads `none (the ticket says CI: none)`
+   when the PR is the one that the latest `done` of a ticket in Review names and the signed
+   assignment of that ticket says `ci: none`. `resume` reads the messages of those tickets for
+   the first list, so this costs no request. The PR of a ticket in another Status keeps
+   `no run yet`.
 3. **Dev block.** The own In Progress ticket; the own Ready queue, next ticket first; the own
    tickets in Blocked (asks and blocks that wait for an answer); the number of
    events since the cursor; the re-arm command.
