@@ -4,6 +4,13 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.27.0 (2026-12-12)
+
+Release 0.27.0 is the current release. It adds two things to 0.26.4: the compact text of
+`status`, and the model that a wake really ran. The line 0.26.x keeps its promise: until
+2027-01-07 a 0.26.x release contains fixes only, and a security fix in that time goes into
+0.27.x and into 0.26.x.
+
 - Feature: crewboard shows the model that a wake really ran. `--model` is the model that the
   operator asks for, and a runtime can run another one. In a recorded run, the account did not
   allow the asked model, Claude Code printed one line and ran another model, and crewboard did

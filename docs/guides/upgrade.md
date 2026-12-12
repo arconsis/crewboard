@@ -10,9 +10,14 @@ own token and merges its pull request: this pins the root owner by the user id (
 
 **The stable line.** crewboard is 0.x. Release 0.26.0 starts a stable line: for four weeks
 after it, until 2027-01-07, a 0.26.x release contains fixes only. It has no new command and
-no change of the CLI contract. Security fixes go into the latest 0.26.x release. A security
-fix can be the exception: 0.26.1 added `crewboard agent trust-checks`, because its fix needs it. Update every
-host of a crew together, also inside the stable line
+no change of the CLI contract. A security
+fix can be the exception: 0.26.1 added `crewboard agent trust-checks`, because its fix needs it.
+The current release is 0.27: it adds a compact text of `status` and the model that a wake
+really ran. Until 2027-01-07 a security fix goes into the latest 0.27.x release and into the
+latest 0.26.x release. Update every
+host of a crew together, to the same release, also inside the stable line. `crewboard update` installs the
+latest release, which is 0.27.x. A crew that stays on 0.26 names the release:
+`crewboard update --release v0.26.4`
 ([release policy](../../SECURITY.md#release-policy)).
 
 1. Stop the agents of the host. Disable each wake unit (`systemctl --user disable --now
