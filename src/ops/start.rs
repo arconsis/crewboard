@@ -293,7 +293,7 @@ pub fn run(ac: &AgentCtx) -> CbResult<String> {
         ac.ctx.main_repo(),
     ));
     // Selftest once, before the state changes: a failing agent does not become active.
-    let (result, line) = selftest::run(ac)?;
+    let (result, line) = selftest::run_in(ac, &world)?;
     out.push_str(&line);
     out.push('\n');
     if !result.passed() {

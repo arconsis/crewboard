@@ -329,10 +329,11 @@ pub fn run(ac: &AgentCtx) -> CbResult<String> {
         .find(BRIEF_MARK)
         .map_or(started.as_str(), |i| &started[..i]);
     out.push_str(text);
-    let role = me_of(ac, &load_world_cached(ac)?)?.role;
-    // 3. the board, read without moving the cursor
+    // 3. the board, read without moving the cursor. One read of the registry after `start`
+    // gives the role and the world of the rest.
     let mut cache = ac.load_cache();
     let world = load_world(&ac.ctx, std::slice::from_ref(&ac.agent.item_id), &mut cache)?;
+    let role = me_of(ac, &world)?.role;
     cache.index.drop_foreign(&ac.ctx.cfg.repos);
     if !cache.index.tickets_scanned {
         discover_tickets(&ac.ctx.reader(), &world.trust, &mut cache.index)?;

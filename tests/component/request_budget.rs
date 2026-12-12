@@ -104,8 +104,10 @@ fn commands_that_load_tickets_make_the_same_number_of_reads() {
         // 29: `resume` read AUTHORITY.md three times before (selftest forgery, selftest, start);
         // it reads it once now; and `start` reads the default branch of the repo and its
         // protection (2 reads, `domain::branch_guard`), and the rules of the branch when
-        // `protected` is false (1 read)
-        ("resume", 29),
+        // `protected` is false (1 read); 23: `resume` reads the registry and the agent items 3
+        // times, not 6 times (the selftest uses the read of `start`, and `resume` reads once
+        // after `start`): 3 comment lists and 3 item reads less
+        ("resume", 23),
         ("status (dev)", 23),
         ("status (coordinator)", 23),
         ("status --json", 23),

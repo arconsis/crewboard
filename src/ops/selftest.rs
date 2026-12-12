@@ -80,14 +80,22 @@ impl SelftestResult {
 }
 
 pub fn run(ac: &AgentCtx) -> CbResult<(SelftestResult, String)> {
-    let mut scratch = StateCache::default();
-    let me = ac.name.to_string();
     let world = load_world(
         &ac.ctx,
         std::slice::from_ref(&ac.agent.item_id),
-        &mut scratch,
+        &mut StateCache::default(),
     )?;
-    require_approved(&world, &me, Some(&ac.ctx.cfg.initiative)).map_err(|e| match e {
+    run_in(ac, &world)
+}
+
+/// [`run`] with the registry that the caller read for this command (`start` reads it a moment
+/// before): the selftest reads the registry and the agent items no second time. Its cycles use
+/// the same world: they prove that the feed shows the two comments and that the signature
+/// check judges them, and the registry does not change that within the 40 s of the test.
+pub fn run_in(ac: &AgentCtx, world: &super::World) -> CbResult<(SelftestResult, String)> {
+    let mut scratch = StateCache::default();
+    let me = ac.name.to_string();
+    require_approved(world, &me, Some(&ac.ctx.cfg.initiative)).map_err(|e| match e {
         CbError::Refused(r) => CbError::refused(
             ids::SELFTEST_NEEDS_APPROVAL,
             format!("selftest needs an approved agent: {}", r.message),
@@ -114,7 +122,7 @@ pub fn run(ac: &AgentCtx) -> CbResult<(SelftestResult, String)> {
     // The cursor starts before the posts, so the cycle sees them whatever the clock skew.
     let cursor = Cursor::at(now_epoch() - 30);
     let (ping_id, forged_id) = post_probes(ac, &repo, issue)?;
-    let (result, detail) = poll_probes(ac, &mut scratch, &cursor, ping_id, forged_id)?;
+    let (result, detail) = poll_probes(ac, world, &mut scratch, &cursor, ping_id, forged_id)?;
     // Clean up our own comments. A failure here is reported, not hidden.
     let mut cleanup = String::new();
     // The forgery goes first: while it exists, the ping must still prove it
@@ -171,6 +179,7 @@ fn post_probes(ac: &AgentCtx, repo: &str, issue: u64) -> CbResult<(u64, u64)> {
 )]
 fn poll_probes(
     ac: &AgentCtx,
+    world: &super::World,
     scratch: &mut StateCache,
     cursor: &Cursor,
     ping_id: u64,
@@ -184,8 +193,7 @@ fn poll_probes(
     let mut detail = String::new();
     let deadline = Instant::now() + Duration::from_secs(40);
     loop {
-        let w = load_world(&ac.ctx, std::slice::from_ref(&ac.agent.item_id), scratch)?;
-        let c = collect(ac, &w, cursor, scratch, false)?;
+        let c = collect(ac, world, cursor, scratch, false)?;
         result.ping_seen = c
             .events
             .iter()
