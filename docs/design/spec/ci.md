@@ -276,7 +276,8 @@ ci_mode: local     # ci (default) or local
    judged and not read: a red, pending or missing CI does not refuse. A check that runs anyway
    on a crew head (for example code scanning) is no proof of the tests, so `done` names no CI
    state. `poll` and `watch` give no `ci-finished` and no `green-not-done` in this mode
-   ([Events](events.md#stale-work)).
+   ([Events](events.md#stale-work)). The next steps that `take` prints say so: their `done`
+   line names `--local-run` and `--run-check`, not the event `ci-finished green`.
 3. **What is recorded.** The signed `done` message has `ci: local-gate`, the line
    `local-gate: <text>` and the line `CI off by owner decision (AUTHORITY.md ci_mode: local)`.
    The Evidence field has `ci=local-gate local-gate=<text>`.
