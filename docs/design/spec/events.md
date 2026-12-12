@@ -89,6 +89,27 @@ in its snapshot already), and the tickets that an earlier cycle could not settle
   from `GET /repos/{r}/issues/comments?since=<cursor>&sort=updated` per repo, with
   conditional requests (ETag). A `304 Not Modified` costs 0 primary rate-limit points
   .
+- The feed is read newest first (`direction=desc`), in pages of 100, at most 50 pages. A new
+  comment is then on page 1, so the ETag of page 1 covers the whole feed. A reader with a
+  current cursor (`poll`, `watch`) gets one page or a 304.
+- A feed of more than 50 pages is read in windows. The 50 pages hold the newest 5000
+  comments; let `low` be the oldest change time among them. The older comments come oldest
+  first (`direction=asc`), from the `since` of the caller, until a page has a comment that
+  changed after `low` or the list ends. This read goes in windows of at most 50 pages. The
+  next window starts one second before the newest change time of the window before it, so
+  the comments of that second are read again and none is lost at the edge. A comment that two
+  reads have is kept one time, with its newer copy. The readers of the whole feed (`status`,
+  `audit`, `retro` without `--since`) need this on a repo with more than 5000 comments; they
+  judge every comment. The cost is one request for each 100 comments and about
+  one more for each window (61 requests for 6000 comments). crewboard keeps no copy of the
+  feed between two commands.
+- Two bounds stop a feed read with exit 3 (`list too long: ...`). One feed read follows at
+  most 400 pages over all its windows (about 40000 comments). And a window must move forward:
+  more than 5000 comments with a change time in the same two seconds are an error. A reader
+  with a cursor or a `--since` reads less and goes on; `status` and `audit` have no way
+  around the bound of 400 pages yet.
+- As in every list that is read page by page, a comment that is deleted or edited while the
+  read runs can move another comment over a page edge. The next read has it.
 - A comment with `updated_at != created_at` was edited. Its signature then fails the
   body hash, and crewboard treats it as invalid ([Signature](messages.md#signature)). An
   edited comment of the owner is judged by its editors: REST does not name them, so the

@@ -231,6 +231,10 @@ approved agent; a join request in the registry issue is never foreign. The list 
 there is none. The text output lists them only with `--verbose` (otherwise it prints a
 hint), to keep the default output short.
 
+`status` reads the whole comment feed of each repo: one request for each 100 comments. A feed
+of more than 5000 comments is read in windows, at most 400 pages
+([Polling and rate limits](events.md#polling-and-rate-limits)).
+
 `status` also lists the security events of the whole feed: `security_event_count` and
 `security_event_list` in `--json`, and a count line with one entry per event in the text
 output (always, not only with `--verbose`: a security event must not hide). The default text

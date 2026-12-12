@@ -5,7 +5,8 @@
 use super::paging::{MAX_PAGES, paged_from};
 use super::{BackendError, Client, Conditional, Rest};
 use crate::backend::record::{CommentData, CommentsRead, EditHistory, EditorData, PostedComment};
-use crate::clock::parse_ts;
+use crate::base::FEED_MAX_PAGES;
+use crate::clock::{format_ts, parse_ts};
 use serde_json::{Value, json};
 
 /// One element of `GET /repos/{r}/issues/comments` or of the comments of an issue. Every field
@@ -103,23 +104,138 @@ pub(crate) fn issue_comments(
     read_list(client, &path, repo, tag)
 }
 
+/// The path of the comment feed of `repo` from `since_epoch`, in `direction` (`asc`, `desc`).
+fn feed_path(repo: &str, since_epoch: i64, direction: &str) -> String {
+    format!(
+        "repos/{repo}/issues/comments?since={}&sort=updated&direction={direction}&per_page=100",
+        format_ts(since_epoch)
+    )
+}
+
 /// `GET /repos/{r}/issues/comments?since=&sort=updated` for one repo
 /// (spec/events#polling-and-rate-limits).
 ///
 /// The list is read newest first, so a new comment always lands on page 1 and the ETag of
 /// page 1 changes (an ascending list would put it on the last page, behind an unchanged
 /// page 1).
+///
+/// A feed of more than [`MAX_PAGES`] pages is not an error: the pages that were read hold the
+/// newest comments, and the older ones are read oldest first in windows ([`older_comments`]).
+/// So a repo that is old does not stop a reader. The answer has each comment one time.
 pub(crate) fn comments_since(
     client: &Client,
     repo: &str,
     since_epoch: i64,
     tag: Option<&str>,
 ) -> Result<CommentsRead, BackendError> {
-    let since = crate::clock::format_ts(since_epoch);
-    let path = format!(
-        "repos/{repo}/issues/comments?since={since}&sort=updated&direction=desc&per_page=100"
-    );
-    read_list(client, &path, repo, tag)
+    let first = match client.get_conditional(&feed_path(repo, since_epoch, "desc"), tag)? {
+        Conditional::NotModified => return Ok(CommentsRead::Unchanged),
+        Conditional::Modified(first) => first,
+    };
+    let tag = first.etag.clone();
+    let newest = paged_from(client, first, MAX_PAGES)?;
+    let mut comments = Vec::new();
+    for page in &newest.pages {
+        comments.extend(comments_of(page, repo)?);
+    }
+    if newest.truncated {
+        let older = older_comments(
+            &|path| client.get(path),
+            repo,
+            since_epoch,
+            &comments,
+            newest.pages.len(),
+        )?;
+        comments = merged(comments, older);
+    }
+    Ok(CommentsRead::Changed { comments, tag })
+}
+
+/// The error of a feed that is longer than [`FEED_MAX_PAGES`] pages.
+fn feed_too_long(repo: &str, since_epoch: i64) -> BackendError {
+    BackendError::PageLimit(format!(
+        "comments of {repo}: more than {FEED_MAX_PAGES} pages ({} comments) changed since {}, and one feed read stops there. A command that reads from a cursor or a time reads less (`poll`, `watch`, `retro --since`)",
+        FEED_MAX_PAGES * 100,
+        format_ts(since_epoch)
+    ))
+}
+
+/// The comments of the feed of `repo` that the newest-first read did not reach, for a feed that
+/// was cut after `pages_read` pages with the comments `newest`.
+///
+/// The cut read has every comment that changed after `low`, the oldest change time in it, and
+/// possibly not all that changed in second `low` itself. So this reads the feed oldest first
+/// from `since_epoch` until a page has a comment that changed after `low`, or the list ends:
+/// then every comment up to and with `low` was read. The answer can repeat comments of
+/// `newest` ([`merged`] drops them).
+///
+/// The oldest-first read goes in windows of at most [`MAX_PAGES`] pages, so no request asks for
+/// a page deep in a long list. The next window starts one second before the newest change
+/// time of the window before it: `since` then includes that whole second, whether the host
+/// reads `since` as "at or after" or as "after". A window that cannot move its start forward
+/// (more than a window of comments in two seconds) is an error, never an endless read. All
+/// windows together, with the pages read before, stay below [`FEED_MAX_PAGES`].
+fn older_comments(
+    get: &dyn Fn(&str) -> Result<Rest, BackendError>,
+    repo: &str,
+    since_epoch: i64,
+    newest: &[CommentData],
+    pages_read: usize,
+) -> Result<Vec<CommentData>, BackendError> {
+    let Some(low) = newest.iter().map(|c| c.updated_epoch).min() else {
+        return Err(BackendError::Shape(format!(
+            "comments feed of {repo}: {pages_read} pages without a comment, and more pages"
+        )));
+    };
+    let mut out = Vec::new();
+    let mut pages = pages_read;
+    let mut from = since_epoch;
+    loop {
+        let mut next = Some(feed_path(repo, from, "asc"));
+        let mut in_window = 0;
+        let mut high = from;
+        while let Some(url) = next.take().filter(|_| in_window < MAX_PAGES) {
+            if pages >= FEED_MAX_PAGES {
+                return Err(feed_too_long(repo, since_epoch));
+            }
+            let page = get(&url)?;
+            (pages, in_window) = (pages + 1, in_window + 1);
+            let list = comments_of(&page, repo)?;
+            let newest_of_page = list.iter().map(|c| c.updated_epoch).max();
+            out.extend(list);
+            if newest_of_page.is_some_and(|t| t > low) || page.link_next.is_none() {
+                return Ok(out);
+            }
+            high = high.max(newest_of_page.unwrap_or(high));
+            next = page.link_next;
+        }
+        // the window is full: the next one starts in the second before its newest change
+        if high - 1 <= from {
+            return Err(BackendError::PageLimit(format!(
+                "comments of {repo}: more than {MAX_PAGES} pages of comments changed in the two seconds up to {}, so the feed cannot be read in windows",
+                format_ts(high)
+            )));
+        }
+        from = high - 1;
+    }
+}
+
+/// `newest` and `older` as one list, newest change first, each comment one time. Two reads can
+/// both have a comment (the windows overlap, and an edit between two reads moves a comment):
+/// the copy with the newer change time stays.
+fn merged(newest: Vec<CommentData>, older: Vec<CommentData>) -> Vec<CommentData> {
+    let mut by_id: std::collections::HashMap<u64, CommentData> = std::collections::HashMap::new();
+    for c in newest.into_iter().chain(older) {
+        match by_id.get(&c.id) {
+            Some(have) if have.updated_epoch >= c.updated_epoch => {}
+            _ => {
+                by_id.insert(c.id, c);
+            }
+        }
+    }
+    let mut all: Vec<CommentData> = by_id.into_values().collect();
+    all.sort_by_key(|c| std::cmp::Reverse((c.updated_epoch, c.id)));
+    all
 }
 
 /// GraphQL document that names the author and the editors of issue comments by node id, each
@@ -332,6 +448,190 @@ mod tests {
             ..rest
         };
         assert!(comments_of(&ok, "a/b").unwrap().is_empty());
+    }
+
+    /// A feed for the reads of [`older_comments`]: comments as `(id, updated_epoch)`, served
+    /// as GitHub serves `issues/comments?since=&sort=updated&direction=` in pages of `size`.
+    /// `strict`: `since` means "after", not "at or after". It counts the requests.
+    struct FeedList {
+        comments: Vec<(u64, i64)>,
+        size: usize,
+        strict: bool,
+        requests: std::cell::Cell<usize>,
+    }
+
+    impl FeedList {
+        fn new(comments: Vec<(u64, i64)>, size: usize) -> Self {
+            FeedList {
+                comments,
+                size,
+                strict: false,
+                requests: std::cell::Cell::new(0),
+            }
+        }
+
+        fn get(&self, url: &str) -> Result<Rest, BackendError> {
+            self.requests.set(self.requests.get() + 1);
+            let (path, query) = url.split_once('?').unwrap();
+            let arg = |k: &str| {
+                query
+                    .split('&')
+                    .find_map(|p| p.strip_prefix(&format!("{k}=")))
+            };
+            let since = parse_ts(arg("since").unwrap()).unwrap();
+            let page: usize = arg("page").map_or(1, |p| p.parse().unwrap());
+            let mut list: Vec<(u64, i64)> = self
+                .comments
+                .iter()
+                .copied()
+                .filter(|(_, t)| *t > since || (*t == since && !self.strict))
+                .collect();
+            list.sort_by_key(|(id, t)| (*t, *id));
+            if arg("direction") == Some("desc") {
+                list.reverse();
+            }
+            let body: Vec<Value> = list
+                .iter()
+                .skip((page - 1) * self.size)
+                .take(self.size)
+                .map(|(id, t)| {
+                    json!({"id": id, "issue_url": "https://x/repos/o/r/issues/1",
+                           "created_at": "1970-01-01T00:00:00Z", "updated_at": format_ts(*t)})
+                })
+                .collect();
+            let base: Vec<&str> = query
+                .split('&')
+                .filter(|p| !p.starts_with("page="))
+                .collect();
+            Ok(Rest {
+                etag: None,
+                link_next: (list.len() > page * self.size)
+                    .then(|| format!("{path}?{}&page={}", base.join("&"), page + 1)),
+                body: Value::Array(body),
+            })
+        }
+
+        /// The whole read of `comments_since` from `since`, with the first pages read as
+        /// `paged_from` reads them: the ids, newest change first.
+        fn read(&self, since: i64) -> Result<Vec<u64>, BackendError> {
+            let mut newest = Vec::new();
+            let mut next = Some(feed_path("o/r", since, "desc"));
+            let mut pages = 0;
+            while let Some(url) = next.take().filter(|_| pages < MAX_PAGES) {
+                let page = self.get(&url)?;
+                pages += 1;
+                newest.extend(comments_of(&page, "o/r")?);
+                next = page.link_next;
+                if next.is_none() {
+                    return Ok(newest.iter().map(|c| c.id).collect());
+                }
+            }
+            let older = older_comments(&|u| self.get(u), "o/r", since, &newest, pages)?;
+            Ok(merged(newest, older).iter().map(|c| c.id).collect())
+        }
+    }
+
+    /// Every id of `list` that changed at or after `since`, newest change first.
+    fn all_ids(list: &[(u64, i64)], since: i64) -> Vec<u64> {
+        let mut l: Vec<(u64, i64)> = list.iter().copied().filter(|(_, t)| *t >= since).collect();
+        l.sort_by_key(|(id, t)| std::cmp::Reverse((*t, *id)));
+        l.into_iter().map(|(id, _)| id).collect()
+    }
+
+    #[test]
+    fn a_feed_of_more_than_the_page_limit_is_read_in_windows_with_each_comment_one_time() {
+        // 2 comments per page: the newest-first read has 100 comments, a window has 100.
+        // 330 comments, 3 in each second, so every page edge and every window edge cuts a
+        // second in two
+        let comments: Vec<(u64, i64)> = (0..330).map(|i| (i + 1, 1000 + (i as i64) / 3)).collect();
+        for strict in [false, true] {
+            let mut feed = FeedList::new(comments.clone(), 2);
+            feed.strict = strict;
+            assert_eq!(
+                feed.read(0).unwrap(),
+                all_ids(&comments, 0),
+                "strict={strict}"
+            );
+            // 50 pages newest first, then 230 older comments and the overlap of the windows
+            let n = feed.requests.get();
+            assert!((50 + 115..=50 + 125).contains(&n), "{n} requests");
+            // from a time in the list: nothing before it, and the comments of that second
+            feed.requests.set(0);
+            let want = all_ids(&comments, 1020);
+            let got = feed.read(1020).unwrap();
+            if strict {
+                // a host that reads `since` as "after" leaves out the second of the caller's
+                // own `since`, as it did before; nothing else is lost
+                assert_eq!(got, all_ids(&comments, 1021));
+            } else {
+                assert_eq!(got, want);
+            }
+        }
+        // a feed that fits the page limit costs what it cost before: its pages, no window
+        let small = FeedList::new(comments[..100].to_vec(), 2);
+        assert_eq!(small.read(0).unwrap(), all_ids(&comments[..100], 0));
+        assert_eq!(small.requests.get(), 50);
+    }
+
+    #[test]
+    fn a_comment_that_changes_between_two_reads_stays_one_time_with_its_newer_copy() {
+        let c = |id: u64, t: i64| CommentData {
+            id,
+            issue: 1,
+            author: None,
+            author_id: None,
+            created: String::new(),
+            updated: format_ts(t),
+            created_epoch: 0,
+            updated_epoch: t,
+            body: String::new(),
+            url: String::new(),
+            node_id: String::new(),
+        };
+        let all = merged(vec![c(3, 30), c(2, 20)], vec![c(1, 10), c(2, 25), c(3, 30)]);
+        let got: Vec<(u64, i64)> = all.iter().map(|c| (c.id, c.updated_epoch)).collect();
+        assert_eq!(got, [(3, 30), (2, 25), (1, 10)]);
+    }
+
+    #[test]
+    fn a_window_that_cannot_move_forward_is_an_error_and_not_an_endless_read() {
+        // 100 newer comments, and 150 older ones that all changed in the same second: more
+        // than one window (100 comments at 2 per page)
+        let mut comments: Vec<(u64, i64)> = (0..150).map(|i| (i + 1, 500)).collect();
+        comments.extend((0..100).map(|i| (i + 1000, 2000 + i as i64)));
+        let feed = FeedList::new(comments, 2);
+        let e = feed.read(0).unwrap_err();
+        assert!(matches!(e, BackendError::PageLimit(_)), "{e}");
+        let text = e.to_string();
+        assert!(
+            text.contains("changed in the two seconds up to 1970-01-01T00:08:20Z")
+                && text.contains("cannot be read in windows"),
+            "{text}"
+        );
+        // 50 pages newest first, one window from the start and one from the second before
+        // that second, which ends where the first one ended: the stop
+        assert_eq!(feed.requests.get(), 150);
+    }
+
+    #[test]
+    fn a_feed_past_the_upper_bound_is_an_error_after_that_many_pages() {
+        // 1 comment per page: 400 pages are 400 comments
+        let comments: Vec<(u64, i64)> = (0..401).map(|i| (i + 1, 1000 + 10 * i as i64)).collect();
+        let feed = FeedList::new(comments.clone(), 1);
+        let e = feed.read(0).unwrap_err();
+        assert!(matches!(e, BackendError::PageLimit(_)), "{e}");
+        let text = e.to_string();
+        assert!(
+            text.contains("comments of o/r: more than 400 pages (40000 comments) changed since 1970-01-01T00:00:00Z")
+                && text.contains("`retro --since`"),
+            "{text}"
+        );
+        assert_eq!(feed.requests.get(), FEED_MAX_PAGES);
+        // a feed just below the bound is read whole. One window re-reads the comments of the
+        // second before its start, so the bound is some pages below 400 comments here
+        let feed = FeedList::new(comments[..380].to_vec(), 1);
+        assert_eq!(feed.read(0).unwrap(), all_ids(&comments[..380], 0));
+        assert!(feed.requests.get() <= FEED_MAX_PAGES);
     }
 
     #[test]
