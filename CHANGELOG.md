@@ -4,6 +4,9 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Docs: the README and the landing page name the run with two unattended agents (one ticket from
+  new to merged in 13 minutes) and link to
+  [Example session with real models](docs/example-session-0.26-models.md).
 - Fix: the help of `poll --quiet` says what it prints. It prints one line. With events
   pending the line is the text `events pending: ...`, and `--json` does not change it. With no
   events the line is `no events: ...`, or one JSON object with `--json`. The help did not say
