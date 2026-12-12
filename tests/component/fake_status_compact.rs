@@ -349,7 +349,13 @@ fn the_default_text_counts_the_old_security_events_and_all_lists_them() {
     let recent = ghost_message(&fake, &b, "ghost@new-host", 30);
     let almost = ghost_message(&fake, &b, "ghost@new-host", 13 * DAY);
     let owner = edited_owner_comment(&fake, &b, 60 * DAY);
-    let total = old.len() + 4;
+    // 22 more events of the last hours: with `recent` and `almost` there are 24 events of the
+    // last 14 days, 4 over the cap. The 4 oldest are counted: `almost` and the last three.
+    let extra: Vec<u64> = (0..22)
+        .map(|i| ghost_message(&fake, &b, "ghost@new-host", 3600 + i * 60))
+        .collect();
+    let extra_listed = &extra[..19];
+    let total = old.len() + 4 + extra.len();
 
     let o = run_ok(&fake, &c, &["status"]);
     let text = &o.stdout;
@@ -373,9 +379,21 @@ fn the_default_text_counts_the_old_security_events_and_all_lists_them() {
     );
     let mut listed = listed_events(text);
     listed.sort_unstable();
-    let mut want = vec![recent, almost, owner];
+    let mut want = vec![recent, owner];
+    want.extend_from_slice(extra_listed);
     want.sort_unstable();
     assert_eq!(listed, want, "{text}");
+    assert_eq!(
+        listed.len(),
+        20 + 1,
+        "the cap, and the owner comment: {text}"
+    );
+    let line = format!(
+        "  and 4 more of the last 14 days: unknown-sender 4 ({} to {}); show them with --all\n",
+        day(13 * DAY),
+        day(3600 + 19 * 60)
+    );
+    assert!(text.contains(&line), "{line} missing: {text}");
     // the owner comment is the event without a sender
     assert!(
         text.contains(&format!(
@@ -388,8 +406,10 @@ fn the_default_text_counts_the_old_security_events_and_all_lists_them() {
         text,
         "  unknown-sender of gone agents, from before they went: ",
     );
+    let more = count_after(text, "  and ").unwrap_or(0);
+    assert_eq!(more, 4, "{text}");
     assert_eq!(
-        old_event_count(text) + gone.unwrap_or(0) + listed.len(),
+        old_event_count(text) + gone.unwrap_or(0) + listed.len() + more,
         total,
         "{text}"
     );
@@ -401,10 +421,12 @@ fn the_default_text_counts_the_old_security_events_and_all_lists_them() {
     assert_eq!(count_after(all, "security events: "), Some(total), "{all}");
     assert!(!all.contains("older than 14 days"), "{all}");
     assert!(!all.contains("of gone agents"), "{all}");
+    assert!(!all.contains(" more of the last "), "{all}");
     let mut every = listed_events(all);
     every.sort_unstable();
     let mut want: Vec<u64> = old
         .iter()
+        .chain(&extra)
         .copied()
         .chain([folded, recent, almost, owner])
         .collect();
@@ -442,7 +464,6 @@ fn the_default_text_counts_the_old_security_events_and_all_lists_them() {
     for key in JSON_KEYS {
         assert!(v.get(key).is_some(), "{key} missing: {v}");
     }
-    assert!(v.get("gone_agents").is_some(), "{v}");
     // a security event is no problem of the health check, old or new
     let o = run_ok(&fake, &c, &["status", "--check"]);
     assert!(o.stdout.starts_with("ok: no problem"), "{}", o.all());
@@ -575,6 +596,87 @@ fn the_default_text_counts_the_tickets_that_ended_long_ago_and_all_lists_them() 
     let o = run_ok(&fake, &c, &["status", "--queue"]);
     assert!(!o.stdout.contains("ended more than"), "{}", o.all());
     assert!(o.stdout.contains(&open_old), "{}", o.all());
+    no_unhandled(&fake);
+}
+
+#[test]
+fn the_default_text_lists_the_newest_ended_tickets_and_counts_the_others() {
+    let (fake, c, b) = crew();
+    // an owner merge without a passed verify: `close` posts the note that never goes away
+    let unverified = |ago: i64| {
+        let (t, key) = assigned(&fake, &c, &b);
+        let ts = t.to_string();
+        run_ok(&fake, &b, &["take", &ts]);
+        let pr = fake.pr_for(t, &b.name);
+        fake.cross_reference(t, pr.number);
+        fake.merge_pr(pr.number);
+        fake.close_issue(t);
+        run_ok(&fake, &c, &["close", &ts]);
+        fake.age_item(&fake.item_of_issue(t).expect("item"), ago);
+        key
+    };
+    // old with the note: counted, and the line says so. Young with the note: listed, no cap.
+    let noted_old = unverified(30 * DAY);
+    let noted_young = unverified(2 * DAY);
+    let done_old = ended(&fake, &c, &b, true, 20 * DAY);
+    // 22 tickets that ended in the last 14 days without a finding: 2 over the cap. The two
+    // with the oldest change are counted.
+    let oldest = ended(&fake, &c, &b, false, 13 * DAY);
+    let recent: Vec<String> = (0..21)
+        .map(|i| ended(&fake, &c, &b, false, 3600 + i * 60))
+        .collect();
+    let (open, open_key) = assigned(&fake, &c, &b);
+    fake.age_item(&fake.item_of_issue(open).expect("item"), 90 * DAY);
+
+    let o = run_ok(&fake, &c, &["status"]);
+    let text = &o.stdout;
+    // 20 of the 22, the young ticket with the note and the open ticket
+    assert!(text.contains("\ntickets (22 of 26):\n"), "{text}");
+    let rows = ticket_rows(text);
+    let listed = |key: &str| {
+        rows.iter()
+            .any(|l| l.split_whitespace().next() == Some(key))
+    };
+    for key in recent[..20].iter().chain([&noted_young, &open_key]) {
+        assert!(listed(key), "{key} is not listed: {text}");
+    }
+    for key in [&oldest, &recent[20], &noted_old, &done_old] {
+        assert!(!listed(key), "{key} is listed: {text}");
+    }
+    assert!(
+        text.contains(
+            "  and 2 more that ended in the last 14 days: Done 0, Dropped 2; show them with --all\n  ended more than 14 days ago: Done 2 (1 merged without verify), Dropped 0; show them with --all\n"
+        ),
+        "{text}"
+    );
+    // the rows, the two counts: every ticket is in one place
+    let ticket_lines = rows
+        .iter()
+        .filter(|l| l.trim_start().starts_with(REPO))
+        .count();
+    assert_eq!(ticket_lines + 2 + 2, 26, "{text}");
+    // the marker line of the young ticket is there, the one of the old ticket is not
+    assert_eq!(
+        text.matches("    ! merged without verify").count(),
+        1,
+        "{text}"
+    );
+
+    let o = run_ok(&fake, &c, &["status", "--all"]);
+    let all = &o.stdout;
+    assert!(all.contains("\ntickets (26):\n"), "{all}");
+    assert!(
+        !all.contains(" more that ended") && !all.contains("ended more than"),
+        "{all}"
+    );
+    assert_eq!(
+        all.matches("    ! merged without verify").count(),
+        2,
+        "{all}"
+    );
+    let o = run_ok(&fake, &c, &["status", "--json"]);
+    let v: Value = serde_json::from_str(&o.stdout).unwrap();
+    assert_eq!(v["tickets"].as_array().unwrap().len(), 26, "{v}");
     no_unhandled(&fake);
 }
 
@@ -793,6 +895,20 @@ fn measure_the_text_of_status_on_an_aged_board() {
     // a ticket that ended a day ago, two open tickets and an old Done without proof
     ghost_message(&fake, &b, "ghost@new-host", 3600);
     edited_message(&fake, &b, 2 * DAY);
+    // many events of the last 14 days (test runs): one bad signature in 20
+    for i in 0..n("CB_RECENT_EVENTS", 800) {
+        let ago = 600 + (i as i64 * 1400) % (13 * DAY);
+        if i % 20 == 0 {
+            let at = now_epoch() - ago;
+            let text = sign_ts(&c.key, THREAD, &b.name, "all", Kind::Info, "forged", at);
+            fake.comment_at(THREAD, OWNER, &text, at, at);
+        } else {
+            ghost_message(&fake, &b, &format!("ghost@run-{}", i % 9), ago);
+        }
+    }
+    for i in 0..n("CB_RECENT_ENDED", 40) {
+        ended(&fake, &c, &b, false, 3600 + i as i64 * 7200);
+    }
     edited_owner_comment(&fake, &b, 50 * DAY);
     ended(&fake, &c, &b, true, DAY);
     assigned(&fake, &c, &b);

@@ -150,27 +150,39 @@ change: an agent that is gone was no problem before.
 ## `status`: old events and ended tickets
 
 Two lists of the text grow with the age of a board: the security events and the tickets. The
-default text lists what is recent and counts what is old. The limit is 14 days for both.
+default text lists what is recent and counts what is old. The limit is 14 days for both. Of
+what is recent, it lists the 20 newest and counts the others, so that a burst of events
+shows as a number and not as a wall of lines.
 
 ```text
-tickets (12 of 312):
+tickets (24 of 352):
   ...
-  ended more than 14 days ago: Done 280, Dropped 20; show them with --all
+  and 28 more that ended in the last 14 days: Done 20, Dropped 8; show them with --all
+  ended more than 14 days ago: Done 280 (12 merged without verify), Dropped 20; show them with --all
 ...
 security events: 2305 (comments that claim to be crew messages but are not valid; selftest forgeries excluded)
-  older than 14 days: unknown-sender 2266, edited-message 12 (2026-10-15 to 2026-11-27); show them with --all
-  unknown-sender of gone agents, from before they went: 3; show them with --all
+  older than 14 days: unknown-sender 1502, edited-message 1 (2026-10-15 to 2026-11-27); show them with --all
+  unknown-sender of gone agents, from before they went: 1; show them with --all
   unknown-sender ...
+  and 781 more of the last 14 days: unknown-sender 744, bad-signature 37 (2026-12-04 to 2026-12-12); show them with --all
 ```
 
 **Security events.** An event is old when its comment was created more than 14 days before
 the read (`created_at` of the comment). The text counts the old events in one line: the
 number for each kind, the kind with the most events first, then the day of the oldest and
-of the newest of them. The line `security events: <n>` keeps the full count. Each event is
-in one place only: in the line of its age, or in the line of the gone agents, or in the
-list. The age goes first, so the three numbers add up to the full count.
+of the newest of them. The line `security events: <n>` keeps the full count.
 
-These events are listed at any age:
+Of the events that are neither old nor in the line of the gone agents, the text lists the 20
+newest (by the time of the comment, then by the comment id), in the order that `--all` has.
+One line after the list counts the others in the same form: `and <n> more of the last 14
+days: ...`. Hundreds of events in 14 days are an alarm, and the line shows the number and
+the kinds at once.
+
+Each event is in one place only: in the line of its age, in the line of the gone agents, in
+the list, or in the line of the others. The age goes first. The numbers add up to the full
+count.
+
+These events are always listed, and they do not count against the 20:
 
 - An event whose time cannot be read.
 - An `edited-message` event of an owner comment that somebody else edited (the event has no
@@ -184,23 +196,27 @@ Every other kind is the record of one comment that crewboard did not deliver: `b
 `edited-message` of a signed message. Nothing waits for it, and no later act removes it. A
 sender that still posts makes new events, and a new event is listed.
 
-**Tickets.** The text lists each ticket that has not ended. It counts a ticket when all of
-these are true:
+**Tickets.** The text lists each ticket that has not ended. These tickets are also always
+listed, at any age and with no cap: a ticket whose board Status the signed log does not
+support (`board against signed log`), a ticket that a late wait names, and a ticket whose
+age cannot be read. For the other tickets with the Status Done or Dropped, the age is the
+time since the last change of the board item (`updatedAt` of the item, the `age` column):
 
-- Its Status is Done or Dropped.
-- Its board item did not change for more than 14 days (`updatedAt` of the item, the `age`
-  column). A ticket whose age cannot be read is listed.
-- `status` has no finding about it. A ticket whose board Status the signed log does not
-  support (`board against signed log`), a ticket whose PR was merged without a passed verify,
-  and a ticket that a late wait names stay listed at any age.
+| Ticket | In the default text |
+|---|---|
+| The item did not change for more than 14 days | Counted in the line `ended more than 14 days ago: Done <n>, Dropped <n>`. |
+| The same, and the ticket has the note `merged without verify` | Counted in that line too, and the line says how many: `Done 280 (12 merged without verify)`. The note never goes away, so it does not keep a ticket in the list for ever. |
+| The item changed in the last 14 days, and the ticket has the note `merged without verify` | Listed with its marker line, with no cap. |
+| The item changed in the last 14 days | The 20 with the latest change are listed. The others are counted in the line `and <n> more that ended in the last 14 days: Done <n>, Dropped <n>`. |
 
-The heading names both numbers (`tickets (12 of 312)`), and one line after the rows counts
-the others by Status. A change of the item of an old ticket (a field, a move) lists the
-ticket again for 14 days.
+The heading names both numbers (`tickets (24 of 352)`): the tickets in the list, and all
+tickets. A change of the item of an old ticket (a field, a move) makes the ticket recent
+again for 14 days.
 
 `--all` lists each event and each ticket. `status --json` always has all of them. Its object
 `old_security_events` counts the events that the default text counts for their age: `days`
-(14), `count`, `by_kind`, `oldest` and `newest` (`null` without an old event). `--queue`,
+(14), `count`, `by_kind`, `oldest` and `newest` (`null` without an old event). It does not
+count the events over the cap of 20: `security_event_list` has each event with its time. `--queue`,
 `--agents`, `status --check`, the list `problems`, `watch`, `poll` and the digest do not
 change: they never listed these lines.
 
@@ -218,7 +234,8 @@ hint), to keep the default output short.
 `status` also lists the security events of the whole feed: `security_event_count` and
 `security_event_list` in `--json`, and a count line with one entry per event in the text
 output (always, not only with `--verbose`: a security event must not hide). The default text
-counts two groups of events and does not list them: an event older than 14 days
+counts three groups of events and does not list them: an event older than 14 days, an event
+of the last 14 days that is not one of the 20 newest
 ([Old events and ended tickets](#status-old-events-and-ended-tickets)), and an `unknown-sender`
 of an agent that is gone, from before it went ([Agents that are gone](#status-agents-that-are-gone)).
 `--all` lists them. Each entry has

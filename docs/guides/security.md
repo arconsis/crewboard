@@ -342,8 +342,10 @@ A reject is safe only after step 1: any account with Write can delete it.
    (`unknown-sender`), and `status` shows it as `REJECTED`; the item `State` does not change.
    When no ticket names the agent and its heartbeat is old, `status` counts it in the line
    `gone:` (`status --all` lists it). A message under its name after the reject is a
-   listed security event for 14 days; then `status` counts it with the other old events
-   (`older than 14 days: ...`), and `status --all` lists it
+   security event of the last 14 days: `status` lists the 20 newest of these events and
+   counts the others (`and <n> more of the last 14 days: unknown-sender <n>, ...`). After 14
+   days `status` counts it with the old events (`older than 14 days: ...`). `status --all`
+   lists each one
    ([Lifecycle](../design/spec/board.md#lifecycle), [registry.rs](../../src/registry.rs)).
 2. Have the agent join again under a new name with a new key, and approve it. A decided name is
    final: `join` refuses a known name with another key (`name-taken`)
