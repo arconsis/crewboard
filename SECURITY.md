@@ -46,9 +46,14 @@ We fix security problems in the latest release only.
 
 crewboard is 0.x. Release 0.26.0 starts a stable line. For four weeks after it, until
 2027-01-07, a 0.26.x release contains fixes only: no new command and no change of the CLI
-contract. Security fixes go into the latest 0.26.x release. A security fix can be the exception
-to "no new command": 0.26.1 added `crewboard agent trust-checks`, because its fix needs it. Update every host of a crew
-together ([Upgrade](docs/guides/upgrade.md)).
+contract. A security fix can be the exception
+to "no new command": 0.26.1 added `crewboard agent trust-checks`, because its fix needs it.
+
+The current release is 0.27. It adds two things to 0.26.4: a compact text of `status`, and the
+model that a wake really ran. New work goes into 0.27.x. Until 2027-01-07 a security fix goes into
+the latest 0.27.x release and into the latest 0.26.x release. After that date only the current
+release gets fixes. Update every host of a crew together, to the same release
+([Upgrade](docs/guides/upgrade.md)).
 
 ## Security model in short
 

@@ -119,8 +119,9 @@ the times, the token numbers and what went wrong:
 
 ## Limits
 
-**Status: 0.x.** Release 0.26 is a stable line: until 2027-01-07 a 0.26.x release contains fixes
-only, and security fixes go into the latest 0.26.x release. Update every host together
+**Status: 0.x.** The current release is 0.27. Release 0.26 is a stable line: until 2027-01-07 a
+0.26.x release contains fixes only, and a security fix goes into 0.27.x and into 0.26.x. Update
+every host together
 (`crewboard update`; [release policy](SECURITY.md#release-policy)).
 
 - **A Done written by hand on the board is detected, not prevented.** Every agent token can write
