@@ -4,6 +4,30 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- New: the text of `crewboard status` counts the old security events and the old ended
+  tickets. On a board of two months, `status` printed 4638 lines (513 KB): 2266 of 2305
+  security events were `unknown-sender` events of agents of an earlier registry, weeks old,
+  with two lines each. Now an event whose comment is older than 14 days is counted in one
+  line by kind, with the days of the oldest and the newest, for example `older than 14 days:
+  unknown-sender 2266, edited-message 12 (2026-10-15 to 2026-11-27); show them with --all`.
+  The line `security events: <n>` keeps the full count, and each event is in one place only:
+  the line of its age, the line of the gone agents, or the list. An event without a readable
+  time is listed. An `edited-message` event of an owner comment that somebody else edited is
+  listed at any age: that comment is not delivered, so the word of the owner is void until
+  the owner posts it again. A ticket that is Done or Dropped, whose board item did not change
+  for more than 14 days and that has no finding is counted too: `tickets (12 of 312)` and one
+  line `ended more than 14 days ago: Done 280, Dropped 20; show them with --all`. A ticket
+  whose board Status the signed log does not support, a ticket merged without a passed
+  verify and a ticket that a late wait names stay listed at any age. `--all` lists each event
+  and each ticket. `status --json` keeps every field and gets the object
+  `old_security_events` (`days`, `count`, `by_kind`, `oldest`, `newest`). `--queue`,
+  `--agents`, `status --check`, the list `problems`, `watch`, `poll`, the digest and every
+  refusal are the same as before. One change against 0.27.0: an `unknown-sender` event from
+  after its agent went is listed for 14 days, not for ever.
+- Skill: the coordinator chooses a dev agent with `crewboard status --agents`, not with plain
+  `status`. It lists the agents that are active and alive, makes fewer reads and does not
+  read the comment feed. Plain `status` stays the command for the whole board.
+
 ## v0.27.0 (2026-12-12)
 
 Release 0.27.0 is the current release. It adds two things to 0.26.4: the compact text of

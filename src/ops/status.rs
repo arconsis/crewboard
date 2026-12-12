@@ -753,6 +753,107 @@ impl Hidden {
     }
 }
 
+/// The age in days from which the default text of `status` counts a security event and an ended
+/// ticket and does not list them.
+pub const RECENT_DAYS: i64 = 14;
+const RECENT_SECS: i64 = RECENT_DAYS * 86_400;
+
+/// The security events that the default text counts for their age ([`old_events`]).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct OldEvents {
+    /// The number of events by kind (`unknown-sender`, ...).
+    pub by_kind: std::collections::BTreeMap<&'static str, usize>,
+    /// The creation times of the oldest and of the newest of them (Unix seconds).
+    pub range: Option<(i64, i64)>,
+}
+
+impl OldEvents {
+    pub fn count(&self) -> usize {
+        self.by_kind.values().sum()
+    }
+
+    fn add(&mut self, kind: &'static str, at: i64) {
+        *self.by_kind.entry(kind).or_insert(0) += 1;
+        self.range = Some(self.range.map_or((at, at), |(a, b)| (a.min(at), b.max(at))));
+    }
+
+    /// The count line: the kinds with the most events first, then the days of the oldest and
+    /// of the newest event. `None` without an old event.
+    fn line(&self) -> Option<String> {
+        let (from, to) = self.range?;
+        let mut kinds: Vec<(&str, usize)> = self.by_kind.iter().map(|(k, n)| (*k, *n)).collect();
+        kinds.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{k} {n}")).collect();
+        let day = |t: i64| format_ts(t)[..10].to_string();
+        let days = if day(from) == day(to) {
+            day(from)
+        } else {
+            format!("{} to {}", day(from), day(to))
+        };
+        Some(format!(
+            "  older than {RECENT_DAYS} days: {} ({days}); show them with --all\n",
+            kinds.join(", ")
+        ))
+    }
+
+    fn to_json(&self) -> Value {
+        json!({"days": RECENT_DAYS, "count": self.count(), "by_kind": self.by_kind,
+               "oldest": self.range.map(|r| format_ts(r.0)),
+               "newest": self.range.map(|r| format_ts(r.1))})
+    }
+}
+
+/// The creation time of a security event when the default text counts the event for its age:
+/// the comment is older than [`RECENT_DAYS`] days at `now`. `None` (the event is listed) for a
+/// younger event, for an event without a readable time, and at any age for the event of an
+/// owner comment that somebody else edited: that comment stays void until the owner posts it
+/// again (`SecurityEvent::voids_owner_comment`). Every other kind is the
+/// record of a comment that was refused once and that nothing waits for. Pure.
+pub fn old_event_time(x: &crate::events::SecurityEvent, now: i64) -> Option<i64> {
+    parse_ts(&x.created_at).filter(|t| now - t > RECENT_SECS && !x.voids_owner_comment())
+}
+
+/// The events of `list` that the default text counts for their age. Pure.
+pub fn old_events(list: &[crate::events::SecurityEvent], now: i64) -> OldEvents {
+    let mut out = OldEvents::default();
+    for x in list {
+        if let Some(at) = old_event_time(x, now) {
+            out.add(x.reason.as_str(), at);
+        }
+    }
+    out
+}
+
+/// True for an ended ticket (Done or Dropped) that the default text counts and does not list:
+/// its item on the board did not change for more than [`RECENT_DAYS`] days, and `status` has no
+/// finding about it. A ticket whose board Status the signed log does not support, a ticket
+/// merged without a passed verify, and a ticket that a late wait names (`late`) stay listed at
+/// any age. A ticket without a readable age is listed. Pure.
+pub fn old_ended(t: &TicketLine, late: &BTreeSet<&str>) -> bool {
+    let ended = t
+        .status
+        .as_deref()
+        .and_then(Status::parse)
+        .is_some_and(Status::ended);
+    let finding = t.log_status.is_some()
+        || t.merged_without_verify
+        || t.agent_problem.is_some()
+        || t.review_wait.is_some()
+        || t.verified_waiting_since.is_some()
+        || t.owner_wait_since.is_some()
+        || late.contains(t.key.as_str());
+    ended && !finding && t.age.is_some_and(|a| a > RECENT_SECS)
+}
+
+/// What the default text of `status` counts and does not list. `--all` lists everything.
+#[derive(Debug, Default)]
+struct Folds {
+    /// The agents that are gone.
+    hidden: Hidden,
+    /// False with `--all`: no security event and no ended ticket is counted for its age.
+    by_age: bool,
+}
+
 /// What [`hidden_agents`] reads besides the agent rows.
 pub struct HiddenInput<'a> {
     /// The agents that left as the log says ([`crate::ctx::World::left_as_logged`]).
@@ -968,7 +1069,8 @@ pub fn check(g: &Global, json_out: bool) -> (String, CbResult<()>) {
 pub struct View {
     /// `--verbose`: list each foreign comment.
     pub verbose: bool,
-    /// `--all`: list also the agents that are gone, and every line about them.
+    /// `--all`: list also the agents that are gone and every line about them, each old
+    /// security event and each ticket that ended long ago.
     pub all: bool,
 }
 
@@ -981,12 +1083,15 @@ pub fn run(g: &Global, json_out: bool, view: View, queue: bool) -> CbResult<Stri
     Ok(if json_out {
         render_json(&snap, &extras, queue)
     } else {
-        let hidden = if view.all {
-            Hidden::default()
+        let folds = if view.all {
+            Folds::default()
         } else {
-            hidden(&snap)
+            Folds {
+                hidden: hidden(&snap),
+                by_age: true,
+            }
         };
-        render_text(&snap, &extras, view.verbose, &hidden)
+        render_text(&snap, &extras, view.verbose, &folds)
     })
 }
 
@@ -1100,6 +1205,7 @@ fn render_json(snap: &Snapshot, ex: &Extras, queue: bool) -> String {
         "foreign_comments": snap.foreign_list.len(),
         "security_event_count": snap.security_list.len(),
         "security_event_list": security_json(&snap.security_list),
+        "old_security_events": old_events(&snap.security_list, *now).to_json(),
         "foreign_comment_list": snap.foreign_list.iter().map(ForeignComment::to_json).collect::<Vec<_>>(),
         "comments_scanned": snap.comments.len(),
         "trust_problems": world.trust.problems,
@@ -1235,10 +1341,42 @@ fn review_text(t: &TicketLine, verify_limit: i64, now: i64) -> String {
         .unwrap_or_default()
 }
 
-fn tickets_text(snap: &Snapshot, ex: &Extras, s: &mut String) {
+/// The line after the ticket rows: the ended tickets that the text counts, by Status.
+fn old_ended_line(old: &[&TicketLine]) -> Option<String> {
+    let of = |st: Status| old.iter().filter(|t| st.is(t.status.as_deref())).count();
+    (!old.is_empty()).then(|| {
+        format!(
+            "  ended more than {RECENT_DAYS} days ago: Done {}, Dropped {}; show them with --all\n",
+            of(Status::Done),
+            of(Status::Dropped)
+        )
+    })
+}
+
+fn tickets_text(snap: &Snapshot, ex: &Extras, by_age: bool, s: &mut String) {
     let verify_limit = snap.late.expect.verify;
-    s.push_str(&format!("\ntickets ({}):\n", snap.tickets.len()));
-    for t in &snap.tickets {
+    let late: BTreeSet<&str> = snap
+        .late
+        .waits
+        .iter()
+        .filter_map(|l| match &l.subject {
+            crate::late::Subject::Ticket { key, .. } => Some(key.as_str()),
+            crate::late::Subject::Agent { .. } => None,
+        })
+        .collect();
+    // An ended ticket without a finding that did not change for long is counted.
+    let (old, shown): (Vec<_>, Vec<_>) = snap
+        .tickets
+        .iter()
+        .partition(|t| by_age && old_ended(t, &late));
+    let all = snap.tickets.len();
+    let count = if old.is_empty() {
+        all.to_string()
+    } else {
+        format!("{} of {all}", shown.len())
+    };
+    s.push_str(&format!("\ntickets ({count}):\n"));
+    for t in shown {
         s.push_str(&format!(
             "  {:<34} {:<12} {:<22} {:<3} age {:<5}{}\n",
             t.key,
@@ -1258,6 +1396,9 @@ fn tickets_text(snap: &Snapshot, ex: &Extras, s: &mut String) {
                 super::tickets::merged_unverified::MARKER
             ));
         }
+    }
+    if let Some(line) = old_ended_line(&old) {
+        s.push_str(&line);
     }
     // The board Status against the signed log. Done without proof is detected here, not
     // prevented: a holder of the agent token can write the field.
@@ -1335,7 +1476,8 @@ fn ids_text(
 }
 
 /// The findings of the feed and the board: missing items, foreign comments, security events.
-fn findings_text(snap: &Snapshot, verbose: bool, hidden: &Hidden, s: &mut String) {
+fn findings_text(snap: &Snapshot, verbose: bool, folds: &Folds, s: &mut String) {
+    let hidden = &folds.hidden;
     // the item ids of the agents that the text does not list: counted, not listed
     let of_hidden: BTreeSet<&crate::base::ItemId> = snap
         .rows
@@ -1379,10 +1521,21 @@ fn findings_text(snap: &Snapshot, verbose: bool, hidden: &Hidden, s: &mut String
         "security events: {} (comments that claim to be crew messages but are not valid; selftest forgeries excluded)\n",
         snap.security_list.len()
     ));
-    // An `unknown-sender` event from before its agent went says only that the agent is gone:
-    // counted. Every other event is listed.
-    let (folded, listed): (Vec<_>, Vec<_>) =
-        snap.security_list.iter().partition(|x| hidden.folds(x));
+    // An old event is counted by kind. Each event is in one count line at most: the age goes
+    // first. Of the others, an `unknown-sender` event from before its agent went says only
+    // that the agent is gone: counted. Every other event is listed.
+    let mut old = OldEvents::default();
+    let mut rest = Vec::new();
+    for x in &snap.security_list {
+        match old_event_time(x, snap.now).filter(|_| folds.by_age) {
+            Some(at) => old.add(x.reason.as_str(), at),
+            None => rest.push(x),
+        }
+    }
+    if let Some(line) = old.line() {
+        s.push_str(&line);
+    }
+    let (folded, listed): (Vec<_>, Vec<_>) = rest.into_iter().partition(|x| hidden.folds(x));
     if !folded.is_empty() {
         s.push_str(&format!(
             "  unknown-sender of gone agents, from before they went: {}; show them with --all\n",
@@ -1428,16 +1581,17 @@ fn registry_json(cfg: &crate::config::BoardConfig) -> serde_json::Value {
     })
 }
 
-fn render_text(snap: &Snapshot, ex: &Extras, verbose: bool, hidden: &Hidden) -> String {
+fn render_text(snap: &Snapshot, ex: &Extras, verbose: bool, folds: &Folds) -> String {
+    let hidden = &folds.hidden;
     let mut s = header_text(snap, hidden);
     agents_text(snap, hidden, &mut s);
     if let Some(w) = &ex.option_warning {
         s.push_str(&format!("! {w}\n"));
     }
-    tickets_text(snap, ex, &mut s);
+    tickets_text(snap, ex, folds.by_age, &mut s);
     late_text(snap, &mut s);
     s.push_str(&super::pr_state::render_block(&ex.pr_entries));
-    findings_text(snap, verbose, hidden, &mut s);
+    findings_text(snap, verbose, folds, &mut s);
     let gone = gone(snap);
     for p in snap
         .world
@@ -1883,6 +2037,200 @@ mod tests {
         assert!(!h.folds(&event(Reason::UnknownSender, None, 49)));
         // `--all`: nothing is counted
         assert!(!Hidden::default().folds(&event(Reason::UnknownSender, Some("rej@x"), 49)));
+    }
+
+    fn event_at(
+        reason: crate::events::Reason,
+        from: Option<&str>,
+        created_at: &str,
+    ) -> crate::events::SecurityEvent {
+        crate::events::SecurityEvent {
+            reason,
+            comment_id: 7,
+            repo: "o/r".into(),
+            issue: 2,
+            url: String::new(),
+            author: "x".into(),
+            created_at: created_at.into(),
+            claimed_from: from.map(str::to_string),
+            detail: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_security_event_is_counted_for_its_age_only_when_it_is_older_than_the_limit() {
+        use crate::events::Reason;
+        let now = parse_ts("2026-12-12T12:00:00Z").unwrap();
+        let limit = now - RECENT_DAYS * 86_400;
+        let at = |t: i64| event_at(Reason::UnknownSender, Some("ghost@x"), &format_ts(t));
+        // one second older than the limit is old; the limit itself and every later time are not
+        assert_eq!(old_event_time(&at(limit - 1), now), Some(limit - 1));
+        assert_eq!(old_event_time(&at(limit), now), None);
+        assert_eq!(old_event_time(&at(now), now), None);
+        // the comment of a host whose clock runs ahead
+        assert_eq!(old_event_time(&at(now + 600), now), None);
+        // an event without a readable time is recent
+        for bad in ["", "garbage", "2026-10-15"] {
+            let x = event_at(Reason::UnknownSender, Some("ghost@x"), bad);
+            assert_eq!(old_event_time(&x, now), None, "{bad}");
+        }
+        // every kind that `status` lists is counted when it is old
+        for reason in [
+            Reason::BadSignature,
+            Reason::Edited,
+            Reason::UnknownSender,
+            Reason::Malformed,
+            Reason::Replayed,
+            Reason::ForeignAuthor,
+        ] {
+            let x = event_at(reason, Some("ghost@x"), "2026-10-15T14:00:00Z");
+            assert!(old_event_time(&x, now).is_some(), "{reason:?}");
+        }
+        // a malformed header has no readable sender: old all the same
+        let x = event_at(Reason::Malformed, None, "2026-10-15T14:00:00Z");
+        assert!(old_event_time(&x, now).is_some());
+    }
+
+    #[test]
+    fn an_edited_owner_comment_is_listed_at_any_age() {
+        use crate::events::Reason;
+        let now = parse_ts("2026-12-12T12:00:00Z").unwrap();
+        // an owner comment that somebody else edited: `edited-message` without a sender
+        let owner = event_at(Reason::Edited, None, "2026-01-01T00:00:00Z");
+        assert!(owner.voids_owner_comment());
+        assert_eq!(old_event_time(&owner, now), None);
+        assert_eq!(old_events(&[owner], now), OldEvents::default());
+        // control: the edited message of an agent of the same day is old
+        let agent = event_at(Reason::Edited, Some("a@x"), "2026-01-01T00:00:00Z");
+        assert!(!agent.voids_owner_comment());
+        assert!(old_event_time(&agent, now).is_some());
+    }
+
+    #[test]
+    fn old_security_events_are_counted_by_kind_with_the_days_of_the_first_and_the_last() {
+        use crate::events::Reason;
+        let now = parse_ts("2026-12-12T12:00:00Z").unwrap();
+        let list = [
+            event_at(Reason::Edited, Some("a@x"), "2026-10-20T08:00:00Z"),
+            event_at(Reason::UnknownSender, Some("g@x"), "2026-11-27T23:59:59Z"),
+            event_at(Reason::UnknownSender, Some("g@x"), "2026-10-15T13:32:11Z"),
+            event_at(Reason::UnknownSender, Some("g@x"), "2026-10-16T00:00:00Z"),
+            // recent, without a time, and the owner comment: not counted
+            event_at(Reason::UnknownSender, Some("g@x"), "2026-12-10T00:00:00Z"),
+            event_at(Reason::BadSignature, Some("g@x"), "?"),
+            event_at(Reason::Edited, None, "2026-10-15T00:00:00Z"),
+        ];
+        let old = old_events(&list, now);
+        assert_eq!(old.count(), 4);
+        assert_eq!(
+            old.line().as_deref(),
+            Some(
+                "  older than 14 days: unknown-sender 3, edited-message 1 (2026-10-15 to 2026-11-27); show them with --all\n"
+            )
+        );
+        let j = old.to_json();
+        assert_eq!(j["days"], 14);
+        assert_eq!(j["count"], 4);
+        assert_eq!(j["by_kind"]["unknown-sender"], 3);
+        assert_eq!(j["by_kind"]["edited-message"], 1);
+        assert_eq!(j["oldest"], "2026-10-15T13:32:11Z");
+        assert_eq!(j["newest"], "2026-11-27T23:59:59Z");
+        // two kinds with the same count: in the order of the words; one day: no range
+        let same = old_events(
+            &[
+                event_at(Reason::UnknownSender, Some("g@x"), "2026-10-15T01:00:00Z"),
+                event_at(Reason::BadSignature, Some("g@x"), "2026-10-15T02:00:00Z"),
+            ],
+            now,
+        );
+        assert_eq!(
+            same.line().as_deref(),
+            Some(
+                "  older than 14 days: bad-signature 1, unknown-sender 1 (2026-10-15); show them with --all\n"
+            )
+        );
+        // control: no old event, no line, and a count object with zero
+        let none = old_events(&list[4..], now);
+        assert_eq!(none.line(), None);
+        assert_eq!(none.to_json()["count"], 0);
+        assert_eq!(none.to_json()["oldest"], Value::Null);
+    }
+
+    #[test]
+    fn an_ended_ticket_is_counted_only_when_it_is_old_and_has_no_finding() {
+        let old_age = RECENT_DAYS * 86_400 + 1;
+        let ended = |status: &str| TicketLine {
+            age: Some(old_age),
+            ..line("o/r#1", status, Some("a@x"))
+        };
+        let none = BTreeSet::new();
+        assert!(old_ended(&ended("Done"), &none));
+        assert!(old_ended(&ended("Dropped"), &none));
+        // a ticket that has not ended is listed at any age, also with a Status that the board
+        // does not know and without a Status
+        for status in [
+            "Backlog",
+            "Ready",
+            "In Progress",
+            "Review",
+            "Blocked",
+            "Needs Human",
+            "Somewhere",
+        ] {
+            assert!(!old_ended(&ended(status), &none), "{status}");
+        }
+        assert!(!old_ended(
+            &TicketLine {
+                status: None,
+                ..ended("Done")
+            },
+            &none
+        ));
+        // the limit itself is recent, and so is a ticket without a readable age
+        let recent = TicketLine {
+            age: Some(old_age - 1),
+            ..ended("Done")
+        };
+        assert!(!old_ended(&recent, &none));
+        assert!(!old_ended(
+            &TicketLine {
+                age: None,
+                ..ended("Dropped")
+            },
+            &none
+        ));
+        // each finding keeps an old ended ticket in the list
+        let mismatch = TicketLine {
+            log_status: Some("In Progress".into()),
+            ..ended("Done")
+        };
+        assert!(!old_ended(&mismatch, &none));
+        let unverified = TicketLine {
+            merged_without_verify: true,
+            ..ended("Done")
+        };
+        assert!(!old_ended(&unverified, &none));
+        let waits = TicketLine {
+            owner_wait_since: Some(1),
+            ..ended("Dropped")
+        };
+        assert!(!old_ended(&waits, &none));
+        let late: BTreeSet<&str> = ["o/r#1"].into();
+        assert!(!old_ended(&ended("Done"), &late));
+        // control: a late wait of another ticket
+        let other: BTreeSet<&str> = ["o/r#11"].into();
+        assert!(old_ended(&ended("Done"), &other));
+
+        let (a, b, c) = (ended("Done"), ended("Done"), ended("Dropped"));
+        assert_eq!(
+            old_ended_line(&[&a, &b, &c]).as_deref(),
+            Some("  ended more than 14 days ago: Done 2, Dropped 1; show them with --all\n")
+        );
+        assert_eq!(
+            old_ended_line(&[&c]).as_deref(),
+            Some("  ended more than 14 days ago: Done 0, Dropped 1; show them with --all\n")
+        );
+        assert_eq!(old_ended_line(&[]), None);
     }
 
     #[test]

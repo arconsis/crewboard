@@ -137,7 +137,7 @@ show, the text counts them:
 
 | Line | In the default text |
 |---|---|
-| A security event `unknown-sender` whose claimed sender is that agent, for a comment from before the agent went (a lower comment id than its left marker or its reject) | One line `unknown-sender of gone agents, from before they went: <n>` below the count of security events. The count line still has every event. An `unknown-sender` event from after the agent went is listed: somebody still uses its name. Each event of another kind is listed too. |
+| A security event `unknown-sender` whose claimed sender is that agent, for a comment from before the agent went (a lower comment id than its left marker or its reject) | One line `unknown-sender of gone agents, from before they went: <n>` below the count of security events. The count line still has every event. An `unknown-sender` event from after the agent went is listed: somebody still uses its name. Each event of another kind is listed too. An event older than 14 days is not in this line: the line of its age counts it ([Old events and ended tickets](#status-old-events-and-ended-tickets)). |
 | A `registry note` that starts with the name of that agent (its item is missing) | One line `registry notes of gone agents: <n>`. |
 | The item id of that agent in `items known by id but missing from the item listing` and in `item ids that cannot be read at all` | The number of such ids, after the ids of the other items. |
 
@@ -146,6 +146,63 @@ or `--check`: those outputs do not change. `status --json` always has every agen
 event and every note. Its object `gone_agents` has `count`, `left`, `rejected` and `names`:
 the agents that the default text counts. `status --check` and the list `problems` do not
 change: an agent that is gone was no problem before.
+
+## `status`: old events and ended tickets
+
+Two lists of the text grow with the age of a board: the security events and the tickets. The
+default text lists what is recent and counts what is old. The limit is 14 days for both.
+
+```text
+tickets (12 of 312):
+  ...
+  ended more than 14 days ago: Done 280, Dropped 20; show them with --all
+...
+security events: 2305 (comments that claim to be crew messages but are not valid; selftest forgeries excluded)
+  older than 14 days: unknown-sender 2266, edited-message 12 (2026-10-15 to 2026-11-27); show them with --all
+  unknown-sender of gone agents, from before they went: 3; show them with --all
+  unknown-sender ...
+```
+
+**Security events.** An event is old when its comment was created more than 14 days before
+the read (`created_at` of the comment). The text counts the old events in one line: the
+number for each kind, the kind with the most events first, then the day of the oldest and
+of the newest of them. The line `security events: <n>` keeps the full count. Each event is
+in one place only: in the line of its age, or in the line of the gone agents, or in the
+list. The age goes first, so the three numbers add up to the full count.
+
+These events are listed at any age:
+
+- An event whose time cannot be read.
+- An `edited-message` event of an owner comment that somebody else edited (the event has no
+  claimed sender). That comment is not delivered, and no command in it acts
+  ([Owner comments](security-details.md#owner-comments-foreign-comments-and-unknown-comments)).
+  The word of the owner is void until the owner posts it again, so the event needs a person
+  at any age. It leaves the list when the owner deletes the edited comment.
+
+Every other kind is the record of one comment that crewboard did not deliver: `bad-signature`,
+`unknown-sender`, `replayed-message`, `malformed-message`, `foreign-author`, and
+`edited-message` of a signed message. Nothing waits for it, and no later act removes it. A
+sender that still posts makes new events, and a new event is listed.
+
+**Tickets.** The text lists each ticket that has not ended. It counts a ticket when all of
+these are true:
+
+- Its Status is Done or Dropped.
+- Its board item did not change for more than 14 days (`updatedAt` of the item, the `age`
+  column). A ticket whose age cannot be read is listed.
+- `status` has no finding about it. A ticket whose board Status the signed log does not
+  support (`board against signed log`), a ticket whose PR was merged without a passed verify,
+  and a ticket that a late wait names stay listed at any age.
+
+The heading names both numbers (`tickets (12 of 312)`), and one line after the rows counts
+the others by Status. A change of the item of an old ticket (a field, a move) lists the
+ticket again for 14 days.
+
+`--all` lists each event and each ticket. `status --json` always has all of them. Its object
+`old_security_events` counts the events that the default text counts for their age: `days`
+(14), `count`, `by_kind`, `oldest` and `newest` (`null` without an old event). `--queue`,
+`--agents`, `status --check`, the list `problems`, `watch`, `poll` and the digest do not
+change: they never listed these lines.
 
 ## `status`: foreign comments
 
@@ -160,9 +217,11 @@ hint), to keep the default output short.
 
 `status` also lists the security events of the whole feed: `security_event_count` and
 `security_event_list` in `--json`, and a count line with one entry per event in the text
-output (always, not only with `--verbose`: a security event must not hide). The one event that
-the default text counts and does not list is an `unknown-sender` of an agent that is gone,
-from before it went ([Agents that are gone](#status-agents-that-are-gone)). Each entry has
+output (always, not only with `--verbose`: a security event must not hide). The default text
+counts two groups of events and does not list them: an event older than 14 days
+([Old events and ended tickets](#status-old-events-and-ended-tickets)), and an `unknown-sender`
+of an agent that is gone, from before it went ([Agents that are gone](#status-agents-that-are-gone)).
+`--all` lists them. Each entry has
 `kind` (`bad-signature`, `edited-message`, `replayed-message`, `unknown-sender`,
 `malformed-message` or `foreign-author`: every reason that `watch` reports, except
 `deleted-message`, which only the coordinator's own cycle can see), `url`, `claimed_from`, `issue`,

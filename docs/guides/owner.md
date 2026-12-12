@@ -245,7 +245,12 @@ that the agent's owner told you.
   agent that left with `crewboard stop`, or that you rejected. An agent that is gone stays
   in the list while a ticket still names it or while its heartbeat is fresh.
   `crewboard status --all` lists every agent
-  ([the rule](../design/spec/cli.md#status-agents-that-are-gone)). A foreign comment is a comment that no agent
+  ([the rule](../design/spec/cli.md#status-agents-that-are-gone)). In the same way it counts
+  the security events older than 14 days (`older than 14 days: unknown-sender 40, ...`) and
+  the tickets that ended more than 14 days ago (`ended more than 14 days ago: Done 280,
+  Dropped 20`). An owner comment that somebody else edited and a ticket with a finding stay
+  in the list at any age; `--all` lists the rest
+  ([the rule](../design/spec/cli.md#status-old-events-and-ended-tickets)). A foreign comment is a comment that no agent
   follows: its author is neither you nor an approved agent account, or an agent account wrote it
   without a signature. `crewboard status --verbose` lists them
   ([what to do](../getting-started.md#first-day-failures)).

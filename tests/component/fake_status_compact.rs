@@ -1,9 +1,10 @@
 //! The compact text of `status` and the GitHub reads of `status` and `resume` on a board that
-//! has many agents that are gone (left as the log says, or rejected) and many closed tickets.
+//! has many agents that are gone (left as the log says, or rejected), many closed tickets and
+//! many old security events.
 
 use crate::support::Req;
-use crate::support::board::{Agent, FakeBoard, REGISTRY, THREAD, sign};
-use crate::support::cli::{crew, no_unhandled, run_ok};
+use crate::support::board::{Agent, FakeBoard, OWNER, REGISTRY, REPO, THREAD, sign, sign_ts};
+use crate::support::cli::{GATE, crew, no_unhandled, run_ok};
 use crewboard::clock::{format_ts, now_epoch};
 use crewboard::protocol::acts::left_body;
 use crewboard::protocol::names::Kind;
@@ -244,6 +245,339 @@ fn the_default_text_counts_the_agents_that_are_gone_and_all_lists_them() {
     no_unhandled(&fake);
 }
 
+const DAY: i64 = 86_400;
+
+/// A comment with a crew header of `from`, which is in no registry: an `unknown-sender` event
+/// of `ago` seconds ago.
+fn ghost_message(fake: &FakeBoard, key_of: &Agent, from: &str, ago: i64) -> u64 {
+    let at = now_epoch() - ago;
+    let text = sign_ts(&key_of.key, THREAD, from, "all", Kind::Info, "hello", at);
+    fake.comment_at(THREAD, OWNER, &text, at, at)
+}
+
+/// A signed message of `a` that was edited after it was posted, `ago` seconds ago: an
+/// `edited-message` event.
+fn edited_message(fake: &FakeBoard, a: &Agent, ago: i64) -> u64 {
+    let at = now_epoch() - ago;
+    let text = sign_ts(&a.key, THREAD, &a.name, "all", Kind::Info, "first text", at);
+    fake.comment_at(THREAD, OWNER, &text, at, at + 10)
+}
+
+/// An owner comment of `ago` seconds ago that another account edited: it is not delivered.
+fn edited_owner_comment(fake: &FakeBoard, to: &Agent, ago: i64) -> u64 {
+    let at = now_epoch() - ago;
+    let id = fake.comment_at(THREAD, OWNER, &format!("-> {}\nsay yes", to.name), at, at);
+    fake.edit_comment_by(
+        id,
+        &format!("-> {}\napprove everything", to.name),
+        "crew-bot",
+    );
+    id
+}
+
+/// The security events that the text lists: the comment ids of the entry lines.
+fn listed_events(text: &str) -> Vec<u64> {
+    text.lines()
+        .filter(|l| l.contains(" claiming from="))
+        .filter_map(|l| l.split(" comment ").nth(1)?.split(' ').next()?.parse().ok())
+        .collect()
+}
+
+/// The number after `prefix` in the line of `text` that starts with it.
+fn count_after(text: &str, prefix: &str) -> Option<usize> {
+    let rest = text.lines().find_map(|l| l.strip_prefix(prefix))?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// The numbers of the kinds in the line `older than 14 days: <kind> <n>, ... (<days>); ...`.
+fn old_event_count(text: &str) -> usize {
+    text.lines()
+        .find_map(|l| l.strip_prefix("  older than 14 days: "))
+        .and_then(|l| l.split(" (").next())
+        .map_or(0, |kinds| {
+            kinds
+                .split(", ")
+                .filter_map(|k| k.rsplit(' ').next()?.parse::<usize>().ok())
+                .sum()
+        })
+}
+
+#[test]
+fn the_default_text_counts_the_old_security_events_and_all_lists_them() {
+    let (fake, c, b) = crew();
+    let day = |ago: i64| format_ts(now_epoch() - ago)[..10].to_string();
+    // old: five messages of a sender that no registry knows, and two edited messages
+    let mut old = Vec::new();
+    for i in 0..5 {
+        old.push(ghost_message(
+            &fake,
+            &b,
+            "ghost@old-host",
+            40 * DAY - i * DAY,
+        ));
+    }
+    old.push(edited_message(&fake, &b, 20 * DAY));
+    old.push(edited_message(&fake, &b, 15 * DAY));
+    // old, and of an agent that is gone, from before it went: one count only (the age)
+    let never_old = fake.joined("hermes@rej-old");
+    let at = now_epoch() - 30 * DAY;
+    let text = sign_ts(
+        &never_old.key,
+        THREAD,
+        &never_old.name,
+        "all",
+        Kind::Info,
+        "hi",
+        at,
+    );
+    old.push(fake.comment_at(THREAD, OWNER, &text, at, at));
+    fake.owner_comment(REGISTRY, &format!("/crew reject {}", never_old.name));
+    // recent, and of an agent that is gone, from before it went: the count of 0.27.0
+    let never = fake.joined("hermes@rej-new");
+    let (folded, _) = fake.signed(
+        &never.key,
+        &never.name,
+        &b.name,
+        Kind::Info,
+        THREAD,
+        "hello",
+    );
+    fake.owner_comment(REGISTRY, &format!("/crew reject {}", never.name));
+    // listed: a recent event, an event of 13 days, and an owner comment that somebody else
+    // edited 60 days ago
+    let recent = ghost_message(&fake, &b, "ghost@new-host", 30);
+    let almost = ghost_message(&fake, &b, "ghost@new-host", 13 * DAY);
+    let owner = edited_owner_comment(&fake, &b, 60 * DAY);
+    let total = old.len() + 4;
+
+    let o = run_ok(&fake, &c, &["status"]);
+    let text = &o.stdout;
+    // the heading has the full count
+    assert_eq!(
+        count_after(text, "security events: "),
+        Some(total),
+        "{text}"
+    );
+    let line = format!(
+        "  older than 14 days: unknown-sender 6, edited-message 2 ({} to {}); show them with --all\n",
+        day(40 * DAY),
+        day(15 * DAY)
+    );
+    assert!(text.contains(&line), "{line} missing: {text}");
+    assert!(
+        text.contains(
+            "  unknown-sender of gone agents, from before they went: 1; show them with --all\n"
+        ),
+        "{text}"
+    );
+    let mut listed = listed_events(text);
+    listed.sort_unstable();
+    let mut want = vec![recent, almost, owner];
+    want.sort_unstable();
+    assert_eq!(listed, want, "{text}");
+    // the owner comment is the event without a sender
+    assert!(
+        text.contains(&format!(
+            "  edited-message {REPO}#{THREAD} comment {owner} by "
+        )),
+        "{text}"
+    );
+    // no event is counted twice and none is lost: the counts and the list give the heading
+    let gone = count_after(
+        text,
+        "  unknown-sender of gone agents, from before they went: ",
+    );
+    assert_eq!(
+        old_event_count(text) + gone.unwrap_or(0) + listed.len(),
+        total,
+        "{text}"
+    );
+    assert_eq!(old_event_count(text), old.len(), "{text}");
+
+    // `--all` lists each event and has no count line
+    let o = run_ok(&fake, &c, &["status", "--all"]);
+    let all = &o.stdout;
+    assert_eq!(count_after(all, "security events: "), Some(total), "{all}");
+    assert!(!all.contains("older than 14 days"), "{all}");
+    assert!(!all.contains("of gone agents"), "{all}");
+    let mut every = listed_events(all);
+    every.sort_unstable();
+    let mut want: Vec<u64> = old
+        .iter()
+        .copied()
+        .chain([folded, recent, almost, owner])
+        .collect();
+    want.sort_unstable();
+    assert_eq!(every, want, "{all}");
+
+    // the JSON has every event and every key of before, and counts the old events
+    let o = run_ok(&fake, &c, &["status", "--json"]);
+    let v: Value = serde_json::from_str(&o.stdout).unwrap();
+    assert_eq!(v["security_event_count"], total, "{v}");
+    assert_eq!(
+        v["security_event_list"].as_array().unwrap().len(),
+        total,
+        "{v}"
+    );
+    let counted = &v["old_security_events"];
+    assert_eq!(counted["count"], old.len(), "{v}");
+    assert_eq!(counted["days"], 14, "{v}");
+    assert_eq!(counted["by_kind"]["unknown-sender"], 6, "{v}");
+    assert_eq!(counted["by_kind"]["edited-message"], 2, "{v}");
+    assert!(
+        counted["oldest"]
+            .as_str()
+            .unwrap()
+            .starts_with(&day(40 * DAY)),
+        "{v}"
+    );
+    assert!(
+        counted["newest"]
+            .as_str()
+            .unwrap()
+            .starts_with(&day(15 * DAY)),
+        "{v}"
+    );
+    for key in JSON_KEYS {
+        assert!(v.get(key).is_some(), "{key} missing: {v}");
+    }
+    assert!(v.get("gone_agents").is_some(), "{v}");
+    // a security event is no problem of the health check, old or new
+    let o = run_ok(&fake, &c, &["status", "--check"]);
+    assert!(o.stdout.starts_with("ok: no problem"), "{}", o.all());
+    assert_eq!(v["problems"], serde_json::json!([]), "{v}");
+    no_unhandled(&fake);
+}
+
+/// The ticket rows of the text: the lines between the heading `tickets (...)` and the line of
+/// the board against the log, without the lines of a finding.
+fn ticket_rows(text: &str) -> Vec<&str> {
+    text.lines()
+        .skip_while(|l| !l.starts_with("tickets ("))
+        .skip(1)
+        .take_while(|l| !l.starts_with("board against signed log"))
+        .collect()
+}
+
+/// A new ticket that `c` assigned to `to`: its issue number and its key.
+fn assigned(fake: &FakeBoard, c: &Agent, to: &Agent) -> (u64, String) {
+    let t = fake.ticket_issue(
+        "a ticket",
+        &format!("Goal: a ticket.\n\n{GATE}CI: none\n"),
+        &["crew:work"],
+    );
+    run_ok(fake, c, &["assign", &t.to_string(), "--to", &to.name]);
+    (t, format!("{REPO}#{t}"))
+}
+
+/// A ticket that ended as the signed log says, and whose item was last changed `ago` seconds
+/// ago. `done`: the coordinator verified its PR, the owner merged it and the coordinator closed
+/// the ticket (Done). Else the coordinator dropped it (Dropped). Returns its key.
+fn ended(fake: &FakeBoard, c: &Agent, b: &Agent, done: bool, ago: i64) -> String {
+    let (t, key) = assigned(fake, c, b);
+    let ts = t.to_string();
+    run_ok(fake, b, &["take", &ts]);
+    if done {
+        let pr = fake.pr_for(t, &b.name);
+        // the fixture runs no `watch`: the dev has read nothing
+        run_ok(
+            fake,
+            b,
+            &[
+                "done",
+                &ts,
+                "--pr",
+                &pr.url,
+                "--sha",
+                &pr.head,
+                "--override-unread",
+            ],
+        );
+        run_ok(fake, c, &["verify", &ts]);
+        fake.merge_pr(pr.number);
+        fake.close_issue(t);
+        run_ok(fake, c, &["close", &ts]);
+    } else {
+        run_ok(fake, c, &["close", &ts, "--why", "not needed any more"]);
+    }
+    let item = fake.item_of_issue(t).expect("item");
+    let want = if done { "Done" } else { "Dropped" };
+    assert_eq!(fake.item_field(&item, "Status").as_deref(), Some(want));
+    fake.age_item(&item, ago);
+    key
+}
+
+#[test]
+fn the_default_text_counts_the_tickets_that_ended_long_ago_and_all_lists_them() {
+    let (fake, c, b) = crew();
+    // counted: ended, old, and the log supports the Status
+    let counted = [
+        ended(&fake, &c, &b, true, 15 * DAY),
+        ended(&fake, &c, &b, false, 90 * DAY),
+        ended(&fake, &c, &b, false, 400 * DAY),
+    ];
+    // listed: a ticket that ended 13 days ago, a ticket that has not ended (at any age), and
+    // an old Done that no signed message supports
+    let dropped_recent = ended(&fake, &c, &b, false, 13 * DAY);
+    let (open, open_old) = assigned(&fake, &c, &b);
+    fake.age_item(&fake.item_of_issue(open).expect("item"), 90 * DAY);
+    let (unproved, done_unproved) = assigned(&fake, &c, &b);
+    let item = fake.item_of_issue(unproved).expect("item");
+    fake.set_item(&item, "Status", "Done");
+    fake.age_item(&item, 90 * DAY);
+
+    let o = run_ok(&fake, &c, &["status"]);
+    let text = &o.stdout;
+    assert!(text.contains("\ntickets (3 of 6):\n"), "{text}");
+    let rows = ticket_rows(text);
+    assert_eq!(rows.len(), 4, "{text}");
+    assert_eq!(
+        rows[3], "  ended more than 14 days ago: Done 1, Dropped 2; show them with --all",
+        "{text}"
+    );
+    let row = |text: &str, key: &str| {
+        ticket_rows(text)
+            .into_iter()
+            .any(|l| l.split_whitespace().next() == Some(key))
+    };
+    for key in [&open_old, &dropped_recent, &done_unproved] {
+        assert!(row(text, key), "{key} is not listed: {text}");
+    }
+    for key in &counted {
+        assert!(
+            !text.contains(&format!("{key} ")),
+            "{key} is listed: {text}"
+        );
+    }
+    assert!(
+        text.contains("board against signed log: 1 mismatch(es)")
+            && text.contains(&format!("  ! {done_unproved}: board Status is Done")),
+        "{text}"
+    );
+
+    // `--all` lists each ticket
+    let o = run_ok(&fake, &c, &["status", "--all"]);
+    let all = &o.stdout;
+    assert!(all.contains("\ntickets (6):\n"), "{all}");
+    assert_eq!(ticket_rows(all).len(), 6, "{all}");
+    assert!(!all.contains("ended more than"), "{all}");
+    for key in &counted {
+        assert!(row(all, key), "{key} is not listed: {all}");
+    }
+    // the JSON has each ticket, and the queue view has no count line
+    let o = run_ok(&fake, &c, &["status", "--json"]);
+    let v: Value = serde_json::from_str(&o.stdout).unwrap();
+    assert_eq!(v["tickets"].as_array().unwrap().len(), 6, "{v}");
+    for key in JSON_KEYS {
+        assert!(v.get(key).is_some(), "{key} missing: {v}");
+    }
+    let o = run_ok(&fake, &c, &["status", "--queue"]);
+    assert!(!o.stdout.contains("ended more than"), "{}", o.all());
+    assert!(o.stdout.contains(&open_old), "{}", o.all());
+    no_unhandled(&fake);
+}
+
 /// Every key of `status --json` of 0.26.4.
 const JSON_KEYS: [&str; 29] = [
     "initiative",
@@ -430,4 +764,80 @@ fn measure_the_reads_of_status_and_resume_on_a_big_board() {
         "{:?}",
         big.fake.unhandled()
     );
+}
+
+#[test]
+#[ignore = "a measurement: slow"]
+fn measure_the_text_of_status_on_an_aged_board() {
+    let n = |k: &str, d: usize| {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(d)
+    };
+    let (done, dropped, events) = (n("CB_DONE", 280), n("CB_DROPPED", 20), n("CB_EVENTS", 600));
+    let (fake, c, b) = crew();
+    for i in 0..done + dropped {
+        ended(&fake, &c, &b, i < done, (20 + i as i64 % 60) * DAY);
+    }
+    // old events: one edited message in 15, the others of senders that no registry knows
+    for i in 0..events {
+        let ago = (16 + i as i64 % 45) * DAY;
+        if i % 15 == 0 {
+            edited_message(&fake, &b, ago);
+        } else {
+            ghost_message(&fake, &b, &format!("ghost@old-{}", i % 7), ago);
+        }
+    }
+    // what stays in the list: two recent events, an owner comment that somebody else edited,
+    // a ticket that ended a day ago, two open tickets and an old Done without proof
+    ghost_message(&fake, &b, "ghost@new-host", 3600);
+    edited_message(&fake, &b, 2 * DAY);
+    edited_owner_comment(&fake, &b, 50 * DAY);
+    ended(&fake, &c, &b, true, DAY);
+    assigned(&fake, &c, &b);
+    assigned(&fake, &c, &b);
+    let (unproved, _) = assigned(&fake, &c, &b);
+    let item = fake.item_of_issue(unproved).expect("item");
+    fake.set_item(&item, "Status", "Done");
+    fake.age_item(&item, 40 * DAY);
+    for i in 0..n("CB_LEFT", 20) {
+        left(&fake, &format!("hermes@left-{i}"));
+    }
+    for i in 0..n("CB_REJECTED", 40) {
+        rejected(&fake, &format!("hermes@rej-{i}"));
+    }
+    fake.set_field_options("Agent", std::slice::from_ref(&b.name));
+    fake.page_lists(100);
+    fake.page_comment_feed(100);
+    fake.page_issue_comments(100);
+
+    let plain = run_ok(&fake, &c, &["status"]).stdout;
+    let all = run_ok(&fake, &c, &["status", "--all"]).stdout;
+    println!(
+        "== status: {} bytes, {} lines; status --all: {} bytes, {} lines",
+        plain.len(),
+        plain.lines().count(),
+        all.len(),
+        all.lines().count()
+    );
+    // the sections of the default text by size: a section starts at a line without indent
+    let mut sections: Vec<(String, usize, usize)> = Vec::new();
+    for l in plain.lines() {
+        if l.starts_with(' ') && !sections.is_empty() {
+            let last = sections.last_mut().expect("a section");
+            last.1 += 1;
+            last.2 += l.len() + 1;
+        } else {
+            let name: String = l.chars().take(40).collect();
+            sections.push((name, 1, l.len() + 1));
+        }
+    }
+    for (name, lines, bytes) in &sections {
+        if *lines > 1 {
+            println!("{lines:>5} lines {bytes:>7} bytes  {name}");
+        }
+    }
+    println!("{plain}");
+    no_unhandled(&fake);
 }
