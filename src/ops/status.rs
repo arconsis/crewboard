@@ -758,7 +758,13 @@ impl Hidden {
 pub const RECENT_DAYS: i64 = 14;
 const RECENT_SECS: i64 = RECENT_DAYS * 86_400;
 
-/// The security events that the default text counts for their age ([`old_events`]).
+/// How many security events of the last [`RECENT_DAYS`] days, and how many tickets without a
+/// finding that ended in that time, the default text of `status` lists: the newest ones. It
+/// counts the others.
+pub const LIST_CAP: usize = 20;
+
+/// Security events that the default text counts and does not list: the old ones
+/// ([`old_events`]), or the ones over the cap ([`capped_events`]).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct OldEvents {
     /// The number of events by kind (`unknown-sender`, ...).
@@ -777,9 +783,9 @@ impl OldEvents {
         self.range = Some(self.range.map_or((at, at), |(a, b)| (a.min(at), b.max(at))));
     }
 
-    /// The count line: the kinds with the most events first, then the days of the oldest and
-    /// of the newest event. `None` without an old event.
-    fn line(&self) -> Option<String> {
+    /// The count line `<head>: <kinds> (<days>)`: the kinds with the most events first, then
+    /// the days of the oldest and of the newest event. `None` without an event.
+    fn line(&self, head: &str) -> Option<String> {
         let (from, to) = self.range?;
         let mut kinds: Vec<(&str, usize)> = self.by_kind.iter().map(|(k, n)| (*k, *n)).collect();
         kinds.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
@@ -791,8 +797,21 @@ impl OldEvents {
             format!("{} to {}", day(from), day(to))
         };
         Some(format!(
-            "  older than {RECENT_DAYS} days: {} ({days}); show them with --all\n",
+            "  {head}: {} ({days}); show them with --all\n",
             kinds.join(", ")
+        ))
+    }
+
+    /// The line of the events that are counted for their age.
+    fn old_line(&self) -> Option<String> {
+        self.line(&format!("older than {RECENT_DAYS} days"))
+    }
+
+    /// The line of the events of the last days that are over the cap of the list.
+    fn more_line(&self) -> Option<String> {
+        self.line(&format!(
+            "and {} more of the last {RECENT_DAYS} days",
+            self.count()
         ))
     }
 
@@ -824,25 +843,82 @@ pub fn old_events(list: &[crate::events::SecurityEvent], now: i64) -> OldEvents 
     out
 }
 
-/// True for an ended ticket (Done or Dropped) that the default text counts and does not list:
-/// its item on the board did not change for more than [`RECENT_DAYS`] days, and `status` has no
-/// finding about it. A ticket whose board Status the signed log does not support, a ticket
-/// merged without a passed verify, and a ticket that a late wait names (`late`) stay listed at
-/// any age. A ticket without a readable age is listed. Pure.
-pub fn old_ended(t: &TicketLine, late: &BTreeSet<&str>) -> bool {
+/// Of the events that are neither old nor of a gone agent (`rest`, in the order of the list):
+/// the ones that the default text lists, and the count of the others. The text lists the
+/// [`LIST_CAP`] newest events (by the time of the comment, then by its id), in the order of
+/// `rest`. An event that is listed at any age (an owner comment that somebody else edited) and
+/// an event without a readable time are always listed and do not count against the cap. Pure.
+pub fn capped_events(
+    rest: Vec<&crate::events::SecurityEvent>,
+) -> (Vec<&crate::events::SecurityEvent>, OldEvents) {
+    let time = |x: &crate::events::SecurityEvent| {
+        parse_ts(&x.created_at).filter(|_| !x.voids_owner_comment())
+    };
+    let mut timed: Vec<(i64, u64)> = rest
+        .iter()
+        .filter_map(|x| Some((time(x)?, x.comment_id)))
+        .collect();
+    timed.sort_unstable_by(|a, b| b.cmp(a));
+    // the oldest event that is still listed
+    let Some(&last) = timed
+        .get(LIST_CAP.saturating_sub(1))
+        .filter(|_| timed.len() > LIST_CAP)
+    else {
+        return (rest, OldEvents::default());
+    };
+    let mut more = OldEvents::default();
+    let mut listed = Vec::new();
+    for x in rest {
+        match time(x) {
+            Some(at) if (at, x.comment_id) < last => more.add(x.reason.as_str(), at),
+            _ => listed.push(x),
+        }
+    }
+    (listed, more)
+}
+
+/// Where the default text of `status` puts a ticket ([`ticket_fold`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TicketFold {
+    /// Always listed: the ticket has not ended, or `status` has a finding about it, or its age
+    /// cannot be read.
+    Listed,
+    /// Ended in the last [`RECENT_DAYS`] days without a finding: listed up to [`LIST_CAP`].
+    Recent,
+    /// Ended more than [`RECENT_DAYS`] days ago: counted.
+    Old,
+}
+
+/// Where the default text puts the ticket `t`. A ticket is [`TicketFold::Old`] when it is Done
+/// or Dropped and its item on the board did not change for more than [`RECENT_DAYS`] days. A
+/// ticket whose board Status the signed log does not support and a ticket that a late wait
+/// names (`late`) stay listed at any age. A ticket merged without a passed verify stays listed
+/// while it is young; an old one is counted, and the count line says how many
+/// (the note never goes away, so it cannot keep a ticket in the list for ever). Pure.
+pub fn ticket_fold(t: &TicketLine, late: &BTreeSet<&str>) -> TicketFold {
     let ended = t
         .status
         .as_deref()
         .and_then(Status::parse)
         .is_some_and(Status::ended);
     let finding = t.log_status.is_some()
-        || t.merged_without_verify
         || t.agent_problem.is_some()
         || t.review_wait.is_some()
         || t.verified_waiting_since.is_some()
         || t.owner_wait_since.is_some()
         || late.contains(t.key.as_str());
-    ended && !finding && t.age.is_some_and(|a| a > RECENT_SECS)
+    match t.age {
+        Some(age) if ended && !finding => {
+            if age > RECENT_SECS {
+                TicketFold::Old
+            } else if t.merged_without_verify {
+                TicketFold::Listed
+            } else {
+                TicketFold::Recent
+            }
+        }
+        _ => TicketFold::Listed,
+    }
 }
 
 /// What the default text of `status` counts and does not list. `--all` lists everything.
@@ -850,7 +926,8 @@ pub fn old_ended(t: &TicketLine, late: &BTreeSet<&str>) -> bool {
 struct Folds {
     /// The agents that are gone.
     hidden: Hidden,
-    /// False with `--all`: no security event and no ended ticket is counted for its age.
+    /// False with `--all`: no security event and no ended ticket is counted for its age or
+    /// for the cap of the list.
     by_age: bool,
 }
 
@@ -1341,16 +1418,73 @@ fn review_text(t: &TicketLine, verify_limit: i64, now: i64) -> String {
         .unwrap_or_default()
 }
 
-/// The line after the ticket rows: the ended tickets that the text counts, by Status.
+/// `Done <n>, Dropped <n>` of `list`. A Status with tickets that were merged without a passed
+/// verify says how many.
+fn ended_counts(list: &[&TicketLine]) -> String {
+    let part = |st: Status| {
+        let of: Vec<_> = list.iter().filter(|t| st.is(t.status.as_deref())).collect();
+        let unverified = of.iter().filter(|t| t.merged_without_verify).count();
+        let note = if unverified > 0 {
+            format!(
+                " ({unverified} {})",
+                super::tickets::merged_unverified::MARKER
+            )
+        } else {
+            String::new()
+        };
+        format!("{} {}{note}", st.name(), of.len())
+    };
+    format!("{}, {}", part(Status::Done), part(Status::Dropped))
+}
+
+/// The line after the ticket rows: the ended tickets that the text counts for their age.
 fn old_ended_line(old: &[&TicketLine]) -> Option<String> {
-    let of = |st: Status| old.iter().filter(|t| st.is(t.status.as_deref())).count();
     (!old.is_empty()).then(|| {
         format!(
-            "  ended more than {RECENT_DAYS} days ago: Done {}, Dropped {}; show them with --all\n",
-            of(Status::Done),
-            of(Status::Dropped)
+            "  ended more than {RECENT_DAYS} days ago: {}; show them with --all\n",
+            ended_counts(old)
         )
     })
+}
+
+/// The line of the tickets that ended in the last days and are over the cap of the list.
+fn more_ended_line(more: &[&TicketLine]) -> Option<String> {
+    (!more.is_empty()).then(|| {
+        format!(
+            "  and {} more that ended in the last {RECENT_DAYS} days: {}; show them with --all\n",
+            more.len(),
+            ended_counts(more)
+        )
+    })
+}
+
+/// The tickets of the default text: the ones that are listed (in the order of `tickets`), the
+/// ended tickets of the last days over the cap, and the ones that ended long ago. Of the
+/// [`TicketFold::Recent`] tickets the [`LIST_CAP`] with the latest change are listed. Pure.
+pub fn folded_tickets<'a>(
+    tickets: &'a [TicketLine],
+    late: &BTreeSet<&str>,
+) -> (
+    Vec<&'a TicketLine>,
+    Vec<&'a TicketLine>,
+    Vec<&'a TicketLine>,
+) {
+    let mut recent: Vec<(i64, &str)> = tickets
+        .iter()
+        .filter(|t| ticket_fold(t, late) == TicketFold::Recent)
+        .map(|t| (t.age.unwrap_or(0), t.key.as_str()))
+        .collect();
+    recent.sort_unstable();
+    let kept: BTreeSet<&str> = recent.iter().take(LIST_CAP).map(|(_, k)| *k).collect();
+    let (mut shown, mut more, mut old) = (Vec::new(), Vec::new(), Vec::new());
+    for t in tickets {
+        match ticket_fold(t, late) {
+            TicketFold::Old => old.push(t),
+            TicketFold::Recent if !kept.contains(t.key.as_str()) => more.push(t),
+            _ => shown.push(t),
+        }
+    }
+    (shown, more, old)
 }
 
 fn tickets_text(snap: &Snapshot, ex: &Extras, by_age: bool, s: &mut String) {
@@ -1364,13 +1498,15 @@ fn tickets_text(snap: &Snapshot, ex: &Extras, by_age: bool, s: &mut String) {
             crate::late::Subject::Agent { .. } => None,
         })
         .collect();
-    // An ended ticket without a finding that did not change for long is counted.
-    let (old, shown): (Vec<_>, Vec<_>) = snap
-        .tickets
-        .iter()
-        .partition(|t| by_age && old_ended(t, &late));
+    // An ended ticket that did not change for long is counted, and so is an ended ticket of
+    // the last days over the cap.
+    let (shown, more, old) = if by_age {
+        folded_tickets(&snap.tickets, &late)
+    } else {
+        (snap.tickets.iter().collect(), Vec::new(), Vec::new())
+    };
     let all = snap.tickets.len();
-    let count = if old.is_empty() {
+    let count = if shown.len() == all {
         all.to_string()
     } else {
         format!("{} of {all}", shown.len())
@@ -1397,7 +1533,10 @@ fn tickets_text(snap: &Snapshot, ex: &Extras, by_age: bool, s: &mut String) {
             ));
         }
     }
-    if let Some(line) = old_ended_line(&old) {
+    for line in [more_ended_line(&more), old_ended_line(&old)]
+        .into_iter()
+        .flatten()
+    {
         s.push_str(&line);
     }
     // The board Status against the signed log. Done without proof is detected here, not
@@ -1523,7 +1662,8 @@ fn findings_text(snap: &Snapshot, verbose: bool, folds: &Folds, s: &mut String) 
     ));
     // An old event is counted by kind. Each event is in one count line at most: the age goes
     // first. Of the others, an `unknown-sender` event from before its agent went says only
-    // that the agent is gone: counted. Every other event is listed.
+    // that the agent is gone: counted. Of the rest the newest are listed, and the others are
+    // counted by kind after the list.
     let mut old = OldEvents::default();
     let mut rest = Vec::new();
     for x in &snap.security_list {
@@ -1532,7 +1672,7 @@ fn findings_text(snap: &Snapshot, verbose: bool, folds: &Folds, s: &mut String) 
             None => rest.push(x),
         }
     }
-    if let Some(line) = old.line() {
+    if let Some(line) = old.old_line() {
         s.push_str(&line);
     }
     let (folded, listed): (Vec<_>, Vec<_>) = rest.into_iter().partition(|x| hidden.folds(x));
@@ -1542,6 +1682,11 @@ fn findings_text(snap: &Snapshot, verbose: bool, folds: &Folds, s: &mut String) 
             folded.len()
         ));
     }
+    let (listed, more) = if folds.by_age {
+        capped_events(listed)
+    } else {
+        (listed, OldEvents::default())
+    };
     for x in listed {
         s.push_str(&format!(
             "  {} {}#{} comment {} by {} claiming from={} at {}\n    {}\n",
@@ -1554,6 +1699,9 @@ fn findings_text(snap: &Snapshot, verbose: bool, folds: &Folds, s: &mut String) 
             x.created_at,
             x.url
         ));
+    }
+    if let Some(line) = more.more_line() {
+        s.push_str(&line);
     }
     if verbose {
         for f in &snap.foreign_list {
@@ -2123,7 +2271,7 @@ mod tests {
         let old = old_events(&list, now);
         assert_eq!(old.count(), 4);
         assert_eq!(
-            old.line().as_deref(),
+            old.old_line().as_deref(),
             Some(
                 "  older than 14 days: unknown-sender 3, edited-message 1 (2026-10-15 to 2026-11-27); show them with --all\n"
             )
@@ -2144,14 +2292,15 @@ mod tests {
             now,
         );
         assert_eq!(
-            same.line().as_deref(),
+            same.old_line().as_deref(),
             Some(
                 "  older than 14 days: bad-signature 1, unknown-sender 1 (2026-10-15); show them with --all\n"
             )
         );
         // control: no old event, no line, and a count object with zero
         let none = old_events(&list[4..], now);
-        assert_eq!(none.line(), None);
+        assert_eq!(none.old_line(), None);
+        assert_eq!(none.more_line(), None);
         assert_eq!(none.to_json()["count"], 0);
         assert_eq!(none.to_json()["oldest"], Value::Null);
     }
@@ -2163,6 +2312,8 @@ mod tests {
             age: Some(old_age),
             ..line("o/r#1", status, Some("a@x"))
         };
+        let old_ended =
+            |t: &TicketLine, late: &BTreeSet<&str>| ticket_fold(t, late) == TicketFold::Old;
         let none = BTreeSet::new();
         assert!(old_ended(&ended("Done"), &none));
         assert!(old_ended(&ended("Dropped"), &none));
@@ -2192,6 +2343,7 @@ mod tests {
             ..ended("Done")
         };
         assert!(!old_ended(&recent, &none));
+        assert_eq!(ticket_fold(&recent, &none), TicketFold::Recent);
         assert!(!old_ended(
             &TicketLine {
                 age: None,
@@ -2199,6 +2351,16 @@ mod tests {
             },
             &none
         ));
+        assert_eq!(
+            ticket_fold(
+                &TicketLine {
+                    age: None,
+                    ..ended("Dropped")
+                },
+                &none
+            ),
+            TicketFold::Listed
+        );
         // each finding keeps an old ended ticket in the list
         let mismatch = TicketLine {
             log_status: Some("In Progress".into()),
@@ -2209,7 +2371,15 @@ mod tests {
             merged_without_verify: true,
             ..ended("Done")
         };
-        assert!(!old_ended(&unverified, &none));
+        // the note of a merge without a verify never goes away: an old ticket with it is
+        // counted, a young one is listed and is not under the cap
+        assert!(old_ended(&unverified, &none));
+        let young = TicketLine {
+            age: Some(old_age - 1),
+            ..unverified.clone()
+        };
+        assert_eq!(ticket_fold(&young, &none), TicketFold::Listed);
+        assert_eq!(ticket_fold(&mismatch, &none), TicketFold::Listed);
         let waits = TicketLine {
             owner_wait_since: Some(1),
             ..ended("Dropped")
@@ -2231,6 +2401,120 @@ mod tests {
             Some("  ended more than 14 days ago: Done 0, Dropped 1; show them with --all\n")
         );
         assert_eq!(old_ended_line(&[]), None);
+        assert_eq!(
+            old_ended_line(&[&a, &unverified, &c]).as_deref(),
+            Some(
+                "  ended more than 14 days ago: Done 2 (1 merged without verify), Dropped 1; show them with --all\n"
+            )
+        );
+        assert_eq!(
+            more_ended_line(&[&a, &c]).as_deref(),
+            Some(
+                "  and 2 more that ended in the last 14 days: Done 1, Dropped 1; show them with --all\n"
+            )
+        );
+        assert_eq!(more_ended_line(&[]), None);
+    }
+
+    #[test]
+    fn of_the_tickets_that_ended_lately_the_newest_are_listed_and_the_others_counted() {
+        let none = BTreeSet::new();
+        let at = |n: usize, status: &str, age: i64| TicketLine {
+            age: Some(age),
+            ..line(&format!("o/r#{n}"), status, Some("a@x"))
+        };
+        // 25 tickets that ended lately: #1 is the oldest, #25 the newest
+        let mut tickets: Vec<TicketLine> = (1..=25)
+            .map(|n| at(n, "Done", 26_000 - n as i64 * 1000))
+            .collect();
+        // always listed, with no cap: open, with a finding, young with the note
+        tickets.push(at(30, "Ready", 5));
+        tickets.push(TicketLine {
+            log_status: Some("Ready".into()),
+            ..at(31, "Done", 99 * 86_400)
+        });
+        tickets.push(TicketLine {
+            merged_without_verify: true,
+            ..at(32, "Done", 5)
+        });
+        // old
+        tickets.push(at(33, "Dropped", 15 * 86_400));
+        let (shown, more, old) = folded_tickets(&tickets, &none);
+        let keys = |v: &[&TicketLine]| v.iter().map(|t| t.key.clone()).collect::<Vec<_>>();
+        // the five oldest of the 25 are counted
+        assert_eq!(keys(&more), ["o/r#1", "o/r#2", "o/r#3", "o/r#4", "o/r#5"]);
+        assert_eq!(keys(&old), ["o/r#33"]);
+        assert_eq!(shown.len(), LIST_CAP + 3);
+        // the list keeps the order of the tickets
+        assert_eq!(shown[0].key, "o/r#6");
+        assert_eq!(shown[LIST_CAP - 1].key, "o/r#25");
+        assert_eq!(keys(&shown[LIST_CAP..]), ["o/r#30", "o/r#31", "o/r#32"]);
+        assert_eq!(shown.len() + more.len() + old.len(), tickets.len());
+        // control: at the cap nothing is counted
+        let (shown, more, _) = folded_tickets(&tickets[5..], &none);
+        assert!(more.is_empty());
+        assert_eq!(shown.len(), LIST_CAP + 3);
+    }
+
+    #[test]
+    fn of_the_recent_security_events_the_newest_are_listed_and_the_others_counted() {
+        use crate::events::Reason;
+        let t0 = parse_ts("2026-12-04T00:00:00Z").unwrap();
+        let ev = |id: u64, reason: Reason, at: i64| crate::events::SecurityEvent {
+            comment_id: id,
+            ..event_at(reason, Some("g@x"), &format_ts(at))
+        };
+        // 30 events, one an hour; every tenth is a bad signature. The order of the list is not
+        // the order of the time: the newest comes first here.
+        let mut list: Vec<_> = (1..=30u64)
+            .rev()
+            .map(|i| {
+                let reason = if i % 10 == 0 {
+                    Reason::BadSignature
+                } else {
+                    Reason::UnknownSender
+                };
+                ev(i, reason, t0 + i as i64 * 3600)
+            })
+            .collect();
+        // always listed: the owner comment (older than every other event) and an event
+        // without a time
+        let owner = crate::events::SecurityEvent {
+            comment_id: 100,
+            ..event_at(Reason::Edited, None, "2026-01-01T00:00:00Z")
+        };
+        let no_time = crate::events::SecurityEvent {
+            comment_id: 101,
+            ..event_at(Reason::Malformed, None, "?")
+        };
+        list.insert(0, owner);
+        list.push(no_time);
+        let (listed, more) = capped_events(list.iter().collect());
+        let ids: Vec<u64> = listed.iter().map(|x| x.comment_id).collect();
+        let mut want: Vec<u64> = vec![100];
+        want.extend((11..=30u64).rev());
+        want.push(101);
+        assert_eq!(ids, want);
+        assert_eq!(more.count(), 10);
+        assert_eq!(listed.len() + more.count(), list.len());
+        assert_eq!(
+            more.more_line().as_deref(),
+            Some(
+                "  and 10 more of the last 14 days: unknown-sender 9, bad-signature 1 (2026-12-04); show them with --all\n"
+            )
+        );
+        // two events of the same second: the higher comment id is the newer one
+        let same: Vec<_> = (1..=21u64)
+            .map(|i| ev(i, Reason::UnknownSender, t0))
+            .collect();
+        let (listed, more) = capped_events(same.iter().collect());
+        assert_eq!(listed.len(), LIST_CAP);
+        assert_eq!(listed[0].comment_id, 2);
+        assert_eq!(more.count(), 1);
+        // control: at the cap nothing is counted
+        let (listed, more) = capped_events(same[1..].iter().collect());
+        assert_eq!((listed.len(), more.count()), (LIST_CAP, 0));
+        assert_eq!(more.more_line(), None);
     }
 
     #[test]

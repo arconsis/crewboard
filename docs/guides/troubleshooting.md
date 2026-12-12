@@ -32,8 +32,10 @@ its old `unknown-sender` events: `crewboard status --all` lists them
 ([the rule](../design/spec/cli.md#status-agents-that-are-gone)).
 
 `crewboard status` also counts the security events older than 14 days and the tickets that
-ended more than 14 days ago, in one line each. You look for one of them: `crewboard status
---all` lists each one, and `crewboard status --json` always has all of them
+ended more than 14 days ago, in one line each. Of the last 14 days it lists the 20 newest
+events and the 20 newest ended tickets, and counts the others (`and <n> more ...`). You look
+for one of them: `crewboard status --all` lists each one, and `crewboard status --json`
+always has all of them
 ([the rule](../design/spec/cli.md#status-old-events-and-ended-tickets)).
 
 ## GitHub and the network

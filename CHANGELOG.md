@@ -14,11 +14,21 @@ This file lists the changes of crewboard, one section for each release.
   the line of its age, the line of the gone agents, or the list. An event without a readable
   time is listed. An `edited-message` event of an owner comment that somebody else edited is
   listed at any age: that comment is not delivered, so the word of the owner is void until
-  the owner posts it again. A ticket that is Done or Dropped, whose board item did not change
-  for more than 14 days and that has no finding is counted too: `tickets (12 of 312)` and one
-  line `ended more than 14 days ago: Done 280, Dropped 20; show them with --all`. A ticket
-  whose board Status the signed log does not support, a ticket merged without a passed
-  verify and a ticket that a late wait names stay listed at any age. `--all` lists each event
+  the owner posts it again. A ticket that is Done or Dropped and whose board item did not
+  change for more than 14 days is counted too: `tickets (12 of 312)` and one line `ended
+  more than 14 days ago: Done 280 (12 merged without verify), Dropped 20; show them with
+  --all`. The line says how many of them have the note `merged without verify`; a younger
+  ticket with that note is listed. A ticket whose board Status the signed log does not
+  support and a ticket that a late wait names stay listed at any age. The lists of the last
+  14 days have a cap, because a burst must show as a number: with the age rule alone the
+  same board still printed 1624 lines, for 801 events of the last 14 days. The text lists
+  the 20 newest of these events and counts the others in one line after the list, for
+  example `and 781 more of the last 14 days: unknown-sender 744, bad-signature 37
+  (2026-12-04 to 2026-12-12); show them with --all`. The events that are listed at any age
+  do not count against the 20. In the same way the text lists the 20 tickets without a
+  finding that ended last, and counts the others in a line `and <n> more that ended in the
+  last 14 days: Done <n>, Dropped <n>`. A ticket that has not ended is always listed. All
+  the numbers add up to the full count. `--all` lists each event
   and each ticket. `status --json` keeps every field and gets the object
   `old_security_events` (`days`, `count`, `by_kind`, `oldest`, `newest`). `--queue`,
   `--agents`, `status --check`, the list `problems`, `watch`, `poll`, the digest and every

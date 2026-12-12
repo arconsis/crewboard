@@ -452,8 +452,8 @@ direct change of a field is not visible to it. See [audit.rs](../../../src/audit
 **`status`** shows, among other things, the count and the list of foreign comments with the
 reason for each (`crew-header-by-foreign-author`, `headerless-crew-account-comment` or
 `headerless-foreign-author`), and the count and list of security events for the whole feed.
-The security count line is always printed. The text lists each event of the last 14 days and
-counts the older ones by kind; `--all` and `--json` have each event
+The security count line is always printed. The text lists the 20 newest events of the last
+14 days and counts the others and the older ones by kind; `--all` and `--json` have each event
 ([Old events and ended tickets](cli.md#status-old-events-and-ended-tickets)). The list of foreign comments in the text output
 needs `--verbose`; `--json` always has it. Quiet selftest forgeries are left out. See
 [ops/status.rs](../../../src/ops/status.rs) and [`status`: foreign comments](cli.md#status-foreign-comments).

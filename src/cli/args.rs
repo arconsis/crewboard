@@ -960,11 +960,14 @@ pub enum WatchCmd {
     ///
     /// The text also counts what is old in one line each. A security event older than 14 days
     /// is counted by kind (`older than 14 days: unknown-sender <n>, ... (<first day> to <last
-    /// day>)`); the line `security events: <n>` has the full count. An owner comment that
-    /// somebody else edited is listed at any age. A ticket that ended (Done or Dropped) and
-    /// whose board item did not change for more than 14 days is counted (`ended more than 14
-    /// days ago: Done <n>, Dropped <n>`); a ticket with a finding is listed at any age. `--all`
-    /// lists each event and each ticket.
+    /// day>)`); the line `security events: <n>` has the full count. Of the events of the last
+    /// 14 days the 20 newest are listed, and the others are counted (`and <n> more of the last
+    /// 14 days: ...`). An owner comment that somebody else edited is listed at any age. A
+    /// ticket that ended (Done or Dropped) and whose board item did not change for more than
+    /// 14 days is counted (`ended more than 14 days ago: Done <n>, Dropped <n>`). Of the
+    /// tickets that ended in the last 14 days the 20 newest are listed. A ticket that has not
+    /// ended and a ticket whose board Status the signed log does not support are always
+    /// listed. `--all` lists each event and each ticket.
     #[command(display_order = 26)]
     Status {
         /// Print the status (with `--agents`: the agent list) as JSON.
@@ -981,8 +984,8 @@ pub enum WatchCmd {
         queue: bool,
         /// List also the agents that are gone, and each line about them (their `unknown-sender`
         /// events from before they went, their registry notes, their item ids), each security
-        /// event older than 14 days and each ticket that ended more than 14 days ago in the
-        /// text output. `--json` always has every agent, event and ticket; `gone_agents` names
+        /// event and each ended ticket that the text counts (older than 14 days, or over the
+        /// 20 newest of the last 14 days) in the text output. `--json` always has every agent, event and ticket; `gone_agents` names
         /// the agents and `old_security_events` counts the events that the text counts.
         #[arg(long, conflicts_with_all = ["queue", "agents", "check"])]
         all: bool,
