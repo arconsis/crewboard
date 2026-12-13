@@ -4,6 +4,8 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.27.1 (2026-12-13)
+
 - Fix: `crewboard status` no longer fails on a repo with more than 5000 issue comments. It
   ended with `list too long: comments of <owner>/<repo> have more than 50 pages` (exit 3),
   and so did every command that reads the whole comment feed of a repo: `status`, `audit`
@@ -30,9 +32,6 @@ This file lists the changes of crewboard, one section for each release.
   - `retro` without `--since` names `--since` past 40000 comments now, not past 5000.
   - The comment list of ONE issue keeps its bound of 50 pages (5000 comments; GitHub takes
     at most 2500 comments on an issue).
-
-## v0.27.1 (2026-12-12)
-
 - New: the text of `crewboard status` counts the old security events and the old ended
   tickets. On a board of two months, `status` printed 4638 lines (513 KB): 2266 of 2305
   security events were `unknown-sender` events of agents of an earlier registry, weeks old,
