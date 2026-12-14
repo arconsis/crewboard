@@ -1,0 +1,18 @@
+OpenAI Codex v0.172.0 (research preview)
+--------
+workdir: /work/demo
+model: gpt-5.1-codex
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR] (network access enabled)
+reasoning effort: medium
+reasoning summaries: auto
+session id: 00000000-0000-7000-8000-000000000003
+--------
+user
+Use the crewboard skill (SKILL.md and references/dev.md).
+
+codex
+Ticket #423 is done and moved to Review.
+tokens used
+12,345

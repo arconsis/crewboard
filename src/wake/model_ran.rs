@@ -1,10 +1,12 @@
 //! The model that a wake really ran. `--model` is the model that the operator asked for; a
-//! runtime can run another one (an account that may not use the asked model). Where the runtime
-//! says so in its output, the wake reads it ([`from_output`], one function with one row for each
-//! runtime), writes it to `model-ran` in the state dir ([`Record`]) and writes one line to the
-//! log when it is not the model that the agent declares.
+//! runtime can run another one (an account that may not use the asked model), and a unit without
+//! `--model` runs the default of the runtime. Each wake reads what the runtime reports about the
+//! model: a line of its output ([`from_output`]), the JSON result of the run
+//! ([`claude_result`]) or its usage file ([`copilot_usage`]). The wake writes the name to
+//! `model-ran` in the state dir ([`Record`]) and writes one line to the log when it is not the
+//! model that the agent declares.
 //!
-//! The output of a runtime is text that a model controls. So the name is display information
+//! The output of a runtime is text that a model controls, and so is a file in the state dir. So the name is display information
 //! only: it changes no trust, no tag and no check, it is never run and never a word of a command
 //! that crewboard runs. A name counts only when it is short and has the characters
 //! `A-Za-z0-9._:/-` ([`valid_model`]); the record is checked again at each read, because the
@@ -21,7 +23,19 @@ use std::path::Path;
 pub const MAX_MODEL_CHARS: usize = 80;
 
 /// The bytes of the output of a wake that are read: the start of it.
-const HEAD_BYTES: u64 = 1024;
+const HEAD_BYTES: u64 = 4096;
+
+/// The file in the state dir that holds the standard output of a runtime whose result is JSON,
+/// while the wake command runs. The wake writes the text of the result to the log and removes
+/// the file.
+pub const OUTPUT_FILE: &str = "runtime-output";
+
+/// The file in the state dir where a runtime writes the usage of one wake (the Copilot CLI,
+/// `--usage-output-file`). The wake removes it before each wake command and after the read.
+pub const USAGE_FILE: &str = "runtime-usage.json";
+
+/// The largest output or usage file that is parsed. A larger output goes to the log as it is.
+pub const MAX_PARSED_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Is this a model name to show: 1 to [`MAX_MODEL_CHARS`] characters of `A-Za-z0-9._:/-`, the
 /// first one a letter or a digit (so the name is never an option of a command that an operator
@@ -37,36 +51,44 @@ pub fn valid_model(s: &str) -> bool {
 /// Why a wake of this runtime can end with no reported model, for the line of `wake status`.
 pub fn reported_by(runtime: Runtime) -> &'static str {
     match runtime {
-        Runtime::Claude => "claude names a model only when it replaces the model of --model",
-        Runtime::Codex => "crewboard knows no output line of codex that names the model",
-        Runtime::Copilot => "crewboard knows no output line of copilot that names the model",
+        Runtime::Claude => "this wake of claude ended without a JSON result that names a model",
+        Runtime::Codex => "this wake of codex printed no header with a model line",
+        Runtime::Copilot => "this wake of copilot wrote no usage file that names a model",
         Runtime::Hermes => "crewboard knows no output line of hermes that names the model",
     }
 }
 
-/// The model that the runtime says it ran, from the start of the output of one wake (`output`
-/// begins at the first byte that the wake command wrote). `None`: the runtime did not report it.
-/// `asked` is the model of `--model`.
+/// The model that the runtime names in a line at the start of the output of one wake (`output`
+/// begins at the first byte that the wake command wrote). `None`: no such line. `asked` is the
+/// model of `--model`.
 ///
-/// One row for each runtime. A row reads only a format that a recorded run of the runtime
-/// proves:
+/// One row for each runtime:
 ///
-/// - Claude Code (`claude -p`, text output): when the account may not use the asked model, the
-///   first line of the output is `Model "<asked>" is restricted by your organization's
-///   settings. Using <model> instead.` Claude Code prints it at the start, before the first
-///   request to a model; the text of the model comes at the end of the run. Only the first
-///   line counts, the whole line must have this form, and the quoted name must be the model of
-///   `--model`. A run without a replacement prints no model. In such a run the first line is
-///   text of the model, and the log is a file that the model can write: a model that writes
-///   this exact line there makes a wrong record. That is the reason why the name is only shown.
-/// - Codex, the Copilot CLI and Hermes: no recorded run with a line that names the model.
+/// - Claude Code (`claude -p`): when the account may not use the asked model, the first line of
+///   the output is `Model "<asked>" is restricted by your organization's settings. Using
+///   <model> instead.` (a recorded run proves it). Claude Code prints it at the start, before
+///   the first request to a model. Only the first line counts, the whole line must have this
+///   form, and the quoted name must be the model of `--model`. Every other wake of Claude Code
+///   names the model in its JSON result ([`claude_result`]).
+/// - Codex (`codex exec`): the header that `codex exec` prints before the first request to a
+///   model: a line `OpenAI Codex v<version> ...`, a line `--------`, lines `<key>: <value>` and
+///   a line `--------`. The value of the one line `model: ` counts. The binary of Codex 0.172.0
+///   holds the first two lines; the `model: ` line is the form of the Codex source, and no
+///   recorded run was at hand.
+/// - The Copilot CLI names the model in its usage file ([`copilot_usage`]).
+/// - Hermes: nothing that names the model is known for `hermes chat -q`.
+///
+/// The log is a file that the model of a wake can write: a model that writes such lines there
+/// before the runtime does makes a wrong record. That is the reason why the name is only shown.
 pub fn from_output(runtime: Runtime, asked: Option<&str>, output: &str) -> Option<String> {
-    // a first line that is not complete can be cut: it does not count
-    let (first, _) = output.split_once('\n')?;
-    let first = first.strip_suffix('\r').unwrap_or(first);
     match runtime {
-        Runtime::Claude => claude_replacement(asked?, first),
-        Runtime::Codex | Runtime::Copilot | Runtime::Hermes => None,
+        Runtime::Claude => {
+            // a first line that is not complete can be cut: it does not count
+            let (first, _) = output.split_once('\n')?;
+            claude_replacement(asked?, first.strip_suffix('\r').unwrap_or(first))
+        }
+        Runtime::Codex => codex_header(output),
+        Runtime::Copilot | Runtime::Hermes => None,
     }
 }
 
@@ -77,6 +99,166 @@ fn claude_replacement(asked: &str, line: &str) -> Option<String> {
         rest.split_once("\" is restricted by your organization's settings. Using ")?;
     let ran = rest.strip_suffix(" instead.")?;
     (requested == asked && valid_model(requested) && valid_model(ran)).then(|| ran.to_string())
+}
+
+/// The model of the header of `codex exec`: the one `model: ` line between the two divider
+/// lines. A header that is cut (no second divider) or has two model lines does not count.
+fn codex_header(output: &str) -> Option<String> {
+    let mut lines = output
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l));
+    lines.by_ref().find(|l| l.starts_with("OpenAI Codex v"))?;
+    if lines.next()? != CODEX_DIVIDER {
+        return None;
+    }
+    let mut model: Option<&str> = None;
+    for l in lines {
+        if l == CODEX_DIVIDER {
+            return model.filter(|m| valid_model(m)).map(str::to_string);
+        }
+        if let Some(m) = l.strip_prefix("model: ") {
+            if model.is_some() {
+                return None;
+            }
+            model = Some(m);
+        }
+    }
+    None
+}
+
+const CODEX_DIVIDER: &str = "--------";
+
+/// Is `ran` the model `expected`: the same name, or the name with a date after it
+/// (`<expected>-<8 digits>`, the dated form that a runtime reports for a name without a date).
+pub fn same_model(expected: &str, ran: &str) -> bool {
+    ran == expected
+        || ran
+            .strip_prefix(expected)
+            .and_then(|r| r.strip_prefix('-'))
+            .is_some_and(|d| d.len() == 8 && d.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// The one model to show of a JSON object whose keys are model names: the key that is the asked
+/// model, else the key with the most output tokens (a runtime can use a small model for side
+/// jobs beside the model of the run), else the first name. `tokens` reads the output tokens of
+/// one value. A key that is no model name to show does not count.
+fn main_model(
+    models: &serde_json::Map<String, serde_json::Value>,
+    asked: Option<&str>,
+    tokens: fn(&serde_json::Value) -> Option<u64>,
+) -> Option<String> {
+    let mut names: Vec<(&str, u64)> = models
+        .iter()
+        .filter(|(k, _)| valid_model(k))
+        .map(|(k, v)| (k.as_str(), tokens(v).unwrap_or(0)))
+        .collect();
+    names.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let hit = asked.and_then(|a| names.iter().find(|(k, _)| same_model(a, k)));
+    hit.or(names.first()).map(|(k, _)| (*k).to_string())
+}
+
+/// What the standard output of a `claude -p --output-format json` run holds.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ClaudeResult<'a> {
+    /// The lines before the JSON result, as they are.
+    pub before: &'a str,
+    /// The text of the result (the key `result`): what `claude -p` prints without the JSON
+    /// mode. `None`: the result has no text (a run that ended at a limit).
+    pub text: Option<String>,
+    /// The model of the run, from the keys of `modelUsage`.
+    pub model: Option<String>,
+}
+
+/// Read the standard output of `claude -p --output-format json`: its last line is one JSON
+/// object with `"type":"result"` (with `--verbose` a JSON list whose last such object counts).
+/// The key `modelUsage` is an object with one key for each model that the run used; the values
+/// hold `outputTokens`. `None`: the output does not end with such a result, and the caller
+/// keeps the output as it is.
+///
+/// `claude --help` of Claude Code 2.1.345 names the mode ("json" (single result)), and its
+/// binary holds the key names `modelUsage` and `outputTokens`; the shape is the one of the
+/// Claude Code documentation, and no recorded run was at hand.
+pub fn claude_result<'a>(stdout: &'a str, asked: Option<&str>) -> Option<ClaudeResult<'a>> {
+    use serde_json::Value;
+    let body = stdout.trim_end();
+    let start = body.rfind('\n').map_or(0, |i| i + 1);
+    let is_result = |v: &Value| v.get("type").and_then(Value::as_str) == Some("result");
+    let result = match serde_json::from_str::<Value>(&body[start..]).ok()? {
+        Value::Array(a) => a.into_iter().rev().find(is_result)?,
+        v if v.is_object() && is_result(&v) => v,
+        _ => return None,
+    };
+    let model = result
+        .get("modelUsage")
+        .and_then(Value::as_object)
+        .and_then(|m| main_model(m, asked, |v| v.get("outputTokens").and_then(Value::as_u64)));
+    Some(ClaudeResult {
+        before: &stdout[..start],
+        text: result
+            .get("result")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        model,
+    })
+}
+
+/// What the log gets for the standard output of a Claude Code wake in the JSON mode: the lines
+/// before the result and the text of the result, which is what the text mode prints. An output
+/// without a result, or a result without a text, goes to the log as it is.
+pub fn readable(stdout: &str, result: Option<&ClaudeResult>) -> String {
+    match result {
+        Some(ClaudeResult {
+            before,
+            text: Some(t),
+            ..
+        }) => {
+            let end = if t.ends_with('\n') { "" } else { "\n" };
+            format!("{before}{t}{end}")
+        }
+        _ => stdout.to_string(),
+    }
+}
+
+/// The model of the usage file of the Copilot CLI (`--usage-output-file`, Copilot CLI 1.0.81 or
+/// later): the keys of `agentMetrics.main.modelMetrics` (the models of the main agent), else the
+/// keys of `modelMetrics` (all models of the session). The values hold `usage.outputTokens`.
+///
+/// `copilot help billing` and the API schema of Copilot CLI 1.0.117 name these keys; no
+/// recorded file was at hand.
+pub fn copilot_usage(text: &str, asked: Option<&str>) -> Option<String> {
+    use serde_json::Value;
+    let v: Value = serde_json::from_str(text).ok()?;
+    let models = |v: &Value| {
+        v.get("modelMetrics")
+            .and_then(Value::as_object)
+            .filter(|m| !m.is_empty())
+            .cloned()
+    };
+    let main = v
+        .get("agentMetrics")
+        .and_then(|a| a.get("main"))
+        .and_then(models);
+    main_model(&main.or_else(|| models(&v))?, asked, |m| {
+        m.get("usage")
+            .and_then(|u| u.get("outputTokens"))
+            .and_then(Value::as_u64)
+    })
+}
+
+/// The text of a file of the state dir that a runtime wrote, when it is a regular file (a
+/// symbolic link is not followed) of at most [`MAX_PARSED_BYTES`].
+pub fn read_runtime_file(path: &Path) -> Option<String> {
+    let m = std::fs::symlink_metadata(path).ok()?;
+    if !m.is_file() || m.len() > MAX_PARSED_BYTES {
+        return None;
+    }
+    let mut buf = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_PARSED_BYTES)
+        .read_to_end(&mut buf)
+        .ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
 /// The size of the log, when it is a regular file: where the output of the next wake command
@@ -147,12 +329,14 @@ impl Record {
     }
 
     /// The reported model, when it is not the model to expect: the model of the declared
-    /// runtime label (`declared`, for example `claude-code/<model>`), else the asked model. An
-    /// operator who accepts the model that ran declares it, and this is `None` again.
+    /// runtime label (`declared`, for example `claude-code/<model>`), else the asked model. The
+    /// dated form of the expected name is the expected model ([`same_model`]). An operator who
+    /// accepts the model that ran declares it, and this is `None` again.
     pub fn unexpected(&self, declared: Option<&str>) -> Option<&str> {
         let ran = self.ran.as_deref()?;
-        let expected = declared_model(declared).or(self.asked.as_deref());
-        (expected != Some(ran)).then_some(ran)
+        // a unit without --model whose agent declares no model expects none
+        let expected = declared_model(declared).or(self.asked.as_deref())?;
+        (!same_model(expected, ran)).then_some(ran)
     }
 
     /// The line `model asked: ...` of `wake status`.
@@ -178,7 +362,7 @@ impl Record {
     pub fn log_line(&self, declared: Option<&str>) -> Option<String> {
         let ran = self.unexpected(declared)?;
         let asked = match &self.asked {
-            Some(a) if a != ran => format!(", not {a} of --model"),
+            Some(a) if !same_model(a, ran) => format!(", not {a} of --model"),
             _ => String::new(),
         };
         let board = match shown_label(declared) {
@@ -220,11 +404,17 @@ pub fn declared_label(config_dir: Option<&Path>, initiative: Option<&str>) -> Op
 
 impl Flow<'_, '_> {
     /// After a wake command of a unit with `--runtime` ended: read the model that the runtime
-    /// reported from the output of this wake (the log from `from`), write the record, and write
-    /// one line to the log when it is not the declared model. A unit with `--wake-cmd` has no
-    /// runtime to ask and no record.
-    pub(super) fn note_model_ran(&self, from: Option<u64>) {
+    /// reported for this wake, write the record, and write one line to the log when it is not
+    /// the declared model. `from` is where the output of this wake starts in the log, and
+    /// `stdout` is the standard output of a runtime whose result is JSON. A unit with
+    /// `--wake-cmd` has no runtime to ask and no record.
+    pub(super) fn note_model_ran(&self, from: Option<u64>, stdout: Option<&str>) {
         let path = &self.s.paths.model_ran;
+        let usage = self.s.paths.dir.join(USAGE_FILE);
+        let usage_text = read_runtime_file(&usage);
+        if std::fs::symlink_metadata(&usage).is_ok() {
+            best_effort_cleanup(std::fs::remove_file(&usage));
+        }
         let asked = self.s.direct.as_ref().map(|d| d.model.as_deref());
         // an asked name that is not a name to show gives no record: no line could match it
         let (Some(d), Some(asked)) = (&self.s.direct, asked.filter(|a| a.is_none_or(valid_model)))
@@ -234,9 +424,17 @@ impl Flow<'_, '_> {
             }
             return;
         };
-        let ran = from
-            .and_then(|o| output_since(&self.s.paths.log, o))
-            .and_then(|t| from_output(d.runtime, asked, &t));
+        let head = from.and_then(|o| output_since(&self.s.paths.log, o));
+        let line = |t: Option<&str>| t.and_then(|t| from_output(d.runtime, asked, t));
+        let ran = match d.runtime {
+            // the replacement line is the word of the runtime about this account: it comes
+            // first, in the log (standard error) or at the start of the standard output
+            Runtime::Claude => line(head.as_deref())
+                .or_else(|| line(stdout))
+                .or_else(|| stdout.and_then(|t| claude_result(t, asked)?.model)),
+            Runtime::Codex | Runtime::Hermes => line(head.as_deref()),
+            Runtime::Copilot => usage_text.and_then(|t| copilot_usage(&t, asked)),
+        };
         let rec = Record {
             at: self.clock.now(),
             runtime: d.runtime,
@@ -268,6 +466,187 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/wake/model-ran/claude-print-plain.txt"
     ));
+    /// ASSUMED shapes, not recorded runs. The standard output of `claude -p --output-format
+    /// json` with the keys of the Claude Code documentation; the output of `codex exec` with
+    /// the header of the Codex source (the binary of Codex 0.172.0 holds its first two lines);
+    /// a usage file of the Copilot CLI with the keys of `copilot help billing` and of the API
+    /// schema of Copilot CLI 1.0.117.
+    const CLAUDE_JSON: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/wake/model-ran/claude-print-json-result.json"
+    ));
+    const CODEX: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/wake/model-ran/codex-exec-header.txt"
+    ));
+    const COPILOT_USAGE: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/wake/model-ran/copilot-usage.json"
+    ));
+
+    #[test]
+    fn claude_names_the_model_in_its_json_result_and_the_log_gets_the_text() {
+        // no --model: the model with the most output tokens, not the small one of side jobs
+        let r = claude_result(CLAUDE_JSON, None).expect("a result");
+        assert_eq!(r.model.as_deref(), Some("claude-opus-4-6"));
+        assert_eq!(r.before, "");
+        let text = readable(CLAUDE_JSON, Some(&r));
+        assert!(
+            text.starts_with("Ticket #423 is done and moved to Review.\n\n**Summary:**"),
+            "{text}"
+        );
+        assert!(text.ends_with("No more tickets to work on.\n"), "{text}");
+        assert!(!text.contains("modelUsage"), "{text}");
+        // the asked model ran, also in its dated form, beside a model with more tokens
+        let ran = |asked: &str| claude_result(CLAUDE_JSON, Some(asked)).unwrap().model;
+        assert_eq!(ran("claude-opus-4-6").as_deref(), Some("claude-opus-4-6"));
+        assert_eq!(
+            ran("claude-haiku-4-5").as_deref(),
+            Some("claude-haiku-4-5-20251001")
+        );
+        // another asked model: the one that did the work
+        assert_eq!(ran("claude-sonnet-5-5").as_deref(), Some("claude-opus-4-6"));
+    }
+
+    #[test]
+    fn an_output_that_is_no_json_result_stays_as_it_is() {
+        for out in [
+            PLAIN,
+            "",
+            "{\"type\":\"result\"",
+            "{\"type\":\"other\",\"result\":\"x\"}\n",
+            "[1,2]\n",
+            "\"result\"\n",
+        ] {
+            assert_eq!(claude_result(out, None), None, "{out:?}");
+            assert_eq!(readable(out, None), out);
+        }
+        // a result without a text (a run that ended at a limit): the log gets the JSON, and
+        // the model still counts
+        let out = "{\"type\":\"result\",\"subtype\":\"error_max_turns\",\"modelUsage\":{\"m-1\":{\"outputTokens\":5}}}\n";
+        let r = claude_result(out, None).unwrap();
+        assert_eq!((r.text.as_deref(), r.model.as_deref()), (None, Some("m-1")));
+        assert_eq!(readable(out, Some(&r)), out);
+        // lines before the result stay; a result without modelUsage names no model
+        let out = "a warning\n{\"type\":\"result\",\"result\":\"Done.\"}\n";
+        let r = claude_result(out, None).unwrap();
+        assert_eq!((r.before, r.model.as_deref()), ("a warning\n", None));
+        assert_eq!(readable(out, Some(&r)), "a warning\nDone.\n");
+        // --verbose prints a list: the last result of it counts
+        let out = "[{\"type\":\"system\"},{\"type\":\"result\",\"result\":\"Done.\\n\",\"modelUsage\":{\"m-2\":{}}}]";
+        let r = claude_result(out, None).unwrap();
+        assert_eq!(r.model.as_deref(), Some("m-2"));
+        assert_eq!(readable(out, Some(&r)), "Done.\n");
+        // a key that is no model name to show does not count
+        let out = "{\"type\":\"result\",\"result\":\"x\",\"modelUsage\":{\"$(id)\":{\"outputTokens\":9},\"m 2\":{}}}";
+        assert_eq!(claude_result(out, None).unwrap().model, None);
+    }
+
+    #[test]
+    fn codex_names_the_model_in_the_header_of_its_output() {
+        let ran = |out: &str| from_output(Runtime::Codex, Some("gpt-x"), out);
+        assert_eq!(ran(CODEX).as_deref(), Some("gpt-5.1-codex"));
+        assert_eq!(
+            from_output(Runtime::Codex, None, CODEX).as_deref(),
+            Some("gpt-5.1-codex")
+        );
+        // a line of Codex before the header does not hide it
+        assert_eq!(
+            ran(&format!("a warning\n{CODEX}")).as_deref(),
+            Some("gpt-5.1-codex")
+        );
+        let head = "OpenAI Codex v1.0.0\n--------\n";
+        assert_eq!(
+            ran(&format!("{head}model: m-1\r\n--------\r\n")).as_deref(),
+            Some("m-1")
+        );
+        for bad in [
+            // no header, and a model line outside a header
+            "model: m-1\n".to_string(),
+            "OpenAI Codex v1.0.0\nmodel: m-1\n--------\n".to_string(),
+            // a header that is cut, without a model line, or with two
+            format!("{head}model: m-1\n"),
+            format!("{head}workdir: /w\n--------\nmodel: m-1\n"),
+            format!("{head}model: m-1\nmodel: m-2\n--------\n"),
+            // a name with other characters
+            format!("{head}model: $(id)\n--------\n"),
+            format!("{head}model: \n--------\n"),
+        ] {
+            assert_eq!(ran(&bad), None, "{bad:?}");
+        }
+        // the header of Codex is no line of another runtime
+        assert_eq!(from_output(Runtime::Claude, Some("gpt-x"), CODEX), None);
+    }
+
+    #[test]
+    fn copilot_names_the_model_in_its_usage_file() {
+        // the model of the main agent, not the model of a subagent with more tokens
+        assert_eq!(
+            copilot_usage(COPILOT_USAGE, None).as_deref(),
+            Some("claude-sonnet-4.5")
+        );
+        // a file without agentMetrics (Copilot CLI 1.0.80): the models of the session
+        let old = r#"{"totalNanoAiu":1,"modelMetrics":{"m-1":{"usage":{"outputTokens":2}},"m-2":{"usage":{"outputTokens":7}}}}"#;
+        assert_eq!(copilot_usage(old, None).as_deref(), Some("m-2"));
+        assert_eq!(copilot_usage(old, Some("m-1")).as_deref(), Some("m-1"));
+        for bad in [
+            "",
+            "{",
+            "[]",
+            "{}",
+            r#"{"modelMetrics":{}}"#,
+            r#"{"modelMetrics":["m-1"]}"#,
+            r#"{"modelMetrics":{"$(id)":{}}}"#,
+        ] {
+            assert_eq!(copilot_usage(bad, None), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_dated_name_is_the_same_model_and_no_other_name_is() {
+        assert!(same_model("m-1", "m-1"));
+        assert!(same_model("claude-haiku-4-5", "claude-haiku-4-5-20251001"));
+        for (e, r) in [
+            ("claude-opus-4", "claude-opus-4-6"),
+            ("m", "m-2025100"),
+            ("m", "m-202510011"),
+            ("m", "m20251001"),
+            ("m-20251001", "m"),
+            ("opus", "claude-opus-4-6"),
+        ] {
+            assert!(!same_model(e, r), "{e} {r}");
+        }
+        let r = rec(Some("claude-haiku-4-5"), Some("claude-haiku-4-5-20251001"));
+        assert_eq!(r.unexpected(None), None);
+        assert_eq!(r.unexpected(Some("claude-code/claude-haiku-4-5")), None);
+        assert_eq!(r.log_line(Some("claude-code")), None);
+        // a unit without --model whose agent declares no model expects none
+        let r = rec(None, Some("claude-opus-4-6"));
+        assert_eq!(r.unexpected(None), None);
+        assert_eq!(r.unexpected(Some("claude-code")), None);
+        assert_eq!(
+            r.log_line(Some("claude-code/claude-sonnet-5-5")).as_deref(),
+            Some(
+                "the runtime ran the model claude-opus-4-6; the agent declares claude-code/claude-sonnet-5-5 on the board. The fix: crewboard doctor --setup"
+            )
+        );
+    }
+
+    #[test]
+    fn a_runtime_file_is_read_only_when_it_is_a_regular_file() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join(USAGE_FILE);
+        assert_eq!(read_runtime_file(&f), None);
+        std::fs::write(&f, "{}").unwrap();
+        assert_eq!(read_runtime_file(&f).as_deref(), Some("{}"));
+        assert_eq!(read_runtime_file(d.path()), None);
+        #[cfg(unix)]
+        {
+            let link = d.path().join("link");
+            std::os::unix::fs::symlink(&f, &link).unwrap();
+            assert_eq!(read_runtime_file(&link), None, "a link is not followed");
+        }
+    }
 
     #[test]
     fn claude_reports_the_model_of_its_replacement_line_for_the_asked_model() {
@@ -284,7 +663,7 @@ mod tests {
     }
 
     #[test]
-    fn a_runtime_without_a_proven_line_reports_nothing() {
+    fn a_line_of_another_runtime_reports_nothing() {
         for rt in [Runtime::Codex, Runtime::Copilot, Runtime::Hermes] {
             assert_eq!(
                 from_output(rt, Some("claude-sonnet-5-5"), REPLACED),
@@ -292,14 +671,13 @@ mod tests {
                 "{}",
                 rt.name()
             );
-            assert_eq!(
-                reported_by(rt),
-                format!(
-                    "crewboard knows no output line of {} that names the model",
-                    rt.name()
-                )
-            );
         }
+        // Hermes has no known output that names the model: every line gives nothing
+        assert_eq!(from_output(Runtime::Hermes, None, CODEX), None);
+        assert_eq!(
+            reported_by(Runtime::Hermes),
+            "crewboard knows no output line of hermes that names the model"
+        );
     }
 
     #[test]
@@ -424,7 +802,7 @@ mod tests {
         );
         assert_eq!(
             r.ran_line(),
-            "model ran: not reported by the runtime (claude names a model only when it replaces the model of --model)"
+            "model ran: not reported by the runtime (this wake of claude ended without a JSON result that names a model)"
         );
     }
 
@@ -472,7 +850,7 @@ mod tests {
         std::fs::write(&log, format!("old line\n{REPLACED}")).unwrap();
         let out = output_since(&log, from).unwrap();
         assert!(out.starts_with("Model \"claude-sonnet-5-5\" is restricted"));
-        assert!(out.len() <= 1024);
+        assert!(out.len() <= 4096);
         // a log that was replaced by a shorter one, and a dir
         std::fs::write(&log, "new\n").unwrap();
         assert_eq!(output_since(&log, from), None);

@@ -180,6 +180,25 @@ pub struct Spec<'a> {
     pub prompt: &'a str,
 }
 
+/// Do the flags have this option, as a word or as `<option>=<value>`?
+fn has_option(flags: Option<&[String]>, option: &str) -> bool {
+    flags.is_some_and(|f| {
+        f.iter().any(|w| {
+            w.strip_prefix(option)
+                .is_some_and(|r| r.is_empty() || r.starts_with('='))
+        })
+    })
+}
+
+/// Does the wake add `--output-format json` to a Claude Code command, so that the result of
+/// the run names the model (see `model_ran`)? Not when `--runtime-flags` has an
+/// `--output-format` of its own: that output stays as the operator asked for it. The wake then
+/// keeps the standard output of the runtime in a file and writes the text of the result to the
+/// log.
+pub fn result_json(runtime: Runtime, flags: Option<&[String]>) -> bool {
+    runtime == Runtime::Claude && !has_option(flags, "--output-format")
+}
+
 /// The argument vector, the binary first. An error is a wrong combination of options.
 pub fn argv(s: &Spec) -> Result<Vec<String>, String> {
     if !s.allow.is_empty() {
@@ -193,6 +212,8 @@ pub fn argv(s: &Spec) -> Result<Vec<String>, String> {
             );
         }
     }
+    let json = result_json(s.runtime, s.flags.as_deref());
+    let own_usage_file = has_option(s.flags.as_deref(), "--usage-output-file");
     let flags = s
         .flags
         .clone()
@@ -213,6 +234,11 @@ pub fn argv(s: &Spec) -> Result<Vec<String>, String> {
             v.push("-p".into());
             model(&mut v);
             v.extend(flags);
+            // the JSON result names the model that ran; the wake writes its text to the log
+            if json {
+                v.push("--output-format".into());
+                v.push("json".into());
+            }
             // the Read tool needs the state dir for the events file; Claude Code also checks the
             // paths of a Bash command (a redirect to a log) against these dirs
             add(&mut v, s.state_dir);
@@ -267,6 +293,16 @@ pub fn argv(s: &Spec) -> Result<Vec<String>, String> {
             // the message files, the lock parents the logs of heavy jobs, the skill dirs the files
             // that the prompt names
             v.push("--disallow-temp-dir".into());
+            // the usage file names the model that ran; the output of the run stays as it is
+            if !own_usage_file {
+                v.push("--usage-output-file".into());
+                v.push(
+                    s.state_dir
+                        .join(super::model_ran::USAGE_FILE)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
             add(&mut v, s.state_dir);
             for p in s.host_lock_parents {
                 add(&mut v, p);
@@ -499,6 +535,49 @@ mod tests {
     }
 
     #[test]
+    fn an_output_option_of_the_runtime_flags_stays_and_the_wake_adds_none() {
+        let st = Path::new("/s");
+        let has = |v: &[String], w: &str| v.iter().filter(|x| x.as_str() == w).count();
+        for own in ["--output-format text", "--output-format=stream-json"] {
+            let mut s = spec(Runtime::Claude, st);
+            s.flags = Some(words::split(own).unwrap());
+            let v = argv(&s).unwrap();
+            assert!(!v.contains(&"json".to_string()), "{v:?}");
+            assert!(!result_json(Runtime::Claude, s.flags.as_deref()));
+        }
+        // other flags: the wake adds its option after them
+        let mut s = spec(Runtime::Claude, st);
+        s.flags = Some(strs(&["--permission-mode", "plan"]));
+        assert!(result_json(Runtime::Claude, s.flags.as_deref()));
+        assert_eq!(
+            argv(&s).unwrap()[..6],
+            strs(&[
+                "rt",
+                "-p",
+                "--permission-mode",
+                "plan",
+                "--output-format",
+                "json"
+            ])[..]
+        );
+        // only Claude Code gets the JSON mode
+        for rt in [Runtime::Codex, Runtime::Copilot, Runtime::Hermes] {
+            assert!(!result_json(rt, None));
+            assert_eq!(has(&argv(&spec(rt, st)).unwrap(), "--output-format"), 0);
+        }
+        // a usage file of the operator: the wake adds no second one
+        for own in [
+            "--usage-output-file /o/u.json",
+            "--usage-output-file=/o/u.json",
+        ] {
+            let mut s = spec(Runtime::Copilot, st);
+            s.flags = Some(words::split(own).unwrap());
+            let v = argv(&s).unwrap();
+            assert!(!v.contains(&"/s/runtime-usage.json".to_string()), "{v:?}");
+        }
+    }
+
+    #[test]
     fn a1_claude_default_argv() {
         let st = Path::new("/s");
         let v = argv(&spec(Runtime::Claude, st)).unwrap();
@@ -511,6 +590,8 @@ mod tests {
                 "dontAsk",
                 "--allowedTools",
                 &claude_tools(&[]),
+                "--output-format",
+                "json",
                 "--add-dir",
                 "/s",
                 "--",
@@ -615,6 +696,8 @@ mod tests {
                 "--disable-builtin-mcps",
                 "--secret-env-vars=COPILOT_GITHUB_TOKEN",
                 "--disallow-temp-dir",
+                "--usage-output-file",
+                "/s/runtime-usage.json",
                 "--add-dir",
                 "/s",
                 "-p",
@@ -663,6 +746,8 @@ mod tests {
                 "--disable-builtin-mcps",
                 "--secret-env-vars=COPILOT_GITHUB_TOKEN",
                 "--disallow-temp-dir",
+                "--usage-output-file",
+                "/s/runtime-usage.json",
                 "--add-dir",
                 "/s",
                 "-p",
@@ -1055,6 +1140,8 @@ mod coordinator_tests {
                 "dontAsk",
                 "--allowedTools",
                 &claude_coordinator_tools(&[]),
+                "--output-format",
+                "json",
                 "--add-dir",
                 "/s",
                 "--",
@@ -1105,6 +1192,8 @@ mod coordinator_tests {
                 "--disable-builtin-mcps",
                 "--secret-env-vars=COPILOT_GITHUB_TOKEN",
                 "--disallow-temp-dir",
+                "--usage-output-file",
+                "/s/runtime-usage.json",
                 "--add-dir",
                 "/s",
                 "-p",

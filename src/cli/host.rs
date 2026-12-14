@@ -276,7 +276,8 @@ struct Declared {
 }
 
 /// The warning for a last wake whose runtime reported another model than the one to expect
-/// (the declared model, else the model of `--model`), with the two ways out. The model name is
+/// (the declared model, else the model of `--model`; a unit with neither expects none), with
+/// the two ways out. The model name is
 /// text that the runtime printed: the record keeps only a name of the characters
 /// `A-Za-z0-9._:/-` that starts with a letter or a digit, and here it is only shown.
 fn model_ran_verdict(
@@ -289,7 +290,7 @@ fn model_ran_verdict(
     let label = declared.and_then(|d| shown_label(Some(&d.label)));
     let ran = rec.unexpected(label)?;
     let asked = match &rec.asked {
-        Some(a) if a != ran => format!(", not {a} of --model"),
+        Some(a) if !crate::wake::model_ran::same_model(a, ran) => format!(", not {a} of --model"),
         _ => String::new(),
     };
     let board = match label {
@@ -313,7 +314,7 @@ fn model_ran_verdict(
         ),
     };
     Some(ops::doctor::CheckVerdict::Ok(format!(
-        "warning: the last wake ({}) ran the model {ran}{asked}: the runtime replaced it, so the cost and the quality are those of {ran}. {board}. Fix: install the unit again with a model that the account may use (crewboard wake install ... --model <model>), or {join}. `agent profile set` has no option for the model",
+        "warning: the last wake ({}) ran the model {ran}{asked}: the cost and the quality are those of {ran}. {board}. Fix: install the unit again with a model that the account may use (crewboard wake install ... --model <model>), or {join}. `agent profile set` has no option for the model",
         crate::clock::format_ts(rec.at)
     )))
 }
@@ -806,7 +807,7 @@ mod wake_check_tests {
         assert_eq!(
             text(&r, Some(&d), true).as_deref(),
             Some(
-                "warning: the last wake (2026-12-11T15:20:52Z) ran the model claude-opus-4-6, not claude-sonnet-5-5 of --model: the runtime replaced it, so the cost and the quality are those of claude-opus-4-6. The board shows claude-code/claude-sonnet-5-5. Fix: install the unit again with a model that the account may use (crewboard wake install ... --model <model>), or accept claude-opus-4-6 and declare it: crewboard --config-dir /c/demo-dev join --agent dev@host-a --runtime claude --model claude-opus-4-6 --repo demo/app. `agent profile set` has no option for the model"
+                "warning: the last wake (2026-12-11T15:20:52Z) ran the model claude-opus-4-6, not claude-sonnet-5-5 of --model: the cost and the quality are those of claude-opus-4-6. The board shows claude-code/claude-sonnet-5-5. Fix: install the unit again with a model that the account may use (crewboard wake install ... --model <model>), or accept claude-opus-4-6 and declare it: crewboard --config-dir /c/demo-dev join --agent dev@host-a --runtime claude --model claude-opus-4-6 --repo demo/app. `agent profile set` has no option for the model"
             )
         );
         // the operator declared the model that ran: no warning

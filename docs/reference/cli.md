@@ -2009,7 +2009,7 @@ Options:
 ```text
 Show the unit of one agent, if it is enabled, and its last run.
 
-Show the unit of one agent, if it is enabled, and its last run. For a unit with `--runtime`, two more lines show the model of `--model` (`model asked:`) and the model that the runtime reported for the last wake command (`model ran:`).
+Show the unit of one agent, if it is enabled, and its last run. For a unit with `--runtime`, two more lines show the model of `--model` (`model asked:`) and the model that the runtime reported for the last wake command (`model ran:`), for every wake and not only for a model that the runtime replaced.
 
 Usage: crewboard wake status [OPTIONS]
 
