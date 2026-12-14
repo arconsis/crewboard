@@ -12,14 +12,18 @@ use crate::support::cli::{GATE, crew, no_unhandled, run_ok};
 use crewboard::clock::{format_ts, now_epoch, parse_ts};
 use crewboard::protocol::names::Kind;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const DAY: i64 = 86_400;
 
 /// The file of the copy of the fake repo in the config dir of `who`.
 fn copy_file(who: &Agent) -> PathBuf {
-    who.dir
-        .join("state")
+    copy_file_in(&who.dir)
+}
+
+/// The file of the copy of the fake repo in the config dir `dir`.
+fn copy_file_in(dir: &Path) -> PathBuf {
+    dir.join("state")
         .join("feed")
         .join("fake-owner.fake-repo.json")
 }
@@ -814,6 +818,105 @@ fn a_done_that_is_only_in_the_copy_changes_no_decision() {
     let o = run_ok(&fake, &c, &["verify", &ts]);
     assert!(o.stdout.contains("verify PASS"), "{}", o.all());
     no_unhandled(&fake);
+}
+
+#[test]
+fn tick_does_not_verify_or_merge_from_a_done_that_is_only_in_the_copy() {
+    use crate::support::headless::{Hub, PR, SHA, Scenario, TICKET};
+    // a CI-only ticket in Review with a green run, and AUTHORITY.md lets the coordinator merge:
+    // with a signed `done` on GitHub, `tick` verifies and merges it
+    let h = Hub::new(Scenario {
+        body: "Goal: fix it\nGate: ci\n",
+        may_merge: true,
+        ci_green: true,
+    });
+    let dir = h.headless_dir.path();
+    // GitHub has no `done`: the one of the scenario is deleted
+    let on_github: Vec<u64> = h
+        .board
+        .comments_of(TICKET)
+        .into_iter()
+        .filter(|(_, _, body)| body.contains("Done. Evidence follows."))
+        .map(|(id, _, _)| id)
+        .collect();
+    assert_eq!(on_github.len(), 1, "the `done` of the scenario");
+    h.board.delete_comment(on_github[0]);
+    // the copy of the headless coordinator has a valid one, with the evidence of the real PR.
+    // It is two hours old, so a read of the changes does not drop it
+    let o = h.headless(&["status"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    let at = now_epoch() - 2 * 3600;
+    let done = sign_ts(
+        &h.dev.key,
+        TICKET,
+        &h.dev.name,
+        &h.coord.name,
+        Kind::Done,
+        &format!(
+            "Done. Evidence follows.\npr: https://github.com/{REPO}/pull/{PR}\nsha: {SHA}\nci: https://github.com/{REPO}/actions/runs/9002\n"
+        ),
+        at,
+    );
+    let file = copy_file_in(dir);
+    let mut copy: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    copy["comments"].as_array_mut().unwrap().push(json!({
+        "id": 999_999, "issue": TICKET, "author": OWNER, "author_id": 4242,
+        "created": format_ts(at), "updated": format_ts(at), "body": done,
+        "url": "", "node_id": ""}));
+    std::fs::write(&file, copy.to_string()).unwrap();
+    let planted = std::fs::read(&file).unwrap();
+
+    // control 1: the report of `status` reads the copy, and there the `done` counts
+    let o = h.headless(&["status", "--json"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    let v: Value = serde_json::from_str(&o.stdout).unwrap();
+    assert_eq!(v["feed"]["cached"], true, "{}", v["feed"]);
+    let row = v["tickets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ticket"] == format!("{REPO}#{TICKET}"))
+        .unwrap_or_else(|| panic!("no row of the ticket: {v}"))
+        .clone();
+    assert!(
+        row["review_done_at"].is_string(),
+        "the planted done does not count in status: {row}"
+    );
+    std::fs::write(&file, &planted).unwrap();
+
+    // `tick` reads GitHub: there is no `done`, so it does not verify and does not merge, and
+    // it writes nothing
+    let writes = h.writes().len();
+    for round in 0..2 {
+        let o = h.headless(&["tick"]);
+        assert_eq!(o.code, 0, "round {round}: {}", o.all());
+        assert!(
+            !o.stdout.contains("verify PASS") && !o.stdout.contains("merged"),
+            "round {round}: {}",
+            o.all()
+        );
+        assert!(!h.merged(), "round {round}: the PR was merged");
+        assert_eq!(
+            h.status_of_ticket().as_deref(),
+            Some("Review"),
+            "round {round}"
+        );
+        assert_eq!(h.writes().len(), writes, "round {round}: tick wrote");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            planted,
+            "round {round}: tick wrote the copy"
+        );
+    }
+
+    // control 2: the same `done` ON GitHub: `tick` verifies and merges
+    h.board.comment_at(TICKET, OWNER, &done, at, at);
+    let o = h.headless(&["tick"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(o.stdout.contains("merged"), "{}", o.all());
+    assert!(h.merged());
+    assert_eq!(h.status_of_ticket().as_deref(), Some("Done"));
+    assert!(h.board.unhandled().is_empty(), "{:?}", h.board.unhandled());
 }
 
 #[test]
