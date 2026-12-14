@@ -16,6 +16,12 @@ This file lists the changes of crewboard, one section for each release.
   by id for the index tickets that the item listing leaves out; an archived item of an ended
   ticket is read once). It makes no scan of the issues for this, so a ticket that the config
   dir never saw is still found only by `status --check`.
+- `approve`, `assign` and `reassign` at the limit of 100 `Agent` options remove no option
+  while the board has an archived item (the item count of the project is above the item
+  listing). Before, they read only the listed items and could remove the option that an
+  archived ended ticket still carries. Now they refuse with `agent-field-full`, and the text
+  says that the coordinator runs `prune`, which reads every ticket by id. Cost: one more read
+  at the limit.
 
 ## v0.29.0 (2026-12-14)
 

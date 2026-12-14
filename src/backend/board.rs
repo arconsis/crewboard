@@ -181,6 +181,11 @@ pub trait BoardStore {
     /// All item ids that the listing of the board `project_id` returns. The listing can lag.
     fn board_item_ids(&self, project_id: &str) -> Result<Vec<ItemId>, BackendError>;
 
+    /// The number of items of the board `project_id`, with the items that the listing leaves
+    /// out (archived ones). A caller compares it with the size of a listing to know whether
+    /// the listing is the whole board.
+    fn board_items_total(&self, project_id: &str) -> Result<u64, BackendError>;
+
     /// The value of the single-select field `field` on every listed item.
     fn board_select_values(
         &self,

@@ -234,6 +234,11 @@ impl Board {
         Ok(it)
     }
 
+    /// The number of items of the board, with the archived ones that a listing leaves out.
+    pub fn count_items(&self, store: &dyn BoardStore) -> CbResult<u64> {
+        Ok(store.board_items_total(&self.project_id)?)
+    }
+
     /// All item ids that the (eventually consistent) listing returns. Pages through all.
     pub fn list_item_ids(&self, store: &dyn BoardStore) -> CbResult<Vec<ItemId>> {
         Ok(store.board_item_ids(&self.project_id)?)

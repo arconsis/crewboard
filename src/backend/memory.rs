@@ -936,6 +936,13 @@ impl BoardStore for MemoryBackend {
             .collect())
     }
 
+    fn board_items_total(&self, project_id: &str) -> Result<u64, BackendError> {
+        self.enter(format!("board_items_total {project_id}"))?;
+        let mut s = self.s.borrow_mut();
+        let b = Self::board_of(&mut s, project_id)?;
+        Ok(u64::try_from(b.items.len()).unwrap_or(u64::MAX))
+    }
+
     fn board_select_values(
         &self,
         project_id: &str,

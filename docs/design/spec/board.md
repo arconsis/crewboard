@@ -173,12 +173,23 @@ the only field that grows: it gets one option per agent name, for the life of th
    `State = left`). The oldest options go first, by the last Heartbeat of the agent, else by
    the time of its join comment. The output names each removed option.
 3. **The cost is paid only at the limit.** Below 100 options an add reads nothing more than
-   before. At the limit it reads the `Agent` value of every listed item: one GraphQL read
-   per 100 items. The registry and the agent items are read anyway.
+   before. At the limit it reads the `Agent` value of every listed item (one GraphQL read
+   per 100 items) and the item count of the project (one read). The registry and the agent
+   items are read anyway.
 4. **No room: a named refusal.** When too few options may go, the add is refused with rule
    `agent-field-full` before anything is written (for `approve`: no approval comment). The
    text names the count, says why each option stays, and says what the owner can do: retire
    agents, or clear the `Agent` field of `Done` items.
+
+   The same refusal comes when the listing is not the whole board. The item listing leaves
+   out archived items ([Size limits](events.md#size-limits)), and an archived ticket can
+   still carry an option. So the add compares the item count of the project
+   (`items.totalCount`, which has the archived items) with the number of listed items. When
+   the count is higher, the add cannot prove that an option is unused: it removes none, and
+   the text says that the coordinator runs `prune`. `prune` reads every ticket by id (about
+   one request for each ticket), so it sees the archived ones. An item of the last minutes
+   that the listing does not have yet gives the same refusal; it ends when the listing has
+   the item.
 5. **`status` warns early.** From 90 options on, `status` prints a warning line, and
    `status --json` has `agent_options` with `count`, `limit` and `warning`.
 
