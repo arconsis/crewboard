@@ -30,6 +30,10 @@ const HEAD_BYTES: u64 = 4096;
 /// the file.
 pub const OUTPUT_FILE: &str = "runtime-output";
 
+/// The file in the state dir that holds the help text of a runtime while the wake reads it;
+/// like [`OUTPUT_FILE`] it has no name while the command runs.
+pub const HELP_FILE: &str = "runtime-help";
+
 /// The name of the file where a runtime writes the usage of one wake (the Copilot CLI,
 /// `--usage-output-file`). It is in a dir that the wake makes for that wake only, outside the
 /// state dir and the work dir, and removes after the read.
@@ -69,13 +73,15 @@ pub fn reported_by(runtime: Runtime) -> &'static str {
 ///   the output is `Model "<asked>" is restricted by your organization's settings. Using
 ///   <model> instead.` (a recorded run proves it). Claude Code prints it at the start, before
 ///   the first request to a model. Only the first line counts, the whole line must have this
-///   form, and the quoted name must be the model of `--model`. Every other wake of Claude Code
-///   names the model in its JSON result ([`claude_result`]).
+///   form, and the quoted name must be the model of `--model`. A wake of Claude Code names
+///   the model in its JSON result ([`claude_result`]), which wins; the line counts only for a
+///   wake without a JSON result.
 /// - Codex (`codex exec`): the header that `codex exec` prints before the first request to a
 ///   model: a line `OpenAI Codex v<version> ...`, a line `--------`, lines `<key>: <value>` and
 ///   a line `--------`. The value of the one line `model: ` counts. A recorded run of Codex
 ///   0.172.0 has this header on standard error, after a line `Reading additional input from
-///   stdin...`; lines before the header do not hide it.
+///   stdin...`. The header counts only at the start of the output, after that line or
+///   without it.
 /// - The Copilot CLI names the model in its usage file ([`copilot_usage`]).
 /// - Hermes: nothing that names the model is known for `hermes chat -q`.
 ///
@@ -103,13 +109,20 @@ fn claude_replacement(asked: &str, line: &str) -> Option<String> {
 }
 
 /// The model of the header of `codex exec`: the one `model: ` line between the two divider
-/// lines. A header that is cut (no second divider) or has two model lines does not count.
+/// lines. The header counts only at the start of the output: its first line is the first line
+/// of the output that is not empty, or the line after [`CODEX_STDIN_NOTE`] there. A header
+/// after other lines can be text that a model printed, so it does not count. A header that is
+/// cut (no second divider) or has two model lines does not count.
 fn codex_header(output: &str) -> Option<String> {
     let mut lines = output
         .split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l));
-    lines.by_ref().find(|l| l.starts_with("OpenAI Codex v"))?;
-    if lines.next()? != CODEX_DIVIDER {
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .skip_while(|l| l.is_empty());
+    let mut first = lines.next()?;
+    if first == CODEX_STDIN_NOTE {
+        first = lines.next()?;
+    }
+    if !first.starts_with("OpenAI Codex v") || lines.next()? != CODEX_DIVIDER {
         return None;
     }
     let mut model: Option<&str> = None;
@@ -127,31 +140,48 @@ fn codex_header(output: &str) -> Option<String> {
     None
 }
 
+/// The line that `codex exec` prints before its header when its standard input is no terminal.
+const CODEX_STDIN_NOTE: &str = "Reading additional input from stdin...";
+
 const CODEX_DIVIDER: &str = "--------";
 
 /// Is `ran` the model `expected`: the same name, the name with a date after it
 /// (`<expected>-<8 digits>`, the dated form that a runtime reports for a name without a date),
-/// or a name that has `expected` as one of its parts between `-` (an alias: `sonnet` for
-/// `claude-sonnet-4-5`; letters do not differ by case, and a word of digits only is no alias).
+/// or an alias of it.
+///
+/// An alias is a word of ASCII letters only that is one of the parts of `ran` between `-`, but
+/// not the first part: `sonnet` for `claude-sonnet-4-5`. Letters do not differ by case. The
+/// first part is a vendor or a family (`claude`, `gpt`), not a model. A word with a digit is a
+/// model name of its own (`o3` is not `o3-mini`). The rule needs no list of models, so a size
+/// word matches too (`mini` for `gpt-5-mini`): a name that is no alias of the runtime is not
+/// what an operator writes in `--model`.
 pub fn same_model(expected: &str, ran: &str) -> bool {
     let dated = ran
         .strip_prefix(expected)
         .and_then(|r| r.strip_prefix('-'))
         .is_some_and(|d| d.len() == 8 && d.bytes().all(|c| c.is_ascii_digit()));
-    let alias = expected.bytes().any(|c| c.is_ascii_alphabetic())
-        && ran.split('-').any(|p| p.eq_ignore_ascii_case(expected));
+    let alias = !expected.is_empty()
+        && expected.bytes().all(|c| c.is_ascii_alphabetic())
+        && ran
+            .split('-')
+            .skip(1)
+            .any(|p| p.eq_ignore_ascii_case(expected));
     ran == expected || dated || alias
 }
 
 /// The one model to show of the models of a run (a name and its output tokens): the name that
-/// is the asked model, else the name with the most output tokens (a runtime can use a small
-/// model for side jobs beside the model of the run), else the first name. A name that is no
-/// model name to show does not count.
+/// is the asked model when it has output tokens, else the name with the most output tokens (a
+/// runtime can use a small model for side jobs beside the model of the run), else the first
+/// name. A name that is no model name to show does not count.
 fn main_model(models: Vec<(String, u64)>, asked: Option<&str>) -> Option<String> {
     let mut names: Vec<(String, u64)> =
         models.into_iter().filter(|(k, _)| valid_model(k)).collect();
     names.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let hit = asked.and_then(|a| names.iter().position(|(k, _)| same_model(a, k)));
+    let hit = asked.and_then(|a| {
+        names
+            .iter()
+            .position(|(k, tokens)| *tokens > 0 && same_model(a, k))
+    });
     (!names.is_empty()).then(|| names.swap_remove(hit.unwrap_or(0)).0)
 }
 
@@ -181,11 +211,11 @@ pub fn claude_result<'a>(stdout: &'a str, asked: Option<&str>) -> Option<ClaudeR
     use serde_json::Value;
     let body = stdout.trim_end();
     let start = body.rfind('\n').map_or(0, |i| i + 1);
-    let is_result = |v: &Value| v.get("type").and_then(Value::as_str) == Some("result");
-    let result = match serde_json::from_str::<Value>(&body[start..]).ok()? {
-        Value::Array(a) => a.into_iter().rev().find(is_result)?,
-        v if v.is_object() && is_result(&v) => v,
-        _ => return None,
+    let is_result = |r: &ResultLine| r.kind.as_ref().and_then(Value::as_str) == Some("result");
+    let result = match serde_json::from_str::<ResultOutput>(&body[start..]).ok()? {
+        ResultOutput::List(a) => a.into_iter().rev().find(is_result)?,
+        ResultOutput::One(r) if is_result(&r) => r,
+        ResultOutput::One(_) => return None,
     };
     let name = |key: &str, v: &Value| {
         let canonical = v.get("canonicalModel").and_then(Value::as_str);
@@ -196,7 +226,8 @@ pub fn claude_result<'a>(stdout: &'a str, asked: Option<&str>) -> Option<ClaudeR
     };
     let tokens = |v: &Value| v.get("outputTokens").and_then(Value::as_u64).unwrap_or(0);
     let model = result
-        .get("modelUsage")
+        .model_usage
+        .as_ref()
         .and_then(Value::as_object)
         .and_then(|m| {
             let models = m.iter().map(|(k, v)| (name(k, v), tokens(v))).collect();
@@ -205,11 +236,32 @@ pub fn claude_result<'a>(stdout: &'a str, asked: Option<&str>) -> Option<ClaudeR
     Some(ClaudeResult {
         before: &stdout[..start],
         text: result
-            .get("result")
+            .result
+            .as_ref()
             .and_then(Value::as_str)
             .map(str::to_string),
         model,
     })
+}
+
+/// The keys of a result of Claude Code that the wake reads; the other keys are not kept. Each
+/// value keeps its JSON form, so a key with another type than the known one is not a fault of
+/// the whole result.
+#[derive(serde::Deserialize)]
+struct ResultLine {
+    #[serde(rename = "type")]
+    kind: Option<serde_json::Value>,
+    result: Option<serde_json::Value>,
+    #[serde(rename = "modelUsage")]
+    model_usage: Option<serde_json::Value>,
+}
+
+/// The last line of the standard output: one result, or the list of `--verbose`.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum ResultOutput {
+    One(ResultLine),
+    List(Vec<ResultLine>),
 }
 
 /// What the log gets for the standard output of a Claude Code wake in the JSON mode: the lines
@@ -261,19 +313,25 @@ pub fn copilot_usage(text: &str, asked: Option<&str>) -> Option<String> {
     )
 }
 
-/// The text of a file that a runtime wrote, when it is a regular file (a symbolic link is not
-/// followed) of at most [`MAX_PARSED_BYTES`].
+/// The text of a file that a runtime wrote, when it is a regular file of at most
+/// [`MAX_PARSED_BYTES`]. A symbolic link at the path is not followed, and the open does not
+/// wait for a pipe: the kind of the file is checked on the open handle.
 pub fn read_runtime_file(path: &Path) -> Option<String> {
-    let m = std::fs::symlink_metadata(path).ok()?;
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut o, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(not(unix))]
+    if !std::fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let f = o.open(path).ok()?;
+    let m = f.metadata().ok()?;
     if !m.is_file() || m.len() > MAX_PARSED_BYTES {
         return None;
     }
     let mut buf = Vec::new();
-    std::fs::File::open(path)
-        .ok()?
-        .take(MAX_PARSED_BYTES)
-        .read_to_end(&mut buf)
-        .ok()?;
+    f.take(MAX_PARSED_BYTES).read_to_end(&mut buf).ok()?;
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
@@ -444,11 +502,14 @@ impl Flow<'_, '_> {
         let head = from.and_then(|o| output_since(&self.s.paths.log, o));
         let line = |t: Option<&str>| t.and_then(|t| from_output(d.runtime, asked, t));
         let ran = match d.runtime {
-            // the replacement line is the word of the runtime about this account: it comes
-            // first, in the log (standard error) or at the start of the standard output
-            Runtime::Claude => line(head.as_deref())
-                .or_else(|| line(stdout))
-                .or_else(|| stdout.and_then(|t| claude_result(t, asked)?.model)),
+            // a JSON result is the word of the runtime about this run: it wins. The log is a
+            // file in a dir that the model of a wake can write, so the replacement line counts
+            // only without a JSON result, and the standard output comes before the log.
+            Runtime::Claude => match stdout.map(|t| (t, claude_result(t, asked))) {
+                Some((_, Some(result))) => result.model,
+                Some((t, None)) => line(Some(t)).or_else(|| line(head.as_deref())),
+                None => line(head.as_deref()),
+            },
             Runtime::Codex | Runtime::Hermes => line(head.as_deref()),
             Runtime::Copilot => usage.and_then(|t| copilot_usage(&t, asked)),
         };
@@ -583,11 +644,22 @@ mod tests {
             from_output(Runtime::Codex, None, CODEX).as_deref(),
             Some("gpt-6.1-sol")
         );
-        // more lines before the header do not hide it
-        assert_eq!(
-            ran(&format!("a warning\nhook: SessionStart\n{CODEX}")).as_deref(),
-            Some("gpt-6.1-sol")
-        );
+        // the same output without the line about standard input, and after empty lines
+        let no_note = CODEX.split_once('\n').unwrap().1;
+        assert!(no_note.starts_with("OpenAI Codex v"));
+        assert_eq!(ran(no_note).as_deref(), Some("gpt-6.1-sol"));
+        assert_eq!(ran(&format!("\n\n{CODEX}")).as_deref(), Some("gpt-6.1-sol"));
+        // a header after another line can be text of a model: it does not count, also when
+        // the real header follows it
+        let forged = "OpenAI Codex v0.172.0\n--------\nmodel: m-forged\n--------\n";
+        for bad in [
+            format!("a line\n{forged}"),
+            format!("a line\n{CODEX}"),
+            format!("Reading additional input from stdin...\na line\n{forged}{no_note}"),
+            format!("hook: SessionStart\n{forged}{CODEX}"),
+        ] {
+            assert_eq!(ran(&bad), None, "{bad:?}");
+        }
         // the header counts once: a `model:` line that the model prints later is no header
         assert_eq!(
             ran(&format!("{CODEX}codex\nmodel: m-9\n--------\n")).as_deref(),
@@ -631,6 +703,9 @@ mod tests {
         let old = r#"{"totalNanoAiu":1,"modelMetrics":{"m-1":{"usage":{"outputTokens":2}},"m-2":{"usage":{"outputTokens":7}}}}"#;
         assert_eq!(copilot_usage(old, None).as_deref(), Some("m-2"));
         assert_eq!(copilot_usage(old, Some("m-1")).as_deref(), Some("m-1"));
+        // the asked model without output tokens did no work: the other model is the one
+        let idle = r#"{"modelMetrics":{"m-1":{"usage":{"outputTokens":0}},"m-2":{"usage":{"outputTokens":7}}}}"#;
+        assert_eq!(copilot_usage(idle, Some("m-1")).as_deref(), Some("m-2"));
         for bad in [
             "",
             "{",
@@ -653,7 +728,8 @@ mod tests {
             ("sonnet", "claude-sonnet-4-5"),
             ("opus", "claude-opus-4-6-20260101"),
             ("Sonnet", "claude-sonnet-4-5"),
-            ("gpt", "gpt-5"),
+            // a size word is one part too: the rule has no list of models
+            ("mini", "gpt-5-mini"),
         ] {
             assert!(same_model(e, r), "{e} {r}");
         }
@@ -668,6 +744,14 @@ mod tests {
             ("son", "claude-sonnet-4-5"),
             ("claude-sonnet", "claude-sonnet-4-5"),
             ("4", "claude-opus-4-6"),
+            // the first part is a vendor or a family, not a model
+            ("gpt", "gpt-5"),
+            ("claude", "claude-opus-4-6"),
+            // a word with a digit is a model name of its own
+            ("o3", "o3-mini"),
+            ("o1", "gpt-o1-pro"),
+            ("4o", "gpt-4o-mini"),
+            ("", "claude-opus-4-6"),
         ] {
             assert!(!same_model(e, r), "{e} {r}");
         }
@@ -719,6 +803,11 @@ mod tests {
             let link = d.path().join("link");
             std::os::unix::fs::symlink(&f, &link).unwrap();
             assert_eq!(read_runtime_file(&link), None, "a link is not followed");
+            // a pipe without a writer: the open does not wait, and a pipe is no file to read
+            let pipe = d.path().join("pipe");
+            let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+            assert!(made.unwrap().success());
+            assert_eq!(read_runtime_file(&pipe), None);
         }
     }
 

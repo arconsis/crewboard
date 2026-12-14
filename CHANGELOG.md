@@ -36,8 +36,8 @@ This file lists the changes of crewboard, one section for each release.
 - `wake` records the model that really ran for every wake, not only when Claude Code printed
   its replacement line. Each runtime is read where it names the model. Claude Code: the wake
   adds `--output-format json` to `claude -p` and reads the keys of `modelUsage` in the result;
-  the wake log still gets the text of the result, and an output that is no JSON result goes to
-  the log as it is. Codex: the `model:` line of the header that `codex exec` prints on standard
+  the result wins over the replacement line. The wake log still gets the text of the result,
+  and an output that is no JSON result goes to the log as it is. Codex: the `model:` line of the header that `codex exec` prints on standard
   error. Copilot CLI: the wake adds `--usage-output-file` with a file in a dir of that wake
   only and reads the models of the main agent; it adds the option only when `copilot --help`
   names it, so a CLI before 1.0.80 wakes as before. Hermes: still `not reported`, because
@@ -45,8 +45,8 @@ This file lists the changes of crewboard, one section for each release.
   default model of its runtime in `crewboard wake status`. A `--runtime-flags` list with an
   `--output-format` or a `--usage-output-file` of its own stays as it is. The dated form of a
   name (`<name>-<8 digits>`) and an alias (a `--model` value that is one part of the reported
-  name between `-`, for example `sonnet` for `claude-sonnet-4-5`) count as the same model: no
-  log line and no warning. A unit with no `--model` and no declared model gets none.
+  name between `-`, of letters only and not its first part, for example `sonnet` for
+  `claude-sonnet-4-5`) count as the same model: no log line and no warning. A unit with no `--model` and no declared model gets none.
 
 ## v0.28.0 (2026-12-14)
 

@@ -85,7 +85,8 @@ no session file.
 
 The model that ran: `codex exec` prints a header on standard error before the first request to
 a model, and its line `model: <model>` names the model of the run (seen in a real run of Codex
-0.172.0). crewboard reads that line after each wake.
+0.172.0). crewboard reads that line after each wake, and only from a header at the start of
+the output.
 `crewboard wake status` shows `model asked:` and `model ran: <model>`; a wake without the
 header shows `model ran: not reported by the runtime`
 ([The model that a wake ran](../agents.md#the-model-that-a-wake-ran)).

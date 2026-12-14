@@ -135,25 +135,40 @@ that names no model is `not reported`.
 
 | Runtime | What crewboard reads after a wake |
 |---|---|
-| Claude Code (`--runtime claude`) | The JSON result of the run. The wake adds `--output-format json` to `claude -p`, keeps the standard output of the run in a file and writes the text of the result (the key `result`) to the wake log, so the log reads as before. The keys of `modelUsage` are the models that the run used, and each has its name in `canonicalModel`: crewboard takes the asked model when it is one of them, else the model with the most output tokens. Seen in a real run of Claude Code 2.1.345. When the account may not use the model of `--model`, the first line of the output is `Model "<asked>" is restricted by your organization's settings. Using <model> instead.`, and that line counts first. An output that is no JSON result goes to the log as it is: not reported. |
-| Codex CLI (`--runtime codex`) | The header that `codex exec` prints on standard error before the first request to a model: the line `model: <model>` between the line `OpenAI Codex v<version>` and the second line `--------`. Lines before the header do not hide it. A wake without that header: not reported. Seen in a real run of Codex 0.172.0. |
-| Copilot CLI (`--runtime copilot`) | The usage file of the run. When the wake starts the command, it adds `--usage-output-file <file>` with a file in a new dir of that wake (in the temp dir, for the user only), and it reads the keys of `agentMetrics.main.modelMetrics`, else of `modelMetrics`, with the same choice as for Claude Code. Then it removes the dir. The wake adds the option only when `copilot --help` names it (Copilot CLI 1.0.80 or later; the help must answer in 10 s): an older CLI wakes without it. A wake without the option or without a usage file (a run that was stopped): not reported. Seen in a real run of Copilot CLI 1.0.117. |
+| Claude Code (`--runtime claude`) | The JSON result of the run. The wake adds `--output-format json` to `claude -p`, keeps the standard output of the run in a file and writes the text of the result (the key `result`) to the wake log, so the log reads as before. The keys of `modelUsage` are the models that the run used, and each has its name in `canonicalModel`: crewboard takes the asked model when it is one of them, else the model with the most output tokens. Seen in a real run of Claude Code 2.1.345. The JSON result wins. When the account may not use the model of `--model`, the first line of the output is `Model "<asked>" is restricted by your organization's settings. Using <model> instead.`; that line counts only for a wake without a JSON result, first from the standard output and then from the wake log, because the model of a wake can write to the log. An output that is no JSON result goes to the log as it is: not reported. |
+| Codex CLI (`--runtime codex`) | The header that `codex exec` prints on standard error before the first request to a model: the line `model: <model>` between the line `OpenAI Codex v<version>` and the second line `--------`. The header counts only at the start of the output: as the first line that is not empty, or after the line `Reading additional input from stdin...`. A header after other lines can be text of a model. A wake without that header at the start: not reported. Seen in a real run of Codex 0.172.0. |
+| Copilot CLI (`--runtime copilot`) | The usage file of the run. When the wake starts the command, it adds `--usage-output-file <file>` with a file in a new dir of that wake (`crewboard-usage-<pid>-<time>` in the temp dir, for the user only), and it reads the keys of `agentMetrics.main.modelMetrics`, else of `modelMetrics`, with the same choice as for Claude Code. Then it removes the dir. The wake adds the option only when `copilot --help` names it (Copilot CLI 1.0.80 or later; the help must answer in 10 s): an older CLI wakes without it. A wake without the option or without a usage file (a run that was stopped): not reported. Seen in a real run of Copilot CLI 1.0.117. |
 | Hermes (`--runtime hermes`) | Not reported. `hermes chat -q` has no output that names the model, and its usage file exists only in another mode (`hermes -z`), which changes what the run may do. |
 | Another runtime (`--wake-cmd`) | No record. crewboard does not know the runtime or its model option. |
 
 What is proven: each of the three shapes and the replacement line of Claude Code come from a
 real run of the named version, each with one model. A run with more than one model is not
-recorded. A shape that does not match gives `not reported`, never a failed wake.
+recorded. A shape that does not match gives `not reported`, never a failed wake. One
+exception: the Copilot CLI ends with exit 1 when it cannot write its usage file (a full disk),
+and that wake counts as failed.
+
+For Claude Code the standard output of the run reaches the wake log when the command ended,
+after the lines that the run wrote to standard error. A result without a text (a run that
+ended at a limit) puts the JSON into the log as it is. When the wake itself is killed (SIGKILL)
+or ends by a fault, the standard output of that run is lost. For the Copilot CLI such a kill
+leaves the empty dir `crewboard-usage-*` in the temp dir; remove it by hand.
+
+The usage file of the Copilot CLI is not in a dir that the file tools of the run may use (the
+work dir, the state dir, an `--add-dir`), and the dir does not exist before the wake. The
+allow list of a run is no boundary: a program that the model may run can write there as the
+same user. crewboard follows no link when it reads the file.
 
 `--runtime-flags` with an `--output-format` (claude) or a `--usage-output-file` (copilot) of
 its own keeps that option: the wake adds none, and for Claude Code the output goes to the log
 as the runtime prints it.
 
 A name with a date after it is the same model: `claude-haiku-4-5-20251001` for `--model
-claude-haiku-4-5`. An alias is the same model too: a `--model` value that is one part of the
-reported name between `-` (`sonnet` for `claude-sonnet-4-5`) gives no warning and no log
-line, and `wake status` shows both names. Every other name is another model (`sonnet` and
-`claude-opus-4-6`). A unit without `--model` whose agent declares no model expects none and
+claude-haiku-4-5`. An alias is the same model too: a `--model` value of letters only that is one
+part of the reported name between `-`, but not its first part (`sonnet` for
+`claude-sonnet-4-5`), gives no warning and no log line, and `wake status` shows both names.
+The rule has no list of models, so a size word matches too (`mini` for `gpt-5-mini`). Every
+other name is another model: `sonnet` and `claude-opus-4-6`, `o3` and `o3-mini`, `gpt` and
+`gpt-5`. A unit without `--model` whose agent declares no model expects none and
 gets no warning.
 
 Where you see it:

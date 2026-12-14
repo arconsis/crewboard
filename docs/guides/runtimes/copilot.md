@@ -52,9 +52,14 @@ copilot [--model <id>] --allow-tool=<rules> --deny-tool=<rules> --no-ask-user \
   then shows `model asked:` and `model ran: <model>`
   ([The model that a wake ran](../agents.md#the-model-that-a-wake-ran)). The output of the run
   does not change.
-  - The file is in a new dir of that wake, in the temp dir and for the user only. The model of
-    a wake cannot prepare a link there: the dir does not exist before the wake, it is outside
-    the work dir and every `--add-dir`, and the run has `--disallow-temp-dir`.
+  - The file is in a new dir of that wake (`crewboard-usage-<pid>-<time>`), in the temp dir and
+    for the user only. The dir does not exist before the wake, and it is not in a dir that the
+    file tools of the run may use (the work dir, an `--add-dir`; the run has
+    `--disallow-temp-dir`). The allow list is no boundary: a program that the model may run can
+    write there as the same user. crewboard follows no link when it reads the file. A real
+    run of Copilot CLI 1.0.117 with `--disallow-temp-dir` wrote the file to such a dir. When
+    the CLI cannot write the file, it ends with exit 1. A wake that is killed (SIGKILL) leaves
+    the dir; remove it by hand.
   - The wake first runs `copilot --help` (at most 10 s) and adds the option only when the help
     names it. A Copilot CLI before 1.0.80 refuses an option that it does not know, so such a
     CLI wakes without it, the log gets one line, and `wake status` shows `model ran: not
