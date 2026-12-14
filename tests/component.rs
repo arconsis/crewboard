@@ -38,6 +38,8 @@ mod fake_agent_signed;
 mod fake_assign_overlap;
 #[path = "component/fake_audit_fields.rs"]
 mod fake_audit_fields;
+#[path = "component/fake_audit_recent.rs"]
+mod fake_audit_recent;
 #[path = "component/fake_board.rs"]
 mod fake_board;
 #[path = "component/fake_board_config.rs"]

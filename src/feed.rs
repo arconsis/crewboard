@@ -186,6 +186,44 @@ fn feed_since_in(
     }
 }
 
+/// A part of the feed of one repo, and the issues of it that were read in full.
+#[derive(Debug, Clone)]
+pub struct FeedWithIssues {
+    /// The comments that changed since the time of the read ([`feed_since`]).
+    pub comments: Vec<Comment>,
+    /// The whole comment list of each picked issue, ascending by id.
+    pub issues: std::collections::BTreeMap<u64, Vec<Comment>>,
+}
+
+/// [`feed_since`], and then the whole comment list of each issue that has a comment in that
+/// part for which `whole` says yes ([`issue_comments`], one read or more for each such issue).
+/// For a reader from a time that needs the older comments of some issues (`retro --since`,
+/// `audit --since --recent-only`).
+pub fn feed_with_issues(
+    client: &Client,
+    repo: &str,
+    since_epoch: i64,
+    maintainers: &crate::base::Named,
+    whole: &dyn Fn(&Comment) -> bool,
+) -> CbResult<FeedWithIssues> {
+    let feed = feed_since_in(client, repo, since_epoch, None, maintainers)?;
+    let picked: std::collections::BTreeSet<u64> = feed
+        .comments
+        .iter()
+        .filter(|c| whole(c))
+        .map(|c| c.issue)
+        .collect();
+    let mut issues = std::collections::BTreeMap::new();
+    for issue in picked {
+        let (comments, _) = issue_comments_in(client, repo, issue, None, maintainers)?;
+        issues.insert(issue, comments);
+    }
+    Ok(FeedWithIssues {
+        comments: feed.comments,
+        issues,
+    })
+}
+
 /// [`feed_since`] for a reader that takes no word of the owner from the feed: the editors of
 /// edited owner comments are not read, so such a comment is not trusted
 /// ([`Comment::untrusted_owner_edit`]). `None`: the backend answered "unchanged" for `etag`, the

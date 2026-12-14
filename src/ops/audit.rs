@@ -1,19 +1,28 @@
 //! `audit` (owner, spec/cli#commands): reads every comment of the initiative's repos and lists what
 //! the signed comments show. See [`crate::audit`] for what counts.
+//!
+//! `audit --since <t> --recent-only` is the limited read (spec/security-details): it reads a
+//! part of the feed, and its output names every finding class that this part cannot judge in
+//! full. See [`Limited`].
 
 use super::{Backend, Ctx, Global, World, load_world, resolve_board_config};
 use crate::audit::{
-    BoardAgent, BoardTicket, BoardView, FindingKind, Report, audit, reported_events,
+    BoardAgent, BoardTicket, BoardView, FindingKind, Report, audit, audit_with_outside,
+    reported_events,
 };
 use crate::clock::{format_ts, now_epoch, parse_ts};
+use crate::comments::Comment;
 use crate::error::{CbError, CbResult};
 use crate::feed;
 use crate::late::liveness::LATE_INTERVALS;
+use crate::protocol::replay::COPY_LOOKBACK_SECS;
+use crate::registry::CREW_PREFIX;
 use crate::rules::fields::Field;
 use crate::services::ticket_index::{discover_tickets, read_ticket_rows};
 use crate::ticket::{out_of_window_messages, verified_messages};
+use serde::Serialize;
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `--since` is an ISO time (`2026-10-16T08:00:00Z`) or a duration back from now (`90m`, `2h`,
 /// `7d`). The one reader of `--since`, for `audit` and `retro`. The day unit exists only here:
@@ -40,16 +49,147 @@ pub fn parse_since(s: &str, now: i64) -> CbResult<i64> {
         })
 }
 
-pub fn run(g: &Global, json_out: bool, since: Option<&str>) -> CbResult<String> {
+/// What a limited read (`audit --since <t> --recent-only`) read, and what it could not judge.
+///
+/// The read: the comments of each repo that changed since `t - COPY_LOOKBACK_SECS`, the whole
+/// comment list of each issue that has a crew message in that part or that is a board ticket
+/// with a comment in that part, and the comments of the registry issue (the command has them
+/// already). What this judges, for the comments created since `t`:
+///
+/// - the checks of one comment (signature, window, sender, account, edit, header) need the
+///   comment and the registry only;
+/// - the copy rule: a copy is created at most `COPY_LOOKBACK_SECS` after its original, so the
+///   original is in the read;
+/// - wrong writer: a message with a crew header makes its issue one that is read in full, so
+///   the assignment of the ticket is there, whatever its age. The signature binds the issue,
+///   so every original of a copy on that issue is there too.
+///
+/// What it does not judge in full, and says so in the output:
+///
+/// - field mismatch of a board ticket without a comment in the part (not compared);
+/// - a headerless owner-account comment outside the session windows that the read shows: a
+///   window starts at the first signed message of the agent, which can be older than the read.
+///   A comment inside a window of the read is a finding as in the full audit (a window of the
+///   read is never longer than the real one);
+/// - the session windows and every count are of the read part only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Limited {
+    /// Always false: the mark of a limited read for a reader of the JSON.
+    pub full_audit: bool,
+    /// The feed was read from this time: `--since` less the look-back for copies.
+    pub read_from: String,
+    /// Issues whose whole comment list was read.
+    pub issues_read_in_full: usize,
+    pub board_tickets: usize,
+    /// Board tickets whose fields were compared with the log: those read in full.
+    pub board_tickets_compared: usize,
+    /// Headerless owner-account comments since `--since` outside the session windows of the
+    /// read: not judged.
+    pub headerless_owner_not_judged: usize,
+    /// Every finding class and number that the read does not give in full, in words.
+    pub not_judged: Vec<NotJudged>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NotJudged {
+    pub class: &'static str,
+    pub what: String,
+}
+
+impl Limited {
+    fn new(
+        read_from: i64,
+        issues_read_in_full: usize,
+        board_tickets: usize,
+        board_tickets_compared: usize,
+        headerless_owner_not_judged: usize,
+    ) -> Limited {
+        let not_compared = board_tickets - board_tickets_compared;
+        Limited {
+            full_audit: false,
+            read_from: format_ts(read_from),
+            issues_read_in_full,
+            board_tickets,
+            board_tickets_compared,
+            headerless_owner_not_judged,
+            not_judged: vec![
+                NotJudged {
+                    class: FindingKind::FieldMismatch.word(),
+                    what: format!(
+                        "{not_compared} of {board_tickets} board ticket(s) NOT compared with the signed log (Status, Agent): they have no comment in the read part. The agent fields (Role, Key, State) are all compared"
+                    ),
+                },
+                NotJudged {
+                    class: FindingKind::HeaderlessOwner.word(),
+                    what: format!(
+                        "{headerless_owner_not_judged} headerless owner-account comment(s) since --since NOT judged: they are outside the session windows of the read part, and a session can have started before that part. A listed finding can name fewer agents than the full audit"
+                    ),
+                },
+                NotJudged {
+                    class: "session windows and counts",
+                    what: "the session windows, the comments scanned and the foreign comments are of the read part only".to_string(),
+                },
+            ],
+        }
+    }
+}
+
+/// An issue as (repo key, number): one spelling for every case of the repo name.
+type IssueKey = (String, u64);
+
+/// The comments of a limited read from `from` (see [`Limited`]), each one time, and the issues
+/// that were read in full as (repo key, issue).
+fn read_recent(
+    ctx: &Ctx,
+    world: &World,
+    board: &BoardView,
+    from: i64,
+) -> CbResult<(Vec<Comment>, BTreeSet<IssueKey>)> {
+    let maintainers = ctx.cfg.maintainers().named_set();
+    let tickets: BTreeSet<IssueKey> = board.tickets.iter().filter_map(ticket_of).collect();
+    let mut by_id: BTreeMap<u64, Comment> = BTreeMap::new();
+    let mut in_full = BTreeSet::new();
+    for repo in &ctx.cfg.repos {
+        let key = crate::base::repo_key(repo);
+        let whole = |c: &Comment| {
+            !ctx.cfg.is_registry(repo, c.issue)
+                && (c.body.starts_with(CREW_PREFIX) || tickets.contains(&(key.clone(), c.issue)))
+        };
+        let feed = feed::feed_with_issues(ctx.client(), repo, from, &maintainers, &whole)?;
+        by_id.extend(feed.comments.into_iter().map(|c| (c.id, c)));
+        for (issue, list) in feed.issues {
+            // the list of the issue as it is now takes the place of the comments of the feed
+            by_id.extend(list.into_iter().map(|c| (c.id, c)));
+            in_full.insert((key.clone(), issue));
+        }
+    }
+    for c in &world.registry_comments {
+        by_id.entry(c.id).or_insert_with(|| c.clone());
+    }
+    Ok((by_id.into_values().collect(), in_full))
+}
+
+/// The (repo key, issue) of a board ticket.
+fn ticket_of(t: &BoardTicket) -> Option<IssueKey> {
+    let (repo, n) = t.key.rsplit_once('#')?;
+    Some((crate::base::repo_key(repo), n.parse().ok()?))
+}
+
+pub fn run(g: &Global, json_out: bool, since: Option<&str>, recent_only: bool) -> CbResult<String> {
     let cfg = resolve_board_config(g)?;
     let backend = Backend::owner()?;
     let now = now_epoch();
     let since = since.map(|s| parse_since(s, now)).transpose()?;
+    if recent_only && since.is_none() {
+        return Err(CbError::usage(
+            "--recent-only needs --since: it reads the feed from that time only",
+        ));
+    }
     let ctx = Ctx::load(backend, cfg, g.dir()?)?;
     let world = load_world(&ctx, &[], &mut crate::state::StateCache::default())?;
     super::require_maintainer(&ctx, "may run the audit")?;
     let mut comments = Vec::new();
-    for repo in &ctx.cfg.repos {
+    for repo in ctx.cfg.repos.iter().filter(|_| !recent_only) {
         // the deep check: always the whole feed from GitHub, never the local copy of `status`
         comments.extend(
             feed::whole_feed(
@@ -76,11 +216,45 @@ pub fn run(g: &Global, json_out: bool, since: Option<&str>) -> CbResult<String> 
             heartbeats.insert(e.name.clone(), hb);
         }
     }
-    let board = board_view(&ctx, &world)?;
+    let mut board = board_view(&ctx, &world)?;
+    // the limited read: a part of the feed, and only the tickets that were read in full are
+    // compared with the board
+    let mut limited_read = None;
+    if let (true, Some(t)) = (recent_only, since) {
+        let from = t - COPY_LOOKBACK_SECS;
+        let (read, in_full) = read_recent(&ctx, &world, &board, from)?;
+        comments = read;
+        let all = board.tickets.len();
+        board
+            .tickets
+            .retain(|b| ticket_of(b).is_some_and(|k| in_full.contains(&k)));
+        limited_read = Some((from, in_full.len(), all, board.tickets.len()));
+    }
     let reg_msgs = verified_messages(&world.registry_comments, &ctx.cfg, &world.trust);
     let late = out_of_window_messages(&world.registry_comments, &ctx.cfg, &world.trust);
     let reported = reported_events(&reg_msgs, &late);
     let grace = LATE_INTERVALS * ctx.hb_interval;
+    if let (Some((from, in_full, tickets, compared)), Some(t)) = (limited_read, since) {
+        let (mut report, outside) = audit_with_outside(
+            &ctx.cfg,
+            &world.reg,
+            &comments,
+            &heartbeats,
+            grace,
+            &reported,
+            &board,
+        );
+        report.findings.retain(|f| f.created_epoch >= t);
+        let not_judged = outside.iter().filter(|at| **at >= t).count();
+        let limited = Limited::new(from, in_full, tickets, compared, not_judged);
+        return Ok(if json_out {
+            json!({"initiative": ctx.cfg.initiative, "since": format_ts(t), "limited": limited, "report": report})
+                .to_string()
+                + "\n"
+        } else {
+            render_limited(&ctx.cfg.initiative, &report, t, grace, &limited)
+        });
+    }
     let mut report = audit(
         &ctx.cfg,
         &world.reg,
@@ -133,6 +307,19 @@ fn board_view(ctx: &Ctx, world: &World) -> CbResult<BoardView> {
     Ok(BoardView { tickets, agents })
 }
 
+/// The session windows in one line, or `none`.
+fn windows_text(r: &Report) -> String {
+    if r.windows.is_empty() {
+        "none".to_string()
+    } else {
+        r.windows
+            .iter()
+            .map(|w| format!("{} {}..{}", w.agent, format_ts(w.from), format_ts(w.to)))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+}
+
 pub fn render(initiative: &str, r: &Report, since: Option<i64>, grace: i64) -> String {
     let mut s = format!(
         "audit of initiative {initiative}: {} comment(s) scanned{}\nSource: signed comments (GitHub keeps no history of field values, docs/design/spec/cli.md#commands), and the board fields for field-mismatch.\nSession windows (first to last signed message of an agent, plus {grace} s): {}\n",
@@ -141,16 +328,50 @@ pub fn render(initiative: &str, r: &Report, since: Option<i64>, grace: i64) -> S
             ", findings since {}",
             format_ts(t)
         )),
-        if r.windows.is_empty() {
-            "none".to_string()
-        } else {
-            r.windows
-                .iter()
-                .map(|w| format!("{} {}..{}", w.agent, format_ts(w.from), format_ts(w.to)))
-                .collect::<Vec<_>>()
-                .join("; ")
-        }
+        windows_text(r)
     );
+    s.push_str(&sections(r));
+    s.push_str(&format!(
+        "\nheaderless owner-account comments outside every agent session: {} (not listed)\nforeign comments without a crew header: {}\nfindings: {}\n",
+        r.owner_comments_outside_sessions,
+        r.foreign_comments,
+        r.findings.len()
+    ));
+    s
+}
+
+/// The text of a limited read (`--since <t> --recent-only`). The first and the last line say
+/// that it is no full audit, and the lines after the first name what was not judged.
+pub fn render_limited(initiative: &str, r: &Report, since: i64, grace: i64, l: &Limited) -> String {
+    let mut s = format!(
+        "LIMITED audit of initiative {initiative} (--recent-only: NOT a full audit): {} comment(s) read, findings since {}\nRead: the comments that changed since {} ({} min before --since, for the copy rule), the whole comment list of {} issue(s) with a crew message or a board ticket comment in that part, and the registry issue.\nNot judged in full (`crewboard audit` without --recent-only judges all of it):\n",
+        r.scanned,
+        format_ts(since),
+        l.read_from,
+        COPY_LOOKBACK_SECS / 60,
+        l.issues_read_in_full,
+    );
+    for n in &l.not_judged {
+        s.push_str(&format!("  [{}] {}\n", n.class, n.what));
+    }
+    s.push_str(&format!(
+        "Source: signed comments (GitHub keeps no history of field values, docs/design/spec/cli.md#commands), and the board fields for field-mismatch.\nSession windows of the read part (first to last signed message of an agent in it, plus {grace} s; a session can have started earlier): {}\n",
+        windows_text(r)
+    ));
+    s.push_str(&sections(r));
+    s.push_str(&format!(
+        "\nheaderless owner-account comments since {} outside the session windows of the read part: {} (NOT judged, not listed)\nforeign comments without a crew header in the read part: {}\nfindings in the read part: {} (limited read, NOT a full audit: see the lines \"Not judged in full\" above)\n",
+        format_ts(since),
+        l.headerless_owner_not_judged,
+        r.foreign_comments,
+        r.findings.len()
+    ));
+    s
+}
+
+/// One section for each finding kind, with its count and its findings.
+fn sections(r: &Report) -> String {
+    let mut s = String::new();
     let sections = [
         (
             FindingKind::HeaderlessOwner,
@@ -206,12 +427,6 @@ pub fn render(initiative: &str, r: &Report, since: Option<i64>, grace: i64) -> S
             ));
         }
     }
-    s.push_str(&format!(
-        "\nheaderless owner-account comments outside every agent session: {} (not listed)\nforeign comments without a crew header: {}\nfindings: {}\n",
-        r.owner_comments_outside_sessions,
-        r.foreign_comments,
-        r.findings.len()
-    ));
     s
 }
 
@@ -286,5 +501,108 @@ mod tests {
             "{t}"
         );
         assert!(t.contains("findings: 1"));
+    }
+
+    fn one_finding() -> Report {
+        Report {
+            scanned: 3,
+            windows: vec![crate::audit::Window {
+                agent: "a@h".into(),
+                from: 0,
+                to: 60,
+            }],
+            findings: vec![crate::audit::Finding {
+                kind: FindingKind::BadSignature,
+                comment_id: 9,
+                repo: "a/b".into(),
+                issue: 2,
+                url: "https://github.com/a/b/issues/2#issuecomment-9".into(),
+                author: "o".into(),
+                created: "2026-10-16T08:00:00Z".into(),
+                created_epoch: 0,
+                detail: "claims from=x".into(),
+                reported_to_owner: Some(true),
+            }],
+            owner_comments_outside_sessions: 1,
+            foreign_comments: 2,
+        }
+    }
+
+    /// The text of the full audit, with and without `--since`, byte for byte as release 0.28.0
+    /// printed it (this test passed on that code before the limited read was added).
+    #[test]
+    fn the_text_of_the_full_audit_is_the_one_of_0_28_0() {
+        let head = "Source: signed comments (GitHub keeps no history of field values, docs/design/spec/cli.md#commands), and the board fields for field-mismatch.\nSession windows (first to last signed message of an agent, plus 60 s): a@h 1970-01-01T00:00:00Z..1970-01-01T00:01:00Z\n";
+        let rest = "\nheaderless comments by the owner's account while an agent session ran (in one-account mode an agent with the owner's token may have posted them; confirm each): 0\n\nbad signatures: 1\n  [bad-signature] a/b#2 comment 9 by o at 2026-10-16T08:00:00Z\n    https://github.com/a/b/issues/2#issuecomment-9\n    claims from=x\n    reported to the owner: yes (a signed kind=info exists)\n\nedited messages: 0\n\nmessages of unknown senders: 0\n\ncrew headers by a foreign author: 0\n\nmalformed crew headers: 0\n\ntransitions by the wrong writer (derived from signed messages): 0\n\nboard fields that the log does not support (the log is the truth, the board is a view): 0\n\nheaderless owner-account comments outside every agent session: 1 (not listed)\nforeign comments without a crew header: 2\nfindings: 1\n";
+        assert_eq!(
+            render("t", &one_finding(), Some(3600), 60),
+            format!(
+                "audit of initiative t: 3 comment(s) scanned, findings since 1970-01-01T01:00:00Z\n{head}{rest}"
+            )
+        );
+        assert_eq!(
+            render("t", &one_finding(), None, 60),
+            format!("audit of initiative t: 3 comment(s) scanned\n{head}{rest}")
+        );
+    }
+
+    #[test]
+    fn the_text_of_a_limited_read_says_so_first_and_last_and_names_what_it_left_out() {
+        let l = Limited::new(2400, 4, 5, 2, 7);
+        let t = render_limited("t", &one_finding(), 3600, 60, &l);
+        let lines: Vec<&str> = t.lines().collect();
+        assert!(
+            lines[0].starts_with("LIMITED audit of initiative t (--recent-only: NOT a full audit): 3 comment(s) read, findings since 1970-01-01T01:00:00Z"),
+            "{t}"
+        );
+        assert!(
+            lines[1].contains("changed since 1970-01-01T00:40:00Z (20 min before --since")
+                && lines[1].contains("4 issue(s)"),
+            "{t}"
+        );
+        // each class that is not judged in full, with its number
+        assert!(
+            t.contains("  [field-mismatch] 3 of 5 board ticket(s) NOT compared"),
+            "{t}"
+        );
+        assert!(
+            t.contains("  [headerless-owner-comment] 7 headerless owner-account comment(s) since --since NOT judged"),
+            "{t}"
+        );
+        assert!(t.contains("  [session windows and counts] "), "{t}");
+        // no line of the full audit that a reader can take for a judgement of everything
+        assert!(!t.contains("outside every agent session"), "{t}");
+        assert!(!t.lines().any(|l| l.starts_with("findings: ")), "{t}");
+        assert_eq!(
+            *lines.last().unwrap(),
+            "findings in the read part: 1 (limited read, NOT a full audit: see the lines \"Not judged in full\" above)"
+        );
+        assert!(t.contains(": 7 (NOT judged, not listed)"), "{t}");
+        // the findings are listed as in the full audit
+        assert!(
+            t.contains("bad signatures: 1") && t.contains("comment 9 by o"),
+            "{t}"
+        );
+        // the JSON names the same, and says that this is no full audit
+        let v = serde_json::to_value(&l).unwrap();
+        assert_eq!(v["full_audit"], false);
+        assert_eq!(v["read_from"], "1970-01-01T00:40:00Z");
+        assert_eq!(v["board_tickets"], 5);
+        assert_eq!(v["board_tickets_compared"], 2);
+        assert_eq!(v["headerless_owner_not_judged"], 7);
+        let classes: Vec<&str> = v["not_judged"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["class"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            classes,
+            [
+                "field-mismatch",
+                "headerless-owner-comment",
+                "session windows and counts"
+            ]
+        );
     }
 }

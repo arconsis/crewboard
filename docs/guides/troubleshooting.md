@@ -104,8 +104,8 @@ reading the comment feed of <owner>/<repo>: 5000 comments so far
 
 **Cause.** This call reads every comment of the repo: one request for each 100 comments. That
 is the first `status` in this config dir, the first one 24 hours after the last full read,
-each `status --full`, each `status --check` and each `audit`. Every other `status` reads only
-the changes and says so in its `feed:` line
+each `status --full`, each `status --check` and each `audit` without `--recent-only`. Every
+other `status` reads only the changes and says so in its `feed:` line
 ([The local copy of the feed](../design/spec/events.md#the-local-copy-of-the-feed)).
 
 **What to do.** Nothing: the next `status` is fast. For a job that runs `status --check` often
