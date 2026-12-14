@@ -452,14 +452,19 @@ direct change of a field is not visible to it. See [audit.rs](../../../src/audit
 The text has one section for each kind of finding. A section has a heading with the count,
 and one entry for each finding: the kind in brackets, the ticket, the comment id, the author
 and the time, then the URL and the detail. The last line `findings: N` counts the entries of
-all sections. Eight kinds have a section with a title, which is printed also with the count 0:
+all sections. Each of the nine kinds has a section with a title in words, in this order:
 `headerless-owner-comment`, `bad-signature`, `edited-message`, `unknown-sender`,
-`foreign-author`, `malformed-message`, `wrong-writer` and `field-mismatch`. Each other kind
-has a section with the kind as its heading (`replayed-message: N`), after the titled
-sections and only when it has a finding. Thus no finding is counted and not listed. The
-limited read (below) has the same sections. Up to 0.28.0 the text had no section for
-`replayed-message`: it counted these findings in the last line and listed them only in the
-JSON.
+`foreign-author`, `malformed-message`, `replayed-message`, `wrong-writer` and
+`field-mismatch`. A section is printed also with the count 0. The section of
+`replayed-message` has the heading
+`replayed messages (a signed time outside the time window, or a copy of a signed message)`: the
+signed `ts` of a message or of a join request is outside the window around the creation time
+of the comment, or the issue already shows the sender and the signature
+([Signature](messages.md#signature)). A kind without a title (none now; a guard for a kind
+that a later release adds) gets a section with the kind as its heading, after the others and
+only when it has a finding. Thus no finding is counted and not listed. The limited read
+(below) has the same sections. Up to 0.28.0 the text had no section for `replayed-message`:
+it counted these findings in the last line and listed them only in the JSON.
 
 `audit --since <time>` reads every comment too, and then lists only the findings of comments
 created since that time. A `field-mismatch` is the state now, so `--since` never hides it.

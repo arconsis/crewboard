@@ -392,7 +392,7 @@ pub fn render_limited(initiative: &str, r: &Report, since: i64, grace: i64, l: &
 
 /// The finding kinds that have a section with a title of their own, in the order of the text.
 /// Such a section is always printed, also with the count 0.
-const TITLED: [(FindingKind, &str); 8] = [
+const TITLED: [(FindingKind, &str); 9] = [
     (
         FindingKind::HeaderlessOwner,
         "headerless comments by the owner's account while an agent session ran (in one-account mode an agent with the owner's token may have posted them; confirm each)",
@@ -405,6 +405,13 @@ const TITLED: [(FindingKind, &str); 8] = [
         "crew headers by a foreign author",
     ),
     (FindingKind::Malformed, "malformed crew headers"),
+    // the three causes: the signed `ts` of a message or of a join request is outside the window
+    // around the creation time of the comment, or the issue already shows the sender and the
+    // signature (spec/messages#signature)
+    (
+        FindingKind::Replayed,
+        "replayed messages (a signed time outside the time window, or a copy of a signed message)",
+    ),
     (
         FindingKind::WrongWriter,
         "transitions by the wrong writer (derived from signed messages)",
@@ -417,13 +424,18 @@ const TITLED: [(FindingKind, &str); 8] = [
 
 /// One section for each finding kind, with its count and its findings, so that the sections
 /// list every finding that the last line counts. A kind of [`TITLED`] has its title and is
-/// always printed. Each other kind (`replayed-message`, and a kind that a later release adds)
-/// gets a section with its word ([`FindingKind::word`]) as the title, after the titled ones, in
-/// the order of the first finding; it is printed only when it has a finding. `limited`: the
-/// two headings that a part of the feed does not judge in full say so.
+/// always printed: today that is every kind. A kind that is not there (one that a later release
+/// adds and forgets here) gets a section with its word ([`FindingKind::word`]) as the title,
+/// after the titled ones, in the order of the first finding; it is printed only when it has a
+/// finding. `limited`: the two headings that a part of the feed does not judge in full say so.
 fn sections(r: &Report, limited: Option<&Limited>) -> String {
+    sections_of(r, limited, &TITLED)
+}
+
+/// [`sections`] with the titled kinds as a parameter, for the test of the rule for the others.
+fn sections_of(r: &Report, limited: Option<&Limited>, titled: &[(FindingKind, &str)]) -> String {
     let mut s = String::new();
-    let mut all: Vec<(FindingKind, &str)> = TITLED.to_vec();
+    let mut all: Vec<(FindingKind, &str)> = titled.to_vec();
     for f in &r.findings {
         if !all.iter().any(|(k, _)| *k == f.kind) {
             all.push((f.kind, f.kind.word()));
@@ -573,14 +585,13 @@ mod tests {
         }
     }
 
-    /// The text of the full audit, with and without `--since`, byte for byte as release 0.28.0
-    /// printed it (this test passed on that code before the limited read was added), when no
-    /// finding is of a kind without a titled section. With such a finding (a replayed message),
-    /// the only difference is the section of that kind and the count in the last line.
+    /// The text of the full audit, with and without `--since`, byte for byte. It is the text
+    /// that release 0.28.0 printed, plus the section of the replayed messages after the
+    /// malformed crew headers: 0.28.0 counted these findings and did not list them.
     #[test]
-    fn the_text_of_the_full_audit_is_the_one_of_0_28_0_plus_a_section_for_a_replayed_message() {
+    fn the_text_of_the_full_audit_is_the_one_of_0_28_0_plus_the_section_of_replayed_messages() {
         let head = "Source: signed comments (GitHub keeps no history of field values, docs/design/spec/cli.md#commands), and the board fields for field-mismatch.\nSession windows (first to last signed message of an agent, plus 60 s): a@h 1970-01-01T00:00:00Z..1970-01-01T00:01:00Z\n";
-        let rest = "\nheaderless comments by the owner's account while an agent session ran (in one-account mode an agent with the owner's token may have posted them; confirm each): 0\n\nbad signatures: 1\n  [bad-signature] a/b#2 comment 9 by o at 2026-10-16T08:00:00Z\n    https://github.com/a/b/issues/2#issuecomment-9\n    claims from=x\n    reported to the owner: yes (a signed kind=info exists)\n\nedited messages: 0\n\nmessages of unknown senders: 0\n\ncrew headers by a foreign author: 0\n\nmalformed crew headers: 0\n\ntransitions by the wrong writer (derived from signed messages): 0\n\nboard fields that the log does not support (the log is the truth, the board is a view): 0\n\nheaderless owner-account comments outside every agent session: 1 (not listed)\nforeign comments without a crew header: 2\nfindings: 1\n";
+        let rest = "\nheaderless comments by the owner's account while an agent session ran (in one-account mode an agent with the owner's token may have posted them; confirm each): 0\n\nbad signatures: 1\n  [bad-signature] a/b#2 comment 9 by o at 2026-10-16T08:00:00Z\n    https://github.com/a/b/issues/2#issuecomment-9\n    claims from=x\n    reported to the owner: yes (a signed kind=info exists)\n\nedited messages: 0\n\nmessages of unknown senders: 0\n\ncrew headers by a foreign author: 0\n\nmalformed crew headers: 0\n\nreplayed messages (a signed time outside the time window, or a copy of a signed message): 0\n\ntransitions by the wrong writer (derived from signed messages): 0\n\nboard fields that the log does not support (the log is the truth, the board is a view): 0\n\nheaderless owner-account comments outside every agent session: 1 (not listed)\nforeign comments without a crew header: 2\nfindings: 1\n";
         assert_eq!(
             render("t", &one_finding(), Some(3600), 60),
             format!(
@@ -591,19 +602,18 @@ mod tests {
             render("t", &one_finding(), None, 60),
             format!("audit of initiative t: 3 comment(s) scanned\n{head}{rest}")
         );
-        // the same report with one replayed message: 0.28.0 counted it and did not list it
+        // the same report with one replayed message: its entry, and the two counts
         let mut r = one_finding();
         r.findings.push(finding(FindingKind::Replayed, 12));
-        let (before, after) = rest
-            .split_once("\nheaderless owner-account comments outside")
-            .unwrap();
-        let section = "\nreplayed-message: 1\n  [replayed-message] a/b#2 comment 12 by o at 2026-10-16T08:00:00Z\n    https://github.com/a/b/issues/2#issuecomment-12\n    detail of 12\n    reported to the owner: NO signed kind=info exists yet\n";
-        let after = after.replace("findings: 1\n", "findings: 2\n");
+        let empty = "\nreplayed messages (a signed time outside the time window, or a copy of a signed message): 0\n";
+        let section = "\nreplayed messages (a signed time outside the time window, or a copy of a signed message): 1\n  [replayed-message] a/b#2 comment 12 by o at 2026-10-16T08:00:00Z\n    https://github.com/a/b/issues/2#issuecomment-12\n    detail of 12\n    reported to the owner: NO signed kind=info exists yet\n";
+        assert_eq!(rest.matches(empty).count(), 1);
+        let rest = rest
+            .replace(empty, section)
+            .replace("findings: 1\n", "findings: 2\n");
         assert_eq!(
             render("t", &r, None, 60),
-            format!(
-                "audit of initiative t: 3 comment(s) scanned\n{head}{before}{section}\nheaderless owner-account comments outside{after}"
-            )
+            format!("audit of initiative t: 3 comment(s) scanned\n{head}{rest}")
         );
     }
 
@@ -722,21 +732,73 @@ mod tests {
                 assert_eq!(text.matches(&first).count(), 1, "{}: {text}", kind.word());
             }
         }
-        assert!(full.contains("\n\nreplayed-message: 2\n"), "{full}");
-        assert!(limited.contains("\n\nreplayed-message: 2\n"), "{limited}");
+        let heading = "\n\nmalformed crew headers: 2\n";
+        let replayed = "\n\nreplayed messages (a signed time outside the time window, or a copy of a signed message): 2\n  [replayed-message] ";
+        for text in [&full, &limited] {
+            assert!(text.contains(replayed), "{text}");
+            assert!(text.find(heading) < text.find(replayed), "{text}");
+            assert!(!text.contains("\nreplayed-message: "), "{text}");
+        }
     }
 
+    /// Every kind has a titled section, so each section is printed also with the count 0, in
+    /// the full audit and in the limited read.
     #[test]
-    fn a_kind_without_a_titled_section_has_no_section_when_it_has_no_finding() {
+    fn every_kind_has_a_titled_section_that_is_printed_also_without_a_finding() {
+        for kind in all_kinds() {
+            assert_eq!(
+                TITLED.iter().filter(|(k, _)| *k == kind).count(),
+                1,
+                "{}",
+                kind.word()
+            );
+        }
+        let none = Report {
+            findings: vec![],
+            ..one_finding()
+        };
         let l = Limited::new(2400, 4, 5, 2, 7);
         for text in [
-            render("t", &one_finding(), None, 60),
-            render_limited("t", &one_finding(), 3600, 60, &l),
+            render("t", &none, None, 60),
+            render_limited("t", &none, 3600, 60, &l),
         ] {
-            assert!(!text.contains("replayed"), "{text}");
             let body = text.split_once("\nSession windows").unwrap().1;
-            assert_eq!(listed(body), (1, 1), "{text}");
+            assert_eq!(listed(body), (0, 0), "{text}");
+            // a section heading comes after an empty line; the last line `findings: 0` does not
+            let lines: Vec<&str> = body.lines().collect();
+            let headings = (1..lines.len())
+                .filter(|i| lines[i - 1].is_empty() && lines[*i].ends_with(": 0"))
+                .count();
+            assert_eq!(headings, TITLED.len(), "{text}");
+            assert!(
+                text.contains("\n\nreplayed messages (a signed time outside the time window, or a copy of a signed message): 0\n"),
+                "{text}"
+            );
         }
+    }
+
+    /// The rule for a kind that has no titled section (none today, so the test takes one out):
+    /// a section with the word of the kind as the heading, after the titled ones, and only
+    /// when the kind has a finding. No finding is counted and not listed.
+    #[test]
+    fn a_kind_without_a_titled_section_is_listed_under_its_word_when_it_has_a_finding() {
+        let titled: Vec<_> = TITLED
+            .iter()
+            .copied()
+            .filter(|(k, _)| *k != FindingKind::Replayed)
+            .collect();
+        assert_eq!(titled.len(), TITLED.len() - 1);
+        let without = sections_of(&one_finding(), None, &titled);
+        assert!(!without.contains("replayed"), "{without}");
+        assert_eq!(listed(&without), (1, 1), "{without}");
+        let mut r = one_finding();
+        r.findings.push(finding(FindingKind::Replayed, 12));
+        let with = sections_of(&r, None, &titled);
+        assert_eq!(listed(&with), (2, 2), "{with}");
+        assert!(
+            with.ends_with("(the log is the truth, the board is a view): 0\n\nreplayed-message: 1\n  [replayed-message] a/b#2 comment 12 by o at 2026-10-16T08:00:00Z\n    https://github.com/a/b/issues/2#issuecomment-12\n    detail of 12\n    reported to the owner: NO signed kind=info exists yet\n"),
+            "{with}"
+        );
     }
 
     #[test]
