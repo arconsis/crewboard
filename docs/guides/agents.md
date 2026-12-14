@@ -127,23 +127,39 @@ The options of `wake install` and the scheduler notes per runtime:
 ### The model that a wake ran
 
 `--model` is the model that you ask for. A runtime can run another model, for example when the
-account may not use the asked one. After each wake command of a unit with `--runtime`, crewboard
-reads the start of the output of that wake and writes what the runtime reported to the file
-`model-ran` in the state dir of the agent. crewboard reads only a line that a recorded run of
-the runtime proves. It never guesses a format.
+account may not use the asked one, and a unit without `--model` runs the default model of the
+runtime. After each wake command of a unit with `--runtime`, crewboard reads what the runtime
+reported about the model of that wake and writes it to the file `model-ran` in the state dir
+of the agent. Each runtime is read where it names the model. crewboard never guesses: a wake
+that names no model is `not reported`.
 
-| Runtime | What crewboard reads from the output of a wake |
+| Runtime | What crewboard reads after a wake |
 |---|---|
-| Claude Code (`--runtime claude`) | The first line of the output, when it is `Model "<asked>" is restricted by your organization's settings. Using <model> instead.` Claude Code prints it when the account may not use the model of `--model`. A wake without that line names no model: not reported. |
-| Codex CLI (`--runtime codex`) | Not reported. crewboard knows no output line of `codex exec` that names the model: no recorded run has one. |
-| Copilot CLI (`--runtime copilot`) | Not reported. crewboard knows no output line of `copilot -p` that names the model: no recorded run has one. |
-| Hermes (`--runtime hermes`) | Not reported. crewboard knows no output line of `hermes chat` that names the model: no recorded run has one. |
+| Claude Code (`--runtime claude`) | The JSON result of the run. The wake adds `--output-format json` to `claude -p`, keeps the standard output of the run in a file and writes the text of the result (the key `result`) to the wake log, so the log reads as before. The keys of `modelUsage` are the models that the run used: crewboard takes the asked model when it is one of them, else the model with the most output tokens. When the account may not use the model of `--model`, the first line of the output is `Model "<asked>" is restricted by your organization's settings. Using <model> instead.`, and that line counts first. An output that is no JSON result goes to the log as it is: not reported. |
+| Codex CLI (`--runtime codex`) | The header that `codex exec` prints before the first request to a model: the line `model: <model>` between the line `OpenAI Codex v<version>` and the second line `--------`. A wake without that header: not reported. |
+| Copilot CLI (`--runtime copilot`) | The usage file of the run. The wake adds `--usage-output-file <state dir>/runtime-usage.json` (Copilot CLI 1.0.81 or later) and reads the keys of `agentMetrics.main.modelMetrics`, else of `modelMetrics`, with the same choice as for Claude Code. The wake removes the file. A wake that writes no usage file (a run that was stopped): not reported. |
+| Hermes (`--runtime hermes`) | Not reported. `hermes chat -q` has no output that names the model, and its usage file exists only in another mode (`hermes -z`), which changes what the run may do. |
 | Another runtime (`--wake-cmd`) | No record. crewboard does not know the runtime or its model option. |
+
+What is proven: the replacement line of Claude Code comes from a recorded run. The other
+shapes come from the help text and the documentation of each runtime (Claude Code 2.1.345,
+Codex 0.172.0, Copilot CLI 1.0.117), not from a recorded run. A shape that does not match gives
+`not reported`, never a failed wake.
+
+`--runtime-flags` with an `--output-format` (claude) or a `--usage-output-file` (copilot) of
+its own keeps that option: the wake adds none, and for Claude Code the output goes to the log
+as the runtime prints it.
+
+A name with a date after it is the same model: `claude-haiku-4-5-20251001` for `--model
+claude-haiku-4-5`. Every other name is another model, also for an alias such as `sonnet`:
+declare the model that ran (the `join` command of the `doctor --setup` warning), and the
+warning comes back only when the alias points to a new model. A unit without `--model` whose
+agent declares no model expects none and gets no warning.
 
 Where you see it:
 
 - `crewboard wake status --agent-dir <agent-dir>` prints `model asked: <model>` and `model ran:
-  <model> (at <time>)`, or `model ran: not reported by the runtime (<what the runtime reports>)`.
+  <model> (at <time>)`, or `model ran: not reported by the runtime (<what this wake lacked>)`.
 - `doctor --setup` prints a warning in the line `wake model` when the last wake ran another
   model than the declared one. The warning names both ways out
   ([The wake ran another model](troubleshooting.md#the-wake-ran-another-model)).
@@ -152,7 +168,8 @@ Where you see it:
 
 crewboard writes nothing to GitHub for this. The board field `Runtime` keeps the label that
 `join` wrote until you join again with the other model. The name is text that the runtime
-printed, so crewboard only shows it: a name counts when it has at most 80 characters of
+printed or wrote to the state dir, which the model of a wake can write too, so crewboard only
+shows it: a name counts when it has at most 80 characters of
 `A-Za-z0-9._:/-` and starts with a letter or a digit. It changes no trust, no tag and no check.
 
 ## The agent environment

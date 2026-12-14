@@ -33,6 +33,19 @@ This file lists the changes of crewboard, one section for each release.
   refused write now names the item, the field and the fix (the owner restores the item on
   the board). The spec says which items the owner can archive: those of ended tickets
   ([Size limits](docs/design/spec/events.md#size-limits)).
+- `wake` records the model that really ran for every wake, not only when Claude Code printed
+  its replacement line. Each runtime is read where it names the model. Claude Code: the wake
+  adds `--output-format json` to `claude -p` and reads the keys of `modelUsage` in the result;
+  the wake log still gets the text of the result, and an output that is no JSON result goes to
+  the log as it is. Codex: the `model:` line of the header that `codex exec` prints. Copilot
+  CLI: the wake adds `--usage-output-file <state dir>/runtime-usage.json` (Copilot CLI 1.0.81
+  or later) and reads the models of the main agent. Hermes: still `not reported`, because
+  `hermes chat -q` has no output that names the model. So a unit without `--model` shows the
+  default model of its runtime in `crewboard wake status`. A `--runtime-flags` list with an
+  `--output-format` or a `--usage-output-file` of its own stays as it is. The dated form of a
+  name (`<name>-<8 digits>`) counts as the same model. A unit whose `--model` is an alias (for
+  example `sonnet`) now gets the log line and the `doctor --setup` warning until the agent
+  declares the model that ran; a unit with no `--model` and no declared model gets none.
 
 ## v0.28.0 (2026-12-14)
 

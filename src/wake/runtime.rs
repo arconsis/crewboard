@@ -87,18 +87,70 @@ impl Flow<'_, '_> {
         env_file: Option<&crate::agent_env::AgentEnv>,
         inherited: &dyn Fn(&str) -> Option<std::ffi::OsString>,
     ) -> Ended {
-        let (mut child, output_from) = match self.spawn_wake(cmd, reason, env_file, inherited) {
-            Ok(c) => c,
-            Err(e) => {
-                self.log
-                    .line(&format!("cannot start the wake command: {e}"));
-                return Ended::Exit(127);
-            }
-        };
+        let (mut child, output_from, capture) =
+            match self.spawn_wake(cmd, reason, env_file, inherited) {
+                Ok(c) => c,
+                Err(e) => {
+                    self.log
+                        .line(&format!("cannot start the wake command: {e}"));
+                    return Ended::Exit(127);
+                }
+            };
         let ended = self.watch(&mut child);
-        // the runtime may have run another model than the one of --model
-        self.note_model_ran(output_from);
+        let stdout = capture.and_then(|f| self.log_captured(f));
+        // the runtime names the model that it ran
+        self.note_model_ran(output_from, stdout.as_deref());
         ended
+    }
+
+    /// A file of the state dir for the standard output of a runtime whose result is JSON (see
+    /// `model_ran`), open to read and write. An old file or link of this name goes first, and
+    /// the new file is made, never opened: the state dir is a dir that the model of a wake can
+    /// write, and a link there must not send the output to another file. The file has no name
+    /// any more when this returns: only the wake and the runtime hold it.
+    fn capture_file(&self) -> std::io::Result<std::fs::File> {
+        let path = self.s.paths.dir.join(super::model_ran::OUTPUT_FILE);
+        if std::fs::symlink_metadata(&path).is_ok() {
+            std::fs::remove_file(&path)?;
+        }
+        let mut o = std::fs::OpenOptions::new();
+        o.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        let f = o.open(&path)?;
+        std::fs::remove_file(&path)?;
+        Ok(f)
+    }
+
+    /// Move the captured standard output of the runtime to the log: the text of a JSON result
+    /// (what the runtime prints without the JSON mode), else the output as it is. Returns the
+    /// output when it is small enough to parse.
+    fn log_captured(&self, mut f: std::fs::File) -> Option<String> {
+        use super::model_ran::{MAX_PARSED_BYTES, claude_result, readable};
+        use std::io::{Read, Seek, SeekFrom, Write};
+        let asked = self.s.direct.as_ref().and_then(|d| d.model.as_deref());
+        let mut log = super::state::open_log(&self.s.paths.log).ok()?;
+        let len = f.metadata().ok()?.len();
+        f.seek(SeekFrom::Start(0)).ok()?;
+        if len > MAX_PARSED_BYTES {
+            // too large to parse: the log gets it as it is
+            std::io::copy(&mut f, &mut log).ok()?;
+            return None;
+        }
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf).ok()?;
+        let Ok(text) = String::from_utf8(buf) else {
+            // not text: the log gets the bytes as they are
+            let bytes = f
+                .seek(SeekFrom::Start(0))
+                .and_then(|_| std::io::copy(&mut f, &mut log));
+            bytes.ok()?;
+            return None;
+        };
+        let result = claude_result(&text, asked);
+        log.write_all(readable(&text, result.as_ref()).as_bytes())
+            .ok()?;
+        Some(text)
     }
 
     /// Each model wake of a dev agent starts its write count at 0: empty the count file. `None`
@@ -138,7 +190,7 @@ impl Flow<'_, '_> {
         reason: Reason,
         env_file: Option<&crate::agent_env::AgentEnv>,
         inherited: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-    ) -> std::io::Result<(Child, Option<u64>)> {
+    ) -> std::io::Result<(Child, Option<u64>, Option<std::fs::File>)> {
         let mut c = self.wake_child(cmd, reason, env_file);
         // the Copilot CLI takes GH_TOKEN as its model login when it has no login of its own:
         // the board token must not become it without a word
@@ -160,19 +212,43 @@ impl Flow<'_, '_> {
             use std::os::unix::process::CommandExt;
             c.process_group(0);
         }
+        // an old usage file is not the usage of this wake
+        let usage = self.s.paths.dir.join(super::model_ran::USAGE_FILE);
+        if std::fs::symlink_metadata(&usage).is_ok() {
+            crate::base::ignore::best_effort_cleanup(std::fs::remove_file(&usage));
+        }
+        // a JSON result goes to a file first: the log gets its text when the command ended
+        let capture = match self.s.direct.as_ref().filter(|d| d.result_json) {
+            Some(_) => match self.capture_file().and_then(|f| Ok((f.try_clone()?, f))) {
+                Ok(pair) => Some(pair),
+                Err(e) => {
+                    self.log.line(&format!(
+                        "cannot keep the output of the runtime in the state dir ({e}): the log gets the JSON result as it is"
+                    ));
+                    None
+                }
+            },
+            None => None,
+        };
         let open = || super::state::open_log(&self.s.paths.log);
-        match (open(), open()) {
-            (Ok(o), Ok(e)) => {
+        let capture = match (open(), open(), capture) {
+            (Ok(_), Ok(e), Some((child_end, ours))) => {
+                c.stdout(child_end).stderr(e);
+                Some(ours)
+            }
+            (Ok(o), Ok(e), None) => {
                 c.stdout(o).stderr(e);
+                None
             }
             _ => {
                 c.stdout(Stdio::null()).stderr(Stdio::null());
+                None
             }
-        }
+        };
         // the output of the command starts at the end of the log: no line of this run comes
         // between here and the start
         let output_from = super::model_ran::log_end(&self.s.paths.log);
-        Ok((crate::spawn::spawn_retrying(&mut c)?, output_from))
+        Ok((crate::spawn::spawn_retrying(&mut c)?, output_from, capture))
     }
 
     /// Wait for the child, with the heartbeat ticker beside it. The budget is real elapsed time

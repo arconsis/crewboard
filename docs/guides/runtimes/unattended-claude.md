@@ -258,14 +258,19 @@ tickets). Without it the runtime's default applies. `wake install` stores it in 
 later change is one `wake install` again. The same option works for Codex, the Copilot CLI and
 Hermes.
 
-The model that ran: when the account may not use the model of `--model`, Claude Code prints
-`Model "<asked>" is restricted by your organization's settings. Using <model> instead.` as the
-first line of the output and runs the other model. crewboard reads that line after each wake.
-`crewboard wake status` then shows `model asked:` and `model ran:`, the wake log gets one line,
-and `doctor --setup` warns in the line `wake model`
-([The wake ran another model](../troubleshooting.md#the-wake-ran-another-model)). In a run
-without a replacement, `claude -p` prints no model, so `wake status` shows `model ran: not
-reported by the runtime`. What each runtime reports:
+The model that ran: the wake adds `--output-format json` to `claude -p`. The result of the
+run is then one JSON object that names the models that the run used (`modelUsage`). crewboard
+reads it after each wake and writes the text of the result to the wake log, so the log holds
+what `claude -p` prints without that option. `crewboard wake status` shows `model asked:` and
+`model ran:` for every wake, also for a unit without `--model`. When the account may not use
+the model of `--model`, Claude Code prints `Model "<asked>" is restricted by your
+organization's settings. Using <model> instead.` as the first line of the output and runs the
+other model; crewboard reads that line first. When the model is not the declared one, the wake
+log gets one line, and `doctor --setup` warns in the line `wake model`
+([The wake ran another model](../troubleshooting.md#the-wake-ran-another-model)). An output
+that is no JSON result goes to the log as it is, and `wake status` shows `model ran: not
+reported by the runtime`. With an `--output-format` in `--runtime-flags` the wake adds none.
+What each runtime reports:
 [The model that a wake ran](../agents.md#the-model-that-a-wake-ran).
 
 ## Time budget of a wake

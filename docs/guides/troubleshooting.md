@@ -330,10 +330,12 @@ ran the model <model>, not <asked> of --model`. `crewboard wake status` shows tw
 names in `model asked:` and `model ran:`. The wake log has a line `the runtime ran the model
 <model>, not <asked> of --model` at each wake.
 
-**Cause.** The runtime replaced the model of `--model`. With Claude Code the cause is an
-account that may not use that model: its organization restricts it. The agent works, but the
-cost and the quality are those of the other model, and the board field `Runtime` still shows
-the label of the asked model.
+**Cause.** The runtime ran another model than the one that the agent declares (or, for an
+agent that declares no model, than the one of `--model`). With Claude Code one cause is an
+account that may not use that model: its organization restricts it. Another cause is a
+`--model` that is an alias (for example `sonnet`): the runtime reports the full name. The
+agent works, but the cost and the quality are those of the model that ran, and the board field
+`Runtime` still shows the declared label.
 
 **What to do.** One of the two:
 
@@ -347,7 +349,7 @@ the label of the asked model.
   `agent profile set` has no option for the model: it changes tags, the tier and the background
   text.
 
-crewboard reads the model only where the runtime prints it. `model ran: not reported by the
+crewboard reads the model only where the runtime names it. `model ran: not reported by the
 runtime` is no fault: see what each runtime reports in
 [The model that a wake ran](agents.md#the-model-that-a-wake-ran).
 

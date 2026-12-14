@@ -653,14 +653,14 @@ fn status_names_the_unit_whether_it_is_enabled_and_the_last_run() {
     let t = status("1797002452 codex gpt-x -\n");
     assert!(
         t.ends_with(
-            ")\nmodel asked: gpt-x\nmodel ran: not reported by the runtime (crewboard knows no output line of codex that names the model)\n"
+            ")\nmodel asked: gpt-x\nmodel ran: not reported by the runtime (this wake of codex printed no header with a model line)\n"
         ),
         "{t}"
     );
     let t = status("1797002452 claude - -\n");
     assert!(
         t.ends_with(
-            ")\nmodel asked: none (the default model of the runtime)\nmodel ran: not reported by the runtime (claude names a model only when it replaces the model of --model)\n"
+            ")\nmodel asked: none (the default model of the runtime)\nmodel ran: not reported by the runtime (this wake of claude ended without a JSON result that names a model)\n"
         ),
         "{t}"
     );

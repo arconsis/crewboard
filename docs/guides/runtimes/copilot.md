@@ -41,13 +41,20 @@ command and the log path. Run the enable command. After the first run, read the 
 ```
 copilot [--model <id>] --allow-tool=<rules> --deny-tool=<rules> --no-ask-user \
   --disable-builtin-mcps --secret-env-vars=COPILOT_GITHUB_TOKEN --disallow-temp-dir \
+  --usage-output-file <state dir>/runtime-usage.json \
   --add-dir <state dir> [--add-dir <dir>...] -p <prompt>
 ```
 
-- `--model <id>` is the model that you ask for. crewboard knows no output line of `copilot -p`
-  that names the model, because no recorded run has one. So `crewboard wake status` shows
-  `model asked:` and `model ran: not reported by the runtime`
-  ([The model that a wake ran](../agents.md#the-model-that-a-wake-ran)).
+- `--model <id>` is the model that you ask for.
+- `--usage-output-file <state dir>/runtime-usage.json`: the Copilot CLI writes the usage of the
+  run there when the session ends, with the models that it used. crewboard reads the model of
+  the main agent after each wake and removes the file. `crewboard wake status` then shows
+  `model asked:` and `model ran: <model>`; a run that writes no file shows `model ran: not
+  reported by the runtime`
+  ([The model that a wake ran](../agents.md#the-model-that-a-wake-ran)). The option needs
+  Copilot CLI 1.0.81 or later: an older CLI refuses the unknown option, and the wake fails.
+  The output of the run does not change. With a `--usage-output-file` in `--runtime-flags`
+  the wake adds none.
 - `-p` runs one prompt and exits. The docs say: a nonzero exit when the run is interrupted or
   the final answer is empty. They give no other exit codes.
 - `--allow-tool` is an allow list, not `--allow-all`. In a `-p` run the Copilot CLI denies each
