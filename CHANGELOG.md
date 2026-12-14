@@ -16,6 +16,12 @@ This file lists the changes of crewboard, one section for each release.
   time. Without `--since` the flag is a usage error (exit 64). `audit` and
   `audit --since <time>` without the flag read the whole feed and print what they printed
   before.
+- Fix: the text of `audit` now lists the `replayed-message` findings, in a section
+  `replayed-message: N` after the other sections, with the ticket, comment, author, time, URL
+  and detail of each. Before, the text counted them in the last line `findings: N` and listed
+  them nowhere; only the JSON had them. The rule is general: a finding kind without a titled
+  section gets a section with its kind as the heading, in the full audit and in the limited
+  read. The text of an audit without such a finding did not change.
 - `retro --since` and the limited read of `audit` stop with exit 3 (`request budget: ...`)
   before the read of the comments of one more ticket when the account has fewer than 500
   REST requests left, as the read of the whole feed does. Before, `retro --since` went on.

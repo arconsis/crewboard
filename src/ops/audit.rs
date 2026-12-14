@@ -390,33 +390,46 @@ pub fn render_limited(initiative: &str, r: &Report, since: i64, grace: i64, l: &
     s
 }
 
-/// One section for each finding kind, with its count and its findings. `limited`: the two
-/// headings that a part of the feed does not judge in full say so.
+/// The finding kinds that have a section with a title of their own, in the order of the text.
+/// Such a section is always printed, also with the count 0.
+const TITLED: [(FindingKind, &str); 8] = [
+    (
+        FindingKind::HeaderlessOwner,
+        "headerless comments by the owner's account while an agent session ran (in one-account mode an agent with the owner's token may have posted them; confirm each)",
+    ),
+    (FindingKind::BadSignature, "bad signatures"),
+    (FindingKind::Edited, "edited messages"),
+    (FindingKind::UnknownSender, "messages of unknown senders"),
+    (
+        FindingKind::ForeignAuthor,
+        "crew headers by a foreign author",
+    ),
+    (FindingKind::Malformed, "malformed crew headers"),
+    (
+        FindingKind::WrongWriter,
+        "transitions by the wrong writer (derived from signed messages)",
+    ),
+    (
+        FindingKind::FieldMismatch,
+        "board fields that the log does not support (the log is the truth, the board is a view)",
+    ),
+];
+
+/// One section for each finding kind, with its count and its findings, so that the sections
+/// list every finding that the last line counts. A kind of [`TITLED`] has its title and is
+/// always printed. Each other kind (`replayed-message`, and a kind that a later release adds)
+/// gets a section with its word ([`FindingKind::word`]) as the title, after the titled ones, in
+/// the order of the first finding; it is printed only when it has a finding. `limited`: the
+/// two headings that a part of the feed does not judge in full say so.
 fn sections(r: &Report, limited: Option<&Limited>) -> String {
     let mut s = String::new();
-    let sections = [
-        (
-            FindingKind::HeaderlessOwner,
-            "headerless comments by the owner's account while an agent session ran (in one-account mode an agent with the owner's token may have posted them; confirm each)",
-        ),
-        (FindingKind::BadSignature, "bad signatures"),
-        (FindingKind::Edited, "edited messages"),
-        (FindingKind::UnknownSender, "messages of unknown senders"),
-        (
-            FindingKind::ForeignAuthor,
-            "crew headers by a foreign author",
-        ),
-        (FindingKind::Malformed, "malformed crew headers"),
-        (
-            FindingKind::WrongWriter,
-            "transitions by the wrong writer (derived from signed messages)",
-        ),
-        (
-            FindingKind::FieldMismatch,
-            "board fields that the log does not support (the log is the truth, the board is a view)",
-        ),
-    ];
-    for (kind, title) in sections {
+    let mut all: Vec<(FindingKind, &str)> = TITLED.to_vec();
+    for f in &r.findings {
+        if !all.iter().any(|(k, _)| *k == f.kind) {
+            all.push((f.kind, f.kind.word()));
+        }
+    }
+    for (kind, title) in all {
         let list: Vec<_> = r.findings.iter().filter(|f| f.kind == kind).collect();
         let part = match (limited, kind) {
             (Some(l), FindingKind::FieldMismatch) => format!(
@@ -561,9 +574,11 @@ mod tests {
     }
 
     /// The text of the full audit, with and without `--since`, byte for byte as release 0.28.0
-    /// printed it (this test passed on that code before the limited read was added).
+    /// printed it (this test passed on that code before the limited read was added), when no
+    /// finding is of a kind without a titled section. With such a finding (a replayed message),
+    /// the only difference is the section of that kind and the count in the last line.
     #[test]
-    fn the_text_of_the_full_audit_is_the_one_of_0_28_0() {
+    fn the_text_of_the_full_audit_is_the_one_of_0_28_0_plus_a_section_for_a_replayed_message() {
         let head = "Source: signed comments (GitHub keeps no history of field values, docs/design/spec/cli.md#commands), and the board fields for field-mismatch.\nSession windows (first to last signed message of an agent, plus 60 s): a@h 1970-01-01T00:00:00Z..1970-01-01T00:01:00Z\n";
         let rest = "\nheaderless comments by the owner's account while an agent session ran (in one-account mode an agent with the owner's token may have posted them; confirm each): 0\n\nbad signatures: 1\n  [bad-signature] a/b#2 comment 9 by o at 2026-10-16T08:00:00Z\n    https://github.com/a/b/issues/2#issuecomment-9\n    claims from=x\n    reported to the owner: yes (a signed kind=info exists)\n\nedited messages: 0\n\nmessages of unknown senders: 0\n\ncrew headers by a foreign author: 0\n\nmalformed crew headers: 0\n\ntransitions by the wrong writer (derived from signed messages): 0\n\nboard fields that the log does not support (the log is the truth, the board is a view): 0\n\nheaderless owner-account comments outside every agent session: 1 (not listed)\nforeign comments without a crew header: 2\nfindings: 1\n";
         assert_eq!(
@@ -576,6 +591,152 @@ mod tests {
             render("t", &one_finding(), None, 60),
             format!("audit of initiative t: 3 comment(s) scanned\n{head}{rest}")
         );
+        // the same report with one replayed message: 0.28.0 counted it and did not list it
+        let mut r = one_finding();
+        r.findings.push(finding(FindingKind::Replayed, 12));
+        let (before, after) = rest
+            .split_once("\nheaderless owner-account comments outside")
+            .unwrap();
+        let section = "\nreplayed-message: 1\n  [replayed-message] a/b#2 comment 12 by o at 2026-10-16T08:00:00Z\n    https://github.com/a/b/issues/2#issuecomment-12\n    detail of 12\n    reported to the owner: NO signed kind=info exists yet\n";
+        let after = after.replace("findings: 1\n", "findings: 2\n");
+        assert_eq!(
+            render("t", &r, None, 60),
+            format!(
+                "audit of initiative t: 3 comment(s) scanned\n{head}{before}{section}\nheaderless owner-account comments outside{after}"
+            )
+        );
+    }
+
+    fn finding(kind: FindingKind, id: u64) -> crate::audit::Finding {
+        crate::audit::Finding {
+            kind,
+            comment_id: id,
+            repo: "a/b".into(),
+            issue: 2,
+            url: format!("https://github.com/a/b/issues/2#issuecomment-{id}"),
+            author: "o".into(),
+            created: "2026-10-16T08:00:00Z".into(),
+            created_epoch: 0,
+            detail: format!("detail of {id}"),
+            reported_to_owner: Some(false),
+        }
+    }
+
+    /// Every finding kind. The `match` does not compile when a kind is new: add the kind to
+    /// the list too, and the test below then checks that the text lists it.
+    const ALL_KINDS: [FindingKind; 9] = [
+        FindingKind::HeaderlessOwner,
+        FindingKind::BadSignature,
+        FindingKind::Edited,
+        FindingKind::UnknownSender,
+        FindingKind::Malformed,
+        FindingKind::Replayed,
+        FindingKind::ForeignAuthor,
+        FindingKind::WrongWriter,
+        FindingKind::FieldMismatch,
+    ];
+
+    fn all_kinds() -> Vec<FindingKind> {
+        for k in ALL_KINDS {
+            match k {
+                FindingKind::HeaderlessOwner
+                | FindingKind::BadSignature
+                | FindingKind::Edited
+                | FindingKind::UnknownSender
+                | FindingKind::Malformed
+                | FindingKind::Replayed
+                | FindingKind::ForeignAuthor
+                | FindingKind::WrongWriter
+                | FindingKind::FieldMismatch => {}
+            }
+        }
+        let mut words: Vec<&str> = ALL_KINDS.iter().map(|k| k.word()).collect();
+        words.sort_unstable();
+        words.dedup();
+        assert_eq!(words.len(), ALL_KINDS.len(), "a kind is in the list twice");
+        ALL_KINDS.to_vec()
+    }
+
+    /// The findings that the sections of `text` list: (the sum of the counts in the section
+    /// headings, the number of finding entries). `text` starts after the head lines.
+    fn listed(text: &str) -> (usize, usize) {
+        let lines: Vec<&str> = text.lines().collect();
+        let mut counts = 0;
+        let mut entries = 0;
+        for (i, l) in lines.iter().enumerate() {
+            if l.starts_with("  [") {
+                entries += 1;
+            } else if i > 0 && lines[i - 1].is_empty() {
+                // a section heading ends with `: <count>`; the lines after the sections do not
+                counts += l
+                    .rsplit_once(": ")
+                    .and_then(|(_, n)| n.parse::<usize>().ok())
+                    .unwrap_or(0);
+            }
+        }
+        (counts, entries)
+    }
+
+    #[test]
+    fn the_text_lists_the_findings_of_every_kind_and_as_many_as_the_last_line_counts() {
+        // two findings of each kind, and the kinds mixed
+        let mut findings = Vec::new();
+        for round in 0..2u64 {
+            for (i, kind) in all_kinds().into_iter().enumerate() {
+                findings.push(finding(kind, 100 * (round + 1) + i as u64));
+            }
+        }
+        let n = findings.len();
+        let r = Report {
+            findings,
+            ..one_finding()
+        };
+        let l = Limited::new(2400, 4, 5, 2, 7);
+        let full = render("t", &r, None, 60);
+        let limited = render_limited("t", &r, 3600, 60, &l);
+        assert!(full.ends_with(&format!("\nfindings: {n}\n")), "{full}");
+        assert!(
+            limited.contains(&format!("\nfindings in the read part: {n} (limited read")),
+            "{limited}"
+        );
+        for text in [&full, &limited] {
+            // the sections start after the line of the session windows
+            let body = text.split_once("\nSession windows").unwrap().1;
+            assert_eq!(listed(body), (n, n), "{text}");
+            for f in &r.findings {
+                let word = f.kind.word();
+                // the entry of each finding, with the kind, the comment and the detail
+                let entry = if f.kind == FindingKind::FieldMismatch {
+                    format!("  [{word}] {}\n    {}\n", f.detail, f.url)
+                } else {
+                    format!(
+                        "  [{word}] a/b#2 comment {} by o at 2026-10-16T08:00:00Z\n    {}\n    {}\n    reported to the owner: NO",
+                        f.comment_id, f.url, f.detail
+                    )
+                };
+                assert_eq!(text.matches(&entry).count(), 1, "{word}: {text}");
+            }
+            // each kind has one section, and its heading has the count of the kind
+            for kind in all_kinds() {
+                let first = format!(": 2\n  [{}] ", kind.word());
+                assert_eq!(text.matches(&first).count(), 1, "{}: {text}", kind.word());
+            }
+        }
+        assert!(full.contains("\n\nreplayed-message: 2\n"), "{full}");
+        assert!(limited.contains("\n\nreplayed-message: 2\n"), "{limited}");
+    }
+
+    #[test]
+    fn a_kind_without_a_titled_section_has_no_section_when_it_has_no_finding() {
+        let l = Limited::new(2400, 4, 5, 2, 7);
+        for text in [
+            render("t", &one_finding(), None, 60),
+            render_limited("t", &one_finding(), 3600, 60, &l),
+        ] {
+            assert!(!text.contains("replayed"), "{text}");
+            let body = text.split_once("\nSession windows").unwrap().1;
+            assert_eq!(listed(body), (1, 1), "{text}");
+        }
     }
 
     #[test]
