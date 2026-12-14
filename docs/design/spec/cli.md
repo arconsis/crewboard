@@ -285,6 +285,8 @@ that `status` marks already.
 | `registry-foreign-comments` | Foreign comments in a registry issue of the chain. Foreign comments on tickets do not count: `status` counts them, and anyone may comment on a ticket of a public repo. |
 | `owner-answers-overdue` | The line `Owner answers overdue`. |
 | `registry-near-limit` | The warning of a registry issue near the comment limit. |
+| `ticket-item-archived` | The mark of an open ticket whose board item is archived: every write to it fails, and `tick` does not see the ticket. The owner restores the item ([Size limits](events.md#size-limits)). A ticket that ended is no problem. |
+| `agent-item-archived` | The mark of an agent whose board item is archived and that did not leave and was not rejected: its heartbeat fails. The owner restores the item. |
 | `version-too-old` | This binary is below `min_version` ([Minimum version](board.md#minimum-version)). |
 
 The text output is one line for each problem and exit 2 (`status-check-failed`), or one line

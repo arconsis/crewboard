@@ -36,6 +36,8 @@ pub const REGISTRY: u64 = 1;
 /// The issue that the tests use for messages.
 pub const THREAD: u64 = 2;
 pub const INITIATIVE: &str = "fake";
+/// The message of GitHub for a field write to an archived item (error type `VALIDATION`).
+pub const ARCHIVED_WRITE_ERROR: &str = "The item is archived and cannot be updated";
 /// The reset time of the budget of [`FakeBoard::feed_budget`]: 2030-01-01T00:00:00Z.
 pub const FEED_BUDGET_RESET: i64 = 1_893_456_000;
 
@@ -550,9 +552,9 @@ impl FakeBoard {
     }
 
     /// Archive item `id`, as a person does on the board. As on GitHub, the item listing leaves
-    /// an archived item out (`ProjectV2.items` without `archivedStates`), and a read by id
-    /// returns it with `isArchived: true` and its field values. A field write goes through in
-    /// this fake; what GitHub does with a write to an archived item is not modelled.
+    /// an archived item out (`ProjectV2.items` without `archivedStates`), a read by id returns
+    /// it with `isArchived: true` and its field values, and a field write to it is refused with
+    /// [`ARCHIVED_WRITE_ERROR`].
     pub fn archive_item(&self, id: &str) {
         let mut st = self.st.lock().unwrap();
         assert!(st.items.contains_key(id), "no item {id}");
@@ -2195,6 +2197,14 @@ fn graphql(st: &mut State, r: &Req) -> Resp {
             Ok(d) => d,
             Err(m) => return graphql_error(&m),
         }
+    } else if (q.contains("clearProjectV2ItemFieldValue")
+        || q.contains("updateProjectV2ItemFieldValue"))
+        && vars["i"].as_str().is_some_and(|i| st.archived.contains(i))
+    {
+        // seen on GitHub, 2026-12: a field write to an archived item is refused
+        return ok(json!({"data": null, "errors": [{
+            "type": "VALIDATION", "message": ARCHIVED_WRITE_ERROR,
+        }]}));
     } else if q.contains("clearProjectV2ItemFieldValue") {
         if st.fail_clear {
             return graphql_error("the clear of the field failed");

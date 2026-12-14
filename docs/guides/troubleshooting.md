@@ -101,13 +101,29 @@ and this text.
 **Cause.** The board has more than 10000 items that are not archived. One item listing
 follows at most 100 pages of 100 items.
 
-**What to do.** On the board, archive by hand the items of tickets that ended (Status Done,
-the issue closed) and of agents that left. The listing leaves out archived items, and
-crewboard still reads them by id. Then run the command again. Do not archive the item of an
-open ticket: `tick` does not see such a ticket any more, and no command warns. Do not archive
-the item of a live agent. Do not turn on the workflow "Auto-archive items" for this: it can
-archive an item of a ticket in work. The details and all bounds:
+**What to do.** On the board, archive by hand the items of tickets that ended (Status Done
+or Dropped, or the issue closed). The listing leaves out archived items, and crewboard still
+reads them by id. Then run the command again. Do not archive the item of an open ticket or of
+an agent, and do not turn on the workflow "Auto-archive items" for this: it can archive an item
+of a ticket in work. The details and all bounds:
 [Size limits](../design/spec/events.md#size-limits).
+
+### `the board item <id> is archived`
+
+**Symptom.** A command ends with exit 3 (or 2 with a rule such as `merge-done-ticket-open`)
+and `GitHub GraphQL error: the board item <id> is archived, so GitHub refuses the write of its
+field <field> ("The item is archived and cannot be updated")`.
+
+Or `status` marks a ticket or an agent with `... is archived`, and `status --check` exits 2
+with a problem `ticket-item-archived` or `agent-item-archived`.
+
+**Cause.** Somebody archived the board item of an open ticket or of an agent. GitHub refuses
+every field write to an archived item, and the item listing leaves it out, so `tick` does not
+see such a ticket.
+
+**What to do.** The owner opens the project, the menu, "Archived items", and restores the
+item. Then run the command again. After a `merge` that stopped at the write of Status, the
+text names the command that finishes it.
 
 ### `status` is slow, or prints `reading the comment feed of <repo>`
 

@@ -19,7 +19,7 @@
 use crate::backend::board::{BoardSchema, BoardStore, CellValue, Missing, OptionInput};
 /// The id of a board item, the type of every item id of [`Board`].
 pub use crate::base::ItemId;
-use crate::base::ids;
+use crate::base::{BackendError, ids};
 use crate::error::{CbError, CbResult};
 use crate::items::ItemSnapshot;
 use crate::rules::fields::{Field, FieldType, Item, WriteCtx, check_field_write};
@@ -35,6 +35,17 @@ use std::collections::BTreeMap;
 pub use crate::backend::board::{
     Draft, FieldInfo, IssueBody, ListedValue, OptionInfo, OwnerInfo, OwnerKind,
 };
+
+/// What the owner does about an archived board item that is still in use. Every write to such
+/// an item fails, and the item listing leaves it out.
+pub const ARCHIVED_FIX: &str =
+    "The owner restores the item on the board: project menu \"Archived items\", then \"Restore\"";
+
+/// True for the GraphQL error of GitHub for a field write to an archived item (type
+/// `VALIDATION`, message `The item is archived and cannot be updated`; seen 2026-12).
+fn is_archived_refusal(message: &str) -> bool {
+    message.contains("item is archived")
+}
 
 /// A field by its name on the board. Crew code names a field with a [`Field`]; a test can name a
 /// scratch field of its own. There is no impl for `str`, so a misspelt field name does not
@@ -314,6 +325,28 @@ impl Board {
         }
     }
 
+    /// The one call that sends a field value. GitHub refuses a write to an archived item
+    /// (`The item is archived and cannot be updated`): that error gets a text that names the
+    /// item, the field and the fix. It stays a GitHub error with the same exit code.
+    fn cell(
+        &self,
+        store: &dyn BoardStore,
+        item_id: &ItemId,
+        field: Field,
+        field_id: &str,
+        value: CellValue<'_>,
+    ) -> CbResult<()> {
+        match store.board_write(&self.project_id, item_id, field_id, value) {
+            Err(BackendError::GraphQl(m)) if is_archived_refusal(&m) => {
+                Err(BackendError::GraphQl(format!(
+                    "the board item {item_id} is archived, so GitHub refuses the write of its field {field} (\"{m}\"). {ARCHIVED_FIX}"
+                ))
+                .into())
+            }
+            other => Ok(other?),
+        }
+    }
+
     /// The text write. Refuses a value over 1024 bytes before any request.
     fn set_text(
         &self,
@@ -324,7 +357,7 @@ impl Board {
     ) -> CbResult<()> {
         check_text_field(field.name(), value)?;
         let f = self.field(field)?;
-        Ok(store.board_write(&self.project_id, item_id, &f.id, CellValue::Text(value))?)
+        self.cell(store, item_id, field, &f.id, CellValue::Text(value))
     }
 
     /// Add an issue to the project. Idempotent: an issue that is on the board returns its
@@ -336,7 +369,7 @@ impl Board {
     /// Clear a field value.
     fn clear_field(&self, store: &dyn BoardStore, item_id: &ItemId, field: Field) -> CbResult<()> {
         let f = self.field(field)?;
-        Ok(store.board_write(&self.project_id, item_id, &f.id, CellValue::Clear)?)
+        self.cell(store, item_id, field, &f.id, CellValue::Clear)
     }
 
     /// Set a single-select value by option name. The option must exist.
@@ -354,7 +387,7 @@ impl Board {
                 format!("field {field} has no option '{option}'"),
             )
         })?;
-        Ok(store.board_write(&self.project_id, item_id, &f.id, CellValue::OptionId(oid))?)
+        self.cell(store, item_id, field, &f.id, CellValue::OptionId(oid))
     }
 
     /// Set a number field. A number field has no options: nothing to keep or resend.
@@ -375,7 +408,7 @@ impl Board {
                 ),
             ));
         }
-        Ok(store.board_write(&self.project_id, item_id, &f.id, CellValue::Number(value))?)
+        self.cell(store, item_id, field, &f.id, CellValue::Number(value))
     }
 
     /// Make sure a number field exists. A missing field is created; a field of another type is

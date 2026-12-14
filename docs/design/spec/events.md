@@ -141,30 +141,44 @@ can reach:
 - **Board items: 10000.** The item listing of the board follows at most 100 pages of 100
   items. `status`, `tick`, `prune`, `approve` (only when the Agent field is full) and
   `doctor --readiness` read it. Every ticket and every agent is one item, so the count grows
-  for the whole life of a board. The listing leaves out archived items (GitHub:
-  `ProjectV2.items` returns only items that are not archived, unless the query asks for
-  them), and a read by id still returns an archived item with its field values. GitHub
-  itself allows 50000 items in one project, archived ones included. So the owner archives
-  items by hand on the board before it has 10000 items:
-  - **Safe: the item of a ticket that ended** (Status Done, the issue closed). `status`,
-    `status --check`, `tick`, `retro`, `audit` and `prune` give the same output and the same
-    exit code as before. They find a ticket by its issue and read its item by id. One effect
-    stays: when the Agent field is full, `approve` looks only at the listed items to see
-    which Agent options are in use. It can then remove the option of an agent that left
-    while an archived ticket still names it, and GitHub clears that value. The signed log of
-    the ticket still names the agent.
-  - **Safe: the item of an agent that left or was rejected.** `status` has one more line,
-    `archived agent items (not in the listing, read by id): <n> [<ids>]`, and does not count
-    the item as missing from the listing. No other command changes.
+  for the whole life of a board. GitHub itself allows 50000 items in one project, archived
+  ones included. Archived items do not count for the bound of crewboard. Seen on GitHub,
+  2026-12:
+  1. The item listing leaves out an archived item (`ProjectV2.items` returns only items
+     that are not archived, unless the query asks for them). `items.totalCount` still counts
+     it. crewboard reads `totalCount` in one place: `init` asks whether the board is empty,
+     and a board with only archived items is not empty.
+  2. A read by id returns an archived item with its field values and `isArchived: true`.
+  3. A field write to an archived item fails: GraphQL error type `VALIDATION`, message
+     `The item is archived and cannot be updated`.
+  4. "Restore" on the page "Archived items" of the project brings the item back.
+
+  So the owner archives items by hand on the board before it has 10000 items:
+  - **Archive the item of a ticket that ended** (Status Done or Dropped, or the issue
+    closed). `status`, `status --check`, `tick`, `retro`, `audit` and `prune` give the same
+    output and the same exit code as before. They find a ticket by its issue and read its
+    item by id, and none of them writes to the item of an ended ticket. One effect stays: when
+    the Agent field is full, `approve` looks only at the listed items to see which Agent
+    options are in use. It can then remove the option of an agent that left while an
+    archived ticket still names it. The signed log of the ticket still names the agent.
+  - **Do not archive agent items.** They are few, so the archive gains nothing. For an
+    agent that left or was rejected, `status` only names the item in a line
+    `archived agent items (not in the listing, read by id): <n> [<ids>]` and does not count
+    it as missing. But when that agent joins again from its config dir, `join` writes to
+    the old item, and that write fails. For an agent that did not leave, each
+    heartbeat and each other write to its item fails. `status` marks such an agent below
+    that line, and `status --check` counts it (`agent-item-archived`).
   - **Do not archive the item of an open ticket.** `tick` takes the tickets from the
     listing, so it does not see the ticket: it does not verify it, merge it or tell the
-    owner. No command warns. `status` still shows the ticket, and a command that names it
-    (`verify`, `merge`, `close`) still works. `doctor --readiness` does not count it.
-    Restore the item on the archive page of the project.
-  - **Do not archive the item of a live agent.** The reads go on, and `status` names the
-    item in the `archived agent items` line. `status --check` does not report it. What
-    GitHub does with a field write to an archived item (the heartbeat of the agent) is not
-    tested: restore the item.
+    owner. Every write to the item fails. A `merge` by hand merges the pull request and then
+    stops at the write of Status (`merge-done-ticket-open`). `status` still shows the
+    ticket, with a mark below its line, and `status --check` counts it
+    (`ticket-item-archived`). `doctor --readiness` does not count it.
+  - A refused write ends the command with exit 3 (2 with a named rule when a step before
+    it was applied, as in `merge`). The text names the item, the field and the fix:
+    `GitHub GraphQL error: the board item <id> is archived, so GitHub refuses the write of
+    its field <field> ("The item is archived and cannot be updated"). The owner restores the
+    item on the board: project menu "Archived items", then "Restore"`.
   - The GitHub workflow "Auto-archive items" is not this. It archives by a filter and at a
     time of its own, also an item of a ticket in work, so `doctor` warns when it is on
     ([Built-in project workflows](board.md#built-in-project-workflows)).
