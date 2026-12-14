@@ -251,30 +251,41 @@ pub(crate) fn read_ticket_rows(
     r: &Reader,
     tickets: &mut BTreeMap<String, String>,
 ) -> CbResult<Vec<TicketRow>> {
-    Ok(read_ticket_rows_and_closed(r, tickets)?.0)
+    Ok(read_ticket_rows_and_closed(r, tickets)?.rows)
+}
+
+/// The tickets of [`read_ticket_rows_and_closed`].
+#[derive(Default)]
+pub(crate) struct TicketRead {
+    pub(crate) rows: Vec<TicketRow>,
+    /// The items whose issue is closed.
+    pub(crate) closed: BTreeSet<ItemId>,
+    /// The items that are archived on the board.
+    pub(crate) archived: BTreeSet<ItemId>,
 }
 
 /// [`read_ticket_rows`], and the item ids of the rows whose issue is closed.
 pub(crate) fn read_ticket_rows_and_closed(
     r: &Reader,
     tickets: &mut BTreeMap<String, String>,
-) -> CbResult<(Vec<TicketRow>, BTreeSet<ItemId>)> {
+) -> CbResult<TicketRead> {
     fold_spellings(tickets, &r.cfg.repos);
     let ids: Vec<ItemId> = tickets.values().map(|s| ItemId::from(s.as_str())).collect();
     let read = read_items_retrying(r, &ids, |gone| tickets.retain(|_, id| !gone.contains(id)))?;
     let items = match read {
-        Read::Empty => return Ok((Vec::new(), BTreeSet::new())),
+        Read::Empty => return Ok(TicketRead::default()),
         Read::Exhausted { ids } if !ids.is_empty() => {
             return Err(BackendError::Shape(format!(
                 "ticket items could not be read after {ATTEMPTS} attempts"
             ))
             .into());
         }
-        Read::Exhausted { .. } => return Ok((Vec::new(), BTreeSet::new())),
+        Read::Exhausted { .. } => return Ok(TicketRead::default()),
         Read::Items(items) => items,
     };
     // the keys that were read: `tickets` after the forgetting, in the order of the ids
     let mut closed = BTreeSet::new();
+    let mut archived = BTreeSet::new();
     let rows = tickets
         .keys()
         .zip(items)
@@ -283,10 +294,17 @@ pub(crate) fn read_ticket_rows_and_closed(
             if it.issue_closed() {
                 closed.insert(it.id.clone());
             }
+            if it.archived {
+                archived.insert(it.id.clone());
+            }
             TicketRow::from_item(&it, key)
         })
         .collect();
-    Ok((rows, closed))
+    Ok(TicketRead {
+        rows,
+        closed,
+        archived,
+    })
 }
 
 /// Read items by id; an id that GitHub cannot resolve (the item was deleted) is left out and

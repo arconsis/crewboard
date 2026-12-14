@@ -3,12 +3,15 @@
 //! the item listing and returns it by id with `isArchived: true`.
 //!
 //! - The item of an ended ticket (merged, Done): no command says anything new.
-//! - The item of an agent that left: `status` names it as archived, not as missing.
-//! - The owner's mistake, the item of an open ticket or of a live agent: the commands that read
-//!   by id go on, and `tick` does not see the ticket any more.
+//! - The item of an agent that left: `status` names it as archived, not as missing. When the
+//!   agent joins again from its config dir, the write to the archived item is refused.
+//! - The owner's mistake, the item of an open ticket or of a live agent: GitHub refuses every
+//!   field write to it, `tick` does not see the ticket, and `status --check` counts both.
+//! - `approve` at the option limit does not see an archived ticket that uses an option.
 
-use crate::support::board::{Agent, INITIATIVE};
+use crate::support::board::{Agent, FakeBoard, INITIATIVE, OPTION_LIMIT, REPO};
 use crate::support::headless::{Hub, Scenario, TICKET};
+use crewboard::clock::{format_ts, now_epoch};
 use crewboard::rules::Role;
 
 const TICKET_ITEM: &str = "PVTI_ticket";
@@ -159,22 +162,36 @@ fn the_archived_item_of_an_agent_that_left_is_named_as_archived_and_not_as_missi
     assert!(h.board.unhandled().is_empty(), "{:?}", h.board.unhandled());
 }
 
+const RESTORE: &str =
+    "The owner restores the item on the board: project menu \"Archived items\", then \"Restore\"";
+
+/// One run of [`reads`]: the command, its exit code, standard output and standard error.
+type Run = (&'static str, i32, String, String);
+
+/// The commands of [`reads`] that do not look at the archive: all but `status` and
+/// `status --check`.
+fn others(runs: &[Run]) -> Vec<&Run> {
+    runs.iter().filter(|r| !r.0.starts_with("status")).collect()
+}
+
 #[test]
-fn the_archived_item_of_a_live_agent_is_named_by_status_and_is_no_problem_of_the_check() {
+fn the_archived_item_of_a_live_agent_is_a_problem_and_its_write_fails_with_the_fix() {
     let (h, _gone) = ended();
     let before = reads(&h);
 
     h.board.archive_item(&h.dev.item_id);
     let after = reads(&h);
-    for (b, a) in before.iter().zip(&after) {
-        assert_eq!(b, a, "`{}` differs after the archive", b.0);
-    }
+    assert_eq!(others(&before), others(&after));
+    let item = &h.dev.item_id;
+    let problem = format!(
+        "agent hermes@fake-b: its board item {item} is archived, so its heartbeat and every other write to the item fail. {RESTORE}"
+    );
+    // `status` marks it below the line of the archived agent items
     let text = status(&h);
     assert!(text.contains(MISSING_NONE), "{text}");
     assert!(
         text.contains(&format!(
-            "archived agent items (not in the listing, read by id): 1 [{}]\n",
-            h.dev.item_id
+            "archived agent items (not in the listing, read by id): 1 [{item}]\n  ! {problem}\n"
         )),
         "{text}"
     );
@@ -184,12 +201,34 @@ fn the_archived_item_of_a_live_agent_is_named_by_status_and_is_no_problem_of_the
         row.contains("trusted") && row.contains("liveness=alive"),
         "{row}"
     );
+    // the health check counts it
     let o = h.interactive(&["status", "--check"]);
-    assert_eq!(o.code, 0, "{}", o.all());
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert_eq!(o.stdout.trim_end(), problem, "{}", o.all());
+    assert!(
+        o.stderr
+            .contains("[rule=status-check-failed]: 1 problem(s)")
+    );
+    let o = h.interactive(&["status", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&o.stdout).unwrap();
+    assert_eq!(v["problems"][0]["kind"], "agent-item-archived", "{v}");
+    // a write of the agent to its item is refused by GitHub: exit 3, with the item, the field
+    // and the fix
+    let o = h.board.run(&h.dev.dir, &["start"]);
+    assert_eq!(o.code, 3, "{}", o.all());
+    assert!(
+        o.stderr.contains(&format!(
+            "GitHub GraphQL error: the board item {item} is archived, so GitHub refuses the write of its field "
+        )) && o.stderr.contains("(\"The item is archived and cannot be updated\")")
+            && o.stderr.contains(RESTORE),
+        "{}",
+        o.all()
+    );
 }
 
 #[test]
-fn tick_does_not_see_an_open_ticket_whose_item_is_archived_and_a_command_by_key_does() {
+fn an_open_ticket_whose_item_is_archived_is_a_problem_tick_does_not_see_it_and_merge_stops_half_way()
+ {
     // control: the tick sees the ticket in Review and acts
     let control = hub();
     let o = control.headless(&["tick"]);
@@ -212,17 +251,149 @@ fn tick_does_not_see_an_open_ticket_whose_item_is_archived_and_a_command_by_key_
     );
     assert!(!h.merged());
     assert_eq!(h.status_of_ticket().as_deref(), Some("Review"));
-    // `status` still has the ticket (found by its issue, read by id), with no word about the
-    // archive
+    // `status` still has the ticket (found by its issue, read by id) and marks it
+    let mark = format!(
+        "the board item {TICKET_ITEM} of this open ticket is archived: every write to it fails, and `tick` does not see the ticket. {RESTORE}"
+    );
     let text = status(&h);
-    let line = text
+    let at = text
         .lines()
-        .find(|l| l.contains(&format!("#{TICKET} ")))
+        .position(|l| l.contains(&format!("#{TICKET} ")) && l.contains("Review"))
         .unwrap_or_else(|| panic!("no ticket line: {text}"));
-    assert!(line.contains("Review"), "{line}");
-    assert!(!text.contains("archived"), "{text}");
-    // a command that names the ticket reads its item by id
-    let o = h.headless(&["verify", &TICKET.to_string()]);
+    assert_eq!(
+        text.lines().nth(at + 1),
+        Some(format!("    ! {mark}").as_str()),
+        "{text}"
+    );
+    let o = h.interactive(&["status", "--check"]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(
+        o.stdout
+            .lines()
+            .any(|l| l.starts_with("ticket ") && l.ends_with(&format!("#{TICKET}: {mark}"))),
+        "{}",
+        o.all()
+    );
+    let o = h.interactive(&["status", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&o.stdout).unwrap();
+    assert!(
+        v["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["kind"] == "ticket-item-archived"),
+        "{v}"
+    );
+    // a command that names the ticket reads its item by id: `verify` writes no field and passes
+    let t = TICKET.to_string();
+    let o = h.headless(&["verify", &t]);
     assert_eq!(o.code, 0, "{}", o.all());
     assert!(o.stdout.contains("verify PASS"), "{}", o.all());
+    // `merge` merges the PR, and then the write of Status is refused: the text names the item,
+    // the field and the fix
+    let o = h.headless(&["merge", &t]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(h.merged());
+    assert!(
+        o.stderr.contains("[rule=merge-done-ticket-open]")
+            && o.stderr.contains(&format!(
+                "the board item {TICKET_ITEM} is archived, so GitHub refuses the write of its field Status (\"The item is archived and cannot be updated\"). {RESTORE}"
+            )),
+        "{}",
+        o.all()
+    );
+    assert_eq!(h.status_of_ticket().as_deref(), Some("Review"));
+}
+
+#[test]
+fn a_left_agent_that_joins_again_writes_to_its_old_item_and_an_archived_one_refuses_with_the_fix() {
+    let (h, gone) = ended();
+    h.board
+        .set_file(REPO, ".crewboard.toml", FakeBoard::board_toml());
+    h.board.archive_item(&gone.item_id);
+    let join = [
+        "join",
+        "--agent",
+        "claude@fake-d",
+        "--runtime",
+        "codex",
+        "--model",
+        "it",
+        "--repo",
+        REPO,
+    ];
+    // the config dir of the agent names its item: `join` writes the fields of that item again
+    let o = h.board.run(&gone.dir, &join);
+    assert_eq!(o.code, 3, "{}", o.all());
+    assert!(
+        o.stderr.contains(&format!(
+            "the board item {} is archived, so GitHub refuses the write of its field ",
+            gone.item_id
+        )) && o.stderr.contains(RESTORE),
+        "{}",
+        o.all()
+    );
+    // a left agent is no problem of the health check, also after the refused join
+    let o = h.interactive(&["status", "--check"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+}
+
+/// A full `Agent` field: `approve` looks at the listed items to see which options are in use.
+fn full_field(archive: bool) -> (FakeBoard, tempfile::TempDir) {
+    let fake = FakeBoard::new();
+    let owner = fake.owner_dir();
+    // left long ago, and a Done ticket still carries its option
+    let used = fake.agent("dev@fake-used", Role::Dev);
+    fake.set_item(&used.item_id, "State", "left");
+    fake.set_item(
+        &used.item_id,
+        "Heartbeat",
+        &format_ts(now_epoch() - 90 * 86_400),
+    );
+    fake.item(
+        "PVTI_ticket_done",
+        &[("Status", "Done"), ("Agent", "dev@fake-used")],
+    );
+    if archive {
+        fake.archive_item("PVTI_ticket_done");
+    }
+    let have = fake.agent_options().len();
+    let names: Vec<String> = (have..OPTION_LIMIT)
+        .map(|i| format!("hand-made-{i}"))
+        .collect();
+    fake.seed_agent_options(&names);
+    fake.joined("dev@fake-new");
+    (fake, owner)
+}
+
+#[test]
+fn approve_at_the_option_limit_does_not_see_the_archived_ticket_that_uses_an_option() {
+    let approve = |fake: &FakeBoard, owner: &tempfile::TempDir| {
+        fake.run(
+            owner.path(),
+            &["approve", "dev@fake-new", "--initiative", INITIATIVE],
+        )
+    };
+    // control: the listed Done ticket keeps the option, and no other option can go
+    let (fake, owner) = full_field(false);
+    let o = approve(&fake, &owner);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(o.stderr.contains("agent-field-full"), "{}", o.all());
+
+    // archived: the listing leaves the ticket out, so the option of the left agent goes
+    let (fake, owner) = full_field(true);
+    let o = approve(&fake, &owner);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stdout.contains("pruned Agent option dev@fake-used"),
+        "{}",
+        o.all()
+    );
+    // no field write goes to the archived item
+    assert!(
+        !fake.requests().iter().any(|r| r.path == "/graphql"
+            && r.body.contains("ItemFieldValue")
+            && r.body.contains("PVTI_ticket_done")),
+        "a write to the archived item"
+    );
 }

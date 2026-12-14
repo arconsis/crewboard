@@ -86,6 +86,9 @@ pub struct TicketLine {
     pub owner_wait_since: Option<i64>,
     /// The issue of the ticket is closed.
     pub issue_closed: bool,
+    /// The board item of a ticket that did not end (the issue is open, the Status is not an
+    /// end state) is archived: every write to it fails, and `tick` does not see the ticket.
+    pub archived_open: bool,
 }
 
 /// The tickets whose board `Status` the signed log does not support, as `(ticket, board status,
@@ -380,7 +383,11 @@ fn read_tickets(
         ..StateCache::default()
     };
     discover_tickets(&ctx.reader(), &world.trust, &mut tmp.index)?;
-    let (trows, closed) = read_ticket_rows_and_closed(&ctx.reader(), &mut tmp.index.tickets)?;
+    let crate::services::ticket_index::TicketRead {
+        rows: trows,
+        closed,
+        archived,
+    } = read_ticket_rows_and_closed(&ctx.reader(), &mut tmp.index.tickets)?;
     for r in rows.iter_mut() {
         r.busy = in_progress_keys(&trows, &r.name);
     }
@@ -409,6 +416,12 @@ fn read_tickets(
             log_status: None,
             owner_wait_since: None,
             issue_closed: closed.contains(t.item_id.as_str()),
+            archived_open: archived.contains(t.item_id.as_str())
+                && !closed.contains(t.item_id.as_str())
+                && !t
+                    .status_str()
+                    .and_then(Status::parse_board)
+                    .is_some_and(Status::ended),
         })
         .collect();
     tickets.sort_by(|a, b| a.key.cmp(&b.key));
@@ -663,7 +676,8 @@ pub struct Problem {
     /// A stable word for scripts: `agent-late`, `agent-dead`, `agent-untrusted`,
     /// `agent-version-too-old`, `agent-toolchain-unreachable`, `trust-problem`,
     /// `agent-options-near-limit`, `registry-foreign-comments`, `owner-answers-overdue`,
-    /// `registry-near-limit` or `version-too-old`.
+    /// `registry-near-limit`, `agent-item-archived`, `ticket-item-archived` or
+    /// `version-too-old`.
     pub kind: &'static str,
     /// One line: what is wrong, and the fix or the command that shows more.
     pub text: String,
@@ -963,6 +977,7 @@ pub fn ticket_fold(t: &TicketLine, late: &BTreeSet<&str>) -> TicketFold {
         || t.review_wait.is_some()
         || t.verified_waiting_since.is_some()
         || t.owner_wait_since.is_some()
+        || t.archived_open
         || late.contains(t.key.as_str());
     match t.age {
         Some(age) if ended && !finding => {
@@ -1089,6 +1104,39 @@ fn hidden(snap: &Snapshot) -> Hidden {
     out
 }
 
+/// The mark of an open ticket whose board item is archived.
+fn archived_ticket_text(t: &TicketLine) -> String {
+    format!(
+        "the board item {} of this open ticket is archived: every write to it fails, and `tick` does not see the ticket. {}",
+        t.item_id,
+        crate::board::ARCHIVED_FIX
+    )
+}
+
+/// One problem for each agent whose board item is archived and that did not leave and was not
+/// rejected: its heartbeat and every other write to its item fail.
+fn archived_agent_problems(snap: &Snapshot) -> Vec<Problem> {
+    let gone = gone(snap);
+    snap.rows
+        .iter()
+        .filter(|r| r.item_id.as_ref().is_some_and(|i| snap.archived.contains(i)))
+        .filter(|r| {
+            !(r.rejected || r.state.as_deref() == Some("left") || gone.contains(r.name.as_str()))
+        })
+        .map(|r| {
+            Problem::new(
+                "agent-item-archived",
+                format!(
+                    "agent {}: its board item {} is archived, so its heartbeat and every other write to the item fail. {}",
+                    r.name,
+                    r.item_id.as_ref().map_or("", |i| i.as_str()),
+                    crate::board::ARCHIVED_FIX
+                ),
+            )
+        })
+        .collect()
+}
+
 /// The problems of the health check: what `status` already knows and marks, and nothing else.
 /// No read of GitHub.
 fn problems(snap: &Snapshot) -> Vec<Problem> {
@@ -1138,6 +1186,13 @@ fn problems(snap: &Snapshot) -> Vec<Problem> {
         out.push(Problem::new(
             "owner-answers-overdue",
             format!("{}: answer in a comment on the ticket", l.trim_end()),
+        ));
+    }
+    out.extend(archived_agent_problems(snap));
+    for t in snap.tickets.iter().filter(|t| t.archived_open) {
+        out.push(Problem::new(
+            "ticket-item-archived",
+            format!("ticket {}: {}", t.key, archived_ticket_text(t)),
         ));
     }
     if let Some(w) = cfg.registry_warning() {
@@ -1593,6 +1648,9 @@ fn tickets_text(snap: &Snapshot, ex: &Extras, by_age: bool, s: &mut String) {
                 super::tickets::merged_unverified::MARKER
             ));
         }
+        if t.archived_open {
+            s.push_str(&format!("    ! {}\n", archived_ticket_text(t)));
+        }
     }
     for line in [more_ended_line(&more), old_ended_line(&old)]
         .into_iter()
@@ -1698,6 +1756,9 @@ fn findings_text(snap: &Snapshot, verbose: bool, folds: &Folds, s: &mut String) 
             snap.archived.len(),
             ids_text(&snap.archived, &of_hidden, |ids| format!(" [{ids}]")),
         ));
+        for p in archived_agent_problems(snap) {
+            s.push_str(&format!("  ! {}\n", p.text));
+        }
     }
     // A command that stopped half way (reassign, assign) can leave a Backlog ticket that still
     // names an agent. No agent works on it; `assign` overwrites the Agent.
@@ -1929,6 +1990,7 @@ mod tests {
             log_status: None,
             owner_wait_since: None,
             issue_closed: false,
+            archived_open: false,
         }
     }
 

@@ -100,7 +100,8 @@ pub(crate) fn grant_writer(
     Ok(())
 }
 
-/// The number of items on the project.
+/// The number of items on the project. `totalCount` counts archived items too (seen on GitHub,
+/// 2026-12), which the item listing leaves out.
 pub(crate) fn items_total(client: &Client, project_id: &str) -> Result<u64, BackendError> {
     Ok(client
         .graphql(
