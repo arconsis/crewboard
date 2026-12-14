@@ -195,8 +195,31 @@ pub struct FeedWithIssues {
     pub issues: std::collections::BTreeMap<u64, Vec<Comment>>,
 }
 
+/// The stop of [`feed_with_issues`] before the read of one more issue of `repo`, after `read` of
+/// `picked` issues: an error when the account has fewer than
+/// [`crate::base::FEED_BUDGET_RESERVE`] REST requests left (`seen`: the requests left and the
+/// reset time of the last answer), as the read of the whole feed stops. A host that names no
+/// budget stops nothing.
+fn issues_budget_stop(
+    repo: &str,
+    read: usize,
+    picked: usize,
+    seen: Option<(u64, i64)>,
+) -> Result<(), BackendError> {
+    let reserve = crate::base::FEED_BUDGET_RESERVE;
+    match seen {
+        Some((left, reset)) if left < reserve => Err(BackendError::BudgetReserve(format!(
+            "the read of the comment lists of {repo} stopped after {read} of {picked} issues: the account has {left} REST requests left until {}, and this read keeps {reserve} for the other commands of the crew (`watch`, `tick`, `verify`). Nothing was changed. Run the command again after that time, or with a later --since",
+            crate::clock::format_ts(reset)
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// [`feed_since`], and then the whole comment list of each issue that has a comment in that
 /// part for which `whole` says yes ([`issue_comments`], one read or more for each such issue).
+/// Before each of these reads it stops with [`BackendError::BudgetReserve`] when the account is
+/// below the reserve ([`issues_budget_stop`]).
 /// For a reader from a time that needs the older comments of some issues (`retro --since`,
 /// `audit --since --recent-only`).
 pub fn feed_with_issues(
@@ -214,7 +237,9 @@ pub fn feed_with_issues(
         .map(|c| c.issue)
         .collect();
     let mut issues = std::collections::BTreeMap::new();
-    for issue in picked {
+    for issue in &picked {
+        let issue = *issue;
+        issues_budget_stop(repo, issues.len(), picked.len(), client.rest_budget_seen())?;
         let (comments, _) = issue_comments_in(client, repo, issue, None, maintainers)?;
         issues.insert(issue, comments);
     }
@@ -592,6 +617,24 @@ pub fn delete_comment(client: &Client, repo: &str, id: u64) -> CbResult<()> {
 #[cfg(test)]
 mod tests {
     use super::post_once_safely;
+
+    #[test]
+    fn the_read_of_the_issues_stops_below_the_budget_reserve_and_not_at_it() {
+        use super::issues_budget_stop;
+        use crate::base::{BackendError, FEED_BUDGET_RESERVE};
+        assert!(issues_budget_stop("o/r", 0, 3, None).is_ok());
+        assert!(issues_budget_stop("o/r", 0, 3, Some((FEED_BUDGET_RESERVE, 0))).is_ok());
+        let e = issues_budget_stop("o/r", 1, 3, Some((FEED_BUDGET_RESERVE - 1, 1_800_000_000)))
+            .unwrap_err();
+        assert!(matches!(e, BackendError::BudgetReserve(_)), "{e}");
+        let text = e.to_string();
+        assert!(
+            text.contains("stopped after 1 of 3 issues")
+                && text.contains("499 REST requests left until 2027-01-15T08:00:00Z")
+                && text.contains("Nothing was changed."),
+            "{text}"
+        );
+    }
     use crate::base::BackendError;
     use crate::github::Rest;
     use serde_json::json;

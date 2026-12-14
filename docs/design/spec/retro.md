@@ -560,6 +560,8 @@ leave them out.
 
 0 with a report. 1 when no ticket is in the period ([exit codes](../../reference/exit-codes.md)).
 `--draft-rules` exits 0, with or without a draft.
+3 when the request budget of the account is below the reserve during a read with `--since`
+([Cost](#cost)).
 A bad `--since` is a usage error (64), before any request. A comment list over the page limit
 is a usage error too ([Cost](#cost)): a feed of more than 400 pages (about 40000 comments of
 one repo, or that many since `--since`), or one ticket with more than 5000 comments. The
@@ -575,6 +577,9 @@ registry issue (one more for each 100 comments after the first 100) and the agen
   ([Polling and rate limits](events.md#polling-and-rate-limits)), at most 400 pages.
 - With `--since`: one request for each 100 comments of each repo that changed since that time,
   and one request for each 100 comments of each issue that has a crew message among them.
+  Before the read of each such issue, `retro` stops with exit 3 (`request budget: ...`) when
+  the account has fewer than 500 REST requests left, as the read of the whole feed does
+  ([Polling and rate limits](events.md#polling-and-rate-limits)).
 
 An edited comment of the owner account costs one more request for its editors, as in every
 command that reads comments.

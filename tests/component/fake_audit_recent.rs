@@ -6,13 +6,16 @@
 //! flag needs `--since`, and the audit without the flag is as it was.
 
 use crate::fake_feed_windows::{feed_reads, ghost_message, noise};
-use crate::support::board::{Agent, FakeBoard, INITIATIVE, OWNER, THREAD, sign_ts};
+use crate::support::board::{
+    Agent, FakeBoard, INITIATIVE, OWNER, Out, REGISTRY, REPO, THREAD, sign_ts,
+};
 use crate::support::cli::{GATE, crew, item_in, no_unhandled, run_ok};
 use crewboard::clock::{format_ts, now_epoch};
 use crewboard::protocol::names::Kind;
 use crewboard::protocol::replay::COPY_LOOKBACK_SECS;
 use crewboard::rules::Role;
 use serde_json::Value;
+use std::path::Path;
 
 const DAY: i64 = 86_400;
 
@@ -36,9 +39,38 @@ fn audit_text(fake: &FakeBoard, who: &Agent, more: &[&str]) -> String {
     run_ok(fake, who, &args).stdout
 }
 
+/// The report of `audit --json`: `report` of the full audit, `limited_report` of the limited read
+/// (another key, so that a reader of `.report` does not take a limited read for a full one).
+fn report(v: &Value) -> &Value {
+    match v.get("limited_report") {
+        Some(r) => {
+            assert!(
+                v.get("report").is_none(),
+                "a limited read with `report`: {v}"
+            );
+            assert_eq!(v["limited"]["full_audit"], false, "{v}");
+            r
+        }
+        None => {
+            assert!(v.get("limited").is_none(), "{v}");
+            &v["report"]
+        }
+    }
+}
+
+/// `audit` with `more` arguments in the config dir `dir` of the owner.
+fn audit_in(fake: &FakeBoard, dir: &Path, more: &[&str]) -> Out {
+    let args: Vec<&str> = ["audit", "--initiative", INITIATIVE]
+        .iter()
+        .chain(more)
+        .copied()
+        .collect();
+    fake.run(dir, &args)
+}
+
 /// The comment ids of the findings of `kind`, sorted.
 fn found(v: &Value, kind: &str) -> Vec<u64> {
-    let mut ids: Vec<u64> = v["report"]["findings"]
+    let mut ids: Vec<u64> = report(v)["findings"]
         .as_array()
         .expect("findings")
         .iter()
@@ -51,7 +83,7 @@ fn found(v: &Value, kind: &str) -> Vec<u64> {
 
 /// The details of the findings of `kind`.
 fn details(v: &Value, kind: &str) -> Vec<String> {
-    v["report"]["findings"]
+    report(v)["findings"]
         .as_array()
         .expect("findings")
         .iter()
@@ -116,9 +148,9 @@ fn the_limited_read_costs_one_feed_request_on_a_long_feed_and_finds_the_event_in
     // the output says that it is a limited read, and the count is of the read part
     assert_eq!(limited["limited"]["full_audit"], false);
     assert!(full.get("limited").is_none(), "{full}");
-    assert!(full["report"]["scanned"].as_u64().unwrap() > 1000);
+    assert!(report(&full)["scanned"].as_u64().unwrap() > 1000);
     assert!(
-        limited["report"]["scanned"].as_u64().unwrap() < 100,
+        report(&limited)["scanned"].as_u64().unwrap() < 100,
         "{limited}"
     );
     assert!(not_judged(&limited, "session windows and counts").contains("of the read part only"));
@@ -284,6 +316,10 @@ fn an_owner_comment_in_a_session_that_started_before_the_read_is_counted_as_not_
     );
     assert!(text.contains(": 1 (NOT judged, not listed)"), "{text}");
     assert!(text.contains("Session windows of the read part"), "{text}");
+    assert!(
+        text.contains("confirm each) (only the sessions of the read part): "),
+        "{text}"
+    );
     // no line that reads as the judgement of the full audit
     assert!(!text.contains("outside every agent session"), "{text}");
     assert!(!text.lines().any(|l| l.starts_with("findings: ")), "{text}");
@@ -322,6 +358,10 @@ fn a_board_ticket_without_a_comment_in_the_read_part_is_named_as_not_compared() 
     let text = audit_text(&fake, &c, &args);
     assert!(
         text.contains("  [field-mismatch] 1 of 1 board ticket(s) NOT compared"),
+        "{text}"
+    );
+    assert!(
+        text.contains("(only the 0 compared tickets of 1): 0\n"),
         "{text}"
     );
     // the full audit with the same --since still has the mismatch: --since never hides it
@@ -396,4 +436,202 @@ fn the_audit_without_the_flag_reads_the_whole_feed_and_has_the_output_of_before(
         assert!(!text.contains(word), "{word}: {text}");
     }
     no_unhandled(&fake);
+}
+
+#[test]
+fn the_look_back_finds_the_original_of_a_copy_on_a_registry_issue_after_its_move() {
+    let (fake, _c, b) = crew();
+    let dir = fake.owner_dir();
+    let d = dir.path();
+    // the registry moves: the comments of the old issue after the move do not count, so the
+    // registry read does not give them, and no registry issue is read in full for the audit
+    let o = fake.run_env(
+        d,
+        d,
+        &["registry-move", "--initiative", INITIATIVE],
+        &[("CREWBOARD_TEST_REGISTRY_LIMITS", "3,8,9")],
+    );
+    assert_eq!(o.code, 0, "{}", o.all());
+    let now = now_epoch();
+    let since = now - 300;
+    // on the old issue: a signed message 10 minutes before --since, and its copy after it
+    let text = sign_ts(
+        &b.key,
+        REGISTRY,
+        &b.name,
+        "coordinator",
+        Kind::Info,
+        "hello",
+        now - 900,
+    );
+    let original = fake.comment_at(REGISTRY, OWNER, &text, now - 900, now - 900);
+    let copy = fake.comment_at(REGISTRY, OWNER, &text, now - 290, now - 290);
+    let t = format_ts(since);
+
+    let json = |more: &[&str]| -> Value {
+        let o = audit_in(&fake, d, more);
+        assert_eq!(o.code, 0, "{}", o.all());
+        serde_json::from_str(o.stdout.trim()).expect("audit --json")
+    };
+    let full = json(&["--json", "--since", &t]);
+    assert_eq!(found(&full, "replayed"), [copy], "{full}");
+    // the limited read has the original only from the 20 minutes before --since
+    let limited = json(&["--json", "--since", &t, "--recent-only"]);
+    assert_eq!(limited["limited"]["issues_read_in_full"], 0, "{limited}");
+    assert_eq!(found(&limited, "replayed"), [copy], "{limited}");
+    assert!(details(&limited, "replayed")[0].contains(&original.to_string()));
+}
+
+#[test]
+fn a_field_of_an_agent_that_the_registry_does_not_support_is_found() {
+    let (fake, c, _b) = crew();
+    let d = fake.agent("claude@fake-d", Role::Dev);
+    run_ok(&fake, &d, &["stop"]);
+    fake.set_item(&d.item_id, "State", "active");
+    let full = audit(&fake, &c, &["--since", "1h"]);
+    let limited = audit(&fake, &c, &["--since", "1h", "--recent-only"]);
+    let got = details(&limited, "field_mismatch");
+    assert_eq!(got.len(), 1, "{limited}");
+    assert!(
+        got[0].contains("claude@fake-d") && got[0].contains("left marker"),
+        "{got:?}"
+    );
+    assert_eq!(got, details(&full, "field_mismatch"));
+    no_unhandled(&fake);
+}
+
+#[test]
+fn an_edited_message_since_the_time_is_found_and_the_exit_code_is_the_one_of_the_full_audit() {
+    let (fake, c, b) = crew();
+    let now = now_epoch();
+    let id = post(
+        &fake,
+        &b,
+        THREAD,
+        "coordinator",
+        Kind::Info,
+        "hello",
+        now - 600,
+    );
+    fake.edit_comment(id, &format!("{} changed", fake.comment_body(id)));
+    let full = audit(&fake, &c, &["--since", "1h"]);
+    let limited = audit(&fake, &c, &["--since", "1h", "--recent-only"]);
+    assert_eq!(found(&full, "edited"), [id]);
+    assert_eq!(found(&limited, "edited"), [id]);
+    // with findings both exit as `audit` always does
+    let codes: Vec<i32> = [&["--since", "1h"][..], &["--since", "1h", "--recent-only"]]
+        .iter()
+        .map(|more| audit_in(&fake, &c.dir, more).code)
+        .collect();
+    assert_eq!(codes, [0, 0]);
+    no_unhandled(&fake);
+}
+
+#[test]
+fn a_since_near_1970_reads_from_1970_and_not_from_a_time_before_it() {
+    let (fake, c, _b) = crew();
+    let recent = ghost_message(&fake, &c, now_epoch() - 600);
+    let limited = audit(
+        &fake,
+        &c,
+        &["--since", "1970-01-01T00:05:00Z", "--recent-only"],
+    );
+    assert_eq!(limited["limited"]["read_from"], "1970-01-01T00:00:00Z");
+    assert_eq!(found(&limited, "unknown_sender"), [recent]);
+    no_unhandled(&fake);
+}
+
+#[test]
+fn an_issue_with_more_comments_than_one_list_read_follows_is_a_usage_error_with_audit_advice() {
+    let (fake, c, _b) = crew();
+    ghost_message(&fake, &c, now_epoch() - 600);
+    fake.flood_comments(THREAD);
+    let o = audit_in(&fake, &c.dir, &["--since", "1h", "--recent-only"]);
+    assert_eq!(o.code, 64, "{}", o.all());
+    assert!(o.stdout.is_empty(), "no partial report: {}", o.all());
+    assert!(
+        o.stderr
+            .contains("one issue of that part has more than 5000 comments")
+            && o.stderr
+                .contains("Pass a later --since, or run the audit without --recent-only"),
+        "{}",
+        o.all()
+    );
+    for other in ["`poll`", "`watch`", "retro"] {
+        assert!(!o.stderr.contains(other), "{other}: {}", o.all());
+    }
+    // the full audit reads the feed, not the list of the issue
+    assert_eq!(audit_in(&fake, &c.dir, &["--since", "1h"]).code, 0);
+}
+
+#[test]
+fn the_read_of_the_issues_stops_before_it_uses_the_reserve_of_the_request_budget() {
+    let (fake, c, b) = crew();
+    let now = now_epoch();
+    let t = fake.ticket_issue(
+        "IT audit recent budget",
+        "Goal: a ticket.\n",
+        &["crew:work"],
+    );
+    post(
+        &fake,
+        &c,
+        t,
+        &b.name,
+        Kind::Request,
+        "Assigned to you: new\ngate: g\n",
+        now - 120,
+    );
+    let read_of_ticket = |from: usize| {
+        fake.requests()[from..]
+            .iter()
+            .filter(|r| r.path.contains(&format!("/issues/{t}/comments")))
+            .count()
+    };
+    // enough budget: the limited read and `retro --since` read the ticket in full, one request
+    // more than the full audit, which reads the feed only
+    fake.feed_budget(4000);
+    let limited: &[&str] = &[
+        "audit",
+        "--since",
+        "1h",
+        "--recent-only",
+        "--initiative",
+        INITIATIVE,
+    ];
+    let reads = |args: &[&str]| {
+        let from = fake.requests().len();
+        let o = fake.run(&c.dir, args);
+        (read_of_ticket(from), o)
+    };
+    let (base, o) = reads(&["audit", "--since", "1h", "--initiative", INITIATIVE]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    let (with_budget, o) = reads(limited);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert_eq!(with_budget, base + 1);
+    let (retro_with_budget, o) = reads(&["retro", "--since", "1h"]);
+    assert!(o.code <= 1, "{}", o.all());
+    assert!(retro_with_budget >= 1);
+
+    // below the reserve of 500: exit 3 before the first read of an issue, for both readers
+    // from a time
+    fake.feed_budget(499);
+    for (args, before) in [
+        (limited, with_budget),
+        (&["retro", "--since", "1h"][..], retro_with_budget),
+    ] {
+        let (n, o) = reads(args);
+        assert_eq!(o.code, 3, "{args:?}: {}", o.all());
+        assert!(o.stdout.is_empty(), "{args:?}: {}", o.all());
+        assert!(
+            o.stderr.contains(&format!(
+                "request budget: the read of the comment lists of {REPO} stopped after 0 of "
+            )) && o.stderr.contains(
+                " issues: the account has 499 REST requests left until 2030-01-01T00:00:00Z, and this read keeps 500 for the other commands of the crew"
+            ) && o.stderr.contains("Nothing was changed."),
+            "{args:?}: {}",
+            o.all()
+        );
+        assert_eq!(n, before - 1, "{args:?}: the ticket was read in full");
+    }
 }
