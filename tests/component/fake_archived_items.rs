@@ -229,7 +229,7 @@ fn the_archived_item_of_a_live_agent_is_a_problem_and_its_write_fails_with_the_f
 }
 
 #[test]
-fn an_open_ticket_whose_item_is_archived_is_a_problem_tick_does_not_see_it_and_merge_refuses_it() {
+fn an_open_ticket_whose_item_is_archived_is_a_problem_and_merge_refuses_it() {
     // control: the tick sees the ticket in Review and acts
     let control = hub();
     let o = control.headless(&["tick"]);
@@ -250,6 +250,9 @@ fn an_open_ticket_whose_item_is_archived_is_a_problem_tick_does_not_see_it_and_m
         "{}",
         o.all()
     );
+    // this config dir never saw the ticket (no tick before the archive), and the tick makes
+    // no scan of the open issues for it: no line. `status --check` below finds the ticket.
+    assert!(!o.stdout.contains("archived item"), "{}", o.all());
     assert!(!h.merged());
     assert_eq!(h.status_of_ticket().as_deref(), Some("Review"));
     // `status` still has the ticket (found by its issue, read by id) and marks it
@@ -310,6 +313,113 @@ fn an_open_ticket_whose_item_is_archived_is_a_problem_tick_does_not_see_it_and_m
     assert_eq!(o.code, 0, "{}", o.all());
     assert!(h.merged());
     assert_eq!(h.status_of_ticket().as_deref(), Some("Done"));
+}
+
+/// The line of `tick` for the ticket of the hub, in Review with an archived item.
+fn archived_line() -> String {
+    format!(
+        "archived item: fake-owner/fake-repo#{TICKET}: the board item {TICKET_ITEM} is archived (Status Review), so this tick does not see the ticket and every write to the item fails. {RESTORE}\n"
+    )
+}
+
+/// The notes to the owner in the registry issue about the archived item of the hub's ticket.
+fn owner_notes(h: &Hub) -> Vec<String> {
+    h.board
+        .comments_of(crate::support::board::REGISTRY)
+        .into_iter()
+        .map(|(_, _, body)| body)
+        .filter(|b| b.contains(&format!("event=archived-item:{TICKET_ITEM}\n")))
+        .collect()
+}
+
+/// The reads by id of one tick that name the item of the hub's ticket.
+fn reads_by_id(h: &Hub, since: usize) -> usize {
+    h.requests()[since..]
+        .iter()
+        .filter(|r| {
+            r.path == "/graphql" && r.body.contains("nodes(ids:") && r.body.contains(TICKET_ITEM)
+        })
+        .count()
+}
+
+/// A Review ticket that the tick leaves (the coordinator may not merge): the tick knows it,
+/// then the owner archives its item. Each tick names the ticket, the owner is told once in
+/// the registry issue, and the tick costs one read by id more and no other request.
+#[test]
+fn tick_names_an_open_ticket_whose_item_is_archived_and_tells_the_owner_once() {
+    let h = Hub::new(Scenario {
+        body: "Goal: fix it\nGate: ci\n",
+        may_merge: false,
+        ci_green: true,
+    });
+    let tick = |h: &Hub| {
+        let at = h.requests().len();
+        let o = h.headless(&["tick"]);
+        assert_eq!(o.code, 0, "{}", o.all());
+        (o, h.requests().len() - at, at)
+    };
+    // the tick sees the ticket in Review and leaves it; nothing is archived
+    let (o, _, _) = tick(&h);
+    assert!(!o.stdout.contains("archived item"), "{}", o.all());
+    assert!(!o.stdout.contains("no ticket in Review"), "{}", o.all());
+
+    h.board.archive_item(TICKET_ITEM);
+    let (o, first, _) = tick(&h);
+    assert!(
+        o.stdout.contains("tick: no ticket in Review"),
+        "{}",
+        o.all()
+    );
+    assert!(o.stdout.contains(&archived_line()), "{}", o.all());
+    assert!(o.stdout.contains("told the owner: "), "{}", o.all());
+    let notes = owner_notes(&h);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains(&format!(
+            "The board item {TICKET_ITEM} of the open ticket fake-owner/fake-repo#{TICKET} is archived (Status Review).\n"
+        )) && notes[0].contains(RESTORE),
+        "{}",
+        notes[0]
+    );
+    assert!(notes[0].contains("to=owner"), "{}", notes[0]);
+    // the next tick: the same line, no second note, and one read by id for the item
+    let (o, second, at) = tick(&h);
+    assert!(o.stdout.contains(&archived_line()), "{}", o.all());
+    assert!(!o.stdout.contains("told the owner"), "{}", o.all());
+    assert_eq!(owner_notes(&h).len(), 1);
+    assert_eq!(reads_by_id(&h, at), 1);
+    // the note cost one post, and the tick after it read the registry issue once more
+    eprintln!("requests of a tick with an archived open ticket: first {first}, then {second}");
+    assert!(h.status_of_ticket().as_deref() == Some("Review") && !h.merged());
+
+    // the owner restores the item: no line, and the tick handles the ticket again
+    h.board.restore_item(TICKET_ITEM);
+    let (o, _, at) = tick(&h);
+    assert!(!o.stdout.contains("archived item"), "{}", o.all());
+    assert!(!o.stdout.contains("no ticket in Review"), "{}", o.all());
+    let _ = at;
+}
+
+/// The archived item of an ended ticket costs one read by id at the first tick after the
+/// archive and none after it: the tick notes the item in its state.
+#[test]
+fn tick_reads_the_archived_item_of_an_ended_ticket_once() {
+    let (h, _gone) = ended();
+    let tick = |h: &Hub| {
+        let at = h.requests().len();
+        let o = h.headless(&["tick"]);
+        assert_eq!(o.code, 0, "{}", o.all());
+        (o.stdout, h.requests().len() - at, reads_by_id(h, at))
+    };
+    let _ = tick(&h);
+    let (before_text, before, _) = tick(&h);
+    h.board.archive_item(TICKET_ITEM);
+    let (_, first, first_by_id) = tick(&h);
+    let (after_text, after, after_by_id) = tick(&h);
+    assert_eq!((first, first_by_id), (before + 1, 1));
+    assert_eq!((after, after_by_id), (before, 0));
+    assert_eq!(stable(&after_text), stable(&before_text));
+    assert!(!after_text.contains("archived item"), "{after_text}");
 }
 
 /// The item is archived after `merge` read the ticket and before its merge call: the guard

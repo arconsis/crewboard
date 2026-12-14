@@ -121,9 +121,13 @@ be updated")`.
 Or `status` marks a ticket or an agent with `... is archived`, and `status --check` exits 2
 with a problem `ticket-item-archived` or `agent-item-archived`.
 
+Or the output of `tick` has a line `archived item: <ticket>: the board item <id> is archived`,
+and the registry issue has a note to the owner with `event=archived-item:<id>`.
+
 **Cause.** Somebody archived the board item of an open ticket or of an agent. GitHub refuses
 every field write to an archived item, and the item listing leaves it out, so `tick` does not
-see such a ticket.
+verify or merge such a ticket. `tick` names a ticket that its config dir has seen before;
+`status --check` finds every one.
 
 **What to do.** The owner opens the project, the menu, "Archived items", and restores the
 item. Then run the command again.

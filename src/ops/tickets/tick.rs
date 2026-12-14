@@ -50,6 +50,12 @@
 //! signed log, as it does for the command `merge`. No model takes part in the merge. When the
 //! verdicts of the day are used, the tick tells the owner once per UTC day (`judgment_lines`).
 //!
+//! An open ticket whose board item is archived is not in the item listing, so none of the above
+//! sees it. The tick prints one line `archived item: <key>: ...` for it and tells the owner
+//! once (`archived_item_lines`). Read cost: one read by id (per 100) of the index tickets that
+//! the listing does not name and that are not noted as ended; zero when there is none. Only a
+//! ticket that the local index knows is found.
+//!
 //! A lost event cannot hide a finished ticket from the tick. A second run changes nothing: a
 //! merged ticket is Done, a verified ticket is not verified again (`verify_result` for the
 //! latest `done`), and a refused merge writes nothing.
@@ -290,6 +296,109 @@ fn discover_missing(
         discover_closed_tickets(&ac.ctx.reader(), &world.trust, &mut cache.index)?;
     }
     Ok(scan_failed)
+}
+
+/// The start of the line for an open ticket whose board item is archived.
+const ARCHIVED: &str = "archived item";
+
+/// The key (`event=` line) of the note to the owner about an open ticket whose board item
+/// `item` is archived. It has no `#`, so no reader takes a part of it for a repo.
+fn archived_item_key(item: &crate::base::ItemId) -> String {
+    format!("archived-item:{item}")
+}
+
+/// The text of that note.
+fn archived_item_body(key: &str, item: &crate::base::ItemId, status: &str) -> String {
+    format!(
+        "The board item {item} of the open ticket {key} is archived (Status {status}).\nevent={}\nThe headless coordinator does not see this ticket in the item listing: it does not verify it, merge it or close it, and GitHub refuses every field write to the item. {}. Archive only the items of tickets that ended.\n",
+        archived_item_key(item),
+        crate::board::ARCHIVED_FIX
+    )
+}
+
+/// The open tickets whose board item is archived (spec/events#size-limits): one line each, and
+/// one signed `info` to the owner in the registry issue per item (the `event=` line of the note
+/// is in the registry issue, which the tick has read, so a later tick posts nothing).
+///
+/// The item listing leaves an archived item out, so the tick does not get such a ticket from
+/// the board. It takes the tickets of the local index whose item `listed` does not name and
+/// reads these items by id, in one request per 100. An archived item of an ended ticket is
+/// noted in the state and not read again, so a board with many archived ended tickets costs
+/// no read. The index knows the tickets that this config dir has seen: those of its scans of
+/// the open issues (the tick scans when a Review item is new to it) and those of its own
+/// commands. The tick makes no scan for this, so a ticket that the config dir never saw is
+/// not named here; `status --check` finds every one (`ticket-item-archived`).
+fn archived_item_lines(
+    ac: &AgentCtx,
+    s: &Scan<'_>,
+    listed: &[crate::base::ItemId],
+    cache: &mut crate::state::StateCache,
+) -> CbResult<String> {
+    let mut out = String::new();
+    let listed: std::collections::BTreeSet<&str> = listed.iter().map(|i| i.as_str()).collect();
+    let index = &cache.index.tickets;
+    // a restored item is listed again; an item that the index forgot is no ticket any more
+    cache
+        .tick
+        .archived_ended
+        .retain(|id| !listed.contains(id.as_str()) && index.values().any(|v| v == id));
+    let unlisted: Vec<(&String, crate::base::ItemId)> = index
+        .iter()
+        .filter(|(_, id)| {
+            !listed.contains(id.as_str()) && !cache.tick.archived_ended.contains(id.as_str())
+        })
+        .map(|(key, id)| (key, crate::base::ItemId::from(id.as_str())))
+        .collect();
+    if unlisted.is_empty() {
+        return Ok(out);
+    }
+    let ids: Vec<crate::base::ItemId> = unlisted.iter().map(|(_, id)| id.clone()).collect();
+    let items = crate::services::ticket_index::read_items_tolerant(&ac.ctx.reader(), &ids)?;
+    let mut reported = None;
+    // an item that is not archived is only new: the listing lags
+    for it in items.iter().filter(|it| it.archived) {
+        let Some((key, _)) = unlisted.iter().find(|(_, id)| id == &it.id) else {
+            continue;
+        };
+        let status = it.get(Field::Status);
+        if it.issue_closed()
+            || status
+                .and_then(Status::parse_board)
+                .is_some_and(Status::ended)
+        {
+            cache.tick.archived_ended.insert(it.id.to_string());
+            continue;
+        }
+        let status = status.unwrap_or("not set");
+        out.push_str(&format!(
+            "{ARCHIVED}: {key}: the board item {} is archived (Status {status}), so this tick does not see the ticket and every write to the item fails. {}\n",
+            it.id,
+            crate::board::ARCHIVED_FIX
+        ));
+        let reported = reported.get_or_insert_with(|| {
+            crate::audit::reported_by_coordinators(
+                &crate::ctx::registry_msgs(ac, s.world),
+                &crate::ctx::registry_late_msgs(ac, s.world),
+            )
+        });
+        if reported.contains(&archived_item_key(&it.id)) {
+            continue;
+        }
+        match crate::ops::registry_post::post_registry(
+            ac,
+            crate::protocol::names::To::Owner,
+            crate::protocol::names::Kind::Info,
+            crate::protocol::names::Re::None,
+            &archived_item_body(key, &it.id, status),
+        ) {
+            Ok(p) => out.push_str(&format!("told the owner: {}\n", p.url)),
+            Err(e) => out.push_str(&format!(
+                "the owner could not be told: {}\n",
+                e.to_string().lines().next().unwrap_or("").trim()
+            )),
+        }
+    }
+    Ok(out)
 }
 
 /// The closes and the notes of the tick that need no Review judgement: the tickets whose issue
@@ -655,6 +764,8 @@ pub fn tick(
     let buckets = Buckets::of(&scan);
     let judgment = !scan.coord.mode.is_off();
     let scan_failed = discover_missing(ac, &world, &mut cache, &buckets, judgment)?;
+    // before the next call, which saves the cache
+    let archived = archived_item_lines(ac, &scan, &ids, &mut cache)?;
     let mut out = closes_and_notes(ac, &scan, &buckets, &mut cache)?;
     let mut needs = Vec::new();
     if buckets.review.is_empty() {
@@ -665,6 +776,7 @@ pub fn tick(
         mark_left_review(ac, &scan, &review)?;
         handle_review(ac, &scan, review, &cache, &mut out, &mut needs)?;
     }
+    out.push_str(&archived);
     let (lines, judgment) = judgment_lines(ac, &scan, &buckets, scan_failed.as_deref(), needs);
     out.push_str(&lines);
     out.push_str(&daily_digest(ac, &scan, &out)?);

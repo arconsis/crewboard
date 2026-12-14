@@ -156,7 +156,7 @@ can reach:
   So the owner archives items by hand on the board before it has 10000 items:
   - **Archive the item of a ticket that ended** (Status Done or Dropped, or the issue
     closed). `status`, `status --check`, `tick`, `retro`, `audit` and `prune` give the same
-    output and the same exit code as before. They find a ticket by its issue and read its
+    output and the same exit code as before (`tick` reads such an item by id once). They find a ticket by its issue and read its
     item by id, and none of them writes to the item of an ended ticket. One effect stays: when
     the Agent field is full, `approve` looks only at the listed items to see which Agent
     options are in use. It can then remove the option of an agent that left while an
@@ -169,8 +169,17 @@ can reach:
     heartbeat and each other write to its item fails. `status` marks such an agent below
     that line, and `status --check` counts it (`agent-item-archived`).
   - **Do not archive the item of an open ticket.** `tick` takes the tickets from the
-    listing, so it does not see the ticket: it does not verify it, merge it or tell the
-    owner. Every write to the item fails. `status` still shows the
+    listing, so it does not see the ticket: it does not verify it or merge it. It names the
+    ticket instead. For each ticket of its local index that the listing leaves out, the tick
+    reads the item by id (one request per 100 such items). An archived item of an open
+    ticket gives one line at every tick, `archived item: <repo>#<n>: the board item <id> is
+    archived (Status <status>), ...`, and one signed `info` to the owner in the registry
+    issue (`event=archived-item:<item id>`, posted once for an item). An archived item of an
+    ended ticket is noted in the state of the config dir and is not read again, so the
+    archive of ended tickets costs one read once. The index holds the tickets that this
+    config dir has seen (its scans of the open issues, its own commands). The tick makes no
+    scan for this: a ticket that the config dir never saw gets no line, and `status --check`
+    is the complete check. Every write to the item fails. `status` still shows the
     ticket, with a mark below its line, and `status --check` counts it
     (`ticket-item-archived`). `doctor --readiness` does not count it.
   - A command that merges a pull request, closes an issue or posts a signed message before
