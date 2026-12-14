@@ -1675,6 +1675,7 @@ insecure_one_account = true
         fields.insert("Key".to_string(), key.to_string());
         fields.insert("State".to_string(), state.to_string());
         ItemSnapshot {
+            archived: false,
             id: id.into(),
             updated_at: "2026-10-15T14:00:00Z".into(),
             item_type: "DRAFT_ISSUE".into(),

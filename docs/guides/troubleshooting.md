@@ -95,13 +95,18 @@ occur in normal use.
 
 ### `list too long: items of the board`
 
-**Symptom.** `status`, `tick`, `prune` or `approve` ends with exit 3 and this text.
+**Symptom.** `status`, `tick`, `prune`, `approve` or `doctor --readiness` ends with exit 3
+and this text.
 
 **Cause.** The board has more than 10000 items that are not archived. One item listing
 follows at most 100 pages of 100 items.
 
-**What to do.** On the board, archive the items of tickets that ended (merged or closed).
-The listing leaves out archived items. Then run the command again. All bounds:
+**What to do.** On the board, archive by hand the items of tickets that ended (Status Done,
+the issue closed) and of agents that left. The listing leaves out archived items, and
+crewboard still reads them by id. Then run the command again. Do not archive the item of an
+open ticket: `tick` does not see such a ticket any more, and no command warns. Do not archive
+the item of a live agent. Do not turn on the workflow "Auto-archive items" for this: it can
+archive an item of a ticket in work. The details and all bounds:
 [Size limits](../design/spec/events.md#size-limits).
 
 ### `status` is slow, or prints `reading the comment feed of <repo>`

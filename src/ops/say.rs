@@ -775,6 +775,7 @@ mod tests {
         items.insert(
             "PVTI_a".into(),
             crate::items::ItemSnapshot {
+                archived: false,
                 id: "PVTI_a".into(),
                 updated_at: "2026-10-15T14:00:00Z".into(),
                 item_type: "DRAFT_ISSUE".into(),

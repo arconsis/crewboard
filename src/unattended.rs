@@ -1011,6 +1011,7 @@ mod tests {
             fields.insert("Agent".to_string(), a.to_string());
         }
         ItemSnapshot {
+            archived: false,
             id: "PVTI_5".into(),
             updated_at: "2026-11-28T08:00:00Z".into(),
             item_type: "ISSUE".into(),

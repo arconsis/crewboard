@@ -71,6 +71,9 @@ pub struct ItemSnapshot {
     pub project_number: Option<u64>,
     /// `OPEN` or `CLOSED` for an item that is an issue; `None` for a draft item.
     pub issue_state: Option<String>,
+    /// The item is archived on the board: the item listing leaves it out, and a read by id
+    /// returns it.
+    pub archived: bool,
     /// Board field name -> text or option name. Fields without a value are absent. Crew code
     /// reads a value with [`ItemSnapshot::get`].
     pub fields: BTreeMap<String, String>,

@@ -151,6 +151,10 @@ fn parse_item_node(v: &Value) -> Result<Option<ItemSnapshot>, BackendError> {
         }
     }
     Ok(Some(ItemSnapshot {
+        archived: v
+            .get("isArchived")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         id: ItemId::from(s("id")?),
         updated_at: s("updatedAt")?,
         item_type: s("type")?,
@@ -743,6 +747,11 @@ mod tests {
         assert_eq!(it.get(Field::Role), None);
         assert_eq!(it.project_number, Some(15));
         assert_eq!(it.fields.len(), 2);
+        // the archived state of the board comes with the item
+        assert!(!it.archived);
+        let mut archived = node();
+        archived["isArchived"] = json!(true);
+        assert!(parse_item_node(&archived).unwrap().unwrap().archived);
     }
 
     #[test]

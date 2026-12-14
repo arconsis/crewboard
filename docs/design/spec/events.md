@@ -139,12 +139,35 @@ and `list too long: ...`; it never works with a cut list. The bounds that a long
 can reach:
 
 - **Board items: 10000.** The item listing of the board follows at most 100 pages of 100
-  items. `status`, `tick`, `prune` and `approve` read it. Every ticket and every agent is one
-  item, so the count grows for the whole life of a board. The listing leaves out archived
-  items (GitHub: `ProjectV2.items` returns only items that are not archived, unless the query
-  asks for them). So the owner archives the items of tickets that ended (merged or closed) on
-  the board before it has 10000 items. GitHub itself allows 50000 items in one project,
-  archived ones included.
+  items. `status`, `tick`, `prune`, `approve` (only when the Agent field is full) and
+  `doctor --readiness` read it. Every ticket and every agent is one item, so the count grows
+  for the whole life of a board. The listing leaves out archived items (GitHub:
+  `ProjectV2.items` returns only items that are not archived, unless the query asks for
+  them), and a read by id still returns an archived item with its field values. GitHub
+  itself allows 50000 items in one project, archived ones included. So the owner archives
+  items by hand on the board before it has 10000 items:
+  - **Safe: the item of a ticket that ended** (Status Done, the issue closed). `status`,
+    `status --check`, `tick`, `retro`, `audit` and `prune` give the same output and the same
+    exit code as before. They find a ticket by its issue and read its item by id. One effect
+    stays: when the Agent field is full, `approve` looks only at the listed items to see
+    which Agent options are in use. It can then remove the option of an agent that left
+    while an archived ticket still names it, and GitHub clears that value. The signed log of
+    the ticket still names the agent.
+  - **Safe: the item of an agent that left or was rejected.** `status` has one more line,
+    `archived agent items (not in the listing, read by id): <n> [<ids>]`, and does not count
+    the item as missing from the listing. No other command changes.
+  - **Do not archive the item of an open ticket.** `tick` takes the tickets from the
+    listing, so it does not see the ticket: it does not verify it, merge it or tell the
+    owner. No command warns. `status` still shows the ticket, and a command that names it
+    (`verify`, `merge`, `close`) still works. `doctor --readiness` does not count it.
+    Restore the item on the archive page of the project.
+  - **Do not archive the item of a live agent.** The reads go on, and `status` names the
+    item in the `archived agent items` line. `status --check` does not report it. What
+    GitHub does with a field write to an archived item (the heartbeat of the agent) is not
+    tested: restore the item.
+  - The GitHub workflow "Auto-archive items" is not this. It archives by a filter and at a
+    time of its own, also an item of a ticket in work, so `doctor` warns when it is on
+    ([Built-in project workflows](board.md#built-in-project-workflows)).
 - **`prune`: about 4900 tickets.** `prune` reads the comment list of each ticket, open or
   closed: about one REST request for each ticket. An account with 5000 REST requests in one
   hour gets a rate limit answer near 4900 tickets, before the list of the tickets reaches its
