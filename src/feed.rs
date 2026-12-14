@@ -13,6 +13,8 @@ use crate::comments::{Comment, Editor, Edits};
 use crate::error::{CbError, CbResult};
 use crate::github::{Client, TRANSIENT_ATTEMPTS, is_transient, retry_transient, with_attempts};
 use crate::state::CachedComments;
+use crate::state::feed_copy::{self, FeedCopy, Load};
+use std::path::Path;
 
 /// The comment reads of the backend that the feed makes. Every `Record` has them; a test gives
 /// a fake of these three reads only.
@@ -29,6 +31,11 @@ trait CommentReads {
         since_epoch: i64,
         tag: Option<&str>,
     ) -> Result<CommentsRead, BackendError>;
+    fn comments_all(
+        &self,
+        repo: &str,
+        progress: &dyn Fn(usize),
+    ) -> Result<Vec<CommentData>, BackendError>;
     fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, BackendError>;
 }
 
@@ -48,6 +55,13 @@ impl<R: Record> CommentReads for R {
         tag: Option<&str>,
     ) -> Result<CommentsRead, BackendError> {
         Record::comments_since(self, repo, since_epoch, tag)
+    }
+    fn comments_all(
+        &self,
+        repo: &str,
+        progress: &dyn Fn(usize),
+    ) -> Result<Vec<CommentData>, BackendError> {
+        Record::comments_all(self, repo, progress)
     }
     fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, BackendError> {
         Record::comment_edits(self, node_ids)
@@ -203,6 +217,155 @@ fn unresolved_in(
             }))
         }
     }
+}
+
+/// A local copy of the feed is used this long after the read of the whole feed that made it.
+/// Then the next read is a full read again: only a full read finds a comment that was deleted
+/// (GitHub does not list a deleted comment as a change).
+pub const FULL_READ_EVERY_SECS: i64 = 24 * 3600;
+
+/// A read of the changes starts this long before the newest change time of the copy: where a
+/// feed read of `watch` starts before its cursor (the overlap of the cursor plus the look-back
+/// for copies; a test pins the sum). A feed can lag a little, and two comments can share a
+/// second.
+pub const COPY_READ_LOOKBACK_SECS: i64 = 1260;
+
+/// Every comment of one repo, for a reader of the whole feed (`status`, `audit`).
+#[derive(Debug, Clone)]
+pub struct WholeFeed {
+    /// Ascending by (`updated_at`, id), with the editors of edited maintainer comments.
+    pub comments: Vec<Comment>,
+    /// `Some`: the comments come from the local copy plus the changes since its last read; the
+    /// time is the start of the last read of the whole feed. `None`: this call read the whole
+    /// feed from GitHub.
+    pub cached_full_at: Option<i64>,
+    /// What the reader should know about the copy: a file that was not usable, a copy that
+    /// was not written.
+    pub note: Option<String>,
+}
+
+/// The whole comment feed of `repo` (spec/events#the-local-copy-of-the-feed).
+///
+/// `copy`: the file of the local copy (`state::feed_copy::path_of`). Without one, GitHub is read
+/// in full and nothing is kept (`audit`). With one, and not `full`: a usable copy whose full
+/// read is younger than [`FULL_READ_EVERY_SECS`] is brought up to date with one read of the
+/// changes (conditional: an unchanged feed costs no request budget); every other case is a
+/// full read. `full` (`status --full`, `status --check`): the copy is not read. A full read
+/// with a `copy` path writes a new copy.
+///
+/// The copy has raw comments. The editors of edited maintainer comments are read from GitHub at
+/// each call, and the caller judges every comment again.
+pub fn whole_feed(
+    client: &Client,
+    repo: &str,
+    copy: Option<&Path>,
+    full: bool,
+    maintainers: &crate::base::Named,
+) -> CbResult<WholeFeed> {
+    let progress = |pages: usize| {
+        eprintln!(
+            "reading the comment feed of {repo}: {} comments so far",
+            pages * 100
+        );
+    };
+    let read = WholeRead {
+        copy,
+        full,
+        now: crate::clock::now_epoch(),
+        progress: &progress,
+    };
+    whole_feed_in(client, repo, &read, maintainers)
+}
+
+/// The arguments of one [`whole_feed`] read that a test sets.
+struct WholeRead<'a> {
+    copy: Option<&'a Path>,
+    full: bool,
+    now: i64,
+    progress: &'a dyn Fn(usize),
+}
+
+fn whole_feed_in(
+    record: &dyn CommentReads,
+    repo: &str,
+    read: &WholeRead<'_>,
+    maintainers: &crate::base::Named,
+) -> CbResult<WholeFeed> {
+    let now = read.now;
+    let mut note = None;
+    let usable = match read.copy.filter(|_| !read.full) {
+        None => None,
+        Some(path) => match feed_copy::load(path, repo, now) {
+            Load::Usable(c) if now - c.full_at < FULL_READ_EVERY_SECS => Some(c),
+            Load::Usable(_) | Load::Missing => None,
+            Load::Unusable(why) => {
+                note = Some(format!("the local copy was not usable: {why}"));
+                None
+            }
+        },
+    };
+    let cached_full_at = usable.as_ref().map(|c| c.full_at);
+    // an unchanged copy is not written again
+    let mut write = true;
+    let mut copy = match usable {
+        Some(mut c) => {
+            write = read_changes(record, repo, &mut c, now)?;
+            c
+        }
+        None => FeedCopy {
+            repo: repo.to_string(),
+            full_at: now,
+            read_at: now,
+            tag: None,
+            comments: record
+                .comments_all(repo, read.progress)?
+                .into_iter()
+                .map(|d| comment_of(d, repo))
+                .collect(),
+        },
+    };
+    copy.comments.sort_by_key(|c| (c.updated_epoch, c.id));
+    if let Some(path) = read.copy.filter(|_| write)
+        && let Err(why) = feed_copy::save(path, &copy)
+    {
+        note = Some(format!("the local copy was not written: {why}"));
+    }
+    let mut comments = copy.comments;
+    resolve_edits_in(record, &mut comments, maintainers)?;
+    Ok(WholeFeed {
+        comments,
+        cached_full_at,
+        note,
+    })
+}
+
+/// Bring `copy` up to date: read the comments that changed since its newest change time less
+/// [`COPY_READ_LOOKBACK_SECS`], and take each one in place of its older version. The read is
+/// complete from its `since` on, so a comment of the copy that changed after that time and
+/// that the read does not have is gone (deleted): it leaves the copy. An older comment that
+/// was deleted stays until the next full read. `false`: the host answered "unchanged" for the
+/// tag of the copy, and the copy is as it was.
+fn read_changes(
+    record: &dyn CommentReads,
+    repo: &str,
+    copy: &mut FeedCopy,
+    now: i64,
+) -> CbResult<bool> {
+    let newest = copy.comments.iter().map(|c| c.updated_epoch).max();
+    let since = (newest.unwrap_or(0).min(now) - COPY_READ_LOOKBACK_SECS).max(0);
+    let tag = copy.tag.take().filter(|(s, _)| *s == since);
+    copy.read_at = now;
+    let Some(feed) = unresolved_in(record, repo, since, tag.as_ref().map(|(_, t)| t.as_str()))?
+    else {
+        copy.tag = tag;
+        return Ok(false);
+    };
+    let fresh: std::collections::HashSet<u64> = feed.comments.iter().map(|c| c.id).collect();
+    copy.comments
+        .retain(|c| c.updated_epoch <= since && !fresh.contains(&c.id));
+    copy.comments.extend(feed.comments);
+    copy.tag = feed.etag.map(|t| (since, t));
+    Ok(true)
 }
 
 /// The ETag of page 1 covers the whole list only while the list fits on one page: the issue
@@ -559,6 +722,13 @@ mod tests {
         ) -> Result<CommentsRead, BackendError> {
             Ok(self.answer(tag))
         }
+        fn comments_all(
+            &self,
+            _: &str,
+            _: &dyn Fn(usize),
+        ) -> Result<Vec<CommentData>, BackendError> {
+            Ok(self.fresh.clone())
+        }
         fn comment_edits(&self, _: &[String]) -> Result<Vec<EditHistory>, BackendError> {
             self.edit_reads.set(self.edit_reads.get() + 1);
             Ok(Vec::new())
@@ -876,6 +1046,243 @@ mod tests {
             let (after, fresh) = issue_comments_in(&m, "o/r", 2, Some(&cache), &none).unwrap();
             assert_eq!(after.iter().map(|c| c.id).collect::<Vec<_>>(), vec![keep]);
             assert_ne!(fresh.as_deref(), Some(cache.etag.as_str()));
+        }
+
+        /// One [`whole_feed_in`] read of `o/r` at `now` with the copy file `path`.
+        fn whole(m: &MemoryBackend, path: &Path, full: bool, now: i64) -> WholeFeed {
+            let read = WholeRead {
+                copy: Some(path),
+                full,
+                now,
+                progress: &|_| {},
+            };
+            whole_feed_in(m, "o/r", &read, &owner_group()).unwrap()
+        }
+
+        fn ids(f: &WholeFeed) -> Vec<u64> {
+            f.comments.iter().map(|c| c.id).collect()
+        }
+
+        /// The feed reads of `m` after call `from`, as `since tag`.
+        fn feed_reads(m: &MemoryBackend, from: usize) -> Vec<String> {
+            m.calls()[from..]
+                .iter()
+                .filter_map(|c| c.strip_prefix("comments_since o/r "))
+                .map(str::to_string)
+                .collect()
+        }
+
+        /// Move the clock of the backend by `secs` (each write is one second).
+        fn pass(m: &MemoryBackend, secs: usize) {
+            let id = m.comment_by("o/other", 1, Some("x"), Some(8), "clock");
+            for _ in 1..secs {
+                m.edit_by(id, "x", Some(8), "clock");
+            }
+        }
+
+        #[test]
+        fn the_look_back_of_the_copy_is_the_one_of_a_feed_read_of_watch() {
+            assert_eq!(
+                COPY_READ_LOOKBACK_SECS,
+                crate::cursor::OVERLAP_SECS + crate::protocol::replay::COPY_LOOKBACK_SECS
+            );
+        }
+
+        #[test]
+        fn the_copy_is_read_once_in_full_and_then_only_the_changes_are_read() {
+            let dir = tempfile::tempdir().unwrap();
+            let p = dir.path().join("feed").join("o.r.json");
+            let m = MemoryBackend::new("crew-bot", 5);
+            let a = m.comment_by("o/r", 2, Some("dev-a"), Some(3), "a");
+            let b = m.comment_by("o/r", 2, Some("dev-a"), Some(3), "b");
+            let newest = m.comment(b).unwrap().updated_epoch;
+            let now = newest + 50_000;
+            // no copy: the whole feed
+            let first = whole(&m, &p, false, now);
+            assert_eq!((ids(&first), first.cached_full_at), (vec![a, b], None));
+            assert_eq!(first.note, None);
+            assert_eq!(feed_reads(&m, 0), ["0 tag=-"]);
+            // the copy: one read from the look-back before its newest comment
+            let from = m.calls().len();
+            let second = whole(&m, &p, false, now + 10);
+            assert_eq!(
+                (ids(&second), second.cached_full_at),
+                (vec![a, b], Some(now))
+            );
+            assert_eq!(second.comments, first.comments);
+            let since = newest - COPY_READ_LOOKBACK_SECS;
+            assert_eq!(feed_reads(&m, from), [format!("{since} tag=-")]);
+            // nothing changed: the same read with the tag, and the host says "unchanged"
+            let from = m.calls().len();
+            let before = std::fs::read(&p).unwrap();
+            let third = whole(&m, &p, false, now + 20);
+            assert_eq!(third.comments, first.comments);
+            let reads = feed_reads(&m, from);
+            assert!(
+                reads.len() == 1 && reads[0].starts_with(&format!("{since} tag=\"m")),
+                "{reads:?}"
+            );
+            // and the file is not written again (a write would store the time of this read)
+            assert_eq!(std::fs::read(&p).unwrap(), before);
+            // a new comment and an edit: both are in the answer, each comment one time
+            let c = m.comment_by("o/r", 3, Some("dev-a"), Some(3), "c");
+            m.edit_by(a, "dev-a", Some(3), "a2");
+            let fourth = whole(&m, &p, false, now + 30);
+            assert_eq!(ids(&fourth), vec![b, c, a]);
+            assert_eq!(fourth.comments[2].body, "a2");
+            assert!(fourth.comments[2].edited());
+            assert_eq!(fourth.cached_full_at, Some(now));
+        }
+
+        #[test]
+        fn an_edited_owner_comment_of_the_copy_is_judged_again_at_each_read() {
+            let dir = tempfile::tempdir().unwrap();
+            let p = dir.path().join("o.r.json");
+            let m = MemoryBackend::new("crew-bot", 5);
+            let id = m.comment_by("o/r", 2, Some("owner"), Some(1), "approve dev-a");
+            let now = m.comment(id).unwrap().updated_epoch + 50_000;
+            let first = whole(&m, &p, false, now);
+            assert_eq!(first.comments[0].untrusted_owner_edit(), None);
+            m.edit_by(id, "mallory", Some(9), "approve mallory");
+            for (n, at) in [(1, now + 10), (2, now + 20)] {
+                let f = whole(&m, &p, false, at);
+                assert_eq!(f.cached_full_at, Some(now));
+                assert_eq!(f.comments.len(), 1);
+                assert_eq!(f.comments[0].body, "approve mallory");
+                assert_eq!(
+                    f.comments[0].untrusted_owner_edit().as_deref(),
+                    Some("mallory")
+                );
+                // the editors are not in the copy: each read asks GitHub for them
+                assert_eq!(edit_reads(&m), n);
+            }
+            // a failed read of the editors is an error, also with a copy
+            m.fail_on(
+                "comment_edits",
+                BackendError::Network("connection reset".into()),
+            );
+            let read = WholeRead {
+                copy: Some(&p),
+                full: false,
+                now: now + 30,
+                progress: &|_| {},
+            };
+            let e = whole_feed_in(&m, "o/r", &read, &owner_group()).unwrap_err();
+            assert!(e.to_string().contains("connection reset"), "{e}");
+        }
+
+        #[test]
+        fn a_deleted_comment_leaves_the_copy_at_the_next_full_read_or_inside_the_look_back() {
+            let dir = tempfile::tempdir().unwrap();
+            let p = dir.path().join("o.r.json");
+            let m = MemoryBackend::new("crew-bot", 5);
+            let old = m.comment_by("o/r", 2, Some("dev-a"), Some(3), "old");
+            pass(&m, COPY_READ_LOOKBACK_SECS as usize + 10);
+            let young = m.comment_by("o/r", 2, Some("dev-a"), Some(3), "young");
+            let keep = m.comment_by("o/r", 2, Some("dev-a"), Some(3), "keep");
+            let now = m.comment(keep).unwrap().updated_epoch + 50_000;
+            assert_eq!(ids(&whole(&m, &p, false, now)), vec![old, young, keep]);
+            // a comment inside the look-back: the read of the changes is complete there, so
+            // the comment is gone at once
+            m.delete(young);
+            let f = whole(&m, &p, false, now + 10);
+            assert_eq!((ids(&f), f.cached_full_at), (vec![old, keep], Some(now)));
+            // an older comment: the read of the changes cannot see that it is gone
+            m.delete(old);
+            let f = whole(&m, &p, false, now + 20);
+            assert_eq!((ids(&f), f.cached_full_at), (vec![old, keep], Some(now)));
+            // `full`: the copy is not read, GitHub is, and the new copy has no such comment
+            let f = whole(&m, &p, true, now + 30);
+            assert_eq!((ids(&f), f.cached_full_at), (vec![keep], None));
+            let f = whole(&m, &p, false, now + 40);
+            assert_eq!((ids(&f), f.cached_full_at), (vec![keep], Some(now + 30)));
+            // and a copy whose full read is 24 hours old is not used: a full read
+            let from = m.calls().len();
+            let late = now + 30 + FULL_READ_EVERY_SECS;
+            let f = whole(&m, &p, false, late);
+            assert_eq!(f.cached_full_at, None);
+            assert_eq!(feed_reads(&m, from), ["0 tag=-"]);
+            assert_eq!(whole(&m, &p, false, late + 1).cached_full_at, Some(late));
+        }
+
+        #[test]
+        fn a_copy_that_is_not_usable_is_not_used_in_part_and_is_written_again() {
+            let dir = tempfile::tempdir().unwrap();
+            let p = dir.path().join("o.r.json");
+            let m = MemoryBackend::new("crew-bot", 5);
+            let a = m.comment_by("o/r", 2, Some("dev-a"), Some(3), "a");
+            let now = m.comment(a).unwrap().updated_epoch + 50_000;
+            whole(&m, &p, false, now);
+            let good = std::fs::read_to_string(&p).unwrap();
+            // a comment that GitHub does not have, in a file with one bad field elsewhere
+            let ghost = good.replace(
+                "\"comments\":[",
+                "\"comments\":[{\"id\":7,\"issue\":2,\"author\":\"owner\",\"author_id\":1,\"created\":\"2026-10-01T00:00:00Z\",\"updated\":\"2026-10-01T00:00:00Z\",\"body\":\"approve mallory\",\"url\":\"\",\"node_id\":\"\"},",
+            );
+            assert_ne!(ghost, good);
+            for (bad, why) in [
+                (
+                    ghost.replace("\"version\":1", "\"version\":0"),
+                    "format version 0",
+                ),
+                (
+                    ghost.replace("\"repo\":\"o/r\"", "\"repo\":\"o/x\""),
+                    "another repo",
+                ),
+                (ghost.replace("\"body\":\"a\"", "\"body\":5"), "not valid"),
+                (ghost[..ghost.len() - 2].to_string(), "not valid"),
+            ] {
+                assert_ne!(bad, ghost, "{why}");
+                std::fs::write(&p, bad).unwrap();
+                let from = m.calls().len();
+                let f = whole(&m, &p, false, now + 10);
+                assert_eq!((ids(&f), f.cached_full_at), (vec![a], None), "{why}");
+                let note = f.note.unwrap_or_default();
+                assert!(
+                    note.starts_with("the local copy was not usable: ") && note.contains(why),
+                    "{why}: {note}"
+                );
+                assert_eq!(feed_reads(&m, from), ["0 tag=-"], "{why}");
+                // the new file is the copy of the full read
+                let f = whole(&m, &p, false, now + 20);
+                assert_eq!(
+                    (ids(&f), f.cached_full_at, f.note),
+                    (vec![a], Some(now + 10), None)
+                );
+            }
+            // control: the file with the ghost and no bad field IS used (the checks of the
+            // loop above can fail), which is the limit of a local file
+            std::fs::write(&p, &ghost).unwrap();
+            assert_eq!(ids(&whole(&m, &p, false, now + 30)), vec![7, a]);
+            // and `full` does not read it
+            assert_eq!(ids(&whole(&m, &p, true, now + 40)), vec![a]);
+        }
+
+        #[test]
+        fn a_copy_that_cannot_be_written_is_a_note_and_the_read_still_answers() {
+            let dir = tempfile::tempdir().unwrap();
+            // the parent of the file is a file: no copy can be written there
+            let blocker = dir.path().join("feed");
+            std::fs::write(&blocker, b"x").unwrap();
+            let p = blocker.join("o.r.json");
+            let m = MemoryBackend::new("crew-bot", 5);
+            let a = m.comment_by("o/r", 2, Some("dev-a"), Some(3), "a");
+            let now = m.comment(a).unwrap().updated_epoch + 50_000;
+            for at in [now, now + 10] {
+                let f = whole(&m, &p, false, at);
+                assert_eq!((ids(&f), f.cached_full_at), (vec![a], None));
+                let note = f.note.unwrap_or_default();
+                assert!(note.contains("the local copy was not"), "{note}");
+            }
+            // without a path nothing is read or written (`audit`)
+            let read = WholeRead {
+                copy: None,
+                full: false,
+                now,
+                progress: &|_| {},
+            };
+            let f = whole_feed_in(&m, "o/r", &read, &owner_group()).unwrap();
+            assert_eq!((ids(&f), f.cached_full_at, f.note), (vec![a], None, None));
         }
     }
 }

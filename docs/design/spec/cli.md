@@ -231,9 +231,18 @@ approved agent; a join request in the registry issue is never foreign. The list 
 there is none. The text output lists them only with `--verbose` (otherwise it prints a
 hint), to keep the default output short.
 
-`status` reads the whole comment feed of each repo: one request for each 100 comments. A feed
-of more than 5000 comments is read in windows, at most 400 pages
-([Polling and rate limits](events.md#polling-and-rate-limits)).
+`status` judges the whole comment feed of each repo. The first read on a host costs one
+request for each 100 comments (a feed of more than 5000 comments is read in windows, at most
+2500 pages, [Polling and rate limits](events.md#polling-and-rate-limits)). `status` keeps the
+comments in `<config-dir>/state/feed/` and then reads only the changes: one request for each
+repo when little changed ([The local copy of the feed](events.md#the-local-copy-of-the-feed)).
+The copy holds raw comments. Each call judges them again.
+
+A comment that was deleted leaves the copy at the next full read. `status` makes a full read
+when the last one is 24 hours old. `status --full` makes one now. `status --check` and `audit`
+always read the whole feed from GitHub. The text has one line that names the read:
+`feed: cached; last full read <time>. ...` or `feed: read in full from GitHub`. `--json` has
+`feed` with `cached`, `last_full_read` and `notes`.
 
 `status` also lists the security events of the whole feed: `security_event_count` and
 `security_event_list` in `--json`, and a count line with one entry per event in the text

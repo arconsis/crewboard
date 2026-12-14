@@ -42,6 +42,8 @@
 //! (`merge_chain_seen`).
 //! Every other key is cache: the copy that saves last wins, and a lost value costs one read.
 
+pub mod feed_copy;
+
 use crate::base::ignore::best_effort_output;
 pub use crate::events::TicketSnap;
 use serde::{Deserialize, Serialize};

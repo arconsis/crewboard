@@ -175,7 +175,9 @@ fn status_shows_how_long_a_review_ticket_has_waited_for_verify() {
     );
     fake.signed_ago(&b.key, &b.name, "coordinator", Kind::Done, t3, &body, 7200);
     fake.set_item(&fake.item_of_issue(t3).unwrap(), "Status", "Review");
-    let o = run_ok(&fake, &c, &["status"]);
+    // `--full`: the fake made a comment with a time in the past, which GitHub never does; the
+    // read of the changes of the local copy of the feed starts after that time
+    let o = run_ok(&fake, &c, &["status", "--full"]);
     assert!(
         o.stdout.contains("waiting for verify since 20"),
         "{}",

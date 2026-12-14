@@ -167,6 +167,14 @@ pub const MAX_PAGES: usize = 50;
 /// request budget; a feed that is longer is an error, never a cut feed.
 pub const FEED_MAX_PAGES: usize = 400;
 
+/// The most pages one read of the WHOLE comment feed of a repo follows (`status`, `audit`):
+/// about 250000 comments. Such a read is wanted: it is the full read that finds a deleted
+/// comment, and `status` keeps its result as a local copy, so it is rare
+/// (spec/events#the-local-copy-of-the-feed). It prints a progress line for each
+/// [`MAX_PAGES`] pages. The bound is half of the hourly request budget of an account; it only
+/// stops a runaway read.
+pub const FEED_FULL_MAX_PAGES: usize = 2500;
+
 /// The start of the message of a rate limit error: `rate limited; retry after <N> s (<limit>)`.
 pub const RATE_LIMITED: &str = "rate limited; retry after ";
 

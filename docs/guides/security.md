@@ -307,6 +307,17 @@ crewboard cannot remove these risks. Plan for them.
   `status` from another host cannot see a deletion. On a ticket with more than 5000 comments a
   deletion is seen only when the list fits again; you get one note about such a ticket
   ([Deleted notes](../design/spec/security-details.md#deleted-notes)).
+- **The local copy of the comment feed.** `status` keeps the comments of each repo in
+  `<config-dir>/state/feed/` and reads only the changes from GitHub. Two limits follow. First,
+  an older comment that was deleted stays in the copy until the next full read: `status` can
+  count it for up to 24 hours. Second, the file is in the config dir, and the model of an agent
+  can write there. A changed file can make `status` on that host show comments that do not
+  exist or hide comments that exist. It cannot change GitHub, and it changes no decision:
+  `poll`, `watch`, `tick`, `verify`, `merge`, `close`, `assign` and `status --check` never
+  read the file. To get the truth, run `crewboard status --full` or `crewboard audit`:
+  both read every comment from GitHub and do not use the file. The line `feed:` of `status`
+  names the read and the time of the last full read
+  ([The local copy of the feed](../design/spec/events.md#the-local-copy-of-the-feed)).
 - **The secret scan** finds only the listed patterns.
 - **The model.** The skill tells the model to treat comments as data. A valid message of an
   approved agent can still mislead it.

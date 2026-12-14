@@ -4,6 +4,38 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- `status` keeps a local copy of the comment feed of each repo and reads only the changes.
+  Before, each `status` read every comment of each repo: one request for each 100 comments,
+  43 to 90 s on a board with 5200 comments. Now the first `status` in a config dir reads the
+  whole feed and writes `<config-dir>/state/feed/<owner>.<repo>.json` (mode 0600). Each later
+  `status` asks GitHub for the comments that changed since the newest one of the copy, less
+  21 minutes, with an ETag: one request for each repo, and no rate-limit point when nothing
+  changed. Measured on the fake GitHub with 6000 comments: 71 requests for the first read, 11
+  for each later one.
+  - The copy holds raw comments and no verdict. The registry, the maintainers and the editors
+    of edited maintainer comments are read from GitHub at each call, and every comment is
+    judged again at each call. An edited comment comes with the changes and is judged again.
+  - Deleted comments: GitHub does not list a deleted comment as a change. A comment of the
+    last 21 minutes that was deleted leaves the copy at the next read. An older one stays
+    until the next full read. `status` makes a full read when the last one is 24 hours old.
+    The new option `status --full` makes one now. `status --check` and `audit` always read
+    the whole feed from GitHub: `--check` decides with its exit code, and `audit` is the deep
+    check. They cost what they cost before.
+  - New output: the text of `status` has one line `feed: cached; last full read <time>. A
+    comment that was deleted after that time can still count; ...` or `feed: read in full
+    from GitHub`. `status --json` has the object `feed` (`cached`, `last_full_read`,
+    `notes`).
+  - The file is local input that is not trusted. A file that is damaged, of another format
+    version, for another repo or with one bad field is not used, also not in part: `status`
+    reads in full, writes a new file and names the reason in the `feed:` line. No command
+    that decides reads the file (`poll`, `watch`, `tick`, `assign`, `take`, `done`, `verify`,
+    `merge`, `close`). What a changed file can do to the local reader of `status`, and how to
+    get the truth, is in the security guide.
+  - No wall at 40000 comments: the read of the whole feed by `status` and `audit` follows up
+    to 2500 pages (about 250000 comments) and prints one progress line to standard error for
+    each 5000 comments. A read from a cursor or a time keeps its bound of 400 pages (`poll`,
+    `watch`, `retro`).
+
 ## v0.27.1 (2026-12-13)
 
 - Fix: `crewboard status` no longer fails on a repo with more than 5000 issue comments. It

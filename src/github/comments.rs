@@ -5,7 +5,7 @@
 use super::paging::{MAX_PAGES, paged_from};
 use super::{BackendError, Client, Conditional, Rest};
 use crate::backend::record::{CommentData, CommentsRead, EditHistory, EditorData, PostedComment};
-use crate::base::FEED_MAX_PAGES;
+use crate::base::{FEED_FULL_MAX_PAGES, FEED_MAX_PAGES};
 use crate::clock::{format_ts, parse_ts};
 use serde_json::{Value, json};
 
@@ -128,6 +128,34 @@ pub(crate) fn comments_since(
     since_epoch: i64,
     tag: Option<&str>,
 ) -> Result<CommentsRead, BackendError> {
+    feed_read(client, repo, since_epoch, tag, FEED_MAX_PAGES, &|_| {})
+}
+
+/// Every comment of `repo`, newest change first, each comment one time: the read of
+/// [`comments_since`] from time 0 with the bound [`FEED_FULL_MAX_PAGES`]. `progress` gets the
+/// number of pages read so far, one call for each [`MAX_PAGES`] pages.
+pub(crate) fn comments_all(
+    client: &Client,
+    repo: &str,
+    progress: &dyn Fn(usize),
+) -> Result<Vec<CommentData>, BackendError> {
+    match feed_read(client, repo, 0, None, FEED_FULL_MAX_PAGES, progress)? {
+        CommentsRead::Changed { comments, .. } => Ok(comments),
+        CommentsRead::Unchanged => Err(BackendError::Shape(format!(
+            "comments feed of {repo}: `not modified` for a read without a tag"
+        ))),
+    }
+}
+
+/// The read of [`comments_since`], over at most `max_pages` pages in all.
+fn feed_read(
+    client: &Client,
+    repo: &str,
+    since_epoch: i64,
+    tag: Option<&str>,
+    max_pages: usize,
+    progress: &dyn Fn(usize),
+) -> Result<CommentsRead, BackendError> {
     let first = match client.get_conditional(&feed_path(repo, since_epoch, "desc"), tag)? {
         Conditional::NotModified => return Ok(CommentsRead::Unchanged),
         Conditional::Modified(first) => first,
@@ -139,25 +167,38 @@ pub(crate) fn comments_since(
         comments.extend(comments_of(page, repo)?);
     }
     if newest.truncated {
+        progress(newest.pages.len());
         let older = older_comments(
             &|path| client.get(path),
             repo,
             since_epoch,
             &comments,
-            newest.pages.len(),
+            Window {
+                pages_read: newest.pages.len(),
+                max_pages,
+                progress,
+            },
         )?;
         comments = merged(comments, older);
     }
     Ok(CommentsRead::Changed { comments, tag })
 }
 
-/// The error of a feed that is longer than [`FEED_MAX_PAGES`] pages.
-fn feed_too_long(repo: &str, since_epoch: i64) -> BackendError {
+/// The error of a feed that is longer than `max_pages` pages.
+fn feed_too_long(repo: &str, since_epoch: i64, max_pages: usize) -> BackendError {
     BackendError::PageLimit(format!(
-        "comments of {repo}: more than {FEED_MAX_PAGES} pages ({} comments) changed since {}, and one feed read stops there. A command that reads from a cursor or a time reads less (`poll`, `watch`, `retro --since`)",
-        FEED_MAX_PAGES * 100,
+        "comments of {repo}: more than {max_pages} pages ({} comments) changed since {}, and one feed read stops there. A command that reads from a cursor or a time reads less (`poll`, `watch`, `retro --since`)",
+        max_pages * 100,
         format_ts(since_epoch)
     ))
+}
+
+/// What [`older_comments`] knows of the read so far: the pages that the newest-first read took,
+/// the bound of the whole read, and who hears of each full window.
+struct Window<'a> {
+    pages_read: usize,
+    max_pages: usize,
+    progress: &'a dyn Fn(usize),
 }
 
 /// The comments of the feed of `repo` that the newest-first read did not reach, for a feed that
@@ -174,14 +215,20 @@ fn feed_too_long(repo: &str, since_epoch: i64) -> BackendError {
 /// time of the window before it: `since` then includes that whole second, whether the host
 /// reads `since` as "at or after" or as "after". A window that cannot move its start forward
 /// (more than a window of comments in two seconds) is an error, never an endless read. All
-/// windows together, with the pages read before, stay below [`FEED_MAX_PAGES`].
+/// windows together, with the pages read before, stay below the bound of the read
+/// ([`FEED_MAX_PAGES`]; [`FEED_FULL_MAX_PAGES`] for the read of the whole feed).
 fn older_comments(
     get: &dyn Fn(&str) -> Result<Rest, BackendError>,
     repo: &str,
     since_epoch: i64,
     newest: &[CommentData],
-    pages_read: usize,
+    window: Window<'_>,
 ) -> Result<Vec<CommentData>, BackendError> {
+    let Window {
+        pages_read,
+        max_pages,
+        progress,
+    } = window;
     let Some(low) = newest.iter().map(|c| c.updated_epoch).min() else {
         return Err(BackendError::Shape(format!(
             "comments feed of {repo}: {pages_read} pages without a comment, and more pages"
@@ -195,8 +242,8 @@ fn older_comments(
         let mut in_window = 0;
         let mut high = from;
         while let Some(url) = next.take().filter(|_| in_window < MAX_PAGES) {
-            if pages >= FEED_MAX_PAGES {
-                return Err(feed_too_long(repo, since_epoch));
+            if pages >= max_pages {
+                return Err(feed_too_long(repo, since_epoch, max_pages));
             }
             let page = get(&url)?;
             (pages, in_window) = (pages + 1, in_window + 1);
@@ -210,6 +257,7 @@ fn older_comments(
             next = page.link_next;
         }
         // the window is full: the next one starts in the second before its newest change
+        progress(pages);
         if high - 1 <= from {
             return Err(BackendError::PageLimit(format!(
                 "comments of {repo}: more than {MAX_PAGES} pages of comments changed in the two seconds up to {}, so the feed cannot be read in windows",
@@ -458,6 +506,9 @@ mod tests {
         size: usize,
         strict: bool,
         requests: std::cell::Cell<usize>,
+        /// The bound of the read, and the page counts that the read reported.
+        max_pages: usize,
+        progress: std::cell::RefCell<Vec<usize>>,
     }
 
     impl FeedList {
@@ -467,6 +518,8 @@ mod tests {
                 size,
                 strict: false,
                 requests: std::cell::Cell::new(0),
+                max_pages: FEED_MAX_PAGES,
+                progress: std::cell::RefCell::new(Vec::new()),
             }
         }
 
@@ -526,7 +579,17 @@ mod tests {
                     return Ok(newest.iter().map(|c| c.id).collect());
                 }
             }
-            let older = older_comments(&|u| self.get(u), "o/r", since, &newest, pages)?;
+            let older = older_comments(
+                &|u| self.get(u),
+                "o/r",
+                since,
+                &newest,
+                Window {
+                    pages_read: pages,
+                    max_pages: self.max_pages,
+                    progress: &|n| self.progress.borrow_mut().push(n),
+                },
+            )?;
             Ok(merged(newest, older).iter().map(|c| c.id).collect())
         }
     }
@@ -632,6 +695,26 @@ mod tests {
         let feed = FeedList::new(comments[..380].to_vec(), 1);
         assert_eq!(feed.read(0).unwrap(), all_ids(&comments[..380], 0));
         assert!(feed.requests.get() <= FEED_MAX_PAGES);
+    }
+
+    #[test]
+    fn the_read_of_the_whole_feed_goes_past_400_pages_and_reports_each_window() {
+        // 1 comment per page, 600 comments: past the bound of a read from a cursor
+        let comments: Vec<(u64, i64)> = (0..600).map(|i| (i + 1, 1000 + 10 * i as i64)).collect();
+        let mut feed = FeedList::new(comments.clone(), 1);
+        feed.max_pages = FEED_FULL_MAX_PAGES;
+        assert_eq!(feed.read(0).unwrap(), all_ids(&comments, 0));
+        // one report for each full window of 50 pages, with the pages read so far
+        let seen = feed.progress.borrow().clone();
+        assert!(seen.len() >= 11, "{seen:?}");
+        assert_eq!(seen[..3], [100, 150, 200]);
+        assert!(seen.windows(2).all(|w| w[0] < w[1]), "{seen:?}");
+        // the bound of the whole feed is an error too, with its own number
+        feed.max_pages = 500;
+        feed.requests.set(0);
+        let e = feed.read(0).unwrap_err().to_string();
+        assert!(e.contains("more than 500 pages (50000 comments)"), "{e}");
+        assert_eq!(feed.requests.get(), 500);
     }
 
     #[test]

@@ -189,6 +189,8 @@ struct State {
     page_size: Option<usize>,
     /// The page size of the comment feed of a repo ([`FakeBoard::page_comment_feed`]).
     feed_page_size: Option<usize>,
+    /// The comment feed answers with an ETag and with 304 to its own tag.
+    feed_etags: bool,
     /// The page size of the comment list of one issue (`GET issues/{n}/comments`).
     issue_page_size: Option<usize>,
     /// Workflow runs (`GET actions/runs`). Default: none, so a commit has no CI.
@@ -352,6 +354,7 @@ fn new_state(base: &str) -> State {
         timelines: BTreeMap::new(),
         page_size: None,
         feed_page_size: None,
+        feed_etags: false,
         issue_page_size: None,
         runs: Vec::new(),
         checks: Vec::new(),
@@ -533,6 +536,12 @@ impl FakeBoard {
     /// makes a feed of many pages from few comments.
     pub fn page_comment_feed(&self, n: usize) {
         self.st.lock().unwrap().feed_page_size = Some(n.max(1));
+    }
+
+    /// From now on the comment feed of a repo answers with an `ETag` (a hash of the page), and
+    /// with `304 Not Modified` to a request that sends the tag of the same page, as GitHub does.
+    pub fn feed_etags(&self) {
+        self.st.lock().unwrap().feed_etags = true;
     }
 
     /// From now on the comment list of one issue (`GET issues/{n}/comments`) comes in pages of
@@ -1522,7 +1531,7 @@ fn route(st: &mut State, r: &Req) -> Resp {
         ("GET", ["", "rate_limit"]) => get_rate_limit(),
         ("POST", ["", "graphql"]) => graphql(st, r),
         ("GET", ["", "repos", o, n, "issues", "comments"]) => {
-            get_comment_feed(st, &format!("{o}/{n}"), query)
+            get_comment_feed(st, &format!("{o}/{n}"), query, r.if_none_match.as_deref())
         }
         ("GET", ["", "repos", o, n, "issues", num, "comments"]) => {
             get_issue_comments(st, &format!("{o}/{n}"), num, query)
@@ -1959,7 +1968,7 @@ fn patch_comment(st: &mut State, repo: &str, id: &str, body: &str) -> Resp {
 /// in pages with `Link: rel="next"`, as GitHub sends it: 100 comments (the `per_page` of every
 /// request of crewboard), or the size of [`FakeBoard::page_comment_feed`]. The handler cuts the
 /// page before it builds the JSON, so a feed of thousands of comments stays fast.
-fn get_comment_feed(st: &State, repo: &str, query: &str) -> Resp {
+fn get_comment_feed(st: &State, repo: &str, query: &str, if_none_match: Option<&str>) -> Resp {
     let asc = query.split('&').any(|p| p == "direction=asc");
     let size = st.feed_page_size.unwrap_or(100);
     let page: usize = query
@@ -1985,6 +1994,17 @@ fn get_comment_feed(st: &State, repo: &str, query: &str) -> Resp {
     let more = list.len() > page * size;
     let items = list.into_iter().skip((page - 1) * size).take(size);
     let mut resp = ok(Value::Array(items.map(|c| comment_json(st, c)).collect()));
+    if st.feed_etags {
+        // FNV-1a over the page
+        let hash = resp.body.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let tag = format!("\"f{hash:016x}\"");
+        if if_none_match == Some(tag.as_str()) {
+            return Resp::json(304, "");
+        }
+        resp.headers.push(("etag".into(), tag));
+    }
     if more {
         let mut q: Vec<&str> = query
             .split('&')

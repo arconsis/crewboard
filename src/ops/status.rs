@@ -327,6 +327,8 @@ struct Snapshot {
     listed: usize,
     /// Items known by id but absent from the (eventually consistent) listing.
     missing: Vec<crate::base::ItemId>,
+    /// How the feed was read.
+    feed: FeedState,
     /// The whole feed of every repo.
     comments: Vec<Comment>,
     late: LateView,
@@ -459,8 +461,52 @@ fn mark_ticket_proof(
     }
 }
 
-/// Reads the board, the tickets and the feed.
-fn read_snapshot(g: &Global) -> CbResult<Snapshot> {
+/// How the feed of this call was read, over all repos (spec/events#the-local-copy-of-the-feed).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FeedState {
+    /// `Some`: the comments of a repo came from its local copy plus the changes; the time is
+    /// the oldest start of a full read among those copies. `None`: every repo was read in full.
+    pub cached_full_at: Option<i64>,
+    /// A copy that was not usable or not written, one line per repo.
+    pub notes: Vec<String>,
+}
+
+impl FeedState {
+    fn add(&mut self, repo: &str, feed: &feed::WholeFeed) {
+        if let Some(t) = feed.cached_full_at {
+            self.cached_full_at = Some(self.cached_full_at.map_or(t, |old| old.min(t)));
+        }
+        if let Some(n) = &feed.note {
+            self.notes.push(format!("{repo}: {n}"));
+        }
+    }
+
+    /// The line of the text output: where the comments come from, and how to read all again.
+    pub fn line(&self) -> String {
+        let mut s = match self.cached_full_at {
+            Some(t) => format!(
+                "feed: cached; last full read {}. A comment that was deleted after that time can still count; `crewboard status --full` reads all comments again",
+                format_ts(t)
+            ),
+            None => "feed: read in full from GitHub".to_string(),
+        };
+        for n in &self.notes {
+            s.push_str(&format!(" ({n})"));
+        }
+        s.push('\n');
+        s
+    }
+
+    fn to_json(&self) -> Value {
+        json!({"cached": self.cached_full_at.is_some(),
+               "last_full_read": self.cached_full_at.map(format_ts),
+               "notes": self.notes})
+    }
+}
+
+/// Reads the board, the tickets and the feed. `full`: the feed comes from GitHub in full; else
+/// from the local copy of each repo plus the changes, when the copy is usable.
+fn read_snapshot(g: &Global, full: bool) -> CbResult<Snapshot> {
     let Opened {
         ctx,
         mut cache,
@@ -475,17 +521,19 @@ fn read_snapshot(g: &Global) -> CbResult<Snapshot> {
     let listed = ctx.board.list_item_ids(ctx.client())?;
     let missing = missing_from_listing(&known, &listed);
     let mut comments: Vec<Comment> = Vec::new();
+    let mut feed_state = FeedState::default();
+    let state_dir = ctx.cd.state_dir();
     for repo in &ctx.cfg.repos {
-        comments.extend(
-            feed::feed_since(
-                ctx.client(),
-                repo,
-                0,
-                None,
-                &ctx.cfg.maintainers().named_set(),
-            )?
-            .comments,
-        );
+        let copy = crate::state::feed_copy::path_of(&state_dir, repo);
+        let read = feed::whole_feed(
+            ctx.client(),
+            repo,
+            copy.as_deref(),
+            full,
+            &ctx.cfg.maintainers().named_set(),
+        )?;
+        feed_state.add(repo, &read);
+        comments.extend(read.comments);
     }
     // Late work (spec/events#stale-work): the late waits of every ticket, with the GitHub reads
     // they cost.
@@ -536,6 +584,7 @@ fn read_snapshot(g: &Global) -> CbResult<Snapshot> {
         listed: listed.len(),
         missing,
         comments,
+        feed: feed_state,
         late,
         owner_wait_days,
         owner_wait_note,
@@ -1100,7 +1149,8 @@ fn problems(snap: &Snapshot) -> Vec<Problem> {
 /// keeps its own error (exit 3 or 4), so a job can tell "GitHub is down" from "the crew is
 /// unhealthy". With `json_out` the text is the full `status --json`, which has `problems`.
 pub fn check(g: &Global, json_out: bool) -> (String, CbResult<()>) {
-    let read = read_snapshot(g).and_then(|snap| {
+    // the exit code decides for a script: the feed comes from GitHub, never from the copy
+    let read = read_snapshot(g, true).and_then(|snap| {
         let text = if json_out {
             Some(render_json(&snap, &read_extras(&snap)?, false))
         } else {
@@ -1149,10 +1199,12 @@ pub struct View {
     /// `--all`: list also the agents that are gone and every line about them, each old
     /// security event and each ticket that ended long ago.
     pub all: bool,
+    /// `--full`: read the whole feed from GitHub, not the local copy.
+    pub full: bool,
 }
 
 pub fn run(g: &Global, json_out: bool, view: View, queue: bool) -> CbResult<String> {
-    let snap = read_snapshot(g)?;
+    let snap = read_snapshot(g, view.full)?;
     if queue && !json_out {
         return Ok(queue_text(&snap));
     }
@@ -1285,6 +1337,7 @@ fn render_json(snap: &Snapshot, ex: &Extras, queue: bool) -> String {
         "old_security_events": old_events(&snap.security_list, *now).to_json(),
         "foreign_comment_list": snap.foreign_list.iter().map(ForeignComment::to_json).collect::<Vec<_>>(),
         "comments_scanned": snap.comments.len(),
+        "feed": snap.feed.to_json(),
         "trust_problems": world.trust.problems,
         "registry_notes": world.reg.notes,
         "registry": registry_json(&snap.ctx.cfg),
@@ -1656,6 +1709,7 @@ fn findings_text(snap: &Snapshot, verbose: bool, folds: &Folds, s: &mut String) 
         "foreign comments: {foreign} (of {} comments scanned)\n",
         snap.comments.len()
     ));
+    s.push_str(&snap.feed.line());
     s.push_str(&format!(
         "security events: {} (comments that claim to be crew messages but are not valid; selftest forgeries excluded)\n",
         snap.security_list.len()
