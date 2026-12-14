@@ -10,6 +10,7 @@ use crate::audit::{
     BoardAgent, BoardTicket, BoardView, FindingKind, Report, audit, audit_with_outside,
     reported_events,
 };
+use crate::base::{BackendError, FEED_MAX_PAGES, MAX_PAGES};
 use crate::clock::{format_ts, now_epoch, parse_ts};
 use crate::comments::Comment;
 use crate::error::{CbError, CbResult};
@@ -53,13 +54,16 @@ pub fn parse_since(s: &str, now: i64) -> CbResult<i64> {
 ///
 /// The read: the comments of each repo that changed since `t - COPY_LOOKBACK_SECS`, the whole
 /// comment list of each issue that has a crew message in that part or that is a board ticket
-/// with a comment in that part, and the comments of the registry issue (the command has them
-/// already). What this judges, for the comments created since `t`:
+/// with a comment in that part, and the comments of the registry issues that count (the
+/// registry log, which the command has already). What this judges, for the comments created since `t`:
 ///
 /// - the checks of one comment (signature, window, sender, account, edit, header) need the
 ///   comment and the registry only;
 /// - the copy rule: a copy is created at most `COPY_LOOKBACK_SECS` after its original, so the
-///   original is in the read;
+///   original is in the read. A copy outside a registry issue has a crew header, so its issue
+///   is read in full and the original is there in any case. The look-back is what finds the
+///   original of a copy on a registry issue in the part that does not count (after a move of
+///   the registry): that part comes from the feed only;
 /// - wrong writer: a message with a crew header makes its issue one that is read in full, so
 ///   the assignment of the ticket is there, whatever its age. The signature binds the issue,
 ///   so every original of a copy on that issue is there too.
@@ -155,7 +159,8 @@ fn read_recent(
             !ctx.cfg.is_registry(repo, c.issue)
                 && (c.body.starts_with(CREW_PREFIX) || tickets.contains(&(key.clone(), c.issue)))
         };
-        let feed = feed::feed_with_issues(ctx.client(), repo, from, &maintainers, &whole)?;
+        let feed = feed::feed_with_issues(ctx.client(), repo, from, &maintainers, &whole)
+            .map_err(|e| recent_too_long(e, repo, from))?;
         by_id.extend(feed.comments.into_iter().map(|c| (c.id, c)));
         for (issue, list) in feed.issues {
             // the list of the issue as it is now takes the place of the comments of the feed
@@ -167,6 +172,21 @@ fn read_recent(
         by_id.entry(c.id).or_insert_with(|| c.clone());
     }
     Ok((by_id.into_values().collect(), in_full))
+}
+
+/// The error of a limited read that is longer than the page limit (the feed of a repo from
+/// `from`: `FEED_MAX_PAGES` pages; the list of one issue: `MAX_PAGES` pages): a usage error
+/// (exit 64) that names the two ways out of `audit`. Any other error stays as it is.
+fn recent_too_long(e: CbError, repo: &str, from: i64) -> CbError {
+    let CbError::Network(BackendError::PageLimit(_)) = e else {
+        return e;
+    };
+    CbError::usage(format!(
+        "more than {} comments of {repo} changed since {}, or one issue of that part has more than {} comments, and `audit --recent-only` does not read that many. Pass a later --since, or run the audit without --recent-only: it reads the whole feed",
+        FEED_MAX_PAGES * 100,
+        format_ts(from),
+        MAX_PAGES * 100
+    ))
 }
 
 /// The (repo key, issue) of a board ticket.
@@ -221,7 +241,8 @@ pub fn run(g: &Global, json_out: bool, since: Option<&str>, recent_only: bool) -
     // compared with the board
     let mut limited_read = None;
     if let (true, Some(t)) = (recent_only, since) {
-        let from = t - COPY_LOOKBACK_SECS;
+        // a time before 1970 is no time of the feed
+        let from = t.saturating_sub(COPY_LOOKBACK_SECS).max(0);
         let (read, in_full) = read_recent(&ctx, &world, &board, from)?;
         comments = read;
         let all = board.tickets.len();
@@ -248,7 +269,7 @@ pub fn run(g: &Global, json_out: bool, since: Option<&str>, recent_only: bool) -
         let not_judged = outside.iter().filter(|at| **at >= t).count();
         let limited = Limited::new(from, in_full, tickets, compared, not_judged);
         return Ok(if json_out {
-            json!({"initiative": ctx.cfg.initiative, "since": format_ts(t), "limited": limited, "report": report})
+            json!({"initiative": ctx.cfg.initiative, "since": format_ts(t), "limited": limited, "limited_report": report})
                 .to_string()
                 + "\n"
         } else {
@@ -330,7 +351,7 @@ pub fn render(initiative: &str, r: &Report, since: Option<i64>, grace: i64) -> S
         )),
         windows_text(r)
     );
-    s.push_str(&sections(r));
+    s.push_str(&sections(r, None));
     s.push_str(&format!(
         "\nheaderless owner-account comments outside every agent session: {} (not listed)\nforeign comments without a crew header: {}\nfindings: {}\n",
         r.owner_comments_outside_sessions,
@@ -358,7 +379,7 @@ pub fn render_limited(initiative: &str, r: &Report, since: i64, grace: i64, l: &
         "Source: signed comments (GitHub keeps no history of field values, docs/design/spec/cli.md#commands), and the board fields for field-mismatch.\nSession windows of the read part (first to last signed message of an agent in it, plus {grace} s; a session can have started earlier): {}\n",
         windows_text(r)
     ));
-    s.push_str(&sections(r));
+    s.push_str(&sections(r, Some(l)));
     s.push_str(&format!(
         "\nheaderless owner-account comments since {} outside the session windows of the read part: {} (NOT judged, not listed)\nforeign comments without a crew header in the read part: {}\nfindings in the read part: {} (limited read, NOT a full audit: see the lines \"Not judged in full\" above)\n",
         format_ts(since),
@@ -369,8 +390,9 @@ pub fn render_limited(initiative: &str, r: &Report, since: i64, grace: i64, l: &
     s
 }
 
-/// One section for each finding kind, with its count and its findings.
-fn sections(r: &Report) -> String {
+/// One section for each finding kind, with its count and its findings. `limited`: the two
+/// headings that a part of the feed does not judge in full say so.
+fn sections(r: &Report, limited: Option<&Limited>) -> String {
     let mut s = String::new();
     let sections = [
         (
@@ -396,7 +418,17 @@ fn sections(r: &Report) -> String {
     ];
     for (kind, title) in sections {
         let list: Vec<_> = r.findings.iter().filter(|f| f.kind == kind).collect();
-        s.push_str(&format!("\n{title}: {}\n", list.len()));
+        let part = match (limited, kind) {
+            (Some(l), FindingKind::FieldMismatch) => format!(
+                " (only the {} compared tickets of {})",
+                l.board_tickets_compared, l.board_tickets
+            ),
+            (Some(_), FindingKind::HeaderlessOwner) => {
+                " (only the sessions of the read part)".to_string()
+            }
+            _ => String::new(),
+        };
+        s.push_str(&format!("\n{title}{part}: {}\n", list.len()));
         for f in list {
             if kind == FindingKind::FieldMismatch {
                 s.push_str(&format!(
@@ -547,6 +579,29 @@ mod tests {
     }
 
     #[test]
+    fn a_limited_read_over_the_page_limit_is_a_usage_error_with_the_ways_out_of_audit() {
+        let e = recent_too_long(
+            CbError::Network(BackendError::PageLimit("comments of a/b".into())),
+            "a/b",
+            3600,
+        );
+        assert_eq!(e.exit(), crate::exit::Exit::Usage);
+        let text = e.to_string();
+        assert!(
+            text.contains("more than 40000 comments of a/b changed since 1970-01-01T01:00:00Z")
+                && text.contains("one issue of that part has more than 5000 comments")
+                && text.contains("Pass a later --since, or run the audit without --recent-only"),
+            "{text}"
+        );
+        for other in ["poll", "watch", "retro"] {
+            assert!(!text.contains(other), "{other}: {text}");
+        }
+        // any other error keeps its kind
+        let e = recent_too_long(CbError::Network(BackendError::Shape("x".into())), "a/b", 0);
+        assert_eq!(e.exit(), crate::exit::Exit::Network);
+    }
+
+    #[test]
     fn the_text_of_a_limited_read_says_so_first_and_last_and_names_what_it_left_out() {
         let l = Limited::new(2400, 4, 5, 2, 7);
         let t = render_limited("t", &one_finding(), 3600, 60, &l);
@@ -578,6 +633,15 @@ mod tests {
             "findings in the read part: 1 (limited read, NOT a full audit: see the lines \"Not judged in full\" above)"
         );
         assert!(t.contains(": 7 (NOT judged, not listed)"), "{t}");
+        // the two headings that are not judged in full say so
+        assert!(
+            t.contains("(the log is the truth, the board is a view) (only the 2 compared tickets of 5): 0\n"),
+            "{t}"
+        );
+        assert!(
+            t.contains("confirm each) (only the sessions of the read part): 0\n"),
+            "{t}"
+        );
         // the findings are listed as in the full audit
         assert!(
             t.contains("bad signatures: 1") && t.contains("comment 9 by o"),

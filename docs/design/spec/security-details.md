@@ -462,29 +462,45 @@ a usage error (exit 64). The exit code is the one of `audit`.
 What it reads:
 
 1. the comments of each repo that changed since 20 minutes before `--since`
-   (`COPY_LOOKBACK_SECS`: a copy is created at most 20 minutes after its original);
+   (`COPY_LOOKBACK_SECS`: a copy is created at most 20 minutes after its original), and not
+   before 1970-01-01T00:00:00Z;
 2. the whole comment list of each issue that has a comment with a crew header in that part,
-   and of each board ticket that has any comment in that part (one more request for each such
-   issue);
-3. the comments of the registry issue, which every owner command reads.
+   and of each board ticket that has any comment in that part (one request or more for each
+   such issue: one for each 100 comments). A registry issue is not read this way;
+3. the registry log, which every owner command reads: the comments of the registry issues
+   that count ([Registry chain](board.md#registry-chain)). A comment of a registry issue that
+   does not count (after a move of the registry) is read only when it is in the part of
+   step 1.
+
+Before each read of step 2 the command stops with exit 3 (`request budget: ...`) when the
+account has fewer than 500 REST requests left, as the read of the whole feed does
+([Polling and rate limits](events.md#polling-and-rate-limits)). `retro --since` reads its
+tickets the same way and has the same stop. A part of the feed with more than 40000 comments,
+or an issue of step 2 with more than 5000 comments, is a usage error (exit 64): pass a later
+`--since`, or run the audit without `--recent-only`.
 
 What it judges, and what it does not:
 
 | Finding | Limited read |
 | --- | --- |
 | Bad signature, replayed message outside the window, edited message, unknown sender, malformed header, crew header by a foreign author | Judged for each comment created since `--since`. The check needs the comment and the registry only. |
-| Replayed message that is a copy | Judged. The original is at most 20 minutes older than the copy, and it is on the same issue (the signature binds the issue), which is read in full. |
+| Replayed message that is a copy | Judged. The original is on the same issue as the copy (the signature binds the issue) and at most 20 minutes older. On a ticket or another issue, the crew header of the copy makes step 2 read the whole issue, so the original is there. On a registry issue the original comes from the registry log, or, in the part that does not count, from the 20 minutes before `--since` of step 1: this is what the look-back is for. |
 | Transition by the wrong writer | Judged. A signed message makes its issue one that is read in full, so the assignment of the ticket is read, whatever its age. |
 | `field-mismatch` of an agent (`Role`, `Key`, `State`) | Judged. It comes from the registry. |
 | `field-mismatch` of a ticket (`Status`, `Agent`) | Only for the board tickets that were read in full. A ticket without a comment in the read part is **not compared**. The output has the count: `N of M board ticket(s) NOT compared`. |
 | Headerless owner comment in an agent session | A session starts at the first signed message of the agent, which can be older than the read part. A comment inside a session that the read part shows is a finding (such a session is never longer than the real one), but the finding can name fewer agents. A comment outside these sessions is **not judged**. The output has the count: `N headerless owner-account comment(s) since --since NOT judged`. |
 | Session windows, `scanned`, foreign comments | Of the read part only. |
 
-The JSON has the object `limited`: `full_audit` (`false`), `read_from`, `issues_read_in_full`,
-`board_tickets`, `board_tickets_compared`, `headerless_owner_not_judged` and the list
-`not_judged` (`class`, `what`) with the three rows above that are not judged in full. The
-field `report.owner_comments_outside_sessions` counts the read part with comments before
-`--since`; use `limited.headerless_owner_not_judged`.
+The JSON of a limited read has no key `report`. Its report is `limited_report`, with the
+fields of `report`, so a reader that takes `.report` of a full audit fails and does not take
+a limited read for a full one. The object `limited` has `full_audit` (`false`), `read_from`,
+`issues_read_in_full`, `board_tickets`, `board_tickets_compared`,
+`headerless_owner_not_judged` and the list `not_judged` (`class`, `what`) with the three rows
+above that are not judged in full. The field
+`limited_report.owner_comments_outside_sessions` counts the read part with comments before
+`--since`; use `limited.headerless_owner_not_judged`. In the text, the headings of the two
+sections that are not judged in full say so: `(only the N compared tickets of M)` and
+`(only the sessions of the read part)`.
 
 As in the full audit with `--since`, an older comment that was edited since then is read but
 not listed: its creation time is before `--since`. A comment that was deleted is in no read.

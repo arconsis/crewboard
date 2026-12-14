@@ -7,13 +7,18 @@ This file lists the changes of crewboard, one section for each release.
 - New option `audit --since <time> --recent-only`: a limited read for a repo with many
   comments. It reads the comments that changed since 20 minutes before that time, the whole
   comment list of each issue with a crew message or a board ticket comment in that part, and
-  the registry issue. It is not a full audit, and the first line, the last line and the JSON
-  object `limited` say so. It judges every comment since that time, the copy rule and the
-  wrong writer. It names and counts what it does not judge: a board ticket without a comment
+  the registry log. It is not a full audit: the first line and the last line of the text say
+  so, and the JSON has `limited` and `limited_report` and no key `report`. Two classes are
+  not judged in full, and the output names and counts them: a board ticket without a comment
   in that part is not compared with the log, and a headerless owner comment outside the
-  sessions that this part shows is not judged. Without `--since` the flag is a usage error
-  (exit 64). `audit` and `audit --since <time>` without the flag read the whole feed and
-  print what they printed before.
+  sessions that this part shows is not judged. The other checks (signature, sender, edit,
+  copy, wrong writer, the fields of an agent) are judged for the comments created since that
+  time. Without `--since` the flag is a usage error (exit 64). `audit` and
+  `audit --since <time>` without the flag read the whole feed and print what they printed
+  before.
+- `retro --since` and the limited read of `audit` stop with exit 3 (`request budget: ...`)
+  before the read of the comments of one more ticket when the account has fewer than 500
+  REST requests left, as the read of the whole feed does. Before, `retro --since` went on.
 
 ## v0.28.0 (2026-12-14)
 
