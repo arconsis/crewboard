@@ -218,8 +218,8 @@ fn issues_budget_stop(
 
 /// [`feed_since`], and then the whole comment list of each issue that has a comment in that
 /// part for which `whole` says yes ([`issue_comments`], one read or more for each such issue).
-/// Before each of these reads it stops with [`BackendError::BudgetReserve`] when the account is
-/// below the reserve ([`issues_budget_stop`]).
+/// Before each of these reads it stops with `BackendError::BudgetReserve` when the account is
+/// below the reserve (`issues_budget_stop`).
 /// For a reader from a time that needs the older comments of some issues (`retro --since`,
 /// `audit --since --recent-only`).
 pub fn feed_with_issues(
