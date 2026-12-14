@@ -332,6 +332,7 @@ impl Flow<'_, '_> {
             crate::clock::now_epoch(),
             crate::clock::now_nanos()
         ));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut b = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
