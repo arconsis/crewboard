@@ -462,6 +462,13 @@ pub struct TickState {
     /// The tick scans again only when an item that is not in this list appears.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unattended_unknown: Vec<String>,
+    /// The archived board items of ended tickets that the tick has read by id
+    /// (spec/events#size-limits). The item listing leaves an archived item out, so the tick
+    /// reads the tickets of the index that the listing does not name, to find an open ticket
+    /// whose item is archived. An item in this list is not read again: nothing can change an
+    /// archived item, and a restored item is in the listing again and leaves the list.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub archived_ended: std::collections::BTreeSet<String>,
     /// Repo ([`crate::base::repo_key`]: lower case) -> what the tick last read from the comment
     /// feed of the UTC day for the verdict count. An unchanged feed then costs a conditional request, and a comment that is deleted
     /// or edited after a read does not lower the count of this host.

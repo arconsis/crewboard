@@ -10,6 +10,12 @@ This file lists the changes of crewboard, one section for each release.
   stopped at the write of Status (`merge-done-ticket-open`), and the other commands posted
   their signed message and then failed with exit 3. Now nothing is merged, posted or written,
   and the text says that the owner restores the item on the board.
+- `tick` names an open ticket whose board item is archived: one line `archived item: ...` at
+  every tick, and one signed note to the owner in the registry issue. Before, the tick did not
+  see such a ticket and said nothing. The tick finds it from the local ticket index (one read
+  by id for the index tickets that the item listing leaves out; an archived item of an ended
+  ticket is read once). It makes no scan of the issues for this, so a ticket that the config
+  dir never saw is still found only by `status --check`.
 
 ## v0.29.0 (2026-12-14)
 
