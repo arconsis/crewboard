@@ -4,6 +4,8 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.28.0 (2026-12-14)
+
 - `status` keeps a local copy of the comment feed of each repo and reads only the changes.
   Before, each `status` read every comment of each repo: one request for each 100 comments,
   43 to 90 s on a board with 5200 comments. Now the first `status` in a config dir reads the

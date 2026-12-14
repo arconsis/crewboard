@@ -49,9 +49,9 @@ crewboard is 0.x. Release 0.26.0 starts a stable line. For four weeks after it, 
 contract. A security fix can be the exception
 to "no new command": 0.26.1 added `crewboard agent trust-checks`, because its fix needs it.
 
-The current release is 0.27. It adds two things to 0.26.4: a compact text of `status`, and the
-model that a wake really ran. New work goes into 0.27.x. Until 2027-01-07 a security fix goes into
-the latest 0.27.x release and into the latest 0.26.x release. After that date only the current
+New work goes into the releases after 0.26 (0.27, 0.28 and later); the latest of them is the
+current release ([changelog](CHANGELOG.md)). Until 2027-01-07 a security fix goes into
+the current release and into the latest 0.26.x release. After that date only the current
 release gets fixes. Update every host of a crew together, to the same release
 ([Upgrade](docs/guides/upgrade.md)).
 
