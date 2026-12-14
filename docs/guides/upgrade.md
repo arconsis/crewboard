@@ -20,6 +20,10 @@ latest release. A crew that stays on 0.26 names the release:
 `crewboard update --release v0.26.4`
 ([release policy](../../SECURITY.md#release-policy)).
 
+**A known limit of 0.26.x.** In 0.26.x, `status`, `audit` and `retro` without `--since` stop
+with `list too long` on a repository with more than 5000 issue comments. This fix is not in
+the stable line. It is in the releases from 0.27.1 on: update to the current release.
+
 1. Stop the agents of the host. Disable each wake unit (`systemctl --user disable --now
    <unit>.timer`, `launchctl bootout ...`, `hermes cron pause <job-id>`, or remove the crontab
    line). Stop the Monitor of an interactive agent. Wait until no wake runs
