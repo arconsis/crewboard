@@ -5,8 +5,8 @@
 use super::api::issues;
 use super::{BackendError, Client, is_already_exists, optional};
 use crate::backend::record::{
-    CloseReason, CommentsRead, EditHistory, IssueInfo, IssueState, IssueSummary, PostedComment,
-    Record, ReferringPulls,
+    CloseReason, CommentData, CommentsRead, EditHistory, IssueInfo, IssueState, IssueSummary,
+    PostedComment, Record, ReferringPulls,
 };
 use serde_json::{Value, json};
 
@@ -241,6 +241,14 @@ impl Record for Client {
         tag: Option<&str>,
     ) -> Result<CommentsRead, BackendError> {
         super::comments::comments_since(self, repo, since_epoch, tag)
+    }
+
+    fn comments_all(
+        &self,
+        repo: &str,
+        progress: &dyn Fn(usize),
+    ) -> Result<Vec<CommentData>, BackendError> {
+        super::comments::comments_all(self, repo, progress)
     }
 
     fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, BackendError> {

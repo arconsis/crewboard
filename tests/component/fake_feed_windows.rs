@@ -13,7 +13,7 @@ const DAY: i64 = 86_400;
 
 /// A comment with a crew header of a sender that is in no registry, created at `at`: an
 /// `unknown-sender` security event.
-fn ghost_message(fake: &FakeBoard, key_of: &Agent, at: i64) -> u64 {
+pub(crate) fn ghost_message(fake: &FakeBoard, key_of: &Agent, at: i64) -> u64 {
     let text = sign_ts(
         &key_of.key,
         THREAD,
@@ -28,7 +28,7 @@ fn ghost_message(fake: &FakeBoard, key_of: &Agent, at: i64) -> u64 {
 
 /// `n` comments of a foreign account on an issue that is no ticket, from `start`, `per_second`
 /// of them in each second: the ids.
-fn noise(fake: &FakeBoard, n: usize, start: i64, per_second: usize) -> Vec<u64> {
+pub(crate) fn noise(fake: &FakeBoard, n: usize, start: i64, per_second: usize) -> Vec<u64> {
     let talk = fake.ticket_issue("old talk", "Talk.\n", &[]);
     (0..n)
         .map(|i| {
@@ -39,7 +39,7 @@ fn noise(fake: &FakeBoard, n: usize, start: i64, per_second: usize) -> Vec<u64> 
 }
 
 /// The requests for a page of the comment feed of a repo since request `from`.
-fn feed_reads(fake: &FakeBoard, from: usize) -> usize {
+pub(crate) fn feed_reads(fake: &FakeBoard, from: usize) -> usize {
     fake.requests()[from..]
         .iter()
         .filter(|r| r.method == "GET" && r.path.contains("/issues/comments?"))
@@ -47,7 +47,7 @@ fn feed_reads(fake: &FakeBoard, from: usize) -> usize {
 }
 
 /// Run `args` as `who` (exit 0 or 1) and count the requests: all, and those for the feed.
-fn cost(fake: &FakeBoard, who: &Agent, args: &[&str]) -> (usize, usize) {
+pub(crate) fn cost(fake: &FakeBoard, who: &Agent, args: &[&str]) -> (usize, usize) {
     let from = fake.requests().len();
     let o = fake.run(&who.dir, args);
     assert!(o.code <= 1, "{args:?}: {}", o.all());
@@ -55,7 +55,7 @@ fn cost(fake: &FakeBoard, who: &Agent, args: &[&str]) -> (usize, usize) {
 }
 
 /// The comment ids of the list `key` of `status --json`, sorted.
-fn ids_of(v: &Value, key: &str) -> Vec<u64> {
+pub(crate) fn ids_of(v: &Value, key: &str) -> Vec<u64> {
     let mut ids: Vec<u64> = v[key]
         .as_array()
         .unwrap_or_else(|| panic!("no list {key}"))
@@ -112,8 +112,11 @@ fn status_reads_a_repo_of_more_than_5000_comments_and_judges_the_first_and_the_l
 
     // the text of `status`, of the coordinator and of a dev agent: the same feed reads.
     // `resume` reads the feed from the cursor of the agent, not the old comments
-    for (who, args) in [(&c, ["status"]), (&b, ["status"]), (&b, ["resume"])] {
-        let (all, feed_pages) = cost(&fake, who, &args);
+    // (`--full`: the read of the whole feed; without it the second `status` reads the local
+    // copy, `fake_feed_copy.rs`)
+    let full = &["status", "--full"][..];
+    for (who, args) in [(&c, full), (&b, full), (&b, &["resume"][..])] {
+        let (all, feed_pages) = cost(&fake, who, args);
         println!(
             "{} ({}), 6000 comments: {all} requests, {feed_pages} of them for the feed",
             args[0], who.name
@@ -172,8 +175,9 @@ fn comments_of_one_second_at_the_edge_of_a_window_are_each_judged_one_time() {
 fn a_feed_past_the_upper_bound_of_one_read_is_an_error_and_a_reader_with_a_cursor_goes_on() {
     let (fake, c, b) = crew();
     let _ = fake.poll_json(&b);
-    // 1 comment per page: the upper bound of 400 pages is 400 comments
-    noise(&fake, 450, now_epoch() - 30 * DAY, 1);
+    // 1 comment per page: the upper bound of the read of the whole feed, 2500 pages, is 2500
+    // comments
+    noise(&fake, 2600, now_epoch() - 30 * DAY, 1);
     fake.page_comment_feed(1);
 
     let from = fake.requests().len();
@@ -182,14 +186,16 @@ fn a_feed_past_the_upper_bound_of_one_read_is_an_error_and_a_reader_with_a_curso
     assert!(o.stdout.is_empty(), "{}", o.all());
     assert!(
         o.stderr.contains(&format!(
-            "list too long: comments of {}: more than 400 pages (40000 comments) changed since 1970-01-01T00:00:00Z",
+            "list too long: comments of {}: more than 2500 pages (250000 comments) changed since 1970-01-01T00:00:00Z",
             crate::support::board::REPO
         )) && o.stderr.contains("`poll`, `watch`, `retro --since`"),
         "{}",
         o.all()
     );
-    // the read stops at the bound: no request after page 400
-    assert_eq!(feed_reads(&fake, from), 400);
+    // the read stops at the bound: no request after page 2500
+    assert_eq!(feed_reads(&fake, from), 2500);
+    // no copy of a feed that was not read whole
+    assert!(!c.dir.join("state").join("feed").exists());
 
     // `poll` reads from its cursor: the old comments cost it nothing
     let (_, feed) = cost(&fake, &b, &["poll"]);

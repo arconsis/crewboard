@@ -308,7 +308,8 @@ pub enum CrewCmd {
     /// Find unsigned, forged or edited messages.
     ///
     /// Owner or a maintainer: list headerless owner comments, bad signatures, edited messages, wrong
-    /// writers.
+    /// writers. It reads every comment of each repo from GitHub at each call, never the local
+    /// copy of the feed that `status` keeps.
     #[command(display_order = 34)]
     Audit {
         /// Print the findings as JSON.
@@ -1003,6 +1004,13 @@ pub enum WatchCmd {
         /// which has `problems`.
         #[arg(long, conflicts_with_all = ["verbose", "queue", "agents"])]
         check: bool,
+        /// Read every comment of each repo from GitHub again, not the local copy of the feed.
+        /// Without it, `status` keeps a copy of the comments of each repo in the config dir
+        /// and reads only the changes; a comment that was deleted leaves the copy at the next
+        /// full read (one each 24 hours). The line `feed:` of the text says which read it was.
+        /// `--check` always reads in full.
+        #[arg(long, conflicts_with = "agents")]
+        full: bool,
         /// With `--agents`: a requirement (repeatable, or comma separated): a declared tag, a bare
         /// architecture (`x86_64`, `arm64`), or `arch:`, `os:`, `tool:`, `cpu:`, `ram:`, `tier:`
         /// plus a value.

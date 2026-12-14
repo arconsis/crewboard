@@ -588,6 +588,9 @@ Options:
       --check
           Health check for a cron job or a CI job: the same read, then only the problems, one line each with the fix or the command that shows more (an agent that is late, dead, UNTRUSTED, below `min_version` or without its toolchain, a trust problem, an Agent field near the option limit, foreign comments in the registry, an owner answer that is overdue, a registry near the comment limit, this binary below `min_version`). Exit 2 (`status-check-failed`) with a problem, else one `ok` line and exit 0; exit 3 when GitHub does not answer. With `--json`: the full status, which has `problems`
 
+      --full
+          Read every comment of each repo from GitHub again, not the local copy of the feed. Without it, `status` keeps a copy of the comments of each repo in the config dir and reads only the changes; a comment that was deleted leaves the copy at the next full read (one each 24 hours). The line `feed:` of the text says which read it was. `--check` always reads in full
+
       --can <CAN>
           With `--agents`: a requirement (repeatable, or comma separated): a declared tag, a bare architecture (`x86_64`, `arm64`), or `arch:`, `os:`, `tool:`, `cpu:`, `ram:`, `tier:` plus a value
 
@@ -1370,7 +1373,7 @@ Options:
 ```text
 Find unsigned, forged or edited messages.
 
-Owner or a maintainer: list headerless owner comments, bad signatures, edited messages, wrong writers.
+Owner or a maintainer: list headerless owner comments, bad signatures, edited messages, wrong writers. It reads every comment of each repo from GitHub at each call, never the local copy of the feed that `status` keeps.
 
 Usage: crewboard audit [OPTIONS]
 

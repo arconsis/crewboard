@@ -101,15 +101,15 @@ in its snapshot already), and the tickets that an earlier cycle could not settle
   reads have is kept one time, with its newer copy. The readers of the whole feed (`status`,
   `audit`, `retro` without `--since`) need this on a repo with more than 5000 comments; they
   judge every comment. The cost is one request for each 100 comments and about
-  one more for each window (61 requests for 6000 comments). crewboard keeps no copy of the
-  feed between two commands.
+  one more for each window (61 requests for 6000 comments). `status` keeps a copy of the
+  feed between two commands ([The local copy of the feed](#the-local-copy-of-the-feed)).
 - Two bounds stop a feed read with exit 3 (`list too long: ...`). One feed read follows at
-  most 400 pages over all its windows (about 40000 comments). And a window must move forward:
-  more than 5000 comments with a change time in the same two seconds are an error. A reader
-  with a cursor or a `--since` reads less and goes on; `status` and `audit` have no way
-  around the bound of 400 pages yet.
+  most 400 pages over all its windows (about 40000 comments); the read of the whole feed by
+  `status` and `audit` follows at most 2500 pages (about 250000 comments). And a window must
+  move forward: more than 5000 comments with a change time in the same two seconds are an
+  error. A reader with a cursor or a `--since` reads less and goes on.
 - As in every list that is read page by page, a comment that is deleted or edited while the
-  read runs can move another comment over a page edge. The next read has it.
+  read runs can move another comment over a page edge. The next full read has it.
 - A comment with `updated_at != created_at` was edited. Its signature then fails the
   body hash, and crewboard treats it as invalid ([Signature](messages.md#signature)). An
   edited comment of the owner is judged by its editors: REST does not name them, so the
@@ -121,6 +121,86 @@ in its snapshot already), and the tickets that an earlier cycle could not settle
   with backoff (at most 3 times) and then reports exit 3.
 - Budget: 10 agents at 60 s should stay under 2,500 points per hour of the shared limit.
   `status` shows the remaining limit.
+
+## The local copy of the feed
+
+`status` judges every comment of each repo of the board: the security scan, the count of
+foreign comments, and the board Status against the signed log. A read of the whole feed costs
+one request for each 100 comments. So `status` keeps the comments and reads only the changes.
+
+**The file.** One file for each repo: `<config-dir>/state/feed/<owner>.<repo>.json` (lower
+case), mode 0600, written atomically (temp file, rename) under the lock `<file>.lock`. It has
+a format version, the repo, the start time of the last full read, and for each comment what
+GitHub gave: id, issue, author login and user id, the two times, the body, the URL and the
+node id. It has no verdict and no editor of a comment. The trust state (registry, former
+names, maintainers) is read from GitHub at each call, and each comment is judged again at each
+call. The editors of an edited maintainer comment are read from GitHub at each call too.
+
+**The read of the changes.** `since` is the newest change time in the copy less 21 minutes
+(1260 s: where a feed read of `watch` starts before its cursor, the 60 s overlap of the cursor
+plus the 20 minutes for copies). The read is newest first with the ETag of the last such read.
+A feed without a change costs one conditional request (a 304, 0 rate-limit points). A comment
+that comes again (an edit moves `updated_at`) takes the place of its older version. The read
+is complete from `since` on: a comment of the copy that changed after `since` and that the
+read does not have was deleted, and it leaves the copy.
+
+**Deleted comments.** GitHub does not list a deleted comment as a change, and it has no exact
+count of the comments of a repo. An older comment that was deleted is therefore seen only by
+a full read. Three rules bound this:
+
+1. A copy is used for 24 hours after the full read that made it. Then the next `status` reads
+   the whole feed again.
+2. `status --full` reads the whole feed now.
+3. `status --check` and `audit` always read the whole feed. `--check` decides with its exit
+   code, and `audit` is the deep check. `audit` does not read or write the file; a full read
+   of `status` writes a new copy.
+
+The text of `status` says which read it was, in one line:
+
+```text
+feed: cached; last full read 2026-12-14T08:00:00Z. A comment that was deleted after that time can still count; `crewboard status --full` reads all comments again
+feed: read in full from GitHub
+```
+
+`status --json` has `feed`: `cached`, `last_full_read` (null for a full read) and `notes`.
+With more than one repo the time is the oldest of the copies.
+
+What a copy with a deleted comment changes in `status`, until the next full read: a deleted
+foreign comment or a deleted invalid message is still counted (an alarm that is too much), and
+a deleted signed message still counts for the Status of its ticket. If somebody deletes a
+signed `done` and the board stays in Review, a full read shows the mismatch and the copy does
+not. `status` never raised an event for a deletion: the coordinator sees a deleted note of
+its own in `poll` and `watch`, from its own memory and the comment list of the ticket
+([Deleted notes](security-details.md#deleted-notes)), and that check does not use the copy.
+
+**Other limits of the copy.** The login of an author is the one at the time of the read: a
+renamed account has its new login in the copy after the next full read. A comment that a read
+missed at a page edge (see above) comes with the next full read. A repo that was deleted
+and made again under the same name keeps the old comments until the next full read.
+
+**A file that is not usable.** The file is local input, and crewboard does not trust it. A
+load checks the size (at most 512 MiB), that it is a regular file, the version, the repo and
+every field of every comment (ids one time, times that parse and are not after now, plain
+text in author, URL, node id and ETag). One fault makes the whole file unusable: `status`
+reads the whole feed, writes a new copy and names the reason in the `feed:` line. A file is
+never used in part. A copy that cannot be written is a note in the same line, and the next
+`status` reads in full again.
+
+**Who reads it.** Only the report of `status`. `poll`, `watch`, `tick`, `assign`, `take`,
+`done`, `verify`, `merge`, `close`, `retro`, `audit` and `status --check` do not
+(`tests/feed_copy_readers.rs`). What a changed file can do is in
+[Security](../../guides/security.md#residual-risks).
+
+**Two commands at once.** Each one writes a whole copy. The copy of the later full read
+stays, and of two copies of the same full read the one that was read later.
+
+**Cost** (the fake GitHub of the tests, 6000 comments, one repo, `status --json`): the first
+read on a host 71 requests (61 for the feed); with a copy and no change 11 requests (1 for the
+feed, conditional); with a copy and 10 new comments 11 requests (1 for the feed). The first
+read and each full read print one line to standard error for each 5000 comments
+(`reading the comment feed of <repo>: <n> comments so far`). A repo with 40000 comments costs
+about 400 requests for a full read: once on a new host, once each 24 hours for `status`, and
+at each `audit` and `status --check`.
 
 ## Event checkpoints and `done`
 

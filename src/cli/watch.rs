@@ -331,6 +331,7 @@ pub(super) fn dispatch(cli: &Cli, c: &WatchCmd) -> Outcome {
             verbose,
             queue,
             all,
+            full,
             sel,
             ..
         } => done(ops::status::run(
@@ -339,6 +340,7 @@ pub(super) fn dispatch(cli: &Cli, c: &WatchCmd) -> Outcome {
             ops::status::View {
                 verbose: *verbose,
                 all: *all,
+                full: *full,
             },
             *queue,
         )),

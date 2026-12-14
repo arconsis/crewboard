@@ -211,6 +211,24 @@ pub trait Record {
         tag: Option<&str>,
     ) -> Result<CommentsRead, BackendError>;
 
+    /// Every comment of every issue of `repo`, newest change first, each comment one time:
+    /// [`Record::comments_since`] from time 0 for a reader that wants the whole feed and keeps
+    /// it (`status`, `audit`). A host may read further than for `comments_since` before it
+    /// stops a runaway read. `progress` gets the number of pages read so far, now and then
+    /// during a long read.
+    fn comments_all(
+        &self,
+        repo: &str,
+        _progress: &dyn Fn(usize),
+    ) -> Result<Vec<CommentData>, BackendError> {
+        match self.comments_since(repo, 0, None)? {
+            CommentsRead::Changed { comments, .. } => Ok(comments),
+            CommentsRead::Unchanged => Err(BackendError::Shape(format!(
+                "comments feed of {repo}: `not modified` for a read without a tag"
+            ))),
+        }
+    }
+
     /// The edit history of each comment of `node_ids`, in the order of the host. A comment that
     /// the host does not return is left out. A failed read is an error.
     fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, BackendError>;

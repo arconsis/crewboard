@@ -50,12 +50,13 @@ pub fn run(g: &Global, json_out: bool, since: Option<&str>) -> CbResult<String> 
     super::require_maintainer(&ctx, "may run the audit")?;
     let mut comments = Vec::new();
     for repo in &ctx.cfg.repos {
+        // the deep check: always the whole feed from GitHub, never the local copy of `status`
         comments.extend(
-            feed::feed_since(
+            feed::whole_feed(
                 ctx.client(),
                 repo,
-                0,
                 None,
+                true,
                 &ctx.cfg.maintainers().named_set(),
             )?
             .comments,

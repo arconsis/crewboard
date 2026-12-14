@@ -78,21 +78,64 @@ an error. A repeat gave the same answer, because a repo does not get shorter.
 windows of 50 pages and judges every comment. Such a `status` costs one request for each 100
 comments of the repo.
 
-A newer release has an upper bound for one feed read: 400 pages, about 40000 comments. Past it
-the text is:
+One feed read has an upper bound: 400 pages, about 40000 comments. Past it the text is:
 
 ```text
 list too long: comments of <owner>/<repo>: more than 400 pages (40000 comments) changed since <time>, and one feed read stops there. ...
 ```
 
 `poll`, `watch`, `monitor` and `resume` read from the cursor of the agent, so the crew goes
-on. `retro --since 30d` reads from a time. `status` and `audit` read the whole feed and have
-no way around this bound in this release. If your repo comes near 40000 comments, open an issue
-for crewboard.
+on. `retro --since 30d` reads from a time. Up to release 0.27.1, `status` and `audit` had no
+way around this bound. Now they read the whole feed up to 2500 pages (about 250000 comments),
+and `status` keeps a copy of it.
 
 The text `more than 50 pages of comments changed in the two seconds up to <time>` means that
 a window cannot move forward: more than 5000 comments have the same change time. This does not
 occur in normal use.
+
+### `status` is slow, or prints `reading the comment feed of <repo>`
+
+**Symptom.** `crewboard status` takes a minute or more on an old repo, and prints lines like
+this to standard error:
+
+```text
+reading the comment feed of <owner>/<repo>: 5000 comments so far
+```
+
+**Cause.** This call reads every comment of the repo: one request for each 100 comments. That
+is the first `status` in this config dir, the first one 24 hours after the last full read,
+each `status --full`, each `status --check` and each `audit`. Every other `status` reads only
+the changes and says so in its `feed:` line
+([The local copy of the feed](../design/spec/events.md#the-local-copy-of-the-feed)).
+
+**What to do.** Nothing: the next `status` is fast. For a job that runs `status --check` often
+on a large repo, plan one request for each 100 comments for each run.
+
+### `status` counts a comment that was deleted
+
+**Symptom.** You deleted a comment (for example a foreign comment), and `status` still counts
+it. The `feed:` line says `feed: cached; last full read <time>`.
+
+**Cause.** GitHub does not tell a reader of changes that a comment was deleted. The local copy
+of the feed has the comment until the next full read.
+
+**What to do.** Run `crewboard status --full`. `status --check` and `audit` always read in
+full.
+
+### `status` says `the local copy was not usable`
+
+**Symptom.** The `feed:` line of `status` ends with
+`(<owner>/<repo>: the local copy was not usable: <reason>)`.
+
+**Cause.** The file `<config-dir>/state/feed/<owner>.<repo>.json` is damaged, has the format
+of another crewboard version, or failed a check. `status` did not use it. It read the whole
+feed and wrote a new file. The reason `a time after now` can also mean that the clock of this
+host is more than 5 minutes behind.
+
+**What to do.** Nothing, if it comes one time (an update of crewboard, a full disk). If it
+comes again and again, something on the host changes the file: look at what writes to the
+config dir. You can delete the directory `state/feed` at any time; the next `status` reads in
+full.
 
 ### GitHub fails in the middle of a command
 
