@@ -110,9 +110,13 @@ of a ticket in work. The details and all bounds:
 
 ### `the board item <id> is archived`
 
-**Symptom.** A command ends with exit 3 (or 2 with a rule such as `merge-done-ticket-open`)
-and `GitHub GraphQL error: the board item <id> is archived, so GitHub refuses the write of its
-field <field> ("The item is archived and cannot be updated")`.
+**Symptom.** A ticket command (`merge`, `take`, `done`, `block`, `ask`, `close`, `assign`,
+`reassign`, `verify --fail`) ends with exit 2 and `refused [rule=item-archived]: the board item
+<id> of <ticket> is archived`. Nothing was merged, posted or written.
+
+Or another command ends with exit 3 and `GitHub GraphQL error: the board item <id> is
+archived, so GitHub refuses the write of its field <field> ("The item is archived and cannot
+be updated")`.
 
 Or `status` marks a ticket or an agent with `... is archived`, and `status --check` exits 2
 with a problem `ticket-item-archived` or `agent-item-archived`.
@@ -122,8 +126,7 @@ every field write to an archived item, and the item listing leaves it out, so `t
 see such a ticket.
 
 **What to do.** The owner opens the project, the menu, "Archived items", and restores the
-item. Then run the command again. After a `merge` that stopped at the write of Status, the
-text names the command that finishes it.
+item. Then run the command again.
 
 ### `status` is slow, or prints `reading the comment feed of <repo>`
 

@@ -7,6 +7,8 @@
 //!   agent joins again from its config dir, the write to the archived item is refused.
 //! - The owner's mistake, the item of an open ticket or of a live agent: GitHub refuses every
 //!   field write to it, `tick` does not see the ticket, and `status --check` counts both.
+//! - A command that merges a PR or posts a signed message before its field write refuses such
+//!   a ticket first (`item-archived`): nothing is merged, posted or written.
 //! - `approve` at the option limit does not see an archived ticket that uses an option.
 
 use crate::support::board::{Agent, FakeBoard, INITIATIVE, OPTION_LIMIT, REPO};
@@ -227,8 +229,7 @@ fn the_archived_item_of_a_live_agent_is_a_problem_and_its_write_fails_with_the_f
 }
 
 #[test]
-fn an_open_ticket_whose_item_is_archived_is_a_problem_tick_does_not_see_it_and_merge_stops_half_way()
- {
+fn an_open_ticket_whose_item_is_archived_is_a_problem_tick_does_not_see_it_and_merge_refuses_it() {
     // control: the tick sees the ticket in Review and acts
     let control = hub();
     let o = control.headless(&["tick"]);
@@ -289,20 +290,150 @@ fn an_open_ticket_whose_item_is_archived_is_a_problem_tick_does_not_see_it_and_m
     let o = h.headless(&["verify", &t]);
     assert_eq!(o.code, 0, "{}", o.all());
     assert!(o.stdout.contains("verify PASS"), "{}", o.all());
-    // `merge` merges the PR, and then the write of Status is refused: the text names the item,
-    // the field and the fix
+    // `merge` refuses the ticket before the merge call: no PR is merged and nothing is written
+    let writes = h.writes().len();
     let o = h.headless(&["merge", &t]);
     assert_eq!(o.code, 2, "{}", o.all());
-    assert!(h.merged());
     assert!(
-        o.stderr.contains("[rule=merge-done-ticket-open]")
-            && o.stderr.contains(&format!(
-                "the board item {TICKET_ITEM} is archived, so GitHub refuses the write of its field Status (\"The item is archived and cannot be updated\"). {RESTORE}"
-            )),
+        o.stderr.contains(&format!(
+            "refused [rule=item-archived]: the board item {TICKET_ITEM} of fake-owner/fake-repo#{TICKET} is archived, so GitHub refuses every write to it. This command merged nothing and wrote nothing to the ticket. {RESTORE}, then run the command again"
+        )),
         "{}",
         o.all()
     );
+    assert!(!h.merged(), "the refused merge merged the PR");
+    assert_eq!(h.writes().len(), writes, "the refused merge wrote");
     assert_eq!(h.status_of_ticket().as_deref(), Some("Review"));
+    // the owner restores the item: the same command merges and closes the ticket
+    h.board.restore_item(TICKET_ITEM);
+    let o = h.headless(&["merge", &t]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(h.merged());
+    assert_eq!(h.status_of_ticket().as_deref(), Some("Done"));
+}
+
+/// The item is archived after `merge` read the ticket and before its merge call: the guard
+/// before the merge reads the item again, so the PR is still not merged.
+#[test]
+fn merge_refuses_an_item_that_is_archived_while_it_reads_the_pr() {
+    let h = hub();
+    let t = TICKET.to_string();
+    let o = h.headless(&["verify", &t]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    h.board.archive_after_item_reads(TICKET_ITEM, 1);
+    let writes = h.writes().len();
+    let o = h.headless(&["merge", &t]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(o.stderr.contains("[rule=item-archived]"), "{}", o.all());
+    assert!(!h.merged(), "the refused merge merged the PR");
+    assert_eq!(h.writes().len(), writes, "the refused merge wrote");
+}
+
+/// Each command that posts a signed message (or closes the issue) before its field write
+/// refuses an open ticket whose item is archived, before that step. `assign` and
+/// `verify --fail` write the field first; they get the same refusal from the same guard.
+#[test]
+fn a_command_that_acts_before_its_field_write_refuses_an_archived_item_and_writes_nothing() {
+    use crate::support::cli::{GATE, crew, item_in, run_ok, writes_but_heartbeat};
+    let body = format!("Goal: integration test ticket.\n\n{GATE}CI: none\n");
+    for cmd in [
+        "assign",
+        "take",
+        "block",
+        "ask",
+        "done",
+        "done again",
+        "verify --fail",
+        "reassign",
+        "close --why",
+        "close",
+        "close --verified",
+    ] {
+        let (fake, c, b) = crew();
+        let t = fake.ticket_issue("IT archived", &body, &["crew:work"]);
+        let ts = t.to_string();
+        let item = if cmd == "assign" {
+            run_ok(&fake, &c, &["ticket", "adopt", &ts]);
+            fake.item_of_issue(t).unwrap()
+        } else {
+            item_in(&run_ok(&fake, &c, &["assign", &ts, "--to", &b.name]))
+        };
+        let mut pr = None;
+        if !["assign", "take"].contains(&cmd) {
+            run_ok(&fake, &b, &["take", &ts]);
+            let p = fake.pr_for(t, &b.name);
+            let _ = fake.poll_json(&b);
+            let delivered = [
+                "done again",
+                "verify --fail",
+                "close --why",
+                "close",
+                "close --verified",
+            ];
+            if delivered.contains(&cmd) {
+                run_ok(&fake, &b, &["done", &ts, "--pr", &p.url, "--sha", &p.head]);
+            }
+            let mut p = p;
+            match cmd {
+                // a push after the delivery: the second `done` writes Evidence and no Status
+                "done again" => {
+                    p.head = "89abcdef0123456789abcdef0123456789abcdef".to_string();
+                    fake.set_pr_head(p.number, &p.head);
+                }
+                "close" => {
+                    fake.merge_pr(p.number);
+                    fake.close_issue(t);
+                }
+                "close --verified" => {
+                    let o = run_ok(&fake, &c, &["verify", &ts]);
+                    assert!(o.stdout.contains("verify PASS"), "{}", o.all());
+                    fake.merge_pr(p.number);
+                }
+                _ => {}
+            }
+            pr = Some(p);
+        }
+        let (url, head) = pr.map(|p| (p.url, p.head)).unwrap_or_default();
+        let (who, args): (&Agent, Vec<&str>) = match cmd {
+            "assign" => (&c, vec!["assign", &ts, "--to", &b.name]),
+            "take" => (&b, vec!["take", &ts]),
+            "block" => (&b, vec!["block", &ts, "--why", "waits for x"]),
+            "ask" => (&b, vec!["ask", &ts, "--body", "Which way?"]),
+            "done" | "done again" => (&b, vec!["done", &ts, "--pr", &url, "--sha", &head]),
+            "verify --fail" => (&c, vec!["verify", &ts, "--fail", "--body", "not good"]),
+            "reassign" => (&c, vec!["reassign", &ts, "--reason", "dead"]),
+            "close --why" => (&c, vec!["close", &ts, "--why", "not needed"]),
+            "close" => (&c, vec!["close", &ts]),
+            "close --verified" => (&c, vec!["close", &ts, "--verified"]),
+            other => panic!("{other}"),
+        };
+        let status = fake.item_field(&item, "Status");
+        fake.archive_item(&item);
+        let before = (writes_but_heartbeat(&fake), fake.comments_of(t).len());
+        let open = fake.issue_is_open(t);
+        let o = fake.run(&who.dir, &args);
+        assert_eq!(o.code, 2, "{cmd}: {}", o.all());
+        assert!(
+            o.stderr.contains(&format!(
+                "refused [rule=item-archived]: the board item {item} of fake-owner/fake-repo#{t} is archived"
+            )) && o.stderr.contains(RESTORE),
+            "{cmd}: {}",
+            o.all()
+        );
+        assert_eq!(
+            (writes_but_heartbeat(&fake), fake.comments_of(t).len()),
+            before,
+            "{cmd}: the refused command wrote: {}",
+            o.all()
+        );
+        assert_eq!(fake.issue_is_open(t), open, "{cmd}");
+        assert_eq!(fake.item_field(&item, "Status"), status, "{cmd}");
+        // the owner restores the item: the same command passes
+        fake.restore_item(&item);
+        let o = fake.run(&who.dir, &args);
+        assert_eq!(o.code, 0, "{cmd} after the restore: {}", o.all());
+        assert_ne!(fake.item_field(&item, "Status"), None, "{cmd}");
+    }
 }
 
 #[test]

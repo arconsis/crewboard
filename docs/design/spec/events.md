@@ -170,12 +170,19 @@ can reach:
     that line, and `status --check` counts it (`agent-item-archived`).
   - **Do not archive the item of an open ticket.** `tick` takes the tickets from the
     listing, so it does not see the ticket: it does not verify it, merge it or tell the
-    owner. Every write to the item fails. A `merge` by hand merges the pull request and then
-    stops at the write of Status (`merge-done-ticket-open`). `status` still shows the
+    owner. Every write to the item fails. `status` still shows the
     ticket, with a mark below its line, and `status --check` counts it
     (`ticket-item-archived`). `doctor --readiness` does not count it.
-  - A refused write ends the command with exit 3 (2 with a named rule when a step before
-    it was applied, as in `merge`). The text names the item, the field and the fix:
+  - A command that merges a pull request, closes an issue or posts a signed message before
+    its field write reads the item by id first and is refused with `item-archived` (exit 2)
+    when the item is archived: `merge`, `take`, `block`, `ask` on a ticket in work, `done`,
+    `close` in each form, `reassign`, `assign` and `verify --fail`. Nothing is merged, posted
+    or written, and the text names the item and the fix. `merge` reads the item again right
+    before the merge call, so an item that is archived meanwhile is refused too. A `verify`
+    that passes writes no field and is not refused.
+  - Each other write to an archived item (a heartbeat, `join`, `order`, `move`, a write
+    after an archive between the check and the write) is refused by GitHub and ends the
+    command with exit 3. The text names the item, the field and the fix:
     `GitHub GraphQL error: the board item <id> is archived, so GitHub refuses the write of
     its field <field> ("The item is archived and cannot be updated"). The owner restores the
     item on the board: project menu "Archived items", then "Restore"`.

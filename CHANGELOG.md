@@ -4,6 +4,13 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- A ticket command on an open ticket whose board item is archived is refused before it acts,
+  with the new rule `item-archived` (exit 2): `merge`, `take`, `block`, `ask`, `done`, `close`,
+  `reassign`, `assign` and `verify --fail`. Before, `merge` merged the pull request and then
+  stopped at the write of Status (`merge-done-ticket-open`), and the other commands posted
+  their signed message and then failed with exit 3. Now nothing is merged, posted or written,
+  and the text says that the owner restores the item on the board.
+
 ## v0.29.0 (2026-12-14)
 
 - New option `audit --since <time> --recent-only`: a limited read for a repo with many

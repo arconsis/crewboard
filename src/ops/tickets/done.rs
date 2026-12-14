@@ -635,6 +635,9 @@ fn run_checks_for_done(
 /// Perform the writes of a [`DonePlan`], in order, and return the answer.
 fn act_done(ac: &AgentCtx, l: &DoneLoad, p: &DonePlan, clock: &dyn Clock) -> CbResult<String> {
     let t = &l.t;
+    // Rule `item-archived`: every `done` writes a field after its message, also a re-delivery
+    // that writes no Status.
+    super::check_item_not_archived(&t.item, &t.key())?;
     // The guard runs before the first write: a ticket that moved gets no message and no field.
     if p.status_write.is_some()
         && let Ok(from) = t.status()

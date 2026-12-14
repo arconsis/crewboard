@@ -162,6 +162,7 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `status-wrong-writer` | This actor may not make this Status move. |
 | `status-no-change` | The ticket has this Status already. |
 | `status-changed-meanwhile` | Somebody moved the ticket after this command read it; nothing was written. |
+| `item-archived` | The board item of the ticket is archived, so GitHub refuses every write to it; the owner restores the item on the board. Nothing was written. |
 | `status-gate-missing` | A move to Ready needs a Gate. |
 | `status-answer-missing` | A Blocked ticket is taken only after an answer to the block; a ticket that the round limit stopped waits for its release. |
 | `status-evidence-missing` | A delivery needs complete evidence: PR, head SHA and CI. |
