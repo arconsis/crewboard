@@ -386,6 +386,10 @@ struct MergeLoad {
 fn load_merge(ac: &AgentCtx, issue_arg: &str) -> CbResult<MergeLoad> {
     let tref = parse_issue_arg(issue_arg, &ac.ctx.cfg.repos)?;
     let Loaded { me, t, from, .. } = load_signed(ac, &tref)?;
+    // Rule `item-archived`: the write of Status after the merge would be refused, so the
+    // ticket is refused here, before any read of the PR. The guard before the merge call
+    // reads the item again ([`super::check_status_unchanged`]).
+    super::check_item_not_archived(&t.item, &t.key())?;
     Ok(MergeLoad {
         repo: tref.repo.clone(),
         n: tref.issue,

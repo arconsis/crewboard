@@ -489,6 +489,9 @@ pub(super) fn close_loaded(
         })?;
     }
     judge_status(&key, from, reason.is_some())?;
+    // Rule `item-archived`: every close writes Status after a signed note (the note of a merge
+    // without a verify comes even before the guard of the close).
+    super::check_item_not_archived(&t.item, &key)?;
     let route = owner_route_done(t);
     let owner = if !t.info.open || route.is_some() {
         // Read the file for its refusals and warnings; the owner comes from the board config.

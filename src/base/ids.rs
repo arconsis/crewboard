@@ -340,6 +340,8 @@ catalog! {
             "The ticket has this Status already.";
         STATUS_CHANGED_MEANWHILE = "status-changed-meanwhile" :
             "Somebody moved the ticket after this command read it; nothing was written.";
+        ITEM_ARCHIVED = "item-archived" :
+            "The board item of the ticket is archived, so GitHub refuses every write to it; the owner restores the item on the board. Nothing was written.";
         STATUS_GATE_MISSING = "status-gate-missing" :
             "A move to Ready needs a Gate.";
         STATUS_ANSWER_MISSING = "status-answer-missing" :

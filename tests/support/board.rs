@@ -244,6 +244,8 @@ struct State {
     /// `(item, field, value, reads to let pass)`: before the read that follows that many reads of the item by id, the
     /// field is set, as a writer behind crewboard does between two reads of one command.
     flip_after_item_reads: Vec<(String, String, String, u32)>,
+    /// `(item, skip)`: archive the item after `skip` reads of it by id.
+    archive_after_item_reads: Vec<(String, u32)>,
     /// Seconds that GitHub adds to the time stamps of a comment that a POST creates (a wrong
     /// clock on its side). Default: 0.
     post_late: i64,
@@ -388,6 +390,7 @@ fn new_state(base: &str) -> State {
         rename_on_options_write: Vec::new(),
         drop_new_option_on_write: 0,
         flip_after_item_reads: Vec::new(),
+        archive_after_item_reads: Vec::new(),
         post_late: 0,
         comment_limit: None,
         before_post: Vec::new(),
@@ -559,6 +562,12 @@ impl FakeBoard {
         let mut st = self.st.lock().unwrap();
         assert!(st.items.contains_key(id), "no item {id}");
         st.archived.insert(id.to_string());
+    }
+
+    /// Restore item `id`, as the owner does on the page "Archived items" of the project.
+    pub fn restore_item(&self, id: &str) {
+        let mut st = self.st.lock().unwrap();
+        assert!(st.archived.remove(id), "item {id} is not archived");
     }
 
     /// `n` more items on the board that are no ticket and no agent: issue items without a
@@ -1337,6 +1346,16 @@ impl FakeBoard {
             value.to_string(),
             skip,
         ));
+    }
+
+    /// After `skip` reads of `item` by id, archive it ([`FakeBoard::archive_item`]): the owner
+    /// archives the item between the first read of a command and a later one.
+    pub fn archive_after_item_reads(&self, item: &str, skip: u32) {
+        self.st
+            .lock()
+            .unwrap()
+            .archive_after_item_reads
+            .push((item.to_string(), skip));
     }
 
     /// The next `times` option writes (`updateProjectV2Field`) lose the option that they create:
@@ -2389,6 +2408,19 @@ fn gql_items_by_id(st: &mut State, vars: &Value, with_body: bool) -> Value {
         false
     });
     st.flip_after_item_reads = hooks;
+    let mut hooks = std::mem::take(&mut st.archive_after_item_reads);
+    hooks.retain_mut(|(item, skip)| {
+        if !ids.contains(item) {
+            return true;
+        }
+        if *skip > 0 {
+            *skip -= 1;
+            return true;
+        }
+        st.archived.insert(item.clone());
+        false
+    });
+    st.archive_after_item_reads = hooks;
     let nodes: Vec<Value> = vars["ids"]
         .as_array()
         .map(|a| a.as_slice())

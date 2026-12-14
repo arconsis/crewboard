@@ -152,6 +152,8 @@ fn close_verified(ac: &AgentCtx, issue_arg: &str) -> CbResult<String> {
     if !merged_at_head {
         return Err(not_merged(&t.key(), "no merged PR of the latest done was read").into());
     }
+    // Rule `item-archived`: the write of Status after the note would be refused.
+    super::check_item_not_archived(&t.item, &t.key())?;
     // Post the note first, then write the Status, as `close` does: a failed post leaves a
     // Review ticket that a rerun closes. The other order left Done without proof, which a
     // rerun refused (`status-no-change`).

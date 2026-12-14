@@ -183,6 +183,27 @@ pub(crate) fn set_select_status(
     Ok(())
 }
 
+/// Rule `item-archived` (spec/events#size-limits): GitHub refuses every field write to an
+/// archived item. A command that merges a PR or posts a signed message before its field write
+/// calls this first, so the refused write does not leave the command half done. `item` is the
+/// item as read by id: the read returns an archived item, with `archived` set.
+pub(crate) fn check_item_not_archived(
+    item: &crate::items::ItemSnapshot,
+    key: &str,
+) -> Result<(), Refusal> {
+    if !item.archived {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        ids::ITEM_ARCHIVED,
+        format!(
+            "the board item {} of {key} is archived, so GitHub refuses every write to it. This command merged nothing and wrote nothing to the ticket. {}, then run the command again",
+            item.id,
+            crate::board::ARCHIVED_FIX
+        ),
+    ))
+}
+
 /// What [`check_status_unchanged`] found.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum StatusNow {
@@ -194,7 +215,8 @@ pub(crate) enum StatusNow {
 
 /// Read the item again and compare its Status with `expected`, the one the command judged.
 /// `status-changed-meanwhile` when it moved. A command that posts a signed message before the
-/// Status write calls this before the post, so a moved ticket gets no message.
+/// Status write calls this before the post, so a moved ticket gets no message. An item that is
+/// archived is refused here too ([`check_item_not_archived`]): the same read says so.
 pub(crate) fn check_status_unchanged(
     ac: &AgentCtx,
     item_id: &crate::base::ItemId,
@@ -203,6 +225,8 @@ pub(crate) fn check_status_unchanged(
     wanted: Option<Status>,
 ) -> CbResult<StatusNow> {
     let now = ac.ctx.board.read_item(ac.ctx.client(), item_id)?;
+    // the write that follows this guard would be refused: stop before the message or the merge
+    check_item_not_archived(&now, key)?;
     let seen = now.get(Field::Status).and_then(Status::parse_board);
     if seen == Some(expected) {
         return Ok(StatusNow::Unchanged);
