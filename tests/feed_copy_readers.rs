@@ -70,6 +70,36 @@ fn only_the_report_of_status_reads_the_local_copy_of_the_feed() {
         files_with("whole_feed("),
         ["src/feed.rs", "src/ops/audit.rs", "src/ops/status.rs"]
     );
+    // also under another name: an import with an alias or a glob still names the module or
+    // the function
+    assert_eq!(
+        files_with("feed_copy"),
+        [
+            "src/feed.rs",
+            "src/ops/status.rs",
+            "src/state.rs",
+            "src/state/feed_copy.rs"
+        ]
+    );
+    assert_eq!(
+        files_with("state::feed_copy"),
+        ["src/feed.rs", "src/ops/status.rs"]
+    );
+    assert_eq!(files_with("state::*"), Vec::<String>::new());
+    // an import of the function (plain, in a list or with an alias) is in no file: each of
+    // the two callers names it as `feed::whole_feed(`
+    for import in ["whole_feed as", "whole_feed,", "whole_feed}", "whole_feed;"] {
+        assert_eq!(files_with(import), Vec::<String>::new(), "{import}");
+    }
+    assert_eq!(files_with("feed::*"), Vec::<String>::new());
+    // the two commands of `status` are called from the command line only, and its read of
+    // the feed is private to the file
+    assert_eq!(files_with("ops::status::run("), ["src/cli/watch.rs"]);
+    assert_eq!(files_with("ops::status::check("), ["src/cli/watch.rs"]);
+    assert_eq!(files_with("use crate::ops::status"), Vec::<String>::new());
+    assert_eq!(files_with("read_snapshot"), ["src/ops/status.rs"]);
+    assert!(squeezed("src/ops/status.rs").contains("fnread_snapshot(g:&Global,full:bool)"));
+    assert!(!squeezed("src/ops/status.rs").contains("pubfnread_snapshot"));
     // `audit` passes no file and asks for the full read
     let audit = squeezed("src/ops/audit.rs");
     assert_eq!(audit.matches("whole_feed(").count(), 1);

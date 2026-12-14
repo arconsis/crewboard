@@ -445,6 +445,24 @@ fn mutation_names(query: &str) -> Vec<String> {
         .collect()
 }
 
+/// The REST budget that the headers of an answer name: the requests left and the reset time,
+/// for the resource `core` (an answer without `x-ratelimit-resource` counts as `core`).
+fn budget_of(headers: &HeaderMap) -> Option<(u64, i64)> {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+    };
+    if header("x-ratelimit-resource").is_some_and(|r| r != "core") {
+        return None;
+    }
+    Some((
+        header("x-ratelimit-remaining")?.parse().ok()?,
+        header("x-ratelimit-reset")?.parse().ok()?,
+    ))
+}
+
 /// A REST answer.
 #[derive(Debug, Clone)]
 pub struct Rest {
@@ -536,6 +554,9 @@ pub struct Client {
     /// The `x-oauth-scopes` header of the last REST answer that had one. Only a classic token
     /// gets it; a fine-grained token never does (`doctor --setup`).
     oauth_scopes: std::sync::Mutex<Option<String>>,
+    /// The REST budget that the last REST answer named: `x-ratelimit-remaining` and
+    /// `x-ratelimit-reset` (Unix seconds) of the resource `core`. No request is made for it.
+    rest_budget: std::sync::Mutex<Option<(u64, i64)>>,
     /// Longest single wait of a retry or rate-limit backoff. `None` in production. `Client::new`
     /// sets it only when [`test_api_base`] names a loopback fake, so a test that makes
     /// the fake answer 502 or 429 does not wait seconds for real.
@@ -634,6 +655,7 @@ impl Client {
             viewer: std::sync::OnceLock::new(),
             viewer_id: std::sync::OnceLock::new(),
             oauth_scopes: std::sync::Mutex::new(None),
+            rest_budget: std::sync::Mutex::new(None),
             sleep_cap: None,
             write_cap: std::sync::OnceLock::new(),
         })
@@ -680,6 +702,12 @@ impl Client {
     /// The scopes of a classic token, from the `x-oauth-scopes` header of the last REST answer
     /// (for example `project, repo`). `None`: no answer had the header yet, or the token is
     /// fine-grained (GitHub shows no scopes for it).
+    /// The REST requests that the account has left and when the budget is full again (Unix
+    /// seconds), as the last REST answer said. `None`: no answer named them yet.
+    pub fn rest_budget_seen(&self) -> Option<(u64, i64)> {
+        self.rest_budget.lock().ok().and_then(|g| *g)
+    }
+
     pub fn oauth_scopes(&self) -> Option<String> {
         self.oauth_scopes.lock().ok().and_then(|g| g.clone())
     }
@@ -864,6 +892,11 @@ impl Client {
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_string);
                 let link_next = next_link(&a.headers);
+                if let Some(seen) = budget_of(&a.headers)
+                    && let Ok(mut g) = self.rest_budget.lock()
+                {
+                    *g = Some(seen);
+                }
                 if let Some(v) = a
                     .headers
                     .get("x-oauth-scopes")
@@ -1389,6 +1422,36 @@ mod tests {
             h.insert(*k, v.parse().unwrap());
         }
         h
+    }
+
+    #[test]
+    fn the_rest_budget_of_an_answer_is_read_from_its_headers_for_core_only() {
+        let both = [
+            ("x-ratelimit-remaining", "4321"),
+            ("x-ratelimit-reset", "1700000900"),
+        ];
+        assert_eq!(
+            budget_of(&limit_headers(&both)),
+            Some((4321, 1_700_000_900))
+        );
+        let mut core = both.to_vec();
+        core.push(("x-ratelimit-resource", "core"));
+        assert_eq!(
+            budget_of(&limit_headers(&core)),
+            Some((4321, 1_700_000_900))
+        );
+        // must be ignored: another resource, one header only, a value that is no number
+        let mut search = both.to_vec();
+        search.push(("x-ratelimit-resource", "search"));
+        assert_eq!(budget_of(&limit_headers(&search)), None);
+        assert_eq!(budget_of(&limit_headers(&both[..1])), None);
+        assert_eq!(budget_of(&limit_headers(&both[1..])), None);
+        let bad = [
+            ("x-ratelimit-remaining", "many"),
+            ("x-ratelimit-reset", "1700000900"),
+        ];
+        assert_eq!(budget_of(&limit_headers(&bad)), None);
+        assert_eq!(budget_of(&HeaderMap::new()), None);
     }
 
     const SECONDARY_BODY: &str = r#"{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}"#;

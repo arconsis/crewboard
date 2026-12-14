@@ -36,6 +36,8 @@ pub const REGISTRY: u64 = 1;
 /// The issue that the tests use for messages.
 pub const THREAD: u64 = 2;
 pub const INITIATIVE: &str = "fake";
+/// The reset time of the budget of [`FakeBoard::feed_budget`]: 2030-01-01T00:00:00Z.
+pub const FEED_BUDGET_RESET: i64 = 1_893_456_000;
 
 const BOARD_TOML: &str = "initiative = \"fake\"\nproject_owner = \"fake-owner\"\nproject_number = 15\nrepos = [\"fake-owner/fake-repo\"]\nowner_login = \"fake-owner\"\nregistry_issue = 1\ninsecure_one_account = true\n";
 
@@ -191,6 +193,8 @@ struct State {
     feed_page_size: Option<usize>,
     /// The comment feed answers with an ETag and with 304 to its own tag.
     feed_etags: bool,
+    /// The REST requests that the answers of the comment feed say the account has left.
+    feed_budget: Option<u64>,
     /// The page size of the comment list of one issue (`GET issues/{n}/comments`).
     issue_page_size: Option<usize>,
     /// Workflow runs (`GET actions/runs`). Default: none, so a commit has no CI.
@@ -355,6 +359,7 @@ fn new_state(base: &str) -> State {
         page_size: None,
         feed_page_size: None,
         feed_etags: false,
+        feed_budget: None,
         issue_page_size: None,
         runs: Vec::new(),
         checks: Vec::new(),
@@ -542,6 +547,13 @@ impl FakeBoard {
     /// with `304 Not Modified` to a request that sends the tag of the same page, as GitHub does.
     pub fn feed_etags(&self) {
         self.st.lock().unwrap().feed_etags = true;
+    }
+
+    /// From now on each answer of the comment feed names the REST budget of the account, as
+    /// GitHub does in `x-ratelimit-remaining` and `x-ratelimit-reset`: `left` requests until
+    /// `reset` (Unix seconds).
+    pub fn feed_budget(&self, left: u64) {
+        self.st.lock().unwrap().feed_budget = Some(left);
     }
 
     /// From now on the comment list of one issue (`GET issues/{n}/comments`) comes in pages of
@@ -1994,6 +2006,14 @@ fn get_comment_feed(st: &State, repo: &str, query: &str, if_none_match: Option<&
     let more = list.len() > page * size;
     let items = list.into_iter().skip((page - 1) * size).take(size);
     let mut resp = ok(Value::Array(items.map(|c| comment_json(st, c)).collect()));
+    if let Some(left) = st.feed_budget {
+        resp.headers
+            .push(("x-ratelimit-resource".into(), "core".into()));
+        resp.headers
+            .push(("x-ratelimit-remaining".into(), left.to_string()));
+        resp.headers
+            .push(("x-ratelimit-reset".into(), FEED_BUDGET_RESET.to_string()));
+    }
     if st.feed_etags {
         // FNV-1a over the page
         let hash = resp.body.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {

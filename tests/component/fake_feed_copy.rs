@@ -379,6 +379,22 @@ fn a_damaged_an_old_version_and_a_foreign_repo_copy_is_written_again() {
             changed(&|v| v["comments"][0]["trusted"] = json!(true)),
             "not valid",
         ),
+        // a read time in the future (a changed file, or a host clock that was ahead): the
+        // next `status` must write over it, or every read stays a full read until that time
+        (
+            "read time ahead",
+            changed(&|v| {
+                let t = json!(now_epoch() + 7 * DAY);
+                (v["full_at"], v["read_at"]) = (t.clone(), t);
+            }),
+            "bad read times",
+        ),
+        // the reason is printed: a field name of the file must not reach the terminal as it is
+        (
+            "control characters",
+            changed(&|v| v["\u{1b}[2Jgone"] = json!(1)),
+            "unknown field `?[2Jgone`",
+        ),
         (
             "a time after now",
             changed(&|v| v["comments"][0]["updated"] = json!(format_ts(now_epoch() + 3600))),
@@ -712,5 +728,147 @@ fn a_feed_of_more_than_400_pages_is_read_with_progress_lines_and_then_from_the_c
         report["report"]["scanned"].as_u64().unwrap() >= 450,
         "{report}"
     );
+    no_unhandled(&fake);
+}
+
+/// A valid signed `done` of the dev `b` for ticket `t` with the PR `pr`, as text.
+fn done_text(b: &Agent, t: u64, pr: &crate::support::board::Pull, at: i64) -> String {
+    let body = format!(
+        "Done. PLANTED-EVIDENCE follows.\npr: {}\nsha: {}\nci: none\n",
+        pr.url, pr.head
+    );
+    sign_ts(&b.key, t, &b.name, "coordinator", Kind::Done, &body, at)
+}
+
+#[test]
+fn a_done_that_is_only_in_the_copy_changes_no_decision() {
+    let (fake, c, b) = crew();
+    fake.file("AUTHORITY.md", AUTHORITY);
+    let body = format!("Goal: test the readers.\n\n{GATE}CI: none\n");
+    let t = fake.ticket_issue("IT copy planted done", &body, &["crew:work"]);
+    let ts = t.to_string();
+    run_ok(&fake, &c, &["assign", &ts, "--to", &b.name]);
+    let _ = fake.poll_json(&b);
+    run_ok(&fake, &b, &["take", &ts]);
+    let pr = fake.pr_for(t, &b.name);
+    // the board says Review, and GitHub has no `done`: only the copy of the coordinator has one
+    fake.set_item(&fake.item_of_issue(t).unwrap(), "Status", "Review");
+    run_ok(&fake, &c, &["status"]);
+    let at = now_epoch() - 2 * 3600;
+    let done = done_text(&b, t, &pr, at);
+    plant(&c, 999_999, t, OWNER, &done, at);
+    let planted = std::fs::read(copy_file(&c)).unwrap();
+
+    // control 1: the report of `status` reads the copy, and there the `done` counts
+    let v = status_json(&fake, &c, &[]);
+    let row = v["tickets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ticket"] == format!("{REPO}#{t}"))
+        .unwrap()
+        .clone();
+    assert!(
+        row["review_done_at"].is_string(),
+        "the planted done does not count in status: {row}"
+    );
+    std::fs::write(copy_file(&c), &planted).unwrap();
+
+    // the commands that decide read GitHub: no `done`, so they refuse, and they write nothing
+    let writes = crate::support::cli::writes_but_heartbeat(&fake);
+    for args in [&["verify", &ts][..], &["merge", &ts], &["close", &ts]] {
+        let o = fake.run(&c.dir, args);
+        assert_eq!(o.code, 2, "{args:?}: {}", o.all());
+        assert!(
+            !o.all().contains("PLANTED-EVIDENCE"),
+            "{args:?}: {}",
+            o.all()
+        );
+    }
+    assert_eq!(crate::support::cli::writes_but_heartbeat(&fake), writes);
+    assert!(!fake.pr_now(pr.number).0, "the PR was merged");
+    // `tick`, `retro` and the event readers do not show it
+    for args in [
+        &["tick"][..],
+        &["retro"],
+        &["retro", "--json"],
+        &["poll", "--json"],
+        &["mine"],
+    ] {
+        let o = fake.run(&c.dir, args);
+        assert!(
+            !o.all().contains("PLANTED-EVIDENCE"),
+            "{args:?}: {}",
+            o.all()
+        );
+        println!("{args:?} with a planted copy: exit {}", o.code);
+    }
+    assert_eq!(
+        std::fs::read(copy_file(&c)).unwrap(),
+        planted,
+        "a command wrote the copy"
+    );
+
+    // control 2: the same `done` ON GitHub does change the decision
+    fake.comment_at(t, OWNER, &done, at, at);
+    let o = run_ok(&fake, &c, &["verify", &ts]);
+    assert!(o.stdout.contains("verify PASS"), "{}", o.all());
+    no_unhandled(&fake);
+}
+
+#[test]
+fn the_read_of_the_whole_feed_stops_before_it_uses_up_the_request_budget() {
+    let (fake, c, b) = crew();
+    let _ = fake.poll_json(&b);
+    // 1 comment per page: 130 comments are 130 pages; the first step is after 50 pages
+    noise(&fake, 130, now_epoch() - 30 * DAY, 1);
+    fake.page_comment_feed(1);
+
+    // enough budget: the progress line names what is left
+    fake.feed_budget(4000);
+    let o = run_ok(&fake, &c, &["status", "--full"]);
+    assert!(
+        o.stderr.contains(&format!(
+            "reading the comment feed of {REPO}: 5000 comments so far (4000 REST requests left)"
+        )),
+        "{}",
+        o.all()
+    );
+    let copy = std::fs::read(copy_file(&c)).unwrap();
+
+    // below the reserve of 500: the read stops at its first step, with exit 3
+    fake.feed_budget(499);
+    for args in [
+        &["status", "--full"][..],
+        &["status", "--check"],
+        &["audit", "--initiative", INITIATIVE],
+    ] {
+        let from = fake.requests().len();
+        let o = fake.run(&c.dir, args);
+        assert_eq!(o.code, 3, "{args:?}: {}", o.all());
+        assert!(o.stdout.is_empty(), "{args:?}: {}", o.all());
+        assert!(
+            o.stderr.contains(&format!(
+                "request budget: the read of the comment feed of {REPO} stopped after 50 pages: the account has 499 REST requests left until 2030-01-01T00:00:00Z, and this read keeps 500 for the other commands of the crew"
+            )) && o.stderr.contains("Nothing was changed."),
+            "{args:?}: {}",
+            o.all()
+        );
+        assert_eq!(feed_reads(&fake, from), 50, "{args:?}");
+    }
+    // the copy of the earlier read is as it was, and a read of the changes still works: it is
+    // short, and it has no such stop
+    assert_eq!(std::fs::read(copy_file(&c)).unwrap(), copy);
+    let v = status_json(&fake, &c, &[]);
+    assert_eq!(
+        (&v["foreign_comments"], &v["feed"]["cached"]),
+        (&json!(130), &json!(true))
+    );
+    // and so do the readers with a cursor
+    assert_eq!(
+        fake.run(&b.dir, &["poll"]).code.min(1),
+        fake.poll_json(&b).1.min(1)
+    );
+    assert!(fake.poll_json(&b).1 <= 1);
     no_unhandled(&fake);
 }

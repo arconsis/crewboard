@@ -16,8 +16,8 @@ This file lists the changes of crewboard, one section for each release.
     of edited maintainer comments are read from GitHub at each call, and every comment is
     judged again at each call. An edited comment comes with the changes and is judged again.
   - Deleted comments: GitHub does not list a deleted comment as a change. A comment of the
-    last 21 minutes that was deleted leaves the copy at the next read. An older one stays
-    until the next full read. `status` makes a full read when the last one is 24 hours old.
+    last 21 minutes that was deleted can leave the copy at the next read (see below). An
+    older one stays until the next full read. `status` makes a full read when the last one is 24 hours old.
     The new option `status --full` makes one now. `status --check` and `audit` always read
     the whole feed from GitHub: `--check` decides with its exit code, and `audit` is the deep
     check. They cost what they cost before.
@@ -29,12 +29,19 @@ This file lists the changes of crewboard, one section for each release.
     version, for another repo or with one bad field is not used, also not in part: `status`
     reads in full, writes a new file and names the reason in the `feed:` line. No command
     that decides reads the file (`poll`, `watch`, `tick`, `assign`, `take`, `done`, `verify`,
-    `merge`, `close`). What a changed file can do to the local reader of `status`, and how to
-    get the truth, is in the security guide.
+    `merge`, `close`). A reader of the report can decide from it; a reader that must be sure
+    uses `status --full`. What a changed file can do to the local reader of `status` is in
+    the security guide.
+  - Last 21 minutes: when fewer than 100 comments changed there, a comment of that time
+    that was deleted leaves the copy at once. With more, nothing is removed before the next
+    full read.
   - No wall at 40000 comments: the read of the whole feed by `status` and `audit` follows up
-    to 2500 pages (about 250000 comments) and prints one progress line to standard error for
-    each 5000 comments. A read from a cursor or a time keeps its bound of 400 pages (`poll`,
-    `watch`, `retro`).
+    to 2500 pages for each repo (about 250000 comments) and prints one progress line to
+    standard error for each 5000 comments, with the REST requests that the account has left.
+    A read from a cursor or a time keeps its bound of 400 pages (`poll`, `watch`, `retro`).
+  - The read of the whole feed keeps a reserve: with fewer than 500 REST requests left for
+    the account it stops with exit 3 and `request budget: ...`, which names the reset time.
+    Nothing is changed, and `watch`, `tick` and `verify` of the same account go on.
 
 ## v0.27.1 (2026-12-13)
 

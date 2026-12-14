@@ -111,6 +111,18 @@ the changes and says so in its `feed:` line
 **What to do.** Nothing: the next `status` is fast. For a job that runs `status --check` often
 on a large repo, plan one request for each 100 comments for each run.
 
+### `request budget: the read of the comment feed of <repo> stopped`
+
+**Symptom.** `status --full`, `status --check`, `audit`, or the first `status` of a day ends
+with exit 3 and this text.
+
+**Cause.** The command reads every comment of a large repo, and the account has fewer than
+500 REST requests left in this hour. The read stopped, so that `watch`, `tick` and `verify`
+of the same account still work. Nothing was changed.
+
+**What to do.** Run the command again after the time that the text names. If it comes often,
+run `status --check` and `audit` less often, or with an account of their own.
+
 ### `status` counts a comment that was deleted
 
 **Symptom.** You deleted a comment (for example a foreign comment), and `status` still counts
@@ -128,8 +140,8 @@ full.
 `(<owner>/<repo>: the local copy was not usable: <reason>)`.
 
 **Cause.** The file `<config-dir>/state/feed/<owner>.<repo>.json` is damaged, has the format
-of another crewboard version, or failed a check. `status` did not use it. It read the whole
-feed and wrote a new file. The reason `a time after now` can also mean that the clock of this
+of another crewboard version, or failed a check (`bad read times`: a read time in the
+future). `status` did not use it. It read the whole feed and wrote a new file. The reason `a time after now` can also mean that the clock of this
 host is more than 5 minutes behind.
 
 **What to do.** Nothing, if it comes one time (an update of crewboard, a full disk). If it
