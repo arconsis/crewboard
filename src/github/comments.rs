@@ -5,7 +5,7 @@
 use super::paging::{MAX_PAGES, paged_from};
 use super::{BackendError, Client, Conditional, Rest};
 use crate::backend::record::{CommentData, CommentsRead, EditHistory, EditorData, PostedComment};
-use crate::base::{FEED_FULL_MAX_PAGES, FEED_MAX_PAGES};
+use crate::base::{FEED_BUDGET_RESERVE, FEED_FULL_MAX_PAGES, FEED_MAX_PAGES};
 use crate::clock::{format_ts, parse_ts};
 use serde_json::{Value, json};
 
@@ -128,24 +128,51 @@ pub(crate) fn comments_since(
     since_epoch: i64,
     tag: Option<&str>,
 ) -> Result<CommentsRead, BackendError> {
-    feed_read(client, repo, since_epoch, tag, FEED_MAX_PAGES, &|_| {})
+    feed_read(client, repo, since_epoch, tag, FEED_MAX_PAGES, &|_| Ok(()))
 }
 
 /// Every comment of `repo`, newest change first, each comment one time: the read of
 /// [`comments_since`] from time 0 with the bound [`FEED_FULL_MAX_PAGES`]. `progress` gets the
-/// number of pages read so far, one call for each [`MAX_PAGES`] pages.
+/// number of pages read so far and the REST requests that the account has left (as the last
+/// answer said; no request is made for it), one call for each [`MAX_PAGES`] pages. At each such
+/// step the read stops with [`BackendError::BudgetReserve`] when fewer than
+/// [`FEED_BUDGET_RESERVE`] requests are left.
 pub(crate) fn comments_all(
     client: &Client,
     repo: &str,
-    progress: &dyn Fn(usize),
+    progress: &dyn Fn(usize, Option<u64>),
 ) -> Result<Vec<CommentData>, BackendError> {
-    match feed_read(client, repo, 0, None, FEED_FULL_MAX_PAGES, progress)? {
+    let step = |pages: usize| {
+        let seen = client.rest_budget_seen();
+        progress(pages, seen.map(|(left, _)| left));
+        budget_stop(repo, pages, seen)
+    };
+    match feed_read(client, repo, 0, None, FEED_FULL_MAX_PAGES, &step)? {
         CommentsRead::Changed { comments, .. } => Ok(comments),
         CommentsRead::Unchanged => Err(BackendError::Shape(format!(
             "comments feed of {repo}: `not modified` for a read without a tag"
         ))),
     }
 }
+
+/// The stop of the read of the whole feed of `repo` after `pages` pages: an error when the
+/// account has fewer than [`FEED_BUDGET_RESERVE`] REST requests left (`seen`: the requests left
+/// and the reset time of the last answer). A host that names no budget stops nothing.
+fn budget_stop(repo: &str, pages: usize, seen: Option<(u64, i64)>) -> Result<(), BackendError> {
+    match seen {
+        Some((left, reset)) if left < FEED_BUDGET_RESERVE => {
+            Err(BackendError::BudgetReserve(format!(
+                "the read of the comment feed of {repo} stopped after {pages} pages: the account has {left} REST requests left until {}, and this read keeps {FEED_BUDGET_RESERVE} for the other commands of the crew (`watch`, `tick`, `verify`). Nothing was changed. Run the command again after that time",
+                format_ts(reset)
+            )))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// What a long feed read calls after each [`MAX_PAGES`] pages, with the pages read so far. An
+/// error stops the read.
+type Step<'a> = &'a dyn Fn(usize) -> Result<(), BackendError>;
 
 /// The read of [`comments_since`], over at most `max_pages` pages in all.
 fn feed_read(
@@ -154,7 +181,7 @@ fn feed_read(
     since_epoch: i64,
     tag: Option<&str>,
     max_pages: usize,
-    progress: &dyn Fn(usize),
+    progress: Step<'_>,
 ) -> Result<CommentsRead, BackendError> {
     let first = match client.get_conditional(&feed_path(repo, since_epoch, "desc"), tag)? {
         Conditional::NotModified => return Ok(CommentsRead::Unchanged),
@@ -167,7 +194,7 @@ fn feed_read(
         comments.extend(comments_of(page, repo)?);
     }
     if newest.truncated {
-        progress(newest.pages.len());
+        progress(newest.pages.len())?;
         let older = older_comments(
             &|path| client.get(path),
             repo,
@@ -198,7 +225,7 @@ fn feed_too_long(repo: &str, since_epoch: i64, max_pages: usize) -> BackendError
 struct Window<'a> {
     pages_read: usize,
     max_pages: usize,
-    progress: &'a dyn Fn(usize),
+    progress: Step<'a>,
 }
 
 /// The comments of the feed of `repo` that the newest-first read did not reach, for a feed that
@@ -257,7 +284,7 @@ fn older_comments(
             next = page.link_next;
         }
         // the window is full: the next one starts in the second before its newest change
-        progress(pages);
+        progress(pages)?;
         if high - 1 <= from {
             return Err(BackendError::PageLimit(format!(
                 "comments of {repo}: more than {MAX_PAGES} pages of comments changed in the two seconds up to {}, so the feed cannot be read in windows",
@@ -509,6 +536,8 @@ mod tests {
         /// The bound of the read, and the page counts that the read reported.
         max_pages: usize,
         progress: std::cell::RefCell<Vec<usize>>,
+        /// From this many pages on, the account has 499 requests left.
+        stop_at: Option<usize>,
     }
 
     impl FeedList {
@@ -520,6 +549,7 @@ mod tests {
                 requests: std::cell::Cell::new(0),
                 max_pages: FEED_MAX_PAGES,
                 progress: std::cell::RefCell::new(Vec::new()),
+                stop_at: None,
             }
         }
 
@@ -587,7 +617,15 @@ mod tests {
                 Window {
                     pages_read: pages,
                     max_pages: self.max_pages,
-                    progress: &|n| self.progress.borrow_mut().push(n),
+                    progress: &|n| {
+                        self.progress.borrow_mut().push(n);
+                        match self.stop_at {
+                            Some(at) if n >= at => {
+                                budget_stop("o/r", n, Some((499, 1_800_000_000)))
+                            }
+                            _ => Ok(()),
+                        }
+                    },
                 },
             )?;
             Ok(merged(newest, older).iter().map(|c| c.id).collect())
@@ -715,6 +753,32 @@ mod tests {
         let e = feed.read(0).unwrap_err().to_string();
         assert!(e.contains("more than 500 pages (50000 comments)"), "{e}");
         assert_eq!(feed.requests.get(), 500);
+    }
+
+    #[test]
+    fn the_read_of_the_whole_feed_stops_when_the_account_has_less_than_the_reserve_left() {
+        // the stop itself: below the reserve an error, at the reserve or without a budget none
+        assert_eq!(budget_stop("o/r", 50, None), Ok(()));
+        assert_eq!(
+            budget_stop("o/r", 50, Some((FEED_BUDGET_RESERVE, 0))),
+            Ok(())
+        );
+        let e =
+            budget_stop("o/r", 150, Some((FEED_BUDGET_RESERVE - 1, 1_800_000_000))).unwrap_err();
+        assert!(matches!(e, BackendError::BudgetReserve(_)), "{e}");
+        assert_eq!(
+            e.to_string(),
+            "request budget: the read of the comment feed of o/r stopped after 150 pages: the account has 499 REST requests left until 2027-01-15T08:00:00Z, and this read keeps 500 for the other commands of the crew (`watch`, `tick`, `verify`). Nothing was changed. Run the command again after that time"
+        );
+        // in a read: the step after 150 pages stops it, and no page is read after that
+        let comments: Vec<(u64, i64)> = (0..600).map(|i| (i + 1, 1000 + 10 * i as i64)).collect();
+        let mut feed = FeedList::new(comments, 1);
+        feed.max_pages = FEED_FULL_MAX_PAGES;
+        feed.stop_at = Some(150);
+        let e = feed.read(0).unwrap_err();
+        assert!(matches!(e, BackendError::BudgetReserve(_)), "{e}");
+        assert_eq!(*feed.progress.borrow(), [100, 150]);
+        assert_eq!(feed.requests.get(), 150);
     }
 
     #[test]

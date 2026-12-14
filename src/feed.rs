@@ -34,7 +34,7 @@ trait CommentReads {
     fn comments_all(
         &self,
         repo: &str,
-        progress: &dyn Fn(usize),
+        progress: &dyn Fn(usize, Option<u64>),
     ) -> Result<Vec<CommentData>, BackendError>;
     fn comment_edits(&self, node_ids: &[String]) -> Result<Vec<EditHistory>, BackendError>;
 }
@@ -59,7 +59,7 @@ impl<R: Record> CommentReads for R {
     fn comments_all(
         &self,
         repo: &str,
-        progress: &dyn Fn(usize),
+        progress: &dyn Fn(usize, Option<u64>),
     ) -> Result<Vec<CommentData>, BackendError> {
         Record::comments_all(self, repo, progress)
     }
@@ -262,10 +262,11 @@ pub fn whole_feed(
     full: bool,
     maintainers: &crate::base::Named,
 ) -> CbResult<WholeFeed> {
-    let progress = |pages: usize| {
+    let progress = |pages: usize, left: Option<u64>| {
         eprintln!(
-            "reading the comment feed of {repo}: {} comments so far",
-            pages * 100
+            "reading the comment feed of {repo}: {} comments so far{}",
+            pages * 100,
+            left.map_or(String::new(), |n| format!(" ({n} REST requests left)"))
         );
     };
     let read = WholeRead {
@@ -282,7 +283,7 @@ struct WholeRead<'a> {
     copy: Option<&'a Path>,
     full: bool,
     now: i64,
-    progress: &'a dyn Fn(usize),
+    progress: &'a dyn Fn(usize, Option<u64>),
 }
 
 fn whole_feed_in(
@@ -296,7 +297,10 @@ fn whole_feed_in(
     let usable = match read.copy.filter(|_| !read.full) {
         None => None,
         Some(path) => match feed_copy::load(path, repo, now) {
-            Load::Usable(c) if now - c.full_at < FULL_READ_EVERY_SECS => Some(c),
+            // a copy without a comment has no time to read the changes from: a full read
+            Load::Usable(c) if now - c.full_at < FULL_READ_EVERY_SECS && !c.comments.is_empty() => {
+                Some(c)
+            }
             Load::Usable(_) | Load::Missing => None,
             Load::Unusable(why) => {
                 note = Some(format!("the local copy was not usable: {why}"));
@@ -304,14 +308,27 @@ fn whole_feed_in(
             }
         },
     };
-    let cached_full_at = usable.as_ref().map(|c| c.full_at);
     // an unchanged copy is not written again
     let mut write = true;
-    let mut copy = match usable {
-        Some(mut c) => {
-            write = read_changes(record, repo, &mut c, now)?;
-            c
+    let mut cached = None;
+    if let Some(mut c) = usable {
+        match read_changes(record, repo, &mut c, now) {
+            Ok(changed) => {
+                write = changed;
+                cached = Some(c);
+            }
+            // more changes than a read from a time follows: the full read has the higher bound
+            Err(CbError::Network(BackendError::PageLimit(_))) => {
+                note = Some(
+                    "too many comments changed since the last read of the local copy".to_string(),
+                );
+            }
+            Err(e) => return Err(e),
         }
+    }
+    let cached_full_at = cached.as_ref().map(|c| c.full_at);
+    let mut copy = match cached {
+        Some(c) => c,
         None => FeedCopy {
             repo: repo.to_string(),
             full_at: now,
@@ -325,10 +342,16 @@ fn whole_feed_in(
         },
     };
     copy.comments.sort_by_key(|c| (c.updated_epoch, c.id));
-    if let Some(path) = read.copy.filter(|_| write)
-        && let Err(why) = feed_copy::save(path, &copy)
-    {
-        note = Some(format!("the local copy was not written: {why}"));
+    if let Some(path) = read.copy.filter(|_| write) {
+        match feed_copy::save(path, &copy, now) {
+            Ok(true) => {}
+            Ok(false) => {
+                note = Some(
+                    "the local copy was not written: another command wrote a newer one".to_string(),
+                );
+            }
+            Err(why) => note = Some(format!("the local copy was not written: {why}")),
+        }
     }
     let mut comments = copy.comments;
     resolve_edits_in(record, &mut comments, maintainers)?;
@@ -339,12 +362,23 @@ fn whole_feed_in(
     })
 }
 
+/// The page size of every feed request (`per_page=100`): an answer with fewer comments came on
+/// one page.
+const FEED_PAGE: usize = 100;
+
 /// Bring `copy` up to date: read the comments that changed since its newest change time less
-/// [`COPY_READ_LOOKBACK_SECS`], and take each one in place of its older version. The read is
-/// complete from its `since` on, so a comment of the copy that changed after that time and
-/// that the read does not have is gone (deleted): it leaves the copy. An older comment that
-/// was deleted stays until the next full read. `false`: the host answered "unchanged" for the
-/// tag of the copy, and the copy is as it was.
+/// [`COPY_READ_LOOKBACK_SECS`], and take each one in place of its older version.
+///
+/// A comment of the copy that changed after `since` and that the answer does not have is gone
+/// (deleted), and it leaves the copy. This holds only for an answer of one page (fewer than
+/// [`FEED_PAGE`] comments): there no page edge exists. In an answer of more pages, an edit or a
+/// delete during the read can move a comment over a page edge, so a comment that is absent
+/// can still exist: it stays. Every older comment that was deleted stays too, until the next
+/// full read.
+///
+/// `false`: the host answered "unchanged" for the tag of the copy, and the copy is as it was.
+/// The tag is the one of the first page: with more than one page in the look-back range, a
+/// comment of a later page that was deleted stays in the copy.
 fn read_changes(
     record: &dyn CommentReads,
     repo: &str,
@@ -360,9 +394,10 @@ fn read_changes(
         copy.tag = tag;
         return Ok(false);
     };
+    let one_page = feed.comments.len() < FEED_PAGE;
     let fresh: std::collections::HashSet<u64> = feed.comments.iter().map(|c| c.id).collect();
     copy.comments
-        .retain(|c| c.updated_epoch <= since && !fresh.contains(&c.id));
+        .retain(|c| !fresh.contains(&c.id) && (c.updated_epoch <= since || !one_page));
     copy.comments.extend(feed.comments);
     copy.tag = feed.etag.map(|t| (since, t));
     Ok(true)
@@ -725,7 +760,7 @@ mod tests {
         fn comments_all(
             &self,
             _: &str,
-            _: &dyn Fn(usize),
+            _: &dyn Fn(usize, Option<u64>),
         ) -> Result<Vec<CommentData>, BackendError> {
             Ok(self.fresh.clone())
         }
@@ -1054,7 +1089,7 @@ mod tests {
                 copy: Some(path),
                 full,
                 now,
-                progress: &|_| {},
+                progress: &|_, _| {},
             };
             whole_feed_in(m, "o/r", &read, &owner_group()).unwrap()
         }
@@ -1165,7 +1200,7 @@ mod tests {
                 copy: Some(&p),
                 full: false,
                 now: now + 30,
-                progress: &|_| {},
+                progress: &|_, _| {},
             };
             let e = whole_feed_in(&m, "o/r", &read, &owner_group()).unwrap_err();
             assert!(e.to_string().contains("connection reset"), "{e}");
@@ -1259,6 +1294,87 @@ mod tests {
         }
 
         #[test]
+        fn a_copy_without_a_comment_and_a_read_of_too_many_changes_end_in_a_full_read() {
+            let dir = tempfile::tempdir().unwrap();
+            let p = dir.path().join("o.r.json");
+            let m = MemoryBackend::new("crew-bot", 5);
+            // a repo without a comment: the copy has no newest time, so each read is the full
+            // read (with its higher bound), never a read of the changes from time 0
+            let now = 1_900_000_000;
+            for at in [now, now + 10] {
+                let from = m.calls().len();
+                let f = whole(&m, &p, false, at);
+                assert_eq!((ids(&f), f.cached_full_at, f.note), (vec![], None, None));
+                assert_eq!(feed_reads(&m, from), ["0 tag=-"]);
+            }
+            // a copy, and then more changes than a read from a time follows
+            let a = m.comment_by("o/r", 2, Some("dev-a"), Some(3), "a");
+            assert_eq!(whole(&m, &p, false, now + 20).cached_full_at, None);
+            assert_eq!(
+                whole(&m, &p, false, now + 30).cached_full_at,
+                Some(now + 20)
+            );
+            let b = m.comment_by("o/r", 2, Some("dev-a"), Some(3), "b");
+            m.fail_on(
+                "comments_since",
+                BackendError::PageLimit("comments of o/r: more than 400 pages".into()),
+            );
+            let f = whole(&m, &p, false, now + 40);
+            assert_eq!((ids(&f), f.cached_full_at), (vec![a, b], None));
+            assert_eq!(
+                f.note.as_deref(),
+                Some("too many comments changed since the last read of the local copy")
+            );
+            // the full read wrote the copy
+            let f = whole(&m, &p, false, now + 50);
+            assert_eq!(
+                (ids(&f), f.cached_full_at, f.note),
+                (vec![a, b], Some(now + 40), None)
+            );
+            // any other error of the read of the changes stays an error
+            m.fail_on("comments_since", BackendError::Network("reset".into()));
+            let read = WholeRead {
+                copy: Some(&p),
+                full: false,
+                now: now + 60,
+                progress: &|_, _| {},
+            };
+            assert!(whole_feed_in(&m, "o/r", &read, &owner_group()).is_err());
+        }
+
+        #[test]
+        fn an_answer_of_more_than_one_page_removes_no_comment_from_the_copy() {
+            let dir = tempfile::tempdir().unwrap();
+            let p = dir.path().join("o.r.json");
+            let m = MemoryBackend::new("crew-bot", 5);
+            // 120 comments inside the look-back: the read of the changes has more than a page
+            let all: Vec<u64> = (0..120)
+                .map(|i| m.comment_by("o/r", 2, Some("dev-a"), Some(3), &format!("c{i}")))
+                .collect();
+            let now = m.comment(all[119]).unwrap().updated_epoch + 50_000;
+            assert_eq!(ids(&whole(&m, &p, false, now)), all);
+            // one comment is deleted and one is edited. The answer has 119 comments: a comment
+            // that is absent may only have moved over a page edge during the read, so it stays
+            m.delete(all[5]);
+            m.edit_by(all[7], "dev-a", Some(3), "edited");
+            let f = whole(&m, &p, false, now + 10);
+            assert_eq!(f.cached_full_at, Some(now));
+            assert_eq!(f.comments.len(), 120, "the absent comment was dropped");
+            assert!(ids(&f).contains(&all[5]));
+            // the edit is taken, and each comment is there one time
+            assert_eq!(
+                f.comments.last().map(|c| (c.id, c.body.as_str())),
+                Some((all[7], "edited"))
+            );
+            let mut unique = ids(&f);
+            unique.sort_unstable();
+            unique.dedup();
+            assert_eq!(unique.len(), 120);
+            // the full read is exact
+            assert_eq!(whole(&m, &p, true, now + 20).comments.len(), 119);
+        }
+
+        #[test]
         fn a_copy_that_cannot_be_written_is_a_note_and_the_read_still_answers() {
             let dir = tempfile::tempdir().unwrap();
             // the parent of the file is a file: no copy can be written there
@@ -1279,7 +1395,7 @@ mod tests {
                 copy: None,
                 full: false,
                 now,
-                progress: &|_| {},
+                progress: &|_, _| {},
             };
             let f = whole_feed_in(&m, "o/r", &read, &owner_group()).unwrap();
             assert_eq!((ids(&f), f.cached_full_at, f.note), (vec![a], None, None));

@@ -48,8 +48,8 @@ impl ConfigDir {
         self.0.join("keys").join(agent.as_str())
     }
 
-    /// The directory of the state files, and of the local copies of the comment feeds
-    /// (`state::feed_copy`).
+    /// The directory of the state files, and of the local copies of the comment feeds that
+    /// `status` keeps (`state/feed/`).
     pub fn state_dir(&self) -> PathBuf {
         self.0.join("state")
     }

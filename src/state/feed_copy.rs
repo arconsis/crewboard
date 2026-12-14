@@ -153,6 +153,16 @@ fn read_bounded(path: &Path) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(bytes))
 }
 
+/// A reason for the `feed:` line of `status`. It can hold text of the file (serde names an
+/// unknown field) or of the system: every character that is not visible ASCII becomes `?`, and
+/// the text is cut at 200 characters, so a file cannot write to the terminal of the reader.
+pub fn plain_reason(why: &str) -> String {
+    why.chars()
+        .take(200)
+        .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
+        .collect()
+}
+
 /// Text of the file that goes into a header or a line of output: short, and visible ASCII only.
 fn plain_text(s: &str, max: usize) -> bool {
     s.len() <= max && s.bytes().all(|b| (0x20..0x7f).contains(&b))
@@ -238,17 +248,25 @@ fn parse(bytes: &[u8], repo: &str, now: i64) -> Result<FeedCopy, String> {
 pub fn load(path: &Path, repo: &str, now: i64) -> Load {
     match read_bounded(path) {
         Ok(None) => Load::Missing,
-        Err(why) => Load::Unusable(why),
+        Err(why) => Load::Unusable(plain_reason(&why)),
         Ok(Some(bytes)) => match parse(&bytes, repo, now) {
             Ok(copy) => Load::Usable(copy),
-            Err(why) => Load::Unusable(why),
+            Err(why) => Load::Unusable(plain_reason(&why)),
         },
     }
 }
 
 /// Write `copy` to `path`. `Ok(false)`: the file has the copy of a later read (another command
-/// wrote it meanwhile), and it stays. An error leaves the file as it was.
-pub fn save(path: &Path, copy: &FeedCopy) -> Result<bool, String> {
+/// wrote it meanwhile), and it stays. A file whose read time is after `now` (more than the
+/// clock difference that [`load`] allows) is no later read: [`load`] refuses it, so it is
+/// written over. `now` is the start of the read of the caller: a command that ended more than
+/// that difference after it can lose its newer copy to this one, which is a whole copy too.
+/// An error leaves the file as it was, and its text is plain ([`plain_reason`]).
+pub fn save(path: &Path, copy: &FeedCopy, now: i64) -> Result<bool, String> {
+    save_checked(path, copy, now).map_err(|why| plain_reason(&why))
+}
+
+fn save_checked(path: &Path, copy: &FeedCopy, now: i64) -> Result<bool, String> {
     let data = FileData {
         version: VERSION,
         repo: copy.repo.clone(),
@@ -286,7 +304,8 @@ pub fn save(path: &Path, copy: &FeedCopy) -> Result<bool, String> {
         .ok()
         .flatten()
         .and_then(|b| serde_json::from_slice::<Head>(&b).ok())
-        .filter(|h| h.version == VERSION && h.repo.eq_ignore_ascii_case(&copy.repo));
+        .filter(|h| h.version == VERSION && h.repo.eq_ignore_ascii_case(&copy.repo))
+        .filter(|h| h.full_at <= h.read_at && h.read_at <= now + MAX_AHEAD_SECS);
     if on_disk.is_some_and(|h| (h.full_at, h.read_at) > (copy.full_at, copy.read_at)) {
         return Ok(false);
     }
@@ -335,7 +354,7 @@ mod tests {
     fn load_changed(change: impl FnOnce(&mut Value)) -> Load {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("c.json");
-        assert_eq!(save(&p, &copy()), Ok(true));
+        assert_eq!(save(&p, &copy(), NOW), Ok(true));
         let mut v: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
         change(&mut v);
         std::fs::write(&p, v.to_string()).unwrap();
@@ -348,7 +367,7 @@ mod tests {
         let p = path_of(dir.path(), "Example-Org/App").unwrap();
         assert!(p.ends_with("feed/example-org.app.json"), "{}", p.display());
         assert_eq!(load(&p, "Example-Org/App", NOW), Load::Missing);
-        assert_eq!(save(&p, &copy()), Ok(true));
+        assert_eq!(save(&p, &copy(), NOW), Ok(true));
         assert_eq!(load(&p, "Example-Org/App", NOW), Load::Usable(copy()));
         // the repo of the caller in another case is the same repo; the comments name it as the
         // caller does
@@ -447,7 +466,7 @@ mod tests {
         #[cfg(unix)]
         {
             let good = dir.path().join("good.json");
-            assert_eq!(save(&good, &copy()), Ok(true));
+            assert_eq!(save(&good, &copy(), NOW), Ok(true));
             let link = dir.path().join("link.json");
             std::os::unix::fs::symlink(&good, &link).unwrap();
             assert!(matches!(
@@ -459,6 +478,19 @@ mod tests {
                 Load::Unusable("it is not a regular file".into())
             );
         }
+    }
+
+    #[test]
+    fn the_reason_of_an_unusable_file_has_no_control_character() {
+        // serde names an unknown field of the file in its error: here with an escape sequence
+        let why = match load_changed(|v| v["\u{1b}[2J\u{7}evil\nline"] = json!(1)) {
+            Load::Unusable(why) => why,
+            other => panic!("{other:?}"),
+        };
+        assert!(why.contains("evil"), "{why}");
+        assert!(why.bytes().all(|b| (0x20..0x7f).contains(&b)), "{why:?}");
+        assert_eq!(plain_reason("a\u{1b}b\tc\u{e9}"), "a?b?c?");
+        assert_eq!(plain_reason(&"x".repeat(500)).len(), 200);
     }
 
     #[test]
@@ -485,20 +517,35 @@ mod tests {
             comments: vec![comment(9, NOW - 4000)],
             ..copy()
         };
-        assert_eq!(save(&p, &full), Ok(true));
+        assert_eq!(save(&p, &full, NOW), Ok(true));
         // a command that started from the older full read writes later: the file stays
-        assert_eq!(save(&p, &copy()), Ok(false));
+        assert_eq!(save(&p, &copy(), NOW), Ok(false));
         assert_eq!(load(&p, "Example-Org/App", NOW), Load::Usable(full.clone()));
         // a later read of the same full read replaces it
         let later = FeedCopy {
             read_at: NOW - 10,
             ..full
         };
-        assert_eq!(save(&p, &later), Ok(true));
+        assert_eq!(save(&p, &later, NOW), Ok(true));
         assert_eq!(load(&p, "Example-Org/App", NOW), Load::Usable(later));
+        // a file with a read time in the future is not a later read: `load` refuses it, and
+        // a save writes over it (else every read would be a full read until that time)
+        let mut ahead: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        (ahead["full_at"], ahead["read_at"]) = (json!(NOW + 86_400), json!(NOW + 86_400));
+        std::fs::write(&p, ahead.to_string()).unwrap();
+        assert_eq!(
+            load(&p, "Example-Org/App", NOW),
+            Load::Unusable("bad read times".into())
+        );
+        assert_eq!(save(&p, &copy(), NOW), Ok(true));
+        assert_eq!(load(&p, "Example-Org/App", NOW), Load::Usable(copy()));
+        // inside the allowed clock difference it is a later read, and it stays
+        (ahead["full_at"], ahead["read_at"]) = (json!(NOW + 200), json!(NOW + 200));
+        std::fs::write(&p, ahead.to_string()).unwrap();
+        assert_eq!(save(&p, &copy(), NOW), Ok(false));
         // a damaged file never stops a write
         std::fs::write(&p, b"{").unwrap();
-        assert_eq!(save(&p, &copy()), Ok(true));
+        assert_eq!(save(&p, &copy(), NOW), Ok(true));
         assert_eq!(load(&p, "Example-Org/App", NOW), Load::Usable(copy()));
     }
 }

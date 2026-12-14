@@ -312,11 +312,17 @@ crewboard cannot remove these risks. Plan for them.
   an older comment that was deleted stays in the copy until the next full read: `status` can
   count it for up to 24 hours. Second, the file is in the config dir, and the model of an agent
   can write there. A changed file can make `status` on that host show comments that do not
-  exist or hide comments that exist. It cannot change GitHub, and it changes no decision:
-  `poll`, `watch`, `tick`, `verify`, `merge`, `close`, `assign` and `status --check` never
-  read the file. To get the truth, run `crewboard status --full` or `crewboard audit`:
-  both read every comment from GitHub and do not use the file. The line `feed:` of `status`
-  names the read and the time of the last full read
+  exist or hide comments that exist. It cannot change GitHub, and no crewboard command
+  decides from the copy: `poll`, `watch`, `tick`, `verify`, `merge`, `close`, `assign` and
+  `status --check` never read the file. A reader of the report can decide from it: you, or
+  the model of a coordinator that reads `crewboard status` and then runs `verify` or
+  `assign`. Those commands check GitHub again, but the choice of what to run came from the
+  report. A reader that must be sure runs `crewboard status --full` or `crewboard audit`:
+  both read every comment from GitHub and do not use the file. Without any changed file, two
+  more limits last until the next full read: a comment that a full read missed at a page
+  edge (another comment was deleted or edited during the read), and a comment that appears
+  with an old change time (this may be so after an issue transfer). The line `feed:` of
+  `status` names the read and the time of the last full read
   ([The local copy of the feed](../design/spec/events.md#the-local-copy-of-the-feed)).
 - **The secret scan** finds only the listed patterns.
 - **The model.** The skill tells the model to treat comments as data. A valid message of an

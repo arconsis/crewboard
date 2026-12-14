@@ -255,6 +255,7 @@ fn after_post(e: CbError, posted: &crate::ops::say::Posted, finish: &str) -> CbE
             B::GraphQl(m) => B::GraphQl(wrap(&m)),
             B::Shape(m) => B::Shape(wrap(&m)),
             B::PageLimit(m) => B::PageLimit(wrap(&m)),
+            B::BudgetReserve(m) => B::BudgetReserve(wrap(&m)),
             B::ConflictExhausted(m) => B::ConflictExhausted(wrap(&m)),
             B::Http {
                 status,

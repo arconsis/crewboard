@@ -149,6 +149,9 @@ pub enum BackendError {
     /// ([`MAX_PAGES`]; [`FEED_MAX_PAGES`] for the comment feed of a repo). A repeat gives the
     /// same answer.
     PageLimit(String),
+    /// A long read stopped itself, because it would use up the request budget that the other
+    /// commands of the account need ([`FEED_BUDGET_RESERVE`]). Nothing was changed.
+    BudgetReserve(String),
     /// "temporary conflict" after the retries were used up.
     ConflictExhausted(String),
     /// The client refused a write before it sent it (the write cap of a wake,
@@ -171,9 +174,15 @@ pub const FEED_MAX_PAGES: usize = 400;
 /// about 250000 comments. Such a read is wanted: it is the full read that finds a deleted
 /// comment, and `status` keeps its result as a local copy, so it is rare
 /// (spec/events#the-local-copy-of-the-feed). It prints a progress line for each
-/// [`MAX_PAGES`] pages. The bound is half of the hourly request budget of an account; it only
-/// stops a runaway read.
+/// [`MAX_PAGES`] pages. The bound is for one repo, and it is half of the hourly request budget
+/// of an account; it only stops a runaway read. What keeps the budget for the other commands is
+/// [`FEED_BUDGET_RESERVE`].
 pub const FEED_FULL_MAX_PAGES: usize = 2500;
+
+/// The read of the whole feed stops when the account has fewer REST requests left than this
+/// (as the last answer of the host said). `watch`, `tick` and `verify` of the same account
+/// need requests in the same hour.
+pub const FEED_BUDGET_RESERVE: u64 = 500;
 
 /// The start of the message of a rate limit error: `rate limited; retry after <N> s (<limit>)`.
 pub const RATE_LIMITED: &str = "rate limited; retry after ";
@@ -243,6 +252,7 @@ impl fmt::Display for BackendError {
             }
             BackendError::Shape(m) => write!(f, "unexpected GitHub answer: {m}"),
             BackendError::PageLimit(m) => write!(f, "list too long: {m}"),
+            BackendError::BudgetReserve(m) => write!(f, "request budget: {m}"),
             BackendError::ConflictExhausted(m) => {
                 write!(f, "GitHub write conflict persisted after 3 retries: {m}")
             }

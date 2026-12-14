@@ -246,7 +246,7 @@ impl Record for Client {
     fn comments_all(
         &self,
         repo: &str,
-        progress: &dyn Fn(usize),
+        progress: &dyn Fn(usize, Option<u64>),
     ) -> Result<Vec<CommentData>, BackendError> {
         super::comments::comments_all(self, repo, progress)
     }

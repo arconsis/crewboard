@@ -214,12 +214,14 @@ pub trait Record {
     /// Every comment of every issue of `repo`, newest change first, each comment one time:
     /// [`Record::comments_since`] from time 0 for a reader that wants the whole feed and keeps
     /// it (`status`, `audit`). A host may read further than for `comments_since` before it
-    /// stops a runaway read. `progress` gets the number of pages read so far, now and then
-    /// during a long read.
+    /// stops a runaway read, and it stops with [`BackendError::BudgetReserve`] before the read
+    /// uses up the request budget of the account. `progress` gets the number of pages read so
+    /// far and the requests that the account has left (`None`: not known), now and then during
+    /// a long read.
     fn comments_all(
         &self,
         repo: &str,
-        _progress: &dyn Fn(usize),
+        _progress: &dyn Fn(usize, Option<u64>),
     ) -> Result<Vec<CommentData>, BackendError> {
         match self.comments_since(repo, 0, None)? {
             CommentsRead::Changed { comments, .. } => Ok(comments),
