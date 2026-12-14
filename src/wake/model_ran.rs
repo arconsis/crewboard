@@ -30,9 +30,10 @@ const HEAD_BYTES: u64 = 4096;
 /// the file.
 pub const OUTPUT_FILE: &str = "runtime-output";
 
-/// The file in the state dir where a runtime writes the usage of one wake (the Copilot CLI,
-/// `--usage-output-file`). The wake removes it before each wake command and after the read.
-pub const USAGE_FILE: &str = "runtime-usage.json";
+/// The name of the file where a runtime writes the usage of one wake (the Copilot CLI,
+/// `--usage-output-file`). It is in a dir that the wake makes for that wake only, outside the
+/// state dir and the work dir, and removes after the read.
+pub const USAGE_FILE: &str = "usage.json";
 
 /// The largest output or usage file that is parsed. A larger output goes to the log as it is.
 pub const MAX_PARSED_BYTES: u64 = 16 * 1024 * 1024;
@@ -72,9 +73,9 @@ pub fn reported_by(runtime: Runtime) -> &'static str {
 ///   names the model in its JSON result ([`claude_result`]).
 /// - Codex (`codex exec`): the header that `codex exec` prints before the first request to a
 ///   model: a line `OpenAI Codex v<version> ...`, a line `--------`, lines `<key>: <value>` and
-///   a line `--------`. The value of the one line `model: ` counts. The binary of Codex 0.172.0
-///   holds the first two lines; the `model: ` line is the form of the Codex source, and no
-///   recorded run was at hand.
+///   a line `--------`. The value of the one line `model: ` counts. A recorded run of Codex
+///   0.172.0 has this header on standard error, after a line `Reading additional input from
+///   stdin...`; lines before the header do not hide it.
 /// - The Copilot CLI names the model in its usage file ([`copilot_usage`]).
 /// - Hermes: nothing that names the model is known for `hermes chat -q`.
 ///
@@ -128,33 +129,30 @@ fn codex_header(output: &str) -> Option<String> {
 
 const CODEX_DIVIDER: &str = "--------";
 
-/// Is `ran` the model `expected`: the same name, or the name with a date after it
-/// (`<expected>-<8 digits>`, the dated form that a runtime reports for a name without a date).
+/// Is `ran` the model `expected`: the same name, the name with a date after it
+/// (`<expected>-<8 digits>`, the dated form that a runtime reports for a name without a date),
+/// or a name that has `expected` as one of its parts between `-` (an alias: `sonnet` for
+/// `claude-sonnet-4-5`; letters do not differ by case, and a word of digits only is no alias).
 pub fn same_model(expected: &str, ran: &str) -> bool {
-    ran == expected
-        || ran
-            .strip_prefix(expected)
-            .and_then(|r| r.strip_prefix('-'))
-            .is_some_and(|d| d.len() == 8 && d.bytes().all(|c| c.is_ascii_digit()))
+    let dated = ran
+        .strip_prefix(expected)
+        .and_then(|r| r.strip_prefix('-'))
+        .is_some_and(|d| d.len() == 8 && d.bytes().all(|c| c.is_ascii_digit()));
+    let alias = expected.bytes().any(|c| c.is_ascii_alphabetic())
+        && ran.split('-').any(|p| p.eq_ignore_ascii_case(expected));
+    ran == expected || dated || alias
 }
 
-/// The one model to show of a JSON object whose keys are model names: the key that is the asked
-/// model, else the key with the most output tokens (a runtime can use a small model for side
-/// jobs beside the model of the run), else the first name. `tokens` reads the output tokens of
-/// one value. A key that is no model name to show does not count.
-fn main_model(
-    models: &serde_json::Map<String, serde_json::Value>,
-    asked: Option<&str>,
-    tokens: fn(&serde_json::Value) -> Option<u64>,
-) -> Option<String> {
-    let mut names: Vec<(&str, u64)> = models
-        .iter()
-        .filter(|(k, _)| valid_model(k))
-        .map(|(k, v)| (k.as_str(), tokens(v).unwrap_or(0)))
-        .collect();
-    names.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-    let hit = asked.and_then(|a| names.iter().find(|(k, _)| same_model(a, k)));
-    hit.or(names.first()).map(|(k, _)| (*k).to_string())
+/// The one model to show of the models of a run (a name and its output tokens): the name that
+/// is the asked model, else the name with the most output tokens (a runtime can use a small
+/// model for side jobs beside the model of the run), else the first name. A name that is no
+/// model name to show does not count.
+fn main_model(models: Vec<(String, u64)>, asked: Option<&str>) -> Option<String> {
+    let mut names: Vec<(String, u64)> =
+        models.into_iter().filter(|(k, _)| valid_model(k)).collect();
+    names.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let hit = asked.and_then(|a| names.iter().position(|(k, _)| same_model(a, k)));
+    (!names.is_empty()).then(|| names.swap_remove(hit.unwrap_or(0)).0)
 }
 
 /// What the standard output of a `claude -p --output-format json` run holds.
@@ -172,12 +170,13 @@ pub struct ClaudeResult<'a> {
 /// Read the standard output of `claude -p --output-format json`: its last line is one JSON
 /// object with `"type":"result"` (with `--verbose` a JSON list whose last such object counts).
 /// The key `modelUsage` is an object with one key for each model that the run used; the values
-/// hold `outputTokens`. `None`: the output does not end with such a result, and the caller
-/// keeps the output as it is.
+/// hold `outputTokens` and `canonicalModel`, the name of the model without the marks of a
+/// variant. The name of a model is its `canonicalModel` when that is a name to show, else the
+/// key. `None`: the output does not end with such a result, and the caller keeps the output as
+/// it is.
 ///
-/// `claude --help` of Claude Code 2.1.345 names the mode ("json" (single result)), and its
-/// binary holds the key names `modelUsage` and `outputTokens`; the shape is the one of the
-/// Claude Code documentation, and no recorded run was at hand.
+/// A recorded run of Claude Code 2.1.345 has this shape (one object in one line, one model).
+/// The list of `--verbose` and a run with more than one model are not recorded.
 pub fn claude_result<'a>(stdout: &'a str, asked: Option<&str>) -> Option<ClaudeResult<'a>> {
     use serde_json::Value;
     let body = stdout.trim_end();
@@ -188,10 +187,21 @@ pub fn claude_result<'a>(stdout: &'a str, asked: Option<&str>) -> Option<ClaudeR
         v if v.is_object() && is_result(&v) => v,
         _ => return None,
     };
+    let name = |key: &str, v: &Value| {
+        let canonical = v.get("canonicalModel").and_then(Value::as_str);
+        canonical
+            .filter(|c| valid_model(c))
+            .unwrap_or(key)
+            .to_string()
+    };
+    let tokens = |v: &Value| v.get("outputTokens").and_then(Value::as_u64).unwrap_or(0);
     let model = result
         .get("modelUsage")
         .and_then(Value::as_object)
-        .and_then(|m| main_model(m, asked, |v| v.get("outputTokens").and_then(Value::as_u64)));
+        .and_then(|m| {
+            let models = m.iter().map(|(k, v)| (name(k, v), tokens(v))).collect();
+            main_model(models, asked)
+        });
     Some(ClaudeResult {
         before: &stdout[..start],
         text: result
@@ -219,12 +229,12 @@ pub fn readable(stdout: &str, result: Option<&ClaudeResult>) -> String {
     }
 }
 
-/// The model of the usage file of the Copilot CLI (`--usage-output-file`, Copilot CLI 1.0.81 or
-/// later): the keys of `agentMetrics.main.modelMetrics` (the models of the main agent), else the
-/// keys of `modelMetrics` (all models of the session). The values hold `usage.outputTokens`.
+/// The model of the usage file of the Copilot CLI (`--usage-output-file`, Copilot CLI 1.0.80 or
+/// later): the keys of `agentMetrics.main.modelMetrics` (the models of the main agent, from
+/// 1.0.81), else the keys of `modelMetrics` (all models of the session). The values hold `usage.outputTokens`.
 ///
-/// `copilot help billing` and the API schema of Copilot CLI 1.0.117 name these keys; no
-/// recorded file was at hand.
+/// A recorded file of Copilot CLI 1.0.117 has this shape (one model, no subagent); `copilot
+/// help billing` and the API schema of that version name the keys.
 pub fn copilot_usage(text: &str, asked: Option<&str>) -> Option<String> {
     use serde_json::Value;
     let v: Value = serde_json::from_str(text).ok()?;
@@ -238,15 +248,21 @@ pub fn copilot_usage(text: &str, asked: Option<&str>) -> Option<String> {
         .get("agentMetrics")
         .and_then(|a| a.get("main"))
         .and_then(models);
-    main_model(&main.or_else(|| models(&v))?, asked, |m| {
+    let tokens = |m: &Value| {
         m.get("usage")
             .and_then(|u| u.get("outputTokens"))
             .and_then(Value::as_u64)
-    })
+            .unwrap_or(0)
+    };
+    let models = main.or_else(|| models(&v))?;
+    main_model(
+        models.iter().map(|(k, m)| (k.clone(), tokens(m))).collect(),
+        asked,
+    )
 }
 
-/// The text of a file of the state dir that a runtime wrote, when it is a regular file (a
-/// symbolic link is not followed) of at most [`MAX_PARSED_BYTES`].
+/// The text of a file that a runtime wrote, when it is a regular file (a symbolic link is not
+/// followed) of at most [`MAX_PARSED_BYTES`].
 pub fn read_runtime_file(path: &Path) -> Option<String> {
     let m = std::fs::symlink_metadata(path).ok()?;
     if !m.is_file() || m.len() > MAX_PARSED_BYTES {
@@ -405,16 +421,17 @@ pub fn declared_label(config_dir: Option<&Path>, initiative: Option<&str>) -> Op
 impl Flow<'_, '_> {
     /// After a wake command of a unit with `--runtime` ended: read the model that the runtime
     /// reported for this wake, write the record, and write one line to the log when it is not
-    /// the declared model. `from` is where the output of this wake starts in the log, and
-    /// `stdout` is the standard output of a runtime whose result is JSON. A unit with
-    /// `--wake-cmd` has no runtime to ask and no record.
-    pub(super) fn note_model_ran(&self, from: Option<u64>, stdout: Option<&str>) {
+    /// the declared model. `from` is where the output of this wake starts in the log,
+    /// `stdout` is the standard output of a runtime whose result is JSON, and `usage` is the
+    /// text of the usage file of the runtime. A unit with `--wake-cmd` has no runtime to ask
+    /// and no record.
+    pub(super) fn note_model_ran(
+        &self,
+        from: Option<u64>,
+        stdout: Option<&str>,
+        usage: Option<String>,
+    ) {
         let path = &self.s.paths.model_ran;
-        let usage = self.s.paths.dir.join(USAGE_FILE);
-        let usage_text = read_runtime_file(&usage);
-        if std::fs::symlink_metadata(&usage).is_ok() {
-            best_effort_cleanup(std::fs::remove_file(&usage));
-        }
         let asked = self.s.direct.as_ref().map(|d| d.model.as_deref());
         // an asked name that is not a name to show gives no record: no line could match it
         let (Some(d), Some(asked)) = (&self.s.direct, asked.filter(|a| a.is_none_or(valid_model)))
@@ -433,7 +450,7 @@ impl Flow<'_, '_> {
                 .or_else(|| line(stdout))
                 .or_else(|| stdout.and_then(|t| claude_result(t, asked)?.model)),
             Runtime::Codex | Runtime::Hermes => line(head.as_deref()),
-            Runtime::Copilot => usage_text.and_then(|t| copilot_usage(&t, asked)),
+            Runtime::Copilot => usage.and_then(|t| copilot_usage(&t, asked)),
         };
         let rec = Record {
             at: self.clock.now(),
@@ -466,46 +483,60 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/wake/model-ran/claude-print-plain.txt"
     ));
-    /// ASSUMED shapes, not recorded runs. The standard output of `claude -p --output-format
-    /// json` with the keys of the Claude Code documentation; the output of `codex exec` with
-    /// the header of the Codex source (the binary of Codex 0.172.0 holds its first two lines);
-    /// a usage file of the Copilot CLI with the keys of `copilot help billing` and of the API
-    /// schema of Copilot CLI 1.0.117.
+    /// Recorded runs of 2026-12-14, with the ids and the paths replaced: the standard output of
+    /// `claude -p --output-format json` (Claude Code 2.1.345), the standard error of `codex
+    /// exec` (Codex 0.172.0) and a usage file of the Copilot CLI 1.0.117.
     const CLAUDE_JSON: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/wake/model-ran/claude-print-json-result.json"
     ));
     const CODEX: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/wake/model-ran/codex-exec-header.txt"
+        "/tests/fixtures/wake/model-ran/codex-exec-stderr.txt"
     ));
     const COPILOT_USAGE: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/wake/model-ran/copilot-usage.json"
     ));
+    /// Made for the test in the recorded shape: a run with two models (not recorded).
+    const TWO_MODELS: &str = r#"{"type":"result","subtype":"success","result":"Done.","modelUsage":{"claude-haiku-4-5-20251001":{"outputTokens":133,"canonicalModel":"claude-haiku-4-5-20251001"},"claude-opus-4-6[1m]":{"outputTokens":2408,"canonicalModel":"claude-opus-4-6"}}}"#;
 
     #[test]
     fn claude_names_the_model_in_its_json_result_and_the_log_gets_the_text() {
-        // no --model: the model with the most output tokens, not the small one of side jobs
+        // the recorded run: one model, and the text of the result is what the log gets
         let r = claude_result(CLAUDE_JSON, None).expect("a result");
-        assert_eq!(r.model.as_deref(), Some("claude-opus-4-6"));
-        assert_eq!(r.before, "");
-        let text = readable(CLAUDE_JSON, Some(&r));
-        assert!(
-            text.starts_with("Ticket #423 is done and moved to Review.\n\n**Summary:**"),
-            "{text}"
-        );
-        assert!(text.ends_with("No more tickets to work on.\n"), "{text}");
-        assert!(!text.contains("modelUsage"), "{text}");
-        // the asked model ran, also in its dated form, beside a model with more tokens
-        let ran = |asked: &str| claude_result(CLAUDE_JSON, Some(asked)).unwrap().model;
-        assert_eq!(ran("claude-opus-4-6").as_deref(), Some("claude-opus-4-6"));
+        assert_eq!(r.model.as_deref(), Some("claude-haiku-4-5"));
+        assert_eq!((r.before, r.text.as_deref()), ("", Some("ok")));
+        assert_eq!(readable(CLAUDE_JSON, Some(&r)), "ok\n");
+        // two models, no --model: the one with the most output tokens, not the small one of
+        // side jobs; its name is the canonical one, not the key with the mark of a variant
+        let ran = |asked: Option<&str>| claude_result(TWO_MODELS, asked).unwrap().model;
+        assert_eq!(ran(None).as_deref(), Some("claude-opus-4-6"));
+        // the asked model ran, also in its dated form or as an alias, beside a model with
+        // more tokens
         assert_eq!(
-            ran("claude-haiku-4-5").as_deref(),
-            Some("claude-haiku-4-5-20251001")
+            ran(Some("claude-opus-4-6")).as_deref(),
+            Some("claude-opus-4-6")
         );
+        for asked in ["claude-haiku-4-5", "haiku"] {
+            assert_eq!(
+                ran(Some(asked)).as_deref(),
+                Some("claude-haiku-4-5-20251001"),
+                "{asked}"
+            );
+        }
         // another asked model: the one that did the work
-        assert_eq!(ran("claude-sonnet-5-5").as_deref(), Some("claude-opus-4-6"));
+        assert_eq!(
+            ran(Some("claude-sonnet-5-5")).as_deref(),
+            Some("claude-opus-4-6")
+        );
+        // a canonical name that is no name to show: the key counts
+        let out =
+            r#"{"type":"result","result":"x","modelUsage":{"m-1":{"canonicalModel":"$(id)"}}}"#;
+        assert_eq!(
+            claude_result(out, None).unwrap().model.as_deref(),
+            Some("m-1")
+        );
     }
 
     #[test]
@@ -545,15 +576,22 @@ mod tests {
     #[test]
     fn codex_names_the_model_in_the_header_of_its_output() {
         let ran = |out: &str| from_output(Runtime::Codex, Some("gpt-x"), out);
-        assert_eq!(ran(CODEX).as_deref(), Some("gpt-5.1-codex"));
+        // the recorded standard error: one line of Codex comes before the header
+        assert!(CODEX.starts_with("Reading additional input from stdin...\nOpenAI Codex v"));
+        assert_eq!(ran(CODEX).as_deref(), Some("gpt-6.1-sol"));
         assert_eq!(
             from_output(Runtime::Codex, None, CODEX).as_deref(),
-            Some("gpt-5.1-codex")
+            Some("gpt-6.1-sol")
         );
-        // a line of Codex before the header does not hide it
+        // more lines before the header do not hide it
         assert_eq!(
-            ran(&format!("a warning\n{CODEX}")).as_deref(),
-            Some("gpt-5.1-codex")
+            ran(&format!("a warning\nhook: SessionStart\n{CODEX}")).as_deref(),
+            Some("gpt-6.1-sol")
+        );
+        // the header counts once: a `model:` line that the model prints later is no header
+        assert_eq!(
+            ran(&format!("{CODEX}codex\nmodel: m-9\n--------\n")).as_deref(),
+            Some("gpt-6.1-sol")
         );
         let head = "OpenAI Codex v1.0.0\n--------\n";
         assert_eq!(
@@ -580,11 +618,15 @@ mod tests {
 
     #[test]
     fn copilot_names_the_model_in_its_usage_file() {
-        // the model of the main agent, not the model of a subagent with more tokens
+        // the recorded file: one model
         assert_eq!(
             copilot_usage(COPILOT_USAGE, None).as_deref(),
-            Some("claude-sonnet-4.5")
+            Some("mai-code-2-flash")
         );
+        // the model of the main agent, not the model of a subagent with more tokens (made
+        // for the test in the recorded shape)
+        let two = r#"{"modelMetrics":{"m-1":{"usage":{"outputTokens":2}},"m-2":{"usage":{"outputTokens":7}}},"agentMetrics":{"main":{"modelMetrics":{"m-1":{"usage":{"outputTokens":2}}}},"explore":{"modelMetrics":{"m-2":{"usage":{"outputTokens":7}}}}}}"#;
+        assert_eq!(copilot_usage(two, None).as_deref(), Some("m-1"));
         // a file without agentMetrics (Copilot CLI 1.0.80): the models of the session
         let old = r#"{"totalNanoAiu":1,"modelMetrics":{"m-1":{"usage":{"outputTokens":2}},"m-2":{"usage":{"outputTokens":7}}}}"#;
         assert_eq!(copilot_usage(old, None).as_deref(), Some("m-2"));
@@ -603,19 +645,51 @@ mod tests {
     }
 
     #[test]
-    fn a_dated_name_is_the_same_model_and_no_other_name_is() {
-        assert!(same_model("m-1", "m-1"));
-        assert!(same_model("claude-haiku-4-5", "claude-haiku-4-5-20251001"));
+    fn a_dated_name_and_an_alias_are_the_same_model_and_no_other_name_is() {
+        for (e, r) in [
+            ("m-1", "m-1"),
+            ("claude-haiku-4-5", "claude-haiku-4-5-20251001"),
+            // an alias: the asked word is one part of the reported name
+            ("sonnet", "claude-sonnet-4-5"),
+            ("opus", "claude-opus-4-6-20260101"),
+            ("Sonnet", "claude-sonnet-4-5"),
+            ("gpt", "gpt-5"),
+        ] {
+            assert!(same_model(e, r), "{e} {r}");
+        }
         for (e, r) in [
             ("claude-opus-4", "claude-opus-4-6"),
-            ("m", "m-2025100"),
-            ("m", "m-202510011"),
+            ("m-1", "m-1-2025100"),
+            ("m-1", "m-1-202510011"),
             ("m", "m20251001"),
             ("m-20251001", "m"),
-            ("opus", "claude-opus-4-6"),
+            // another family, a part of a part, and a word of digits only
+            ("sonnet", "claude-opus-4-6"),
+            ("son", "claude-sonnet-4-5"),
+            ("claude-sonnet", "claude-sonnet-4-5"),
+            ("4", "claude-opus-4-6"),
         ] {
             assert!(!same_model(e, r), "{e} {r}");
         }
+        // an alias gets no line; the status lines still show both names
+        let r = rec(Some("sonnet"), Some("claude-sonnet-4-5"));
+        assert_eq!(r.unexpected(None), None);
+        assert_eq!(r.unexpected(Some("claude-code/sonnet")), None);
+        assert_eq!(r.log_line(Some("claude-code/sonnet")), None);
+        assert_eq!(r.asked_line(), "model asked: sonnet");
+        assert!(
+            r.ran_line()
+                .starts_with("model ran: claude-sonnet-4-5 (at ")
+        );
+        // the alias of another family is another model
+        let r = rec(Some("sonnet"), Some("claude-opus-4-6"));
+        assert_eq!(r.unexpected(None), Some("claude-opus-4-6"));
+        assert_eq!(
+            r.log_line(None).as_deref(),
+            Some(
+                "the runtime ran the model claude-opus-4-6, not sonnet of --model; the declared runtime of the agent is not known here. The fix: crewboard doctor --setup"
+            )
+        );
         let r = rec(Some("claude-haiku-4-5"), Some("claude-haiku-4-5-20251001"));
         assert_eq!(r.unexpected(None), None);
         assert_eq!(r.unexpected(Some("claude-code/claude-haiku-4-5")), None);

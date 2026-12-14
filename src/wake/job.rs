@@ -78,6 +78,9 @@ pub struct Direct {
     /// The command has `--output-format json` from the wake (`adapters::result_json`): its
     /// standard output is one JSON result, and the wake writes the text of it to the log.
     pub result_json: bool,
+    /// The wake adds the usage file option of the Copilot CLI when it starts the command
+    /// (`adapters::usage_file`).
+    pub usage_file: bool,
 }
 
 /// What the options are made from.
@@ -298,6 +301,7 @@ pub fn build(i: &Inputs) -> Result<Option<Direct>, String> {
         Some(s) => Some(words::split(s).map_err(|e| format!("--runtime-flags: {e}"))?),
     };
     let result_json = adapters::result_json(runtime, flags.as_deref());
+    let usage_file = adapters::usage_file(runtime, flags.as_deref());
     let host_locks: Vec<PathBuf> = a.host_lock.iter().map(|p| abs(p)).collect();
     if let Some(bad) = host_locks
         .iter()
@@ -353,6 +357,7 @@ pub fn build(i: &Inputs) -> Result<Option<Direct>, String> {
         runtime,
         model: a.model.clone().filter(|m| !m.is_empty()),
         result_json,
+        usage_file,
     }))
 }
 
@@ -408,6 +413,7 @@ fn build_coordinator(i: &Inputs, runtime: Runtime) -> Result<Direct, String> {
         Some(s) => Some(words::split(s).map_err(|e| format!("--runtime-flags: {e}"))?),
     };
     let result_json = adapters::result_json(runtime, flags.as_deref());
+    let usage_file = adapters::usage_file(runtime, flags.as_deref());
     let (path, mut env) = wake_env(a, i.path_env, &[])?;
     runtime_env(runtime, &mut env);
     let bin = runtime_bin(a, runtime, path.as_deref())?;
@@ -442,6 +448,7 @@ fn build_coordinator(i: &Inputs, runtime: Runtime) -> Result<Direct, String> {
         runtime,
         model: a.model.clone().filter(|m| !m.is_empty()),
         result_json,
+        usage_file,
     })
 }
 
@@ -1141,8 +1148,6 @@ mod coordinator_tests {
                     "--disable-builtin-mcps".into(),
                     "--secret-env-vars=COPILOT_GITHUB_TOKEN".into(),
                     "--disallow-temp-dir".into(),
-                    "--usage-output-file".into(),
-                    format!("{state}/runtime-usage.json"),
                     "--add-dir".into(),
                     state.clone(),
                     "-p".into(),

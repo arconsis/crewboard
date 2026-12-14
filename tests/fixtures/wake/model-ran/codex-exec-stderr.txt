@@ -1,0 +1,30 @@
+Reading additional input from stdin...
+OpenAI Codex v0.172.0
+--------
+workdir: /work/demo
+model: gpt-6.1-sol
+provider: openai
+approval: never
+sandbox: read-only
+reasoning effort: xhigh
+reasoning summaries: none
+session id: 00000000-0000-7000-8000-000000000003
+--------
+user
+Answer with the one word: ok
+hook: SessionStart
+hook: SessionStart
+hook: SessionStart Completed
+hook: SessionStart Completed
+hook: UserPromptSubmit
+hook: UserPromptSubmit
+hook: UserPromptSubmit Completed
+hook: UserPromptSubmit Completed
+codex
+ok
+hook: Stop
+hook: Stop
+hook: Stop Completed
+hook: Stop Completed
+tokens used
+20,939
