@@ -4,6 +4,8 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.29.0 (2026-12-14)
+
 - New option `audit --since <time> --recent-only`: a limited read for a repo with many
   comments. It reads the comments that changed since 20 minutes before that time, the whole
   comment list of each issue with a crew message or a board ticket comment in that part, and
