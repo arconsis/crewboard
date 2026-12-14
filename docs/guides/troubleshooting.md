@@ -451,9 +451,14 @@ exact commands: the root owner posts them as new comments. Both cases, step by s
 for each agent name. crewboard removes the options of agents that left before it adds one. The
 refusal means that too few options can go. `status` warns from 90 options on.
 
+On a board with archived items the text says `<n> are archived (or were added in the last
+minutes)`. The command reads only the listed items, and an archived ticket can still carry an
+option, so it removes no option.
+
 **What to run.** The text names why each option stays. Retire the agents that you do not need
-(`crewboard stop --agent <name>`). The coordinator runs `crewboard prune`: it removes the
-options of agents in the state `left` that no ticket uses. Details:
+(`crewboard stop --agent <name>`). The coordinator runs `crewboard prune`: it reads every
+ticket by id, also the archived ones, and removes the options of agents in the state `left`
+that no ticket uses. Then run the command again. Details:
 [Option limit](../design/spec/board.md#option-limit).
 
 ### An agent is UNTRUSTED

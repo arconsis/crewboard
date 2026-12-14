@@ -81,10 +81,32 @@ fn agent_facts(world: &World) -> BTreeMap<String, AgentFacts> {
     out
 }
 
+/// Rule `agent-field-full` for a listing that is not the whole board: `total` items are on the
+/// project (archived ones too), and the listing returned `listed`. Pure.
+fn check_listing_whole(
+    options: usize,
+    need: usize,
+    total: u64,
+    listed: usize,
+) -> Result<(), crate::base::Refusal> {
+    let listed = u64::try_from(listed).unwrap_or(u64::MAX);
+    if total <= listed {
+        return Ok(());
+    }
+    Err(crate::base::Refusal::new(
+        ids::AGENT_FIELD_FULL,
+        format!(
+            "the Agent field has {options} options and GitHub allows {OPTION_LIMIT}; {need} must go for the new agent. The board has {total} items and the item listing returned {listed}: {} are archived (or were added in the last minutes). An archived ticket can still carry an option, and this command reads only the listed items, so it cannot prove that an option is unused and removes none. The coordinator runs `crewboard prune` (it reads every ticket by id and removes the options of agents in the state left that no ticket uses), then run the command again. Nothing was written",
+            total - listed
+        ),
+    ))
+}
+
 /// Plan the `Agent` option of `name`. Reads the options again (another writer may have changed
 /// them). Below the limit nothing else is read. When the add would exceed the limit, it reads
-/// the `Agent` value of every listed item (one GraphQL read per 100 items) and plans the
-/// prune; with too few free options it refuses with `agent-field-full`.
+/// the `Agent` value of every listed item (one GraphQL read per 100 items) and the item count of
+/// the project (one read), and plans the prune; with too few free options, or with items that
+/// the listing leaves out ([`check_listing_whole`]), it refuses with `agent-field-full`.
 pub fn plan_agent_option(ctx: &mut Ctx, world: &World, name: &str) -> CbResult<AgentOptionPlan> {
     let fresh: Vec<OptionInfo> = ctx.board.read_options(ctx.client(), Field::Agent)?;
     ctx.board.cache_options(Field::Agent, fresh);
@@ -100,7 +122,13 @@ pub fn plan_agent_option(ctx: &mut Ctx, world: &World, name: &str) -> CbResult<A
         return Ok(plan);
     }
     let need = plan.current.len() + 1 - OPTION_LIMIT;
-    let values = ctx.board.list_select_values(ctx.client(), Field::Agent)?;
+    // The listing leaves out archived items (spec/events#size-limits), and an archived ticket
+    // can still carry an option. The item count of the project has them: when it is above the
+    // listing, this read cannot prove that an option is unused, and no option goes.
+    let client = ctx.client();
+    let values = ctx.board.list_select_values(client, Field::Agent)?;
+    let total = ctx.board.count_items(client)?;
+    check_listing_whole(plan.current.len(), need, total, values.len())?;
     let mut used_ids = BTreeSet::new();
     let mut used_names = BTreeSet::new();
     for v in &values {

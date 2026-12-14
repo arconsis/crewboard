@@ -451,6 +451,18 @@ impl BoardStore for Client {
         Ok(ids)
     }
 
+    /// `items.totalCount` counts archived items too (seen on GitHub, 2026-12). An answer
+    /// without the count is an error: a caller must not take it for an empty board.
+    fn board_items_total(&self, project_id: &str) -> Result<u64, BackendError> {
+        self.graphql(
+            "query($p:ID!){node(id:$p){... on ProjectV2{items(first:1){totalCount}}}}",
+            json!({"p": project_id}),
+        )?
+        .pointer("/node/items/totalCount")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| BackendError::Shape("the project has no items.totalCount".into()))
+    }
+
     fn board_select_values(
         &self,
         project_id: &str,

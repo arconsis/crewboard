@@ -158,9 +158,12 @@ can reach:
     closed). `status`, `status --check`, `tick`, `retro`, `audit` and `prune` give the same
     output and the same exit code as before (`tick` reads such an item by id once). They find a ticket by its issue and read its
     item by id, and none of them writes to the item of an ended ticket. One effect stays: when
-    the Agent field is full, `approve` looks only at the listed items to see which Agent
-    options are in use. It can then remove the option of an agent that left while an
-    archived ticket still names it. The signed log of the ticket still names the agent.
+    the Agent field is full, `approve`, `assign` and `reassign` look only at the listed items
+    to see which Agent options are in use, and an archived ticket can still carry an option.
+    So they compare the item count of the project (`items.totalCount`, archived items
+    included) with the size of the listing. While the count is higher, they remove no option
+    and refuse with `agent-field-full`; the coordinator then runs `prune`, which reads every
+    ticket by id ([Option limit](board.md#option-limit)).
   - **Do not archive agent items.** They are few, so the archive gains nothing. For an
     agent that left or was rejected, `status` only names the item in a line
     `archived agent items (not in the listing, read by id): <n> [<ids>]` and does not count

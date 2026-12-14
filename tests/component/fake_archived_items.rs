@@ -9,7 +9,7 @@
 //!   field write to it, `tick` does not see the ticket, and `status --check` counts both.
 //! - A command that merges a PR or posts a signed message before its field write refuses such
 //!   a ticket first (`item-archived`): nothing is merged, posted or written.
-//! - `approve` at the option limit does not see an archived ticket that uses an option.
+//! - `approve` at the option limit removes no option while an item of the board is archived.
 
 use crate::support::board::{Agent, FakeBoard, INITIATIVE, OPTION_LIMIT, REPO};
 use crate::support::headless::{Hub, Scenario, TICKET};
@@ -579,18 +579,25 @@ fn a_left_agent_that_joins_again_writes_to_its_old_item_and_an_archived_one_refu
     assert_eq!(o.code, 0, "{}", o.all());
 }
 
-/// A full `Agent` field: `approve` looks at the listed items to see which options are in use.
-fn full_field(archive: bool) -> (FakeBoard, tempfile::TempDir) {
+/// A full `Agent` field. The agent `dev@fake-used` left long ago, and a Done ticket still
+/// carries its option; the other options are hand-made. With `spare`, one more agent left that
+/// no item names: its option can go.
+fn full_field(archive: bool, spare: bool) -> (FakeBoard, tempfile::TempDir) {
     let fake = FakeBoard::new();
     let owner = fake.owner_dir();
-    // left long ago, and a Done ticket still carries its option
-    let used = fake.agent("dev@fake-used", Role::Dev);
-    fake.set_item(&used.item_id, "State", "left");
-    fake.set_item(
-        &used.item_id,
-        "Heartbeat",
-        &format_ts(now_epoch() - 90 * 86_400),
-    );
+    let left = |name: &str| {
+        let a = fake.agent(name, Role::Dev);
+        fake.set_item(&a.item_id, "State", "left");
+        fake.set_item(
+            &a.item_id,
+            "Heartbeat",
+            &format_ts(now_epoch() - 90 * 86_400),
+        );
+    };
+    left("dev@fake-used");
+    if spare {
+        left("dev@fake-spare");
+    }
     fake.item(
         "PVTI_ticket_done",
         &[("Status", "Done"), ("Agent", "dev@fake-used")],
@@ -607,34 +614,58 @@ fn full_field(archive: bool) -> (FakeBoard, tempfile::TempDir) {
     (fake, owner)
 }
 
+/// `approve` at the option limit reads only the listed items. With an archived item on the
+/// board it cannot prove that an option is unused: it removes none, also not the one that no
+/// item names, and refuses with `agent-field-full` and the way out (`prune`).
 #[test]
-fn approve_at_the_option_limit_does_not_see_the_archived_ticket_that_uses_an_option() {
+fn approve_at_the_option_limit_removes_no_option_while_an_item_is_archived() {
     let approve = |fake: &FakeBoard, owner: &tempfile::TempDir| {
         fake.run(
             owner.path(),
             &["approve", "dev@fake-new", "--initiative", INITIATIVE],
         )
     };
-    // control: the listed Done ticket keeps the option, and no other option can go
-    let (fake, owner) = full_field(false);
+    let has = |fake: &FakeBoard, name: &str| fake.agent_options().iter().any(|o| o == name);
+    // control, nothing archived: the listed Done ticket keeps its option, and the option that
+    // no item names goes
+    let (fake, owner) = full_field(false, true);
+    let o = approve(&fake, &owner);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stdout.contains("pruned Agent option dev@fake-spare"),
+        "{}",
+        o.all()
+    );
+    assert!(has(&fake, "dev@fake-used") && has(&fake, "dev@fake-new"));
+    // control, nothing archived and no option free
+    let (fake, owner) = full_field(false, false);
     let o = approve(&fake, &owner);
     assert_eq!(o.code, 2, "{}", o.all());
     assert!(o.stderr.contains("agent-field-full"), "{}", o.all());
 
-    // archived: the listing leaves the ticket out, so the option of the left agent goes
-    let (fake, owner) = full_field(true);
-    let o = approve(&fake, &owner);
-    assert_eq!(o.code, 0, "{}", o.all());
-    assert!(
-        o.stdout.contains("pruned Agent option dev@fake-used"),
-        "{}",
-        o.all()
-    );
-    // no field write goes to the archived item
-    assert!(
-        !fake.requests().iter().any(|r| r.path == "/graphql"
-            && r.body.contains("ItemFieldValue")
-            && r.body.contains("PVTI_ticket_done")),
-        "a write to the archived item"
-    );
+    // the Done ticket is archived: its option stays, and so does every other one
+    for spare in [false, true] {
+        let (fake, owner) = full_field(true, spare);
+        let options = fake.agent_options();
+        let comments = fake.comments_of(crate::support::board::REGISTRY).len();
+        let writes = crate::support::cli::writes(&fake);
+        let o = approve(&fake, &owner);
+        assert_eq!(o.code, 2, "{}", o.all());
+        assert!(
+            o.stderr.contains("refused [rule=agent-field-full]")
+                && o.stderr
+                    .contains("1 are archived (or were added in the last minutes)")
+                && o.stderr.contains("The coordinator runs `crewboard prune`"),
+            "{}",
+            o.all()
+        );
+        assert_eq!(fake.agent_options(), options, "an option went");
+        assert!(has(&fake, "dev@fake-used"));
+        // no approval, no option write, no field write
+        assert_eq!(
+            fake.comments_of(crate::support::board::REGISTRY).len(),
+            comments
+        );
+        assert_eq!(crate::support::cli::writes(&fake), writes, "{}", o.all());
+    }
 }
