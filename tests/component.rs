@@ -82,6 +82,8 @@ mod fake_headless;
 mod fake_headless_cursor;
 #[path = "component/fake_init.rs"]
 mod fake_init;
+#[path = "component/fake_item_list.rs"]
+mod fake_item_list;
 #[path = "component/fake_join_ambiguous.rs"]
 mod fake_join_ambiguous;
 #[path = "component/fake_late.rs"]

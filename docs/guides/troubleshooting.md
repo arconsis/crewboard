@@ -93,6 +93,17 @@ The text `more than 50 pages of comments changed in the two seconds up to <time>
 a window cannot move forward: more than 5000 comments have the same change time. This does not
 occur in normal use.
 
+### `list too long: items of the board`
+
+**Symptom.** `status`, `tick`, `prune` or `approve` ends with exit 3 and this text.
+
+**Cause.** The board has more than 10000 items that are not archived. One item listing
+follows at most 100 pages of 100 items.
+
+**What to do.** On the board, archive the items of tickets that ended (merged or closed).
+The listing leaves out archived items. Then run the command again. All bounds:
+[Size limits](../design/spec/events.md#size-limits).
+
 ### `status` is slow, or prints `reading the comment feed of <repo>`
 
 **Symptom.** `crewboard status` takes a minute or more on an old repo, and prints lines like

@@ -231,22 +231,47 @@ fn read_items_tolerant(
     Ok(left)
 }
 
+/// The most pages one item listing of the board follows (100 items each, so 10000 items).
+const ITEM_LIST_MAX_PAGES: usize = 100;
+
+/// The error of a board with more items than one item listing follows. The `items` connection
+/// of GitHub leaves out archived items when the query names no `archivedStates` (GraphQL
+/// reference, `ProjectV2.items`), and no query here names it: so archiving makes the list
+/// shorter.
+fn item_list_too_long() -> BackendError {
+    BackendError::PageLimit(format!(
+        "items of the board: more than {ITEM_LIST_MAX_PAGES} pages ({} items), and one item listing stops there. The listing leaves out archived items: on the board, archive the items of tickets that ended (merged or closed), then run the command again",
+        ITEM_LIST_MAX_PAGES * 100
+    ))
+}
+
 /// Page through the project items with `query` (cursor in `$after`, 100 per page) and hand
-/// the `nodes` of each page to `each`. `extra` holds the other variables of the query.
+/// the `nodes` of each page to `each`. `extra` holds the other variables of the query. A board
+/// with more than [`ITEM_LIST_MAX_PAGES`] pages is an error, never a cut list.
 fn each_item_page(
     client: &Client,
     project_id: &str,
     query: &str,
     extra: Value,
+    each: impl FnMut(&[Value]),
+) -> Result<(), BackendError> {
+    item_pages(&|vars| client.graphql(query, vars), project_id, extra, each)
+}
+
+/// [`each_item_page`] over `get`, which sends the query with the variables it is given.
+fn item_pages(
+    get: &dyn Fn(Value) -> Result<Value, BackendError>,
+    project_id: &str,
+    extra: Value,
     mut each: impl FnMut(&[Value]),
 ) -> Result<(), BackendError> {
     let mut after = Value::Null;
-    for _ in 0..100 {
+    for _ in 0..ITEM_LIST_MAX_PAGES {
         let mut vars = json!({"p": project_id, "after": after});
         if let (Some(v), Some(x)) = (vars.as_object_mut(), extra.as_object()) {
             v.extend(x.iter().map(|(k, val)| (k.clone(), val.clone())));
         }
-        let d = client.graphql(query, vars)?;
+        let d = get(vars)?;
         let items = d
             .pointer("/node/items")
             .ok_or_else(|| BackendError::Shape("project has no items".into()))?;
@@ -268,9 +293,7 @@ fn each_item_page(
             .cloned()
             .unwrap_or(Value::Null);
     }
-    Err(BackendError::Shape(
-        "item listing has more than 10,000 items".into(),
-    ))
+    Err(item_list_too_long())
 }
 
 /// The option list of an `updateProjectV2Field` call. GitHub replaces the whole list, and an
@@ -658,6 +681,46 @@ mod tests {
     fn the_graphql_roots_differ_for_org_and_user() {
         assert_eq!(graphql_root(&OwnerKind::Org), "organization");
         assert_eq!(graphql_root(&OwnerKind::User), "user");
+    }
+
+    /// An item listing of `pages` pages of one item each: what the read gave, the items that
+    /// it handed on, and the requests.
+    fn listing(pages: usize) -> (Result<(), BackendError>, usize, usize) {
+        let requests = std::cell::Cell::new(0);
+        let get = |vars: Value| {
+            requests.set(requests.get() + 1);
+            assert_eq!(vars["p"], "PVT_x");
+            assert_eq!(vars["f"], "Agent");
+            let at = vars["after"]
+                .as_str()
+                .map_or(0, |c| c.parse::<usize>().unwrap());
+            Ok(json!({"node": {"items": {
+                "pageInfo": {"hasNextPage": at + 1 < pages, "endCursor": (at + 1).to_string()},
+                "nodes": [{"id": format!("PVTI_{at}")}],
+            }}}))
+        };
+        let mut seen = 0;
+        let r = item_pages(&get, "PVT_x", json!({"f": "Agent"}), |nodes| {
+            seen += nodes.len()
+        });
+        (r, seen, requests.get())
+    }
+
+    #[test]
+    fn an_item_listing_of_100_pages_is_read_and_a_longer_one_is_a_list_too_long_error() {
+        let (r, seen, requests) = listing(ITEM_LIST_MAX_PAGES);
+        r.unwrap();
+        assert_eq!((seen, requests), (100, 100));
+
+        let (r, _, requests) = listing(ITEM_LIST_MAX_PAGES + 1);
+        let e = r.unwrap_err();
+        assert!(matches!(e, BackendError::PageLimit(_)), "{e}");
+        assert_eq!(
+            e.to_string(),
+            "list too long: items of the board: more than 100 pages (10000 items), and one item listing stops there. The listing leaves out archived items: on the board, archive the items of tickets that ended (merged or closed), then run the command again"
+        );
+        // the read stops at the bound
+        assert_eq!(requests, 100);
     }
 
     fn node() -> Value {

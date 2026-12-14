@@ -132,6 +132,31 @@ in its snapshot already), and the tickets that an earlier cycle could not settle
 - Budget: 10 agents at 60 s should stay under 2,500 points per hour of the shared limit.
   `status` shows the remaining limit.
 
+## Size limits
+
+crewboard reads each list whole, up to a bound. Past a bound the command stops with exit 3
+and `list too long: ...`; it never works with a cut list. The bounds that a long-lived board
+can reach:
+
+- **Board items: 10000.** The item listing of the board follows at most 100 pages of 100
+  items. `status`, `tick`, `prune` and `approve` read it. Every ticket and every agent is one
+  item, so the count grows for the whole life of a board. The listing leaves out archived
+  items (GitHub: `ProjectV2.items` returns only items that are not archived, unless the query
+  asks for them). So the owner archives the items of tickets that ended (merged or closed) on
+  the board before it has 10000 items. GitHub itself allows 50000 items in one project,
+  archived ones included.
+- **`prune`: about 4900 tickets.** `prune` reads the comment list of each ticket, open or
+  closed: about one REST request for each ticket. An account with 5000 REST requests in one
+  hour gets a rate limit answer near 4900 tickets, before the list of the tickets reaches its
+  own bound of 5000.
+- **Open tickets: 5000 in one repo.** The list of the open tickets follows at most 50 pages
+  of 100. The same bound holds for the open pull requests of one repo.
+- **Comments of one ticket: 5000.** The comment list of one issue follows at most 50 pages.
+- **Registry issue: 2480 comments**, then the owner moves it to the next issue
+  ([Registry chain](board.md#registry-chain)).
+- **Comment feed of a repo:** read in windows, with the bounds in
+  [Polling and rate limits](#polling-and-rate-limits).
+
 ## The local copy of the feed
 
 `status` judges every comment of each repo of the board: the security scan, the count of
