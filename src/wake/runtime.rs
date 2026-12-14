@@ -30,36 +30,155 @@ struct Started {
     usage_dir: Option<std::path::PathBuf>,
 }
 
+/// Why a wake command did not start.
+enum NotStarted {
+    Fault(std::io::Error),
+    /// A signal stopped the run before the start (the exit code).
+    Signal(u8),
+}
+
 /// The longest wait for the help text of a runtime.
 const HELP_LIMIT: Duration = Duration::from_secs(10);
 
+/// The most bytes of a help text that are read.
+const HELP_BYTES: u64 = 1 << 20;
+
+/// A new file at `path` that has no name any more when this returns: one handle to read it and
+/// one handle for a child that appends to it. An old file or link of this name goes first, and
+/// the new file is made, never opened: the dir can be one that the model of a wake can write,
+/// and a link there must not send the output to another file. The two handles do not share a
+/// position, so a process that still writes cannot move the place where the wake reads.
+pub(in crate::wake) fn unnamed_file(
+    path: &std::path::Path,
+) -> std::io::Result<(std::fs::File, std::fs::File)> {
+    if std::fs::symlink_metadata(path).is_ok() {
+        std::fs::remove_file(path)?;
+    }
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let ours = o.open(path)?;
+    let mut w = std::fs::OpenOptions::new();
+    w.append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut w, libc::O_NOFOLLOW);
+    let child_end = w.open(path);
+    std::fs::remove_file(path)?;
+    let child_end = child_end?;
+    // the second open is by name: it must be the file that the first open made
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (a, b) = (ours.metadata()?, child_end.metadata()?);
+        if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+            return Err(std::io::Error::other("the file was replaced"));
+        }
+    }
+    Ok((ours, child_end))
+}
+
+/// Move the captured standard output of a runtime (`f`) to the log: the text of a JSON result
+/// (what the runtime prints without the JSON mode), else the output as it is. Returns the
+/// output when it is text of at most `max` bytes: what is parsed. Only the bytes that the file
+/// has at the call are read: a process that the runtime left behind can still write to the
+/// file, and the wake must not wait for it.
+pub(in crate::wake) fn captured_to_log(
+    f: &mut std::fs::File,
+    log: &mut dyn std::io::Write,
+    asked: Option<&str>,
+    max: u64,
+) -> Option<String> {
+    use super::model_ran::{claude_result, readable};
+    use std::io::{Read, Seek, SeekFrom};
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(0)).ok()?;
+    if len > max {
+        // too large to parse: the log gets it as it is
+        std::io::copy(&mut Read::by_ref(f).take(len), log).ok()?;
+        return None;
+    }
+    let mut buf = Vec::new();
+    Read::by_ref(f).take(len).read_to_end(&mut buf).ok()?;
+    match String::from_utf8(buf) {
+        Ok(text) => {
+            let result = claude_result(&text, asked);
+            log.write_all(readable(&text, result.as_ref()).as_bytes())
+                .ok()?;
+            Some(text)
+        }
+        Err(e) => {
+            // not text: the log gets the bytes as they are
+            log.write_all(e.as_bytes()).ok()?;
+            None
+        }
+    }
+}
+
 /// Does the help text of a runtime (`<bin> --help`, standard output) name `option`? `false` for
-/// every fault: the command does not start, gives no text within `limit`, or does not name it.
-/// The command is stopped when the answer is there.
-fn help_names(mut help: Command, option: &str, limit: Duration) -> bool {
-    use std::io::Read;
+/// every fault: the command does not start, does not end within `limit`, or does not name the
+/// option. The help goes to a file without a name at `scratch`, so a process that the command
+/// leaves behind cannot hold the read; the command runs in its own process group, and what is
+/// left of the group is stopped.
+pub(in crate::wake) fn help_names(
+    mut help: Command,
+    scratch: &std::path::Path,
+    option: &str,
+    limit: Duration,
+) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok((mut ours, child_end)) = unnamed_file(scratch) else {
+        return false;
+    };
     help.stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(child_end)
         .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        help.process_group(0);
+    }
     let Ok(mut child) = crate::spawn::spawn_retrying(&mut help) else {
         return false;
     };
-    let out = child.stdout.take();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut text = Vec::new();
-        if let Some(o) = out {
-            // a help text is small: 1 MB is the most that is read
-            o.take(1 << 20).read_to_end(&mut text).ok(); // a cut text is a text without the option
+    // the command keeps no handle of the file open in this process
+    drop(help);
+    let step = Duration::from_millis(50);
+    let mut left = limit;
+    let ended = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break true,
+            Ok(None) if left.is_zero() => break false,
+            Ok(None) => {}
+            Err(_) => break false,
         }
-        tx.send(text).ok(); // the receiver may be gone after the limit
+        crate::clock::pause(step.min(left));
+        left = left.saturating_sub(step);
+    };
+    // a command over the limit, or a process that it left in its group
+    #[cfg(unix)]
+    if !ended || crate::lock::sys::group_alive(child.id()) {
+        stop_group(&mut child, &|_| {});
+    }
+    #[cfg(not(unix))]
+    if !ended {
+        child.kill().ok(); // it may have ended
+        child.wait().ok(); // reaped, or not ours any more
+    }
+    if !ended {
+        return false;
+    }
+    let mut text = Vec::new();
+    let read = ours.metadata().and_then(|m| {
+        ours.seek(SeekFrom::Start(0))?;
+        Read::by_ref(&mut ours)
+            .take(m.len().min(HELP_BYTES))
+            .read_to_end(&mut text)
     });
-    let text = rx.recv_timeout(limit).unwrap_or_default();
-    child.kill().ok(); // it may have ended
-    child.wait().ok(); // reaped, or not ours any more
-    String::from_utf8_lossy(&text)
-        .split(|c: char| c.is_whitespace() || c == ',' || c == '=')
-        .any(|w| w == option)
+    read.is_ok()
+        && String::from_utf8_lossy(&text)
+            .split(|c: char| c.is_whitespace() || c == ',' || c == '=')
+            .any(|w| w == option)
 }
 
 impl Flow<'_, '_> {
@@ -83,7 +202,7 @@ impl Flow<'_, '_> {
         cmd: &str,
         reason: Reason,
         env_file: Option<&crate::agent_env::AgentEnv>,
-        first: &[String],
+        first: &[std::ffi::OsString],
     ) -> Command {
         let mut c = match &self.s.direct {
             Some(d) => {
@@ -144,11 +263,12 @@ impl Flow<'_, '_> {
     ) -> Ended {
         let mut started = match self.spawn_wake(cmd, reason, env_file, inherited) {
             Ok(c) => c,
-            Err(e) => {
+            Err(NotStarted::Fault(e)) => {
                 self.log
                     .line(&format!("cannot start the wake command: {e}"));
                 return Ended::Exit(127);
             }
+            Err(NotStarted::Signal(code)) => return Ended::Signal(code),
         };
         let ended = self.watch(&mut started.child);
         let stdout = started.capture.and_then(|f| self.log_captured(f));
@@ -165,34 +285,48 @@ impl Flow<'_, '_> {
     /// The dir for the usage file of one Copilot CLI wake, or `None` when the wake adds no
     /// usage file option: the unit is not one of the Copilot CLI, `--runtime-flags` has the
     /// option, the help of the installed CLI does not name the option (a CLI before 1.0.80
-    /// refuses an option that it does not know, and a wake must not fail for it), or the dir
-    /// cannot be made.
+    /// refuses an option that it does not know, and a wake must not fail for it), the temp dir
+    /// has no absolute path, or the dir cannot be made.
     ///
-    /// The dir is new for each wake, for the user only, in the temp dir: outside the work dir,
-    /// the state dir and every `--add-dir`, and the wake command has `--disallow-temp-dir`. So
-    /// the model of an earlier wake cannot put a link at the place of the file, and the tools
-    /// of this run have no access there. The Copilot CLI ends with exit 1 when it cannot write
-    /// the file, so the dir must be one that the user can write: the temp dir is.
+    /// The dir is new for each wake, for the user only, in the temp dir. It does not exist
+    /// before the wake, so the model of an earlier wake cannot put a link at the place of the
+    /// file. It is not in a dir that the file tools of the run may use (the work dir, the state
+    /// dir, an `--add-dir`; the command has `--disallow-temp-dir`). The allow list of the run is
+    /// no boundary: a program that the model may run can write there as the same user. The wake
+    /// follows no link when it reads the file. The Copilot CLI ends with exit 1 when it cannot
+    /// write the file, so the dir must be one that the user can write: a dir that the wake just
+    /// made is.
     fn copilot_usage_dir(
         &self,
         env_file: Option<&crate::agent_env::AgentEnv>,
     ) -> Option<std::path::PathBuf> {
         use super::adapters::COPILOT_USAGE_OPTION;
         let d = self.s.direct.as_ref().filter(|d| d.usage_file)?;
+        let without = |why: &str| {
+            self.log.line(&format!(
+                "{why}: this wake runs without {COPILOT_USAGE_OPTION}, and the model is not reported"
+            ));
+        };
         let mut help = Command::new(wake_job::program(&d.argv[0], d.path.as_deref()));
         help.arg("--help").current_dir(&d.cwd);
         if let Some(env) = env_file {
             env.apply_to_wake(&mut help);
         }
         help.envs(d.env.iter().map(|(k, v)| (k, v)));
-        if !help_names(help, COPILOT_USAGE_OPTION, HELP_LIMIT) {
-            self.log.line(&format!(
-                "the help of the copilot CLI does not name {COPILOT_USAGE_OPTION} (a CLI before 1.0.80, or no answer in {} s): this wake runs without it, and the model is not reported",
+        let scratch = self.s.paths.dir.join(super::model_ran::HELP_FILE);
+        if !help_names(help, &scratch, COPILOT_USAGE_OPTION, HELP_LIMIT) {
+            without(&format!(
+                "the help of the copilot CLI does not name {COPILOT_USAGE_OPTION} (a CLI before 1.0.80, or no answer in {} s)",
                 HELP_LIMIT.as_secs()
             ));
             return None;
         }
-        let dir = std::env::temp_dir().join(format!(
+        let tmp = std::env::temp_dir();
+        if !tmp.is_absolute() {
+            without("the temp dir has no absolute path");
+            return None;
+        }
+        let dir = tmp.join(format!(
             "crewboard-usage-{}-{}-{}",
             std::process::id(),
             crate::clock::now_epoch(),
@@ -205,62 +339,19 @@ impl Flow<'_, '_> {
         match b.create(&dir) {
             Ok(()) => Some(dir),
             Err(e) => {
-                self.log.line(&format!(
-                    "cannot make a dir for the usage file of the copilot CLI ({e}): this wake runs without {COPILOT_USAGE_OPTION}, and the model is not reported"
+                without(&format!(
+                    "cannot make a dir for the usage file of the copilot CLI ({e})"
                 ));
                 None
             }
         }
     }
 
-    /// A file of the state dir for the standard output of a runtime whose result is JSON (see
-    /// `model_ran`), open to read and write. An old file or link of this name goes first, and
-    /// the new file is made, never opened: the state dir is a dir that the model of a wake can
-    /// write, and a link there must not send the output to another file. The file has no name
-    /// any more when this returns: only the wake and the runtime hold it.
-    fn capture_file(&self) -> std::io::Result<std::fs::File> {
-        let path = self.s.paths.dir.join(super::model_ran::OUTPUT_FILE);
-        if std::fs::symlink_metadata(&path).is_ok() {
-            std::fs::remove_file(&path)?;
-        }
-        let mut o = std::fs::OpenOptions::new();
-        o.read(true).write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        let f = o.open(&path)?;
-        std::fs::remove_file(&path)?;
-        Ok(f)
-    }
-
-    /// Move the captured standard output of the runtime to the log: the text of a JSON result
-    /// (what the runtime prints without the JSON mode), else the output as it is. Returns the
-    /// output when it is small enough to parse.
+    /// Move the captured standard output of the runtime to the log (see [`captured_to_log`]).
     fn log_captured(&self, mut f: std::fs::File) -> Option<String> {
-        use super::model_ran::{MAX_PARSED_BYTES, claude_result, readable};
-        use std::io::{Read, Seek, SeekFrom, Write};
         let asked = self.s.direct.as_ref().and_then(|d| d.model.as_deref());
         let mut log = super::state::open_log(&self.s.paths.log).ok()?;
-        let len = f.metadata().ok()?.len();
-        f.seek(SeekFrom::Start(0)).ok()?;
-        if len > MAX_PARSED_BYTES {
-            // too large to parse: the log gets it as it is
-            std::io::copy(&mut f, &mut log).ok()?;
-            return None;
-        }
-        let mut buf = Vec::new();
-        f.read_to_end(&mut buf).ok()?;
-        let Ok(text) = String::from_utf8(buf) else {
-            // not text: the log gets the bytes as they are
-            let bytes = f
-                .seek(SeekFrom::Start(0))
-                .and_then(|_| std::io::copy(&mut f, &mut log));
-            bytes.ok()?;
-            return None;
-        };
-        let result = claude_result(&text, asked);
-        log.write_all(readable(&text, result.as_ref()).as_bytes())
-            .ok()?;
-        Some(text)
+        captured_to_log(&mut f, &mut log, asked, super::model_ran::MAX_PARSED_BYTES)
     }
 
     /// Each model wake of a dev agent starts its write count at 0: empty the count file. `None`
@@ -300,7 +391,7 @@ impl Flow<'_, '_> {
         reason: Reason,
         env_file: Option<&crate::agent_env::AgentEnv>,
         inherited: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-    ) -> std::io::Result<Started> {
+    ) -> Result<Started, NotStarted> {
         // the Copilot CLI takes GH_TOKEN as its model login when it has no login of its own:
         // the board token must not become it without a word
         if self.starts_copilot(cmd)
@@ -309,18 +400,28 @@ impl Flow<'_, '_> {
                 inherited,
             )
         {
-            return Err(std::io::Error::other(why));
+            return Err(NotStarted::Fault(std::io::Error::other(why)));
         }
         // the usage file of the Copilot CLI names the model that ran
         let usage_dir = self.copilot_usage_dir(env_file);
-        let first: Vec<String> = usage_dir
+        let remove_usage_dir = || {
+            if let Some(d) = &usage_dir {
+                crate::base::ignore::best_effort_cleanup(std::fs::remove_dir_all(d));
+            }
+        };
+        // the look at the help takes time: a signal that came in it stops the run here
+        if self.s.direct.as_ref().is_some_and(|d| d.usage_file)
+            && let Some(code) = self.signalled()
+        {
+            remove_usage_dir();
+            return Err(NotStarted::Signal(code));
+        }
+        let first: Vec<std::ffi::OsString> = usage_dir
             .iter()
             .flat_map(|d| {
                 [
-                    super::adapters::COPILOT_USAGE_OPTION.to_string(),
-                    d.join(super::model_ran::USAGE_FILE)
-                        .to_string_lossy()
-                        .into_owned(),
+                    super::adapters::COPILOT_USAGE_OPTION.into(),
+                    d.join(super::model_ran::USAGE_FILE).into_os_string(),
                 ]
             })
             .collect();
@@ -340,7 +441,7 @@ impl Flow<'_, '_> {
         }
         // a JSON result goes to a file first: the log gets its text when the command ended
         let capture = match self.s.direct.as_ref().filter(|d| d.result_json) {
-            Some(_) => match self.capture_file().and_then(|f| Ok((f.try_clone()?, f))) {
+            Some(_) => match unnamed_file(&self.s.paths.dir.join(super::model_ran::OUTPUT_FILE)) {
                 Ok(pair) => Some(pair),
                 Err(e) => {
                     self.log.line(&format!(
@@ -353,7 +454,7 @@ impl Flow<'_, '_> {
         };
         let open = || super::state::open_log(&self.s.paths.log);
         let capture = match (open(), open(), capture) {
-            (Ok(_), Ok(e), Some((child_end, ours))) => {
+            (Ok(_), Ok(e), Some((ours, child_end))) => {
                 c.stdout(child_end).stderr(e);
                 Some(ours)
             }
@@ -377,10 +478,8 @@ impl Flow<'_, '_> {
                 usage_dir,
             }),
             Err(e) => {
-                if let Some(d) = usage_dir {
-                    crate::base::ignore::best_effort_cleanup(std::fs::remove_dir_all(&d));
-                }
-                Err(e)
+                remove_usage_dir();
+                Err(NotStarted::Fault(e))
             }
         }
     }

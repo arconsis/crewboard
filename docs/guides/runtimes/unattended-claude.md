@@ -265,7 +265,11 @@ what `claude -p` prints without that option. `crewboard wake status` shows `mode
 `model ran:` for every wake, also for a unit without `--model`. When the account may not use
 the model of `--model`, Claude Code prints `Model "<asked>" is restricted by your
 organization's settings. Using <model> instead.` as the first line of the output and runs the
-other model; crewboard reads that line first. When the model is not the declared one, the wake
+other model; crewboard reads that line only for a wake without a JSON result. The standard
+output of the run reaches the log when the command ended, after the lines of standard error. A
+result without a text puts the JSON into the log as it is. When the wake itself is killed
+(SIGKILL) or ends by a fault, the standard output of that run is lost. When the model is not
+the declared one, the wake
 log gets one line, and `doctor --setup` warns in the line `wake model`
 ([The wake ran another model](../troubleshooting.md#the-wake-ran-another-model)). An output
 that is no JSON result goes to the log as it is, and `wake status` shows `model ran: not
