@@ -19,6 +19,12 @@ This file lists the changes of crewboard, one section for each release.
 - `retro --since` and the limited read of `audit` stop with exit 3 (`request budget: ...`)
   before the read of the comments of one more ticket when the account has fewer than 500
   REST requests left, as the read of the whole feed does. Before, `retro --since` went on.
+- A board with more than 10000 items now stops `status`, `tick`, `prune` and `approve` with
+  `list too long: items of the board: ...` (exit 3, as before), and the text says what to
+  do: archive the items of ended tickets on the board. Before, the text was `unexpected
+  GitHub answer: item listing has more than 10,000 items`. The bound did not change. The
+  spec has a new list of the size limits
+  ([Size limits](docs/design/spec/events.md#size-limits)).
 
 ## v0.28.0 (2026-12-14)
 

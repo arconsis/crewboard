@@ -191,6 +191,8 @@ struct State {
     page_size: Option<usize>,
     /// The page size of the comment feed of a repo ([`FakeBoard::page_comment_feed`]).
     feed_page_size: Option<usize>,
+    /// The page size of the item listing of the board ([`FakeBoard::page_item_list`]).
+    item_page_size: Option<usize>,
     /// The comment feed answers with an ETag and with 304 to its own tag.
     feed_etags: bool,
     /// The REST requests that the answers of the comment feed say the account has left.
@@ -358,6 +360,7 @@ fn new_state(base: &str) -> State {
         timelines: BTreeMap::new(),
         page_size: None,
         feed_page_size: None,
+        item_page_size: None,
         feed_etags: false,
         feed_budget: None,
         issue_page_size: None,
@@ -534,6 +537,32 @@ impl FakeBoard {
     /// list of more than 100. A test seeds `n + 1` items to put the last one on page 2.
     pub fn page_lists(&self, n: usize) {
         self.st.lock().unwrap().page_size = Some(n.max(1));
+    }
+
+    /// From now on the item listing of the board (GraphQL `items(first:100)`) comes in pages of
+    /// `n` items with `hasNextPage` and a cursor, not in pages of 100 as GitHub sends it: a
+    /// small `n` makes a listing of many pages from few items.
+    pub fn page_item_list(&self, n: usize) {
+        self.st.lock().unwrap().item_page_size = Some(n.max(1));
+    }
+
+    /// `n` more items on the board that are no ticket and no agent: issue items without a
+    /// field value.
+    pub fn seed_inert_items(&self, n: usize) {
+        let mut st = self.st.lock().unwrap();
+        for i in 0..n {
+            let id = format!("PVTI_inert_{i:05}");
+            st.items.insert(
+                id.clone(),
+                Item {
+                    id,
+                    fields: BTreeMap::new(),
+                    updated: 0,
+                    kind: "ISSUE",
+                    draft_body: String::new(),
+                },
+            );
+        }
     }
 
     /// From now on the comment feed of a repo (`GET issues/comments`) comes in pages of `n`
@@ -2481,8 +2510,20 @@ fn gql_item_list(st: &mut State, q: &str, vars: &Value) -> Value {
             json!({"id": it.id, "v": v})
         })
         .collect();
+    let Some(size) = st.item_page_size else {
+        return json!({"node": {"items": {
+            "pageInfo": {"hasNextPage": false, "endCursor": null},
+            "nodes": nodes,
+        }}});
+    };
+    // the cursor is the index of the first item of the next page
+    let from = vars["after"]
+        .as_str()
+        .and_then(|c| c.parse::<usize>().ok())
+        .unwrap_or(0);
+    let to = (from + size).min(nodes.len());
     json!({"node": {"items": {
-        "pageInfo": {"hasNextPage": false, "endCursor": null},
-        "nodes": nodes,
+        "pageInfo": {"hasNextPage": to < nodes.len(), "endCursor": to.to_string()},
+        "nodes": nodes[from.min(to)..to],
     }}})
 }
