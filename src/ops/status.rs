@@ -327,6 +327,9 @@ struct Snapshot {
     listed: usize,
     /// Items known by id but absent from the (eventually consistent) listing.
     missing: Vec<crate::base::ItemId>,
+    /// Agent items that are archived on the board: the listing leaves them out, the read by id
+    /// has them.
+    archived: Vec<crate::base::ItemId>,
     /// How the feed was read.
     feed: FeedState,
     /// The whole feed of every repo.
@@ -519,7 +522,11 @@ fn read_snapshot(g: &Global, full: bool) -> CbResult<Snapshot> {
     let (trows, mut tickets) = read_tickets(&ctx, &world, &cache, &mut rows, now)?;
     let known: Vec<crate::base::ItemId> = rows.iter().filter_map(|r| r.item_id.clone()).collect();
     let listed = ctx.board.list_item_ids(ctx.client())?;
-    let missing = missing_from_listing(&known, &listed);
+    // An archived item is not in the listing on purpose: the read by id says so, and such an
+    // item is not missing.
+    let (archived, missing): (Vec<_>, Vec<_>) = missing_from_listing(&known, &listed)
+        .into_iter()
+        .partition(|id| world.items.get(id).is_some_and(|i| i.archived));
     let mut comments: Vec<Comment> = Vec::new();
     let mut feed_state = FeedState::default();
     let state_dir = ctx.cd.state_dir();
@@ -583,6 +590,7 @@ fn read_snapshot(g: &Global, full: bool) -> CbResult<Snapshot> {
         tickets,
         listed: listed.len(),
         missing,
+        archived,
         comments,
         feed: feed_state,
         late,
@@ -1684,6 +1692,13 @@ fn findings_text(snap: &Snapshot, verbose: bool, folds: &Folds, s: &mut String) 
         ids_text(missing, &of_hidden, |ids| format!(" [{ids}]")),
         snap.listed
     ));
+    if !snap.archived.is_empty() {
+        s.push_str(&format!(
+            "archived agent items (not in the listing, read by id): {}{}\n",
+            snap.archived.len(),
+            ids_text(&snap.archived, &of_hidden, |ids| format!(" [{ids}]")),
+        ));
+    }
     // A command that stopped half way (reassign, assign) can leave a Backlog ticket that still
     // names an agent. No agent works on it; `assign` overwrites the Agent.
     let half: Vec<String> = snap

@@ -179,6 +179,7 @@ fn item(id: &str) -> ItemSnapshot {
     let mut fields = BTreeMap::new();
     fields.insert("State".into(), "active".into());
     ItemSnapshot {
+        archived: false,
         id: id.into(),
         updated_at: "2026-10-15T14:00:00Z".into(),
         item_type: "DRAFT_ISSUE".into(),

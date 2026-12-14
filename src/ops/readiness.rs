@@ -476,6 +476,7 @@ mod tests {
             fields.insert("Gate".to_string(), g.to_string());
         }
         ItemSnapshot {
+            archived: false,
             id: "PVTI_x".into(),
             updated_at: "2026-11-29T10:00:00Z".into(),
             item_type: kind.into(),

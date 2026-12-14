@@ -139,7 +139,7 @@ show, the text counts them:
 |---|---|
 | A security event `unknown-sender` whose claimed sender is that agent, for a comment from before the agent went (a lower comment id than its left marker or its reject) | One line `unknown-sender of gone agents, from before they went: <n>` below the count of security events. The count line still has every event. An `unknown-sender` event from after the agent went is listed: somebody still uses its name. Each event of another kind is listed too. An event older than 14 days is not in this line: the line of its age counts it ([Old events and ended tickets](#status-old-events-and-ended-tickets)). |
 | A `registry note` that starts with the name of that agent (its item is missing) | One line `registry notes of gone agents: <n>`. |
-| The item id of that agent in `items known by id but missing from the item listing` and in `item ids that cannot be read at all` | The number of such ids, after the ids of the other items. |
+| The item id of that agent in `items known by id but missing from the item listing`, in `archived agent items` (an item that the owner archived on the board, [Size limits](events.md#size-limits)) and in `item ids that cannot be read at all` | The number of such ids, after the ids of the other items. |
 
 `--all` lists every agent and each of these lines. It does not go with `--queue`, `--agents`
 or `--check`: those outputs do not change. `status --json` always has every agent, every

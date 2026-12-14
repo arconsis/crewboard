@@ -18,7 +18,7 @@ use crewboard::registry::{fingerprint, join_body};
 use crewboard::rules::Role;
 use serde_json::{Value, json};
 use ssh_key::PrivateKey;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -226,6 +226,8 @@ struct State {
     fail_clear: bool,
     /// Item id -> how many more item listings leave the item out (the listing lags).
     unlisted: BTreeMap<String, usize>,
+    /// The ids of the archived items ([`FakeBoard::archive_item`]).
+    archived: BTreeSet<String>,
     /// `(old name, new name)` of a repo that moved: REST answers for the old name too.
     moved_from: Vec<(String, String)>,
     /// `(item, field, value)`: set when the next option write happens, as a writer behind
@@ -378,6 +380,7 @@ fn new_state(base: &str) -> State {
         fail_select_pass: 0,
         fail_clear: false,
         unlisted: BTreeMap::new(),
+        archived: BTreeSet::new(),
         moved_from: Vec::new(),
         flip_on_options_write: Vec::new(),
         rename_on_options_write: Vec::new(),
@@ -544,6 +547,16 @@ impl FakeBoard {
     /// small `n` makes a listing of many pages from few items.
     pub fn page_item_list(&self, n: usize) {
         self.st.lock().unwrap().item_page_size = Some(n.max(1));
+    }
+
+    /// Archive item `id`, as a person does on the board. As on GitHub, the item listing leaves
+    /// an archived item out (`ProjectV2.items` without `archivedStates`), and a read by id
+    /// returns it with `isArchived: true` and its field values. A field write goes through in
+    /// this fake; what GitHub does with a write to an archived item is not modelled.
+    pub fn archive_item(&self, id: &str) {
+        let mut st = self.st.lock().unwrap();
+        assert!(st.items.contains_key(id), "no item {id}");
+        st.archived.insert(id.to_string());
     }
 
     /// `n` more items on the board that are no ticket and no agent: issue items without a
@@ -2336,7 +2349,7 @@ fn item_json(st: &State, it: &Item, with_body: bool) -> Value {
         });
     json!({
         "id": it.id, "updatedAt": format_ts(it.updated), "type": it.kind,
-        "isArchived": false, "project": {"number": PROJECT}, "content": content,
+        "isArchived": st.archived.contains(&it.id), "project": {"number": PROJECT}, "content": content,
         "fieldValues": {"nodes": values},
     })
 }
@@ -2497,7 +2510,7 @@ fn gql_item_list(st: &mut State, q: &str, vars: &Value) -> Value {
     let nodes: Vec<Value> = st
         .items
         .values()
-        .filter(|it| !hidden.contains(&it.id))
+        .filter(|it| !hidden.contains(&it.id) && !st.archived.contains(&it.id))
         .map(|it| {
             if !by_name {
                 return json!({"id": it.id});

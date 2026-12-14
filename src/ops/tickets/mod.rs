@@ -570,6 +570,7 @@ mod tests {
             issue: 1,
             item_id: "PVTI_1".into(),
             item: ItemSnapshot {
+                archived: false,
                 id: "PVTI_1".into(),
                 updated_at: "x".into(),
                 item_type: "ISSUE".into(),

@@ -893,6 +893,7 @@ impl BoardStore for MemoryBackend {
             .iter()
             .map(|id| {
                 b.items.get(id).map(|i| ItemSnapshot {
+                    archived: false,
                     id: id.clone(),
                     updated_at: ts(i.updated),
                     item_type: i.item_type.clone(),

@@ -34,6 +34,8 @@ mod fake_acted;
 mod fake_adopt_pr;
 #[path = "component/fake_agent_signed.rs"]
 mod fake_agent_signed;
+#[path = "component/fake_archived_items.rs"]
+mod fake_archived_items;
 #[path = "component/fake_assign_overlap.rs"]
 mod fake_assign_overlap;
 #[path = "component/fake_audit_fields.rs"]

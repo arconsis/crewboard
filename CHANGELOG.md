@@ -25,6 +25,10 @@ This file lists the changes of crewboard, one section for each release.
   GitHub answer: item listing has more than 10,000 items`. The bound did not change. The
   spec has a new list of the size limits
   ([Size limits](docs/design/spec/events.md#size-limits)).
+- `status` no longer counts an archived agent item as missing from the item listing. It
+  names it in a line of its own: `archived agent items (not in the listing, read by id):
+  <n> [<ids>]`. The spec says which items the owner can archive
+  ([Size limits](docs/design/spec/events.md#size-limits)).
 
 ## v0.28.0 (2026-12-14)
 

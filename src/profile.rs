@@ -234,6 +234,7 @@ mod tests {
         );
         fields.insert("State".to_string(), "active".to_string());
         let item = ItemSnapshot {
+            archived: false,
             id: "PVTI_a".into(),
             updated_at: "2026-10-15T14:00:00Z".into(),
             item_type: "DRAFT_ISSUE".into(),
