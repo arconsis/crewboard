@@ -317,8 +317,8 @@ crewboard cannot remove these risks. Plan for them.
   `status --check` never read the file. A reader of the report can decide from it: you, or
   the model of a coordinator that reads `crewboard status` and then runs `verify` or
   `assign`. Those commands check GitHub again, but the choice of what to run came from the
-  report. A reader that must be sure runs `crewboard status --full` or `crewboard audit`:
-  both read every comment from GitHub and do not use the file. Without any changed file, two
+  report. A reader that must be sure runs `crewboard status --full` or `crewboard audit`
+  (without `--recent-only`): both read every comment from GitHub and do not use the file. Without any changed file, two
   more limits last until the next full read: a comment that a full read missed at a page
   edge (another comment was deleted or edited during the read), and a comment that appears
   with an old change time (this may be so after an issue transfer). The line `feed:` of
@@ -339,7 +339,9 @@ Only these steps have support in the code or the docs. Anything else is not cove
 and do nothing. Make a new token and load it through the env file of each host; for a
 contributor's own account the contributor does this, or you remove its access. Then run
 `crewboard audit --since <time>` and check each finding since the leak
-([`audit`](../design/spec/security-details.md#selftest-audit-and-status)).
+([`audit`](../design/spec/security-details.md#selftest-audit-and-status)). Do not add
+`--recent-only` here: that read is faster, but it does not judge every class, and it says so
+([The limited read of `audit`](../design/spec/security-details.md#the-limited-read-of-audit)).
 
 **A host is compromised.** The attacker holds the agent token and the key of every agent on the
 host, and can delete your `/crew reject`. Do the steps in this order:
@@ -347,7 +349,8 @@ host, and can delete your `/crew reject`. Do the steps in this order:
 1. Revoke the agent token on GitHub. The attacker can no longer write.
 2. Post `/crew reject <name>` for each agent of the host (see "An agent key leaks").
 3. Make a new token and load it on the hosts that are still clean.
-4. Run `crewboard audit --since <time>` and check each finding since the leak.
+4. Run `crewboard audit --since <time>` (without `--recent-only`) and check each finding
+   since the leak.
 
 A reject is safe only after step 1: any account with Write can delete it.
 

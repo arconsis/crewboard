@@ -449,6 +449,48 @@ The audit uses only comments. GitHub keeps no change history for board field val
 direct change of a field is not visible to it. See [audit.rs](../../../src/audit.rs),
 [ops/audit.rs](../../../src/ops/audit.rs) and [Commands](cli.md#commands).
 
+`audit --since <time>` reads every comment too, and then lists only the findings of comments
+created since that time. A `field-mismatch` is the state now, so `--since` never hides it.
+
+### The limited read of `audit`
+
+`audit --since <time> --recent-only` reads a part of the feed. It is for a fast look at a
+repo with many comments. It is not a full audit, and its output says so in the first line, in
+the last line and in the JSON (`limited.full_audit` is `false`). Without `--since` the flag is
+a usage error (exit 64). The exit code is the one of `audit`.
+
+What it reads:
+
+1. the comments of each repo that changed since 20 minutes before `--since`
+   (`COPY_LOOKBACK_SECS`: a copy is created at most 20 minutes after its original);
+2. the whole comment list of each issue that has a comment with a crew header in that part,
+   and of each board ticket that has any comment in that part (one more request for each such
+   issue);
+3. the comments of the registry issue, which every owner command reads.
+
+What it judges, and what it does not:
+
+| Finding | Limited read |
+| --- | --- |
+| Bad signature, replayed message outside the window, edited message, unknown sender, malformed header, crew header by a foreign author | Judged for each comment created since `--since`. The check needs the comment and the registry only. |
+| Replayed message that is a copy | Judged. The original is at most 20 minutes older than the copy, and it is on the same issue (the signature binds the issue), which is read in full. |
+| Transition by the wrong writer | Judged. A signed message makes its issue one that is read in full, so the assignment of the ticket is read, whatever its age. |
+| `field-mismatch` of an agent (`Role`, `Key`, `State`) | Judged. It comes from the registry. |
+| `field-mismatch` of a ticket (`Status`, `Agent`) | Only for the board tickets that were read in full. A ticket without a comment in the read part is **not compared**. The output has the count: `N of M board ticket(s) NOT compared`. |
+| Headerless owner comment in an agent session | A session starts at the first signed message of the agent, which can be older than the read part. A comment inside a session that the read part shows is a finding (such a session is never longer than the real one), but the finding can name fewer agents. A comment outside these sessions is **not judged**. The output has the count: `N headerless owner-account comment(s) since --since NOT judged`. |
+| Session windows, `scanned`, foreign comments | Of the read part only. |
+
+The JSON has the object `limited`: `full_audit` (`false`), `read_from`, `issues_read_in_full`,
+`board_tickets`, `board_tickets_compared`, `headerless_owner_not_judged` and the list
+`not_judged` (`class`, `what`) with the three rows above that are not judged in full. The
+field `report.owner_comments_outside_sessions` counts the read part with comments before
+`--since`; use `limited.headerless_owner_not_judged`.
+
+As in the full audit with `--since`, an older comment that was edited since then is read but
+not listed: its creation time is before `--since`. A comment that was deleted is in no read.
+After a leak, and whenever the answer must be complete, run the audit without
+`--recent-only`.
+
 **`status`** shows, among other things, the count and the list of foreign comments with the
 reason for each (`crew-header-by-foreign-author`, `headerless-crew-account-comment` or
 `headerless-foreign-author`), and the count and list of security events for the whole feed.

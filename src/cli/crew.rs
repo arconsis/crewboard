@@ -253,10 +253,16 @@ pub(super) fn dispatch(cli: &Cli, c: &CrewCmd) -> Outcome {
             MaintainerAction::List { sel } => ops::maintainer::list(&global(cli, sel, false)),
         }),
         CrewCmd::RegistryMove { sel } => done(ops::registry_move::run(&global(cli, sel, false))),
-        CrewCmd::Audit { json, since, sel } => done(ops::audit::run(
+        CrewCmd::Audit {
+            json,
+            since,
+            recent_only,
+            sel,
+        } => done(ops::audit::run(
             &global(cli, sel, false),
             *json,
             since.as_deref(),
+            *recent_only,
         )),
         CrewCmd::Move {
             issue,

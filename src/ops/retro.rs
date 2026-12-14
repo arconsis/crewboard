@@ -101,8 +101,10 @@ fn read_comments(ctx: &Ctx, since: Option<i64>) -> CbResult<BTreeMap<TicketRef, 
     let owner = &ctx.cfg.maintainers().named_set();
     let mut by: BTreeMap<TicketRef, Vec<Comment>> = BTreeMap::new();
     for repo in &ctx.cfg.repos {
-        let feed = feed::feed_since(ctx.client(), repo, since.unwrap_or(0), None, owner)
-            .map_err(|e| too_many_comments(e, repo, since))?;
+        let crew_message = |c: &Comment| since.is_some() && c.body.starts_with(CREW_PREFIX);
+        let feed =
+            feed::feed_with_issues(ctx.client(), repo, since.unwrap_or(0), owner, &crew_message)
+                .map_err(|e| too_many_comments(e, repo, since))?;
         if since.is_none() {
             for c in feed.comments {
                 by.entry(TicketRef::new(repo.as_str(), c.issue))
@@ -111,17 +113,7 @@ fn read_comments(ctx: &Ctx, since: Option<i64>) -> CbResult<BTreeMap<TicketRef, 
             }
             continue;
         }
-        let mut touched: Vec<u64> = feed
-            .comments
-            .iter()
-            .filter(|c| c.body.starts_with(CREW_PREFIX))
-            .map(|c| c.issue)
-            .collect();
-        touched.sort_unstable();
-        touched.dedup();
-        for issue in touched {
-            let (comments, _) = feed::issue_comments(ctx.client(), repo, issue, None, owner)
-                .map_err(|e| too_many_comments(e, repo, since))?;
+        for (issue, comments) in feed.issues {
             by.insert(TicketRef::new(repo.as_str(), issue), comments);
         }
     }

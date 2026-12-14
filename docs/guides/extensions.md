@@ -96,6 +96,8 @@ Spec: [Retrospective report](../design/spec/retro.md).
 
 - `audit` is an owner command. It reads the comments of the initiative repos and lists unsigned,
   forged or edited messages. Run it after a session. See [Security](../design/spec/security-details.md#selftest-audit-and-status).
+  On a repo with many comments, `audit --since <time> --recent-only` reads only the newer part
+  of the feed. It is not a full audit, and its output names what it did not judge.
 - `move <n> <status>` is an owner command. It moves a ticket by hand and records the move in the
   signed log, so `status` and `audit` show no mismatch. See [Owner move](../design/spec/tickets.md#owner-move).
 - `heartbeat` sends one heartbeat. Scheduled wakes and the commands of an agent send it for you. Run

@@ -240,7 +240,9 @@ The copy holds raw comments. Each call judges them again.
 
 A comment that was deleted leaves the copy at the next full read. `status` makes a full read
 when the last one is 24 hours old. `status --full` makes one now. `status --check` and `audit`
-always read the whole feed from GitHub. The text has one line that names the read:
+always read the whole feed from GitHub (one exception that the caller asks for by name:
+`audit --since <time> --recent-only`,
+[The limited read of `audit`](security-details.md#the-limited-read-of-audit)). The text has one line that names the read:
 `feed: cached; last full read <time>. ...` or `feed: read in full from GitHub`. `--json` has
 `feed` with `cached`, `last_full_read` and `notes`.
 

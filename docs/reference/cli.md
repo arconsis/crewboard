@@ -1373,7 +1373,7 @@ Options:
 ```text
 Find unsigned, forged or edited messages.
 
-Owner or a maintainer: list headerless owner comments, bad signatures, edited messages, wrong writers. It reads every comment of each repo from GitHub at each call, never the local copy of the feed that `status` keeps.
+Owner or a maintainer: list headerless owner comments, bad signatures, edited messages, wrong writers. It reads every comment of each repo from GitHub at each call, never the local copy of the feed that `status` keeps. With `--since <time> --recent-only` it reads only the newer part of the feed: a limited read that names what it did not judge.
 
 Usage: crewboard audit [OPTIONS]
 
@@ -1383,6 +1383,9 @@ Options:
 
       --since <SINCE>
           Only findings of comments created since this time (`2026-10-16T08:00:00Z`) or this long ago (`90m`, `2h`, `7d`)
+
+      --recent-only
+          With `--since`: read only the comments that changed since 20 minutes before that time, and the whole comment list of each issue with a crew message or a board ticket comment in that part. Not a full audit: a board ticket without a comment in that part is not compared with the log, and a headerless owner comment outside the sessions that this part shows is not judged. The output names and counts both
 
       --initiative <INITIATIVE>
           Initiative name (default: the only one in the config dir)

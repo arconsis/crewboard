@@ -169,7 +169,10 @@ only by a full read. Three rules bound this:
 2. `status --full` reads the whole feed now.
 3. `status --check` and `audit` always read the whole feed. `--check` decides with its exit
    code, and `audit` is the deep check. `audit` does not read or write the file; a full read
-   of `status` writes a new copy.
+   of `status` writes a new copy. `audit --since <time> --recent-only` is a limited read that
+   the caller asks for by name: it reads the feed from 20 minutes before that time, never the
+   file, and its output names what it did not judge
+   ([The limited read of `audit`](security-details.md#the-limited-read-of-audit)).
 
 The text of `status` says which read it was, in one line:
 

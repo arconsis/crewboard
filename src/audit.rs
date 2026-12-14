@@ -578,6 +578,22 @@ pub fn audit(
     reported: &HashSet<String>,
     board: &BoardView,
 ) -> Report {
+    audit_with_outside(cfg, reg, comments, heartbeats, grace, reported, board).0
+}
+
+/// [`audit`], and the creation time of each headerless owner-account comment outside every
+/// session window (the comments that `Report::owner_comments_outside_sessions` counts). A
+/// reader of a part of the feed needs them: there a session can have started before the part,
+/// so such a comment is not judged, and the reader says how many there are.
+pub fn audit_with_outside(
+    cfg: &BoardConfig,
+    reg: &Registry,
+    comments: &[Comment],
+    heartbeats: &BTreeMap<String, i64>,
+    grace: i64,
+    reported: &HashSet<String>,
+    board: &BoardView,
+) -> (Report, Vec<i64>) {
     let mut sorted: Vec<&Comment> = comments.iter().collect();
     // Open decision: the copy rule of `audit` takes the comments by creation time, then id.
     // Every other reader takes them by id. The two orders differ only when a higher id has an
@@ -676,7 +692,7 @@ pub fn audit(
         })
         .collect();
     windows.sort_by(|a, b| (a.from, &a.agent).cmp(&(b.from, &b.agent)));
-    let mut outside = 0usize;
+    let mut outside: Vec<i64> = Vec::new();
     for c in owner_plain.iter().copied() {
         let running: Vec<&str> = windows
             .iter()
@@ -684,7 +700,7 @@ pub fn audit(
             .map(|w| w.agent.as_str())
             .collect();
         if running.is_empty() {
-            outside += 1;
+            outside.push(c.created_epoch);
             continue;
         }
         let what = if c.body.trim_start().starts_with("/crew") {
@@ -712,13 +728,14 @@ pub fn audit(
     findings.extend(wrong_writers(&valid, cfg));
     findings.extend(field_mismatches(&valid, &owner_plain, board, reg, cfg));
     findings.sort_by_key(|f| (f.created_epoch, f.comment_id));
-    Report {
+    let report = Report {
         scanned: comments.len(),
         windows,
         findings,
-        owner_comments_outside_sessions: outside,
+        owner_comments_outside_sessions: outside.len(),
         foreign_comments,
-    }
+    };
+    (report, outside)
 }
 
 #[cfg(test)]
