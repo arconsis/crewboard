@@ -199,6 +199,17 @@ pub fn result_json(runtime: Runtime, flags: Option<&[String]>) -> bool {
     runtime == Runtime::Claude && !has_option(flags, "--output-format")
 }
 
+/// The option of the Copilot CLI for its usage file, which names the model that ran (see
+/// `model_ran`). It is not a word of [`argv`]: the wake adds it when it starts the command, with
+/// a file in a dir of that wake only, and only for a CLI whose help names the option.
+pub const COPILOT_USAGE_OPTION: &str = "--usage-output-file";
+
+/// Does the wake add [`COPILOT_USAGE_OPTION`] to a Copilot CLI command? Not when
+/// `--runtime-flags` has one of its own.
+pub fn usage_file(runtime: Runtime, flags: Option<&[String]>) -> bool {
+    runtime == Runtime::Copilot && !has_option(flags, COPILOT_USAGE_OPTION)
+}
+
 /// The argument vector, the binary first. An error is a wrong combination of options.
 pub fn argv(s: &Spec) -> Result<Vec<String>, String> {
     if !s.allow.is_empty() {
@@ -213,7 +224,6 @@ pub fn argv(s: &Spec) -> Result<Vec<String>, String> {
         }
     }
     let json = result_json(s.runtime, s.flags.as_deref());
-    let own_usage_file = has_option(s.flags.as_deref(), "--usage-output-file");
     let flags = s
         .flags
         .clone()
@@ -293,16 +303,6 @@ pub fn argv(s: &Spec) -> Result<Vec<String>, String> {
             // the message files, the lock parents the logs of heavy jobs, the skill dirs the files
             // that the prompt names
             v.push("--disallow-temp-dir".into());
-            // the usage file names the model that ran; the output of the run stays as it is
-            if !own_usage_file {
-                v.push("--usage-output-file".into());
-                v.push(
-                    s.state_dir
-                        .join(super::model_ran::USAGE_FILE)
-                        .to_string_lossy()
-                        .into_owned(),
-                );
-            }
             add(&mut v, s.state_dir);
             for p in s.host_lock_parents {
                 add(&mut v, p);
@@ -565,15 +565,23 @@ mod tests {
             assert!(!result_json(rt, None));
             assert_eq!(has(&argv(&spec(rt, st)).unwrap(), "--output-format"), 0);
         }
-        // a usage file of the operator: the wake adds no second one
+        // the usage file of the Copilot CLI is no word of the argv: the wake adds it at the
+        // start, and not beside a usage file of the operator
+        assert_eq!(
+            has(
+                &argv(&spec(Runtime::Copilot, st)).unwrap(),
+                COPILOT_USAGE_OPTION
+            ),
+            0
+        );
+        assert!(usage_file(Runtime::Copilot, None));
+        assert!(!usage_file(Runtime::Claude, None));
         for own in [
             "--usage-output-file /o/u.json",
             "--usage-output-file=/o/u.json",
         ] {
-            let mut s = spec(Runtime::Copilot, st);
-            s.flags = Some(words::split(own).unwrap());
-            let v = argv(&s).unwrap();
-            assert!(!v.contains(&"/s/runtime-usage.json".to_string()), "{v:?}");
+            let flags = words::split(own).unwrap();
+            assert!(!usage_file(Runtime::Copilot, Some(&flags)), "{own}");
         }
     }
 
@@ -696,8 +704,6 @@ mod tests {
                 "--disable-builtin-mcps",
                 "--secret-env-vars=COPILOT_GITHUB_TOKEN",
                 "--disallow-temp-dir",
-                "--usage-output-file",
-                "/s/runtime-usage.json",
                 "--add-dir",
                 "/s",
                 "-p",
@@ -746,8 +752,6 @@ mod tests {
                 "--disable-builtin-mcps",
                 "--secret-env-vars=COPILOT_GITHUB_TOKEN",
                 "--disallow-temp-dir",
-                "--usage-output-file",
-                "/s/runtime-usage.json",
                 "--add-dir",
                 "/s",
                 "-p",
@@ -1192,8 +1196,6 @@ mod coordinator_tests {
                 "--disable-builtin-mcps",
                 "--secret-env-vars=COPILOT_GITHUB_TOKEN",
                 "--disallow-temp-dir",
-                "--usage-output-file",
-                "/s/runtime-usage.json",
                 "--add-dir",
                 "/s",
                 "-p",

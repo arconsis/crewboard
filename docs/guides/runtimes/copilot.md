@@ -41,20 +41,25 @@ command and the log path. Run the enable command. After the first run, read the 
 ```
 copilot [--model <id>] --allow-tool=<rules> --deny-tool=<rules> --no-ask-user \
   --disable-builtin-mcps --secret-env-vars=COPILOT_GITHUB_TOKEN --disallow-temp-dir \
-  --usage-output-file <state dir>/runtime-usage.json \
   --add-dir <state dir> [--add-dir <dir>...] -p <prompt>
 ```
 
 - `--model <id>` is the model that you ask for.
-- `--usage-output-file <state dir>/runtime-usage.json`: the Copilot CLI writes the usage of the
-  run there when the session ends, with the models that it used. crewboard reads the model of
-  the main agent after each wake and removes the file. `crewboard wake status` then shows
-  `model asked:` and `model ran: <model>`; a run that writes no file shows `model ran: not
-  reported by the runtime`
-  ([The model that a wake ran](../agents.md#the-model-that-a-wake-ran)). The option needs
-  Copilot CLI 1.0.81 or later: an older CLI refuses the unknown option, and the wake fails.
-  The output of the run does not change. With a `--usage-output-file` in `--runtime-flags`
-  the wake adds none.
+- The model that ran: when the wake starts the command, it adds `--usage-output-file <file>`
+  as the first option. `--print-cmd` and the log line do not show it. The Copilot CLI writes
+  the usage of the run to that file when the session ends, with the models that it used.
+  crewboard reads the model of the main agent and removes the file. `crewboard wake status`
+  then shows `model asked:` and `model ran: <model>`
+  ([The model that a wake ran](../agents.md#the-model-that-a-wake-ran)). The output of the run
+  does not change.
+  - The file is in a new dir of that wake, in the temp dir and for the user only. The model of
+    a wake cannot prepare a link there: the dir does not exist before the wake, it is outside
+    the work dir and every `--add-dir`, and the run has `--disallow-temp-dir`.
+  - The wake first runs `copilot --help` (at most 10 s) and adds the option only when the help
+    names it. A Copilot CLI before 1.0.80 refuses an option that it does not know, so such a
+    CLI wakes without it, the log gets one line, and `wake status` shows `model ran: not
+    reported by the runtime`.
+  - With a `--usage-output-file` in `--runtime-flags` the wake adds none.
 - `-p` runs one prompt and exits. The docs say: a nonzero exit when the run is interrupted or
   the final answer is empty. They give no other exit codes.
 - `--allow-tool` is an allow list, not `--allow-all`. In a `-p` run the Copilot CLI denies each

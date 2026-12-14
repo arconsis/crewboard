@@ -332,9 +332,9 @@ names in `model asked:` and `model ran:`. The wake log has a line `the runtime r
 
 **Cause.** The runtime ran another model than the one that the agent declares (or, for an
 agent that declares no model, than the one of `--model`). With Claude Code one cause is an
-account that may not use that model: its organization restricts it. Another cause is a
-`--model` that is an alias (for example `sonnet`): the runtime reports the full name. The
-agent works, but the cost and the quality are those of the model that ran, and the board field
+account that may not use that model: its organization restricts it. An alias is no cause: a
+`--model` value that is one part of the reported name (`sonnet` for `claude-sonnet-4-5`)
+counts as the same model. The agent works, but the cost and the quality are those of the model that ran, and the board field
 `Runtime` still shows the declared label.
 
 **What to do.** One of the two:

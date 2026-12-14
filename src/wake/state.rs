@@ -16,8 +16,6 @@
 //! judgment.txt   the judgment list for the model of the unattended coordinator
 //! model-ran      "<epoch> <runtime> <asked model or -> <model that ran or ->": the last wake
 //!                command of a unit with `--runtime` (see `model_ran`)
-//! runtime-usage.json  the usage file that the Copilot CLI writes for one wake; the wake reads
-//!                the model from it and removes it
 //! ```
 //!
 //! The standard output of a runtime whose result is JSON goes to a file `runtime-output` that

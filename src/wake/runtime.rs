@@ -19,6 +19,49 @@ pub enum Ended {
     Signal(u8),
 }
 
+/// A wake command that runs.
+struct Started {
+    child: Child,
+    /// Where the output of the command starts in the log.
+    output_from: Option<u64>,
+    /// The standard output of a runtime whose result is JSON.
+    capture: Option<std::fs::File>,
+    /// The dir of this wake for the usage file of the Copilot CLI.
+    usage_dir: Option<std::path::PathBuf>,
+}
+
+/// The longest wait for the help text of a runtime.
+const HELP_LIMIT: Duration = Duration::from_secs(10);
+
+/// Does the help text of a runtime (`<bin> --help`, standard output) name `option`? `false` for
+/// every fault: the command does not start, gives no text within `limit`, or does not name it.
+/// The command is stopped when the answer is there.
+fn help_names(mut help: Command, option: &str, limit: Duration) -> bool {
+    use std::io::Read;
+    help.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let Ok(mut child) = crate::spawn::spawn_retrying(&mut help) else {
+        return false;
+    };
+    let out = child.stdout.take();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = Vec::new();
+        if let Some(o) = out {
+            // a help text is small: 1 MB is the most that is read
+            o.take(1 << 20).read_to_end(&mut text).ok(); // a cut text is a text without the option
+        }
+        tx.send(text).ok(); // the receiver may be gone after the limit
+    });
+    let text = rx.recv_timeout(limit).unwrap_or_default();
+    child.kill().ok(); // it may have ended
+    child.wait().ok(); // reaped, or not ours any more
+    String::from_utf8_lossy(&text)
+        .split(|c: char| c.is_whitespace() || c == ',' || c == '=')
+        .any(|w| w == option)
+}
+
 impl Flow<'_, '_> {
     /// The command of the wake, not started: the words of the agent in its work dir, or
     /// `sh -c CMD`. The settings of the env file come first; what the wake itself sets comes after
@@ -30,10 +73,22 @@ impl Flow<'_, '_> {
         reason: Reason,
         env_file: Option<&crate::agent_env::AgentEnv>,
     ) -> Command {
+        self.wake_child_first(cmd, reason, env_file, &[])
+    }
+
+    /// [`Self::wake_child`] with the words `first` before the other words of the agent (an
+    /// option that the wake adds at the start of one wake).
+    fn wake_child_first(
+        &self,
+        cmd: &str,
+        reason: Reason,
+        env_file: Option<&crate::agent_env::AgentEnv>,
+        first: &[String],
+    ) -> Command {
         let mut c = match &self.s.direct {
             Some(d) => {
                 let mut c = Command::new(wake_job::program(&d.argv[0], d.path.as_deref()));
-                c.args(&d.argv[1..]).current_dir(&d.cwd);
+                c.args(first).args(&d.argv[1..]).current_dir(&d.cwd);
                 c
             }
             None => {
@@ -87,20 +142,75 @@ impl Flow<'_, '_> {
         env_file: Option<&crate::agent_env::AgentEnv>,
         inherited: &dyn Fn(&str) -> Option<std::ffi::OsString>,
     ) -> Ended {
-        let (mut child, output_from, capture) =
-            match self.spawn_wake(cmd, reason, env_file, inherited) {
-                Ok(c) => c,
-                Err(e) => {
-                    self.log
-                        .line(&format!("cannot start the wake command: {e}"));
-                    return Ended::Exit(127);
-                }
-            };
-        let ended = self.watch(&mut child);
-        let stdout = capture.and_then(|f| self.log_captured(f));
+        let mut started = match self.spawn_wake(cmd, reason, env_file, inherited) {
+            Ok(c) => c,
+            Err(e) => {
+                self.log
+                    .line(&format!("cannot start the wake command: {e}"));
+                return Ended::Exit(127);
+            }
+        };
+        let ended = self.watch(&mut started.child);
+        let stdout = started.capture.and_then(|f| self.log_captured(f));
+        let usage = started.usage_dir.and_then(|d| {
+            let text = super::model_ran::read_runtime_file(&d.join(super::model_ran::USAGE_FILE));
+            crate::base::ignore::best_effort_cleanup(std::fs::remove_dir_all(&d));
+            text
+        });
         // the runtime names the model that it ran
-        self.note_model_ran(output_from, stdout.as_deref());
+        self.note_model_ran(started.output_from, stdout.as_deref(), usage);
         ended
+    }
+
+    /// The dir for the usage file of one Copilot CLI wake, or `None` when the wake adds no
+    /// usage file option: the unit is not one of the Copilot CLI, `--runtime-flags` has the
+    /// option, the help of the installed CLI does not name the option (a CLI before 1.0.80
+    /// refuses an option that it does not know, and a wake must not fail for it), or the dir
+    /// cannot be made.
+    ///
+    /// The dir is new for each wake, for the user only, in the temp dir: outside the work dir,
+    /// the state dir and every `--add-dir`, and the wake command has `--disallow-temp-dir`. So
+    /// the model of an earlier wake cannot put a link at the place of the file, and the tools
+    /// of this run have no access there. The Copilot CLI ends with exit 1 when it cannot write
+    /// the file, so the dir must be one that the user can write: the temp dir is.
+    fn copilot_usage_dir(
+        &self,
+        env_file: Option<&crate::agent_env::AgentEnv>,
+    ) -> Option<std::path::PathBuf> {
+        use super::adapters::COPILOT_USAGE_OPTION;
+        let d = self.s.direct.as_ref().filter(|d| d.usage_file)?;
+        let mut help = Command::new(wake_job::program(&d.argv[0], d.path.as_deref()));
+        help.arg("--help").current_dir(&d.cwd);
+        if let Some(env) = env_file {
+            env.apply_to_wake(&mut help);
+        }
+        help.envs(d.env.iter().map(|(k, v)| (k, v)));
+        if !help_names(help, COPILOT_USAGE_OPTION, HELP_LIMIT) {
+            self.log.line(&format!(
+                "the help of the copilot CLI does not name {COPILOT_USAGE_OPTION} (a CLI before 1.0.80, or no answer in {} s): this wake runs without it, and the model is not reported",
+                HELP_LIMIT.as_secs()
+            ));
+            return None;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "crewboard-usage-{}-{}-{}",
+            std::process::id(),
+            crate::clock::now_epoch(),
+            crate::clock::now_nanos()
+        ));
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        // not recursive: a name that exists (a dir or a link of another user) is an error
+        match b.create(&dir) {
+            Ok(()) => Some(dir),
+            Err(e) => {
+                self.log.line(&format!(
+                    "cannot make a dir for the usage file of the copilot CLI ({e}): this wake runs without {COPILOT_USAGE_OPTION}, and the model is not reported"
+                ));
+                None
+            }
+        }
     }
 
     /// A file of the state dir for the standard output of a runtime whose result is JSON (see
@@ -190,15 +300,31 @@ impl Flow<'_, '_> {
         reason: Reason,
         env_file: Option<&crate::agent_env::AgentEnv>,
         inherited: &dyn Fn(&str) -> Option<std::ffi::OsString>,
-    ) -> std::io::Result<(Child, Option<u64>, Option<std::fs::File>)> {
-        let mut c = self.wake_child(cmd, reason, env_file);
+    ) -> std::io::Result<Started> {
         // the Copilot CLI takes GH_TOKEN as its model login when it has no login of its own:
         // the board token must not become it without a word
         if self.starts_copilot(cmd)
-            && let Some(why) = super::adapters::copilot_login_conflict(&c, inherited)
+            && let Some(why) = super::adapters::copilot_login_conflict(
+                &self.wake_child(cmd, reason, env_file),
+                inherited,
+            )
         {
             return Err(std::io::Error::other(why));
         }
+        // the usage file of the Copilot CLI names the model that ran
+        let usage_dir = self.copilot_usage_dir(env_file);
+        let first: Vec<String> = usage_dir
+            .iter()
+            .flat_map(|d| {
+                [
+                    super::adapters::COPILOT_USAGE_OPTION.to_string(),
+                    d.join(super::model_ran::USAGE_FILE)
+                        .to_string_lossy()
+                        .into_owned(),
+                ]
+            })
+            .collect();
+        let mut c = self.wake_child_first(cmd, reason, env_file, &first);
         let broken = self.reset_write_count();
         if let Some(why) = broken {
             c.env(
@@ -211,11 +337,6 @@ impl Flow<'_, '_> {
         {
             use std::os::unix::process::CommandExt;
             c.process_group(0);
-        }
-        // an old usage file is not the usage of this wake
-        let usage = self.s.paths.dir.join(super::model_ran::USAGE_FILE);
-        if std::fs::symlink_metadata(&usage).is_ok() {
-            crate::base::ignore::best_effort_cleanup(std::fs::remove_file(&usage));
         }
         // a JSON result goes to a file first: the log gets its text when the command ended
         let capture = match self.s.direct.as_ref().filter(|d| d.result_json) {
@@ -248,7 +369,20 @@ impl Flow<'_, '_> {
         // the output of the command starts at the end of the log: no line of this run comes
         // between here and the start
         let output_from = super::model_ran::log_end(&self.s.paths.log);
-        Ok((crate::spawn::spawn_retrying(&mut c)?, output_from, capture))
+        match crate::spawn::spawn_retrying(&mut c) {
+            Ok(child) => Ok(Started {
+                child,
+                output_from,
+                capture,
+                usage_dir,
+            }),
+            Err(e) => {
+                if let Some(d) = usage_dir {
+                    crate::base::ignore::best_effort_cleanup(std::fs::remove_dir_all(&d));
+                }
+                Err(e)
+            }
+        }
     }
 
     /// Wait for the child, with the heartbeat ticker beside it. The budget is real elapsed time

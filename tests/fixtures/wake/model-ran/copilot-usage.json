@@ -1,74 +1,139 @@
 {
-  "totalNanoAiu": 14000000,
-  "totalPremiumRequestCost": 3,
-  "modelMetrics": {
-    "claude-sonnet-4.5": {
-      "requests": {
-        "count": 3,
-        "cost": 3
-      },
-      "usage": {
-        "inputTokens": 48211,
-        "outputTokens": 1904,
-        "cacheReadTokens": 0,
-        "cacheWriteTokens": 0
-      },
-      "totalNanoAiu": 3000000
+  "totalPremiumRequestCost": 1,
+  "totalUserRequests": 1,
+  "totalNanoAiu": 58876300,
+  "aiCreditsStatus": "complete",
+  "tokenDetails": {
+    "input": {
+      "tokenCount": 16336
     },
-    "gpt-5-mini": {
+    "cache_read": {
+      "tokenCount": 4608
+    },
+    "cache_write": {
+      "tokenCount": 0
+    },
+    "output": {
+      "tokenCount": 5
+    }
+  },
+  "totalApiDurationMs": 2922,
+  "sessionStartTime": "2026-12-14T15:30:30.080Z",
+  "codeChanges": {
+    "linesAdded": 0,
+    "linesRemoved": 0,
+    "filesModifiedCount": 0,
+    "filesModified": []
+  },
+  "modelMetrics": {
+    "mai-code-2-flash": {
       "requests": {
-        "count": 11,
-        "cost": 11
+        "count": 1,
+        "cost": 1
       },
       "usage": {
-        "inputTokens": 90233,
-        "outputTokens": 5120,
-        "cacheReadTokens": 0,
-        "cacheWriteTokens": 0
+        "inputTokens": 20944,
+        "outputTokens": 5,
+        "cacheReadTokens": 4608,
+        "cacheWriteTokens": 0,
+        "reasoningTokens": 0
       },
-      "totalNanoAiu": 11000000
+      "cacheExpiresAt": "2026-12-14T16:00:33.528Z",
+      "totalNanoAiu": 58876300,
+      "aiCreditsStatus": "complete",
+      "tokenDetails": {
+        "input": {
+          "tokenCount": 16336
+        },
+        "cache_read": {
+          "tokenCount": 4608
+        },
+        "cache_write": {
+          "tokenCount": 0
+        },
+        "output": {
+          "tokenCount": 5
+        }
+      }
     }
   },
   "agentMetrics": {
     "main": {
-      "totalApiDurationMs": 38110,
-      "totalNanoAiu": 3000000,
+      "totalApiDurationMs": 2922,
+      "totalNanoAiu": 58876300,
       "modelMetrics": {
-        "claude-sonnet-4.5": {
+        "mai-code-2-flash": {
           "requests": {
-            "count": 3,
-            "cost": 3
+            "count": 1,
+            "cost": 1
           },
           "usage": {
-            "inputTokens": 48211,
-            "outputTokens": 1904,
-            "cacheReadTokens": 0,
-            "cacheWriteTokens": 0
+            "inputTokens": 20944,
+            "outputTokens": 5,
+            "cacheReadTokens": 4608,
+            "cacheWriteTokens": 0,
+            "reasoningTokens": 0
           },
-          "totalNanoAiu": 3000000
-        }
-      }
-    },
-    "explore": {
-      "agentName": "explore",
-      "invocationCount": 2,
-      "totalApiDurationMs": 20114,
-      "totalNanoAiu": 11000000,
-      "modelMetrics": {
-        "gpt-5-mini": {
-          "requests": {
-            "count": 11,
-            "cost": 11
-          },
-          "usage": {
-            "inputTokens": 90233,
-            "outputTokens": 5120,
-            "cacheReadTokens": 0,
-            "cacheWriteTokens": 0
-          },
-          "totalNanoAiu": 11000000
+          "totalNanoAiu": 58876300,
+          "tokenDetails": {
+            "input": {
+              "tokenCount": 16336
+            },
+            "cache_read": {
+              "tokenCount": 4608
+            },
+            "cache_write": {
+              "tokenCount": 0
+            },
+            "output": {
+              "tokenCount": 5
+            }
+          }
         }
       }
     }
-  }
+  },
+  "providerModelMetrics": [
+    {
+      "provider": {
+        "id": "copilot",
+        "label": "GitHub Copilot",
+        "kind": "copilot"
+      },
+      "modelId": "mai-code-2-flash",
+      "metrics": {
+        "requests": {
+          "count": 1,
+          "cost": 1
+        },
+        "usage": {
+          "inputTokens": 20944,
+          "outputTokens": 5,
+          "cacheReadTokens": 4608,
+          "cacheWriteTokens": 0,
+          "reasoningTokens": 0
+        },
+        "totalNanoAiu": 58876300,
+        "aiCreditsStatus": "complete",
+        "tokenDetails": {
+          "input": {
+            "tokenCount": 16336
+          },
+          "cache_read": {
+            "tokenCount": 4608
+          },
+          "cache_write": {
+            "tokenCount": 0
+          },
+          "output": {
+            "tokenCount": 5
+          }
+        }
+      },
+      "modelDisplayName": "MAI Code 2 Flash"
+    }
+  ],
+  "currentModel": "mai-code-2-flash",
+  "lastCallInputTokens": 20944,
+  "lastCallOutputTokens": 5
 }

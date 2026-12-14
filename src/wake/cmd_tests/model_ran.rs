@@ -188,14 +188,14 @@ fn mr6_a_failed_wake_records_the_model_too() {
     );
 }
 
-/// ASSUMED shapes, not recorded runs (see the unit tests of `model_ran`).
+/// Recorded runs with the ids and the paths replaced (see the unit tests of `model_ran`).
 const CLAUDE_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/wake/model-ran/claude-print-json-result.json"
 ));
 const CODEX: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/wake/model-ran/codex-exec-header.txt"
+    "/tests/fixtures/wake/model-ran/codex-exec-stderr.txt"
 ));
 const COPILOT_USAGE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -210,6 +210,8 @@ fn script(rig: &Rig, name: &str, body: &str) -> String {
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     p.to_string_lossy().into_owned()
 }
+
+const RAN_LINE: &str = "the runtime ran the model";
 
 #[test]
 fn mr7_claude_names_the_model_of_every_wake_and_the_log_keeps_the_text() {
@@ -228,38 +230,34 @@ fn mr7_claude_names_the_model_of_every_wake_and_the_log_keeps_the_text() {
     assert_eq!(wake(&rig, "claude", &bin, None), 0);
     assert_eq!(
         rig.state_text("model-ran").as_deref(),
-        Some(format!("{NOW} claude - claude-opus-4-6\n").as_str())
+        Some(format!("{NOW} claude - claude-haiku-4-5\n").as_str())
     );
     let args = std::fs::read_to_string(rig.p("args")).unwrap();
     assert!(args.contains("\n--output-format\njson\n"), "{args}");
     // the log holds what a person reads: the text of the result, not the JSON
     let log = rig.log();
-    assert!(log.contains("a line on standard error\n"), "{log}");
-    assert!(
-        log.contains("\nTicket #423 is done and moved to Review.\n\n**Summary:** Added"),
-        "{log}"
-    );
-    assert!(log.contains("No more tickets to work on.\n"), "{log}");
+    assert!(log.contains("a line on standard error\nok\n"), "{log}");
     assert!(!log.contains("modelUsage"), "{log}");
     assert!(!log.contains("\"type\":\"result\""), "{log}");
-    assert!(!log.contains("the runtime ran the model"), "{log}");
+    assert!(!log.contains(RAN_LINE), "{log}");
     assert!(!rig.state().join("runtime-output").exists());
-    // the asked model ran: no line. Another model than the asked one: one line
-    assert_eq!(wake(&rig, "claude", &bin, Some("claude-opus-4-6")), 0);
-    assert_eq!(
-        rig.state_text("model-ran").as_deref(),
-        Some(format!("{NOW} claude claude-opus-4-6 claude-opus-4-6\n").as_str())
-    );
-    assert!(!rig.log().contains("the runtime ran the model"));
+    // the asked model ran, by its name or by an alias: no line, and the record has both names
+    for asked in ["claude-haiku-4-5", "haiku"] {
+        assert_eq!(wake(&rig, "claude", &bin, Some(asked)), 0);
+        assert_eq!(
+            rig.state_text("model-ran").as_deref(),
+            Some(format!("{NOW} claude {asked} claude-haiku-4-5\n").as_str())
+        );
+        assert!(!rig.log().contains(RAN_LINE), "{asked}: {}", rig.log());
+    }
+    // another model than the asked one, also for an alias of another family: one line each
     assert_eq!(wake(&rig, "claude", &bin, Some("claude-sonnet-5-5")), 0);
-    assert_eq!(
-        rig.log()
-            .matches("the runtime ran the model claude-opus-4-6, not claude-sonnet-5-5 of --model")
-            .count(),
-        1,
-        "{}",
-        rig.log()
-    );
+    assert_eq!(wake(&rig, "claude", &bin, Some("sonnet")), 0);
+    let log = rig.log();
+    for asked in ["claude-sonnet-5-5", "sonnet"] {
+        let line = format!("{RAN_LINE} claude-haiku-4-5, not {asked} of --model");
+        assert_eq!(log.matches(&line).count(), 1, "{asked}: {log}");
+    }
 }
 
 #[test]
@@ -323,98 +321,185 @@ fn mr8_an_output_that_is_no_json_result_goes_to_the_log_as_it_is() {
 }
 
 #[test]
-fn mr9_codex_names_the_model_in_the_header_of_its_output() {
+fn mr9_codex_names_the_model_in_the_header_on_standard_error() {
     let rig = Rig::new();
-    std::fs::write(rig.p("codex.out"), CODEX).unwrap();
+    std::fs::write(rig.p("codex.err"), CODEX).unwrap();
+    // the recorded run: the header and the hook lines on standard error, the answer on
+    // standard output
     let bin = script(
         &rig,
         "fake-codex",
-        &format!("cat '{}' >&2\n", rig.p("codex.out").display()),
+        &format!("cat '{}' >&2\necho ok\n", rig.p("codex.err").display()),
     );
     assert_eq!(wake(&rig, "codex", &bin, Some("gpt-x")), 0);
     assert_eq!(
         rig.state_text("model-ran").as_deref(),
-        Some(format!("{NOW} codex gpt-x gpt-5.1-codex\n").as_str())
+        Some(format!("{NOW} codex gpt-x gpt-6.1-sol\n").as_str())
     );
     let log = rig.log();
     assert!(
-        log.contains("the runtime ran the model gpt-5.1-codex, not gpt-x of --model"),
+        log.contains("the runtime ran the model gpt-6.1-sol, not gpt-x of --model"),
         "{log}"
     );
+    // the log has the output as before
+    assert!(log.contains("Reading additional input from stdin...\nOpenAI Codex v0.172.0\n"));
     // a unit without --model: the default model of the runtime has a name now
     assert_eq!(wake(&rig, "codex", &bin, None), 0);
     assert_eq!(
         rig.state_text("model-ran").as_deref(),
-        Some(format!("{NOW} codex - gpt-5.1-codex\n").as_str())
+        Some(format!("{NOW} codex - gpt-6.1-sol\n").as_str())
     );
+}
+
+/// One wake command of a Copilot CLI unit with the runtime `bin`; its exit code.
+fn copilot_wake(rig: &Rig, bin: &str) -> u8 {
+    let wd = rig.p("wd");
+    std::fs::create_dir_all(&wd).unwrap();
+    let s = rig
+        .settings(
+            &[
+                "--runtime",
+                "copilot",
+                "--runtime-bin",
+                bin,
+                "--agent",
+                "dev@host-a",
+                "--initiative",
+                "demo",
+                "--work-dir",
+                wd.to_str().unwrap(),
+            ],
+            &[("PATH", "/usr/bin:/bin")],
+        )
+        .unwrap();
+    std::fs::create_dir_all(&s.paths.dir).unwrap();
+    let log = Log::with_err(s.paths.log.clone(), &rig.clock, Box::new(rig.err.clone()));
+    let mut st = Scripted::new(&[]);
+    let flow = Flow {
+        s: &s,
+        steps: &mut st,
+        clock: &rig.clock,
+        pids: &SystemProcs,
+        log: &log,
+        host: "testhost",
+        sig: Cell::new(None),
+        signals: &|| None,
+        heartbeat_steps: None,
+    };
+    let none = |_: &str| None;
+    match flow.run_wake_command_with("", Reason::Events, None, &none) {
+        crate::wake::runtime::Ended::Exit(c) => c,
+        _ => panic!("the wake command did not end by itself"),
+    }
+}
+
+/// A Copilot CLI that refuses each option that its help does not name, as the real one does.
+/// `usage` is the text of the help line of the usage file option, or empty for an old CLI.
+fn fake_copilot(rig: &Rig, name: &str, usage: &str) -> String {
+    script(
+        rig,
+        name,
+        &format!(
+            r#"known='{usage}'
+if [ "$1" = --help ]; then
+  printf '%s\n' 'Usage: copilot [OPTIONS]' '  -p, --prompt <text>' "$known"
+  exit 0
+fi
+printf '%s\n' "$@" > '{args}'
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --usage-output-file)
+      if [ -z "$known" ]; then echo "error: unknown option '$1'" >&2; exit 1; fi
+      cp '{file}' "$2"; shift ;;
+  esac
+  shift
+done
+echo Done.
+"#,
+            args = rig.p("args").display(),
+            file = rig.p("usage.json").display()
+        ),
+    )
 }
 
 #[test]
 fn mr10_copilot_names_the_model_in_its_usage_file() {
     let rig = Rig::new();
-    let wd = rig.p("wd");
-    std::fs::create_dir_all(&wd).unwrap();
     std::fs::write(rig.p("usage.json"), COPILOT_USAGE).unwrap();
-    // writes the usage file where `--usage-output-file` says, as the Copilot CLI does
-    let writes = script(
+    let bin = fake_copilot(
         &rig,
         "fake-copilot",
-        &format!(
-            "while [ $# -gt 1 ]; do\n  if [ \"$1\" = --usage-output-file ]; then cp '{}' \"$2\"; fi\n  shift\ndone\necho Done.\n",
-            rig.p("usage.json").display()
-        ),
+        "      --usage-output-file <file>  Write final usage statistics as JSON",
     );
-    let silent = script(&rig, "old-copilot", "echo Done.\n");
-    let usage = rig.state().join("runtime-usage.json");
-    let none = |_: &str| None;
-    let run = |bin: &str| {
-        let s = rig
-            .settings(
-                &[
-                    "--runtime",
-                    "copilot",
-                    "--runtime-bin",
-                    bin,
-                    "--agent",
-                    "dev@host-a",
-                    "--initiative",
-                    "demo",
-                    "--work-dir",
-                    wd.to_str().unwrap(),
-                ],
-                &[("PATH", "/usr/bin:/bin")],
-            )
-            .unwrap();
-        std::fs::create_dir_all(&s.paths.dir).unwrap();
-        let log = Log::with_err(s.paths.log.clone(), &rig.clock, Box::new(rig.err.clone()));
-        let mut st = Scripted::new(&[]);
-        let flow = Flow {
-            s: &s,
-            steps: &mut st,
-            clock: &rig.clock,
-            pids: &SystemProcs,
-            log: &log,
-            host: "testhost",
-            sig: Cell::new(None),
-            signals: &|| None,
-            heartbeat_steps: None,
-        };
-        let ended = flow.run_wake_command_with("", Reason::Events, None, &none);
-        assert!(matches!(ended, crate::wake::runtime::Ended::Exit(0)));
-    };
-    run(&writes);
+    assert_eq!(copilot_wake(&rig, &bin), 0);
     assert_eq!(
         rig.state_text("model-ran").as_deref(),
-        Some(format!("{NOW} copilot - claude-sonnet-4.5\n").as_str())
+        Some(format!("{NOW} copilot - mai-code-2-flash\n").as_str())
     );
     assert!(rig.log().contains("Done.\n"), "{}", rig.log());
-    assert!(!usage.exists(), "the usage file is read once");
-    // a run that writes no usage file: an old file is not the usage of this wake
-    std::fs::write(&usage, COPILOT_USAGE).unwrap();
-    run(&silent);
+    // the usage file is in a dir of this wake only: not in the state dir and not in the work
+    // dir, where the model of a wake can write; the wake removes the dir after the read
+    let args = std::fs::read_to_string(rig.p("args")).unwrap();
+    let mut words = args.lines();
+    assert_eq!(words.next(), Some("--usage-output-file"), "{args}");
+    let file = std::path::PathBuf::from(words.next().unwrap());
+    assert_eq!(file.file_name().unwrap(), "usage.json");
+    let dir = file.parent().unwrap();
+    assert!(!file.starts_with(rig.state()) && !file.starts_with(rig.p("wd")));
+    assert!(
+        dir.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("crewboard-usage-")
+    );
+    assert!(!dir.exists(), "the dir of the wake is removed");
+    // a file of that name in the state dir is not read
+    std::fs::write(rig.state().join("usage.json"), COPILOT_USAGE).unwrap();
+    std::fs::write(rig.p("usage.json"), "{}").unwrap();
+    assert_eq!(copilot_wake(&rig, &bin), 0);
     assert_eq!(
         rig.state_text("model-ran").as_deref(),
         Some(format!("{NOW} copilot - -\n").as_str())
     );
-    assert!(!usage.exists());
+}
+
+#[test]
+fn mr11_a_copilot_cli_that_does_not_know_the_usage_option_still_wakes() {
+    let rig = Rig::new();
+    std::fs::write(rig.p("usage.json"), COPILOT_USAGE).unwrap();
+    // an old CLI: its help does not name the option, and it refuses an unknown option
+    let old = fake_copilot(&rig, "old-copilot", "");
+    assert_eq!(copilot_wake(&rig, &old), 0, "{}", rig.log());
+    let args = std::fs::read_to_string(rig.p("args")).unwrap();
+    assert!(!args.contains("--usage-output-file"), "{args}");
+    assert!(args.ends_with("-p\n") || args.contains("\n-p\n"), "{args}");
+    let log = rig.log();
+    assert!(log.contains("Done.\n"), "{log}");
+    assert!(
+        log.contains("the help of the copilot CLI does not name --usage-output-file"),
+        "{log}"
+    );
+    assert_eq!(
+        rig.state_text("model-ran").as_deref(),
+        Some(format!("{NOW} copilot - -\n").as_str())
+    );
+    // a help that only has the option as a part of another word is no proof, and a CLI whose
+    // help fails is treated as an old one
+    let near = fake_copilot(&rig, "near-copilot", "  --usage-output-files <dir>");
+    assert_eq!(copilot_wake(&rig, &near), 0);
+    assert!(
+        !std::fs::read_to_string(rig.p("args"))
+            .unwrap()
+            .contains("--usage-output-file\n")
+    );
+    let broken = script(
+        &rig,
+        "broken-copilot",
+        "if [ \"$1\" = --help ]; then exit 2; fi\necho Done.\n",
+    );
+    assert_eq!(copilot_wake(&rig, &broken), 0);
+    assert_eq!(
+        rig.state_text("model-ran").as_deref(),
+        Some(format!("{NOW} copilot - -\n").as_str())
+    );
 }
