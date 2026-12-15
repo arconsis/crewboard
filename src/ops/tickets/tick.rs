@@ -53,8 +53,17 @@
 //! An open ticket whose board item is archived is not in the item listing, so none of the above
 //! sees it. The tick prints one line `archived item: <key>: ...` for it and tells the owner
 //! once (`archived_item_lines`). Read cost: one read by id (per 100) of the index tickets that
-//! the listing does not name and that are not noted as ended; zero when there is none. Only a
-//! ticket that the local index knows is found.
+//! the listing does not name and that are not noted as ended; zero when there is none, and zero
+//! for a tick that reads no listing. Only a ticket that the local index knows is found.
+//!
+//! What the tick reads of the board (spec/events#size-limits). A board whose item listing is
+//! one page (`WHOLE_READ_MAX_ITEMS`) is read whole at every tick: the item listing, then every
+//! listed item by id (`read_whole`). On a larger board only the first tick of a UTC day does
+//! that. Each other tick reads no listing (`read_open`): it finds new tickets by their issues,
+//! as `status` does, and reads by id only the items of the tickets that did not end. Its cost
+//! follows the number of open tickets, not the number of items that the board ever had. The state holds what the last
+//! whole read found (`note_read`): the items of the ended tickets, which are not read, and the
+//! items without a ticket, which are read by id.
 //!
 //! A lost event cannot hide a finished ticket from the tick. A second run changes nothing: a
 //! merged ticket is Done, a verified ticket is not verified again (`verify_result` for the
@@ -70,7 +79,9 @@ use crate::ops::{AgentCtx, World, load_world};
 use crate::rules::Role;
 use crate::rules::fields::Field;
 use crate::rules::status::Status;
-use crate::services::ticket_index::{discover_closed_tickets, discover_tickets};
+use crate::services::ticket_index::{
+    discover_closed_tickets, discover_new_tickets, discover_tickets,
+};
 use crate::services::ticket_loader::{Ticket, load_ticket};
 use crate::ticket::{latest_done, verify_result};
 use crate::unattended::Need;
@@ -298,6 +309,167 @@ fn discover_missing(
     Ok(scan_failed)
 }
 
+/// The board items of one tick.
+struct BoardRead {
+    /// The items that are not archived, as the item listing gives them.
+    items: Vec<crate::items::ItemSnapshot>,
+    /// The ids of the item listing, when this tick read it.
+    listed: Option<Vec<crate::base::ItemId>>,
+    /// Without a listing: the items of the read that are archived.
+    archived: Vec<crate::items::ItemSnapshot>,
+}
+
+/// A board with at most this number of listed items is read whole at every tick: its item
+/// listing is one page, so the whole read costs 2 requests, and the tick sees every change of
+/// the board at once.
+const WHOLE_READ_MAX_ITEMS: usize = 100;
+
+/// Does this tick read the whole item listing? Yes on a small board
+/// ([`WHOLE_READ_MAX_ITEMS`], counted at the last whole read). On a larger board, yes at the
+/// first tick of a UTC day, which is also the tick of the daily digest: the digest counts every
+/// item. A state without the day (a new config dir, a state of an older version, a lost state)
+/// reads the whole listing too.
+fn whole_read_due(tick: &crate::state::TickState, today: &str) -> bool {
+    tick.full_read_items <= WHOLE_READ_MAX_ITEMS
+        || tick.full_read_day.as_deref() != Some(today)
+        || crate::ops::digest::due(tick.digest_day.as_deref(), today)
+}
+
+/// The whole board: one item listing, then the items by id. A listing past its bound is an
+/// error (`list too long`), never a cut list.
+fn read_whole(ac: &AgentCtx) -> CbResult<BoardRead> {
+    let ids = ac.ctx.board.list_item_ids(ac.ctx.client())?;
+    let items = ac
+        .ctx
+        .board
+        .read_items(ac.ctx.client(), &ids)?
+        .into_iter()
+        .flatten()
+        .collect();
+    Ok(BoardRead {
+        items,
+        listed: Some(ids),
+        archived: Vec::new(),
+    })
+}
+
+/// The board without the item listing: the items of the tickets that did not end, by id.
+///
+/// - A ticket that this config dir never saw is found by its issue
+///   ([`discover_new_tickets`]): the list of the open `crew:work` issues, read whole, and the
+///   newest closed ones. Only an issue that the index does not know costs a read of its
+///   comments.
+/// - The ids are the tickets of the index without the ended ones (`ended_items`, and
+///   `archived_ended`), and the items without a ticket of the last whole read (`other_items`).
+///   One request per 100 ids. An id that GitHub cannot resolve is a deleted item: it is left
+///   out, as the listing leaves it out.
+/// - A ticket whose issue is open is always read: an ended item whose issue is open again
+///   leaves `ended_items` here.
+///
+/// Every read is whole or an error. What this read does not see until the next whole read: a
+/// change of the item of an ended ticket whose issue stays closed, and a board item without a
+/// ticket that got its Status after the last whole read.
+fn read_open(
+    ac: &AgentCtx,
+    world: &World,
+    cache: &mut crate::state::StateCache,
+) -> CbResult<BoardRead> {
+    let reader = ac.ctx.reader();
+    let open = discover_new_tickets(
+        &reader,
+        &world.trust,
+        &mut cache.index,
+        &mut cache.tick.closed_no_ticket,
+    )?;
+    for key in &open {
+        if let Some(id) = cache.index.tickets.get(key) {
+            cache.tick.ended_items.remove(id);
+        }
+    }
+    let tick = &cache.tick;
+    let ids: std::collections::BTreeSet<&str> = cache
+        .index
+        .tickets
+        .values()
+        .filter(|id| !tick.ended_items.contains(*id) && !tick.archived_ended.contains(*id))
+        .chain(&tick.other_items)
+        .map(String::as_str)
+        .collect();
+    let ids: Vec<crate::base::ItemId> = ids.into_iter().map(crate::base::ItemId::from).collect();
+    let (archived, items) = crate::services::ticket_index::read_items_tolerant(&reader, &ids)?
+        .into_iter()
+        .partition(|it| it.archived);
+    Ok(BoardRead {
+        items,
+        listed: None,
+        archived,
+    })
+}
+
+/// Has the ticket of `item` ended for the tick: Status Done or Dropped, and the issue closed?
+/// A Done ticket also needs the owner-route judgement of this change of its item
+/// ([`owner_net::is_judged`]), so a tick that does not read the item skips no judgement.
+fn has_ended(
+    item: &crate::items::ItemSnapshot,
+    key: &str,
+    cache: &crate::state::StateCache,
+) -> bool {
+    if !item.issue_closed() {
+        return false;
+    }
+    match item.get(Field::Status).and_then(Status::parse_board) {
+        Some(Status::Dropped) => true,
+        Some(Status::Done) => crate::ticket::TicketRow::from_item(item, key)
+            .is_none_or(|row| owner_net::is_judged(cache, &row)),
+        _ => false,
+    }
+}
+
+/// Note what this tick read, for the ticks that do not read the item listing ([`read_open`]).
+/// `whole`: the UTC day and the number of listed items, when this tick read the whole listing;
+/// it then writes the lists new. Else the tickets that ended since the last tick join the ended
+/// ones.
+fn note_read(s: &Scan<'_>, cache: &mut crate::state::StateCache, whole: Option<(&str, usize)>) {
+    let key_of: std::collections::BTreeMap<&str, &str> = cache
+        .index
+        .tickets
+        .iter()
+        .map(|(key, id)| (id.as_str(), key.as_str()))
+        .collect();
+    let mine = || {
+        s.items
+            .iter()
+            .filter(|it| it.project_number.is_none_or(|n| n == s.project))
+    };
+    let ended: Vec<String> = mine()
+        .filter(|it| {
+            key_of
+                .get(it.id.as_str())
+                .is_some_and(|key| has_ended(it, key, cache))
+        })
+        .map(|it| it.id.to_string())
+        .collect();
+    let Some((day, listed)) = whole else {
+        cache.tick.ended_items.extend(ended);
+        return;
+    };
+    // an item without a Status, or with an ended one, gives the tick nothing to do
+    let other = mine()
+        .filter(|it| {
+            !key_of.contains_key(it.id.as_str())
+                && it
+                    .get(Field::Status)
+                    .is_some_and(|st| !Status::parse_board(st).is_some_and(Status::ended))
+        })
+        .map(|it| it.id.to_string())
+        .collect();
+    cache.tick.ended_items = ended.into_iter().collect();
+    cache.tick.other_items = other;
+    cache.tick.closed_no_ticket.clear();
+    cache.tick.full_read_day = Some(day.to_string());
+    cache.tick.full_read_items = listed;
+}
+
 /// The start of the line for an open ticket whose board item is archived.
 const ARCHIVED: &str = "archived item";
 
@@ -326,38 +498,30 @@ fn archived_item_body(key: &str, item: &crate::base::ItemId, status: &str) -> St
 /// noted in the state and not read again, so a board with many archived ended tickets costs
 /// no read. The index knows the tickets that this config dir has seen: those of its scans of
 /// the open issues (the tick scans when a Review item is new to it) and those of its own
-/// commands. The tick makes no scan for this, so a ticket that the config dir never saw is
-/// not named here; `status --check` finds every one (`ticket-item-archived`).
+/// commands. A tick that reads the listing makes no scan for this, so a ticket that the config
+/// dir never saw is not named by it; `status --check` finds every one (`ticket-item-archived`).
+///
+/// A tick that reads no listing has read the items of these tickets by id already: `read` holds
+/// the archived ones, and nothing more is read. It found the tickets that the config dir never
+/// saw by their issues, so it names them too.
 fn archived_item_lines(
     ac: &AgentCtx,
     s: &Scan<'_>,
-    listed: &[crate::base::ItemId],
+    read: &BoardRead,
     cache: &mut crate::state::StateCache,
 ) -> CbResult<String> {
+    let found;
+    let archived: &[crate::items::ItemSnapshot] = match &read.listed {
+        Some(listed) => {
+            found = unlisted_archived(ac, listed, cache)?;
+            &found
+        }
+        None => &read.archived,
+    };
     let mut out = String::new();
-    let listed: std::collections::BTreeSet<&str> = listed.iter().map(|i| i.as_str()).collect();
-    let index = &cache.index.tickets;
-    // a restored item is listed again; an item that the index forgot is no ticket any more
-    cache
-        .tick
-        .archived_ended
-        .retain(|id| !listed.contains(id.as_str()) && index.values().any(|v| v == id));
-    let unlisted: Vec<(&String, crate::base::ItemId)> = index
-        .iter()
-        .filter(|(_, id)| {
-            !listed.contains(id.as_str()) && !cache.tick.archived_ended.contains(id.as_str())
-        })
-        .map(|(key, id)| (key, crate::base::ItemId::from(id.as_str())))
-        .collect();
-    if unlisted.is_empty() {
-        return Ok(out);
-    }
-    let ids: Vec<crate::base::ItemId> = unlisted.iter().map(|(_, id)| id.clone()).collect();
-    let items = crate::services::ticket_index::read_items_tolerant(&ac.ctx.reader(), &ids)?;
     let mut reported = None;
-    // an item that is not archived is only new: the listing lags
-    for it in items.iter().filter(|it| it.archived) {
-        let Some((key, _)) = unlisted.iter().find(|(_, id)| id == &it.id) else {
+    for it in archived {
+        let Some(key) = issue_of(cache, &it.id) else {
             continue;
         };
         let status = it.get(Field::Status);
@@ -389,7 +553,7 @@ fn archived_item_lines(
             crate::protocol::names::To::Owner,
             crate::protocol::names::Kind::Info,
             crate::protocol::names::Re::None,
-            &archived_item_body(key, &it.id, status),
+            &archived_item_body(&key, &it.id, status),
         ) {
             Ok(p) => out.push_str(&format!("told the owner: {}\n", p.url)),
             Err(e) => out.push_str(&format!(
@@ -401,6 +565,39 @@ fn archived_item_lines(
     Ok(out)
 }
 
+/// The archived items of the index tickets that the item listing `listed` does not name and
+/// that are not noted as ended: one read by id per 100 such tickets.
+fn unlisted_archived(
+    ac: &AgentCtx,
+    listed: &[crate::base::ItemId],
+    cache: &mut crate::state::StateCache,
+) -> CbResult<Vec<crate::items::ItemSnapshot>> {
+    let listed: std::collections::BTreeSet<&str> = listed.iter().map(|i| i.as_str()).collect();
+    let index = &cache.index.tickets;
+    // a restored item is listed again; an item that the index forgot is no ticket any more
+    cache
+        .tick
+        .archived_ended
+        .retain(|id| !listed.contains(id.as_str()) && index.values().any(|v| v == id));
+    let unlisted: Vec<crate::base::ItemId> = index
+        .values()
+        .filter(|id| {
+            !listed.contains(id.as_str()) && !cache.tick.archived_ended.contains(id.as_str())
+        })
+        .map(|id| crate::base::ItemId::from(id.as_str()))
+        .collect();
+    if unlisted.is_empty() {
+        return Ok(Vec::new());
+    }
+    // an item that is not archived is only new: the listing lags
+    Ok(
+        crate::services::ticket_index::read_items_tolerant(&ac.ctx.reader(), &unlisted)?
+            .into_iter()
+            .filter(|it| it.archived)
+            .collect(),
+    )
+}
+
 /// The closes and the notes of the tick that need no Review judgement: the tickets whose issue
 /// the owner closed, the Done tickets, the dev of a merged PR and the stale-work markers.
 /// Returns their lines.
@@ -409,6 +606,7 @@ fn closes_and_notes(
     s: &Scan<'_>,
     b: &Buckets,
     cache: &mut crate::state::StateCache,
+    whole: Option<(&str, usize)>,
 ) -> CbResult<String> {
     // The Done tickets that the cache knows. The tick writes nothing for them.
     let done_rows = rows_of(s.items, cache, s.project, Status::Done);
@@ -435,6 +633,8 @@ fn closes_and_notes(
         cache,
         s.now,
     ));
+    // after the owner-route check, which decides whether a Done ticket is read again
+    note_read(s, cache, whole);
     ac.save_cache_required(cache)?;
     let mut out = closed_out;
     out.push_str(&net);
@@ -739,22 +939,22 @@ pub fn tick(
             "tick is a coordinator action",
         ));
     }
-    // One item listing, then the items by id.
-    let ids = ac.ctx.board.list_item_ids(ac.ctx.client())?;
-    let items: Vec<_> = ac
-        .ctx
-        .board
-        .read_items(ac.ctx.client(), &ids)?
-        .into_iter()
-        .flatten()
-        .collect();
+    let now = crate::clock::now_epoch();
+    let today = crate::clock::format_ts(now);
+    let today = crate::ops::digest::day_of(&today);
+    let whole = whole_read_due(&cache.tick, today);
+    let read = if whole {
+        read_whole(ac)?
+    } else {
+        read_open(ac, &world, &mut cache)?
+    };
     let scan = Scan {
         world: &world,
         me: &me,
-        items: &items,
+        items: &read.items,
         project: ac.ctx.cfg.project_number,
         lim: crate::late::expect(&ac.ctx.cfg),
-        now: crate::clock::now_epoch(),
+        now,
         shown: std::cell::RefCell::default(),
         checks,
         coord: crate::ops::unattended::settings(ac),
@@ -765,8 +965,9 @@ pub fn tick(
     let judgment = !scan.coord.mode.is_off();
     let scan_failed = discover_missing(ac, &world, &mut cache, &buckets, judgment)?;
     // before the next call, which saves the cache
-    let archived = archived_item_lines(ac, &scan, &ids, &mut cache)?;
-    let mut out = closes_and_notes(ac, &scan, &buckets, &mut cache)?;
+    let archived = archived_item_lines(ac, &scan, &read, &mut cache)?;
+    let whole = read.listed.as_ref().map(|ids| (today, ids.len()));
+    let mut out = closes_and_notes(ac, &scan, &buckets, &mut cache, whole)?;
     let mut needs = Vec::new();
     if buckets.review.is_empty() {
         out = format!("tick: no ticket in Review\n{out}");

@@ -418,6 +418,10 @@ pub struct LateState {
     pub late_green: BTreeMap<String, i64>,
 }
 
+fn no_items(n: &usize) -> bool {
+    *n == 0
+}
+
 /// What the headless `tick` did already (spec/agents#headless-coordinator).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TickState {
@@ -469,6 +473,32 @@ pub struct TickState {
     /// archived item, and a restored item is in the listing again and leaves the list.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub archived_ended: std::collections::BTreeSet<String>,
+    /// The UTC day (`YYYY-MM-DD`) of the last tick that read the whole item listing of the
+    /// board (spec/events#size-limits). On a board with more than 100 listed items, the first
+    /// tick of a UTC day reads it; each other tick reads only the items of the tickets that
+    /// did not end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_read_day: Option<String>,
+    /// The number of items in that listing. A board of one listing page is read whole at
+    /// every tick.
+    #[serde(default, skip_serializing_if = "no_items")]
+    pub full_read_items: usize,
+    /// The board items of the tickets that ended (Status Done or Dropped, and the issue
+    /// closed), as a tick read them. A tick that does not read the whole listing does not read
+    /// them. The tick that reads the whole listing writes the list new. An item leaves the list
+    /// when its issue is open again.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub ended_items: std::collections::BTreeSet<String>,
+    /// The listed board items with a Status in use whose ticket the index does not know (an
+    /// item that a person put on the board), from the last read of the whole listing. The other
+    /// ticks read them by id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub other_items: std::collections::BTreeSet<String>,
+    /// `<repo>#<issue>` of the newest closed `crew:work` issues that have no signed info
+    /// comment with a board item. A closed issue gets no such comment, so the tick does not
+    /// read its comments again. The tick that reads the whole listing empties the list.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub closed_no_ticket: std::collections::BTreeSet<String>,
     /// Repo ([`crate::base::repo_key`]: lower case) -> what the tick last read from the comment
     /// feed of the UTC day for the verdict count. An unchanged feed then costs a conditional request, and a comment that is deleted
     /// or edited after a read does not lower the count of this host.

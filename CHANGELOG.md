@@ -4,6 +4,19 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- `tick` costs less on a board with a long life. Before, each tick read the whole item
+  listing of the board and then every item: 102 GraphQL requests for a board with 5000 ended
+  tickets. Now, on a board with more than 100 listed items, only the first tick of a UTC day
+  does that. Each other tick finds new tickets
+  by the open `crew:work` issues (and the 30 newest closed ones) and reads by id only the
+  items of the tickets that did not end: 1 GraphQL request and 2 REST requests for that
+  board with 10 open tickets and one repo. A ticket whose issue is open is read at every
+  tick. A board with at most 100 listed items is read as before. On a larger board two
+  changes now wait for the first tick of the next UTC day: a change of the item of
+  an ended ticket whose issue stays closed, and a new Status on a board item that has no
+  ticket. A tick without the listing also names an open ticket with an archived item that
+  its config dir never saw. The bound of 10000 items stays for the whole read
+  ([What `tick` reads of the board](docs/design/spec/events.md#what-tick-reads-of-the-board)).
 - Docs: the Codex CLI is now "partly tested" on macOS: one real `crewboard wake --runtime
   codex` ran on a trial board with 0.29.0 (`docs/guides/runtimes/codex.md` says what ran). The
   README names the bound of 10000 board items under "Limits".

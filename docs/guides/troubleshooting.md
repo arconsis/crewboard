@@ -99,7 +99,8 @@ occur in normal use.
 and this text.
 
 **Cause.** The board has more than 10000 items that are not archived. One item listing
-follows at most 100 pages of 100 items.
+follows at most 100 pages of 100 items. `tick` reads the listing at its first run of a UTC
+day. On such a board that run fails, and each later `tick` tries the whole read again.
 
 **What to do.** On the board, archive by hand the items of tickets that ended (Status Done
 or Dropped, or the issue closed). The listing leaves out archived items, and crewboard still
@@ -126,8 +127,9 @@ and the registry issue has a note to the owner with `event=archived-item:<id>`.
 
 **Cause.** Somebody archived the board item of an open ticket or of an agent. GitHub refuses
 every field write to an archived item, and the item listing leaves it out, so `tick` does not
-verify or merge such a ticket. `tick` names a ticket that its config dir has seen before;
-`status --check` finds every one.
+verify or merge such a ticket. `tick` names a ticket that its config dir has seen before.
+On a board with more than 100 listed items, each `tick` after the first one of a UTC day
+also finds the other tickets by their issues. `status --check` finds every one at any time.
 
 **What to do.** The owner opens the project, the menu, "Archived items", and restores the
 item. Then run the command again.

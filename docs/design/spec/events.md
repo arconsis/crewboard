@@ -139,9 +139,11 @@ and `list too long: ...`; it never works with a cut list. The bounds that a long
 can reach:
 
 - **Board items: 10000.** The item listing of the board follows at most 100 pages of 100
-  items. `status`, `tick`, `prune`, `approve` (only when the Agent field is full) and
-  `doctor --readiness` read it. Every ticket and every agent is one item, so the count grows
-  for the whole life of a board. GitHub itself allows 50000 items in one project, archived
+  items. `status`, `prune`, `approve` (only when the Agent field is full) and
+  `doctor --readiness` read it. `tick` reads it at every run on a board of at most 100
+  listed items, and one time in each UTC day on a larger board
+  ([What `tick` reads of the board](#what-tick-reads-of-the-board)). Every ticket and every
+  agent is one item, so the count grows for the whole life of a board. GitHub itself allows 50000 items in one project, archived
   ones included. Archived items do not count for the bound of crewboard. Seen on GitHub,
   2026-12:
   1. The item listing leaves out an archived item (`ProjectV2.items` returns only items
@@ -171,18 +173,22 @@ can reach:
     the old item, and that write fails. For an agent that did not leave, each
     heartbeat and each other write to its item fails. `status` marks such an agent below
     that line, and `status --check` counts it (`agent-item-archived`).
-  - **Do not archive the item of an open ticket.** `tick` takes the tickets from the
-    listing, so it does not see the ticket: it does not verify it or merge it. It names the
-    ticket instead. For each ticket of its local index that the listing leaves out, the tick
-    reads the item by id (one request per 100 such items). An archived item of an open
+  - **Do not archive the item of an open ticket.** `tick` does not handle a ticket whose
+    item is archived: it does not verify it or merge it. It names the ticket instead. A tick
+    that reads the listing reads by id the item of each ticket of its local index that the
+    listing leaves out (one request per 100 such items). A tick that reads no listing
+    ([What `tick` reads of the board](#what-tick-reads-of-the-board)) has read these items
+    by id already. An archived item of an open
     ticket gives one line at every tick, `archived item: <repo>#<n>: the board item <id> is
     archived (Status <status>), ...`, and one signed `info` to the owner in the registry
     issue (`event=archived-item:<item id>`, posted once for an item). An archived item of an
     ended ticket is noted in the state of the config dir and is not read again, so the
     archive of ended tickets costs one read once. The index holds the tickets that this
-    config dir has seen (its scans of the open issues, its own commands). The tick makes no
-    scan for this: a ticket that the config dir never saw gets no line, and `status --check`
-    is the complete check. Every write to the item fails. `status` still shows the
+    config dir has seen (its scans of the open issues, its own commands). A tick that
+    reads the listing makes no scan for this: a ticket that the config dir never saw gets no
+    line from it. A tick that reads no listing finds such a ticket by its issue and names
+    it. `status --check` is the complete check on every board. Every write to the item
+    fails. `status` still shows the
     ticket, with a mark below its line, and `status --check` counts it
     (`ticket-item-archived`). `doctor --readiness` does not count it.
   - A command that merges a pull request, closes an issue or posts a signed message before
@@ -212,6 +218,62 @@ can reach:
   ([Registry chain](board.md#registry-chain)).
 - **Comment feed of a repo:** read in windows, with the bounds in
   [Polling and rate limits](#polling-and-rate-limits).
+
+### What `tick` reads of the board
+
+On a board with more than 100 listed items, the cost of a tick follows the number of the
+tickets that did not end. It does not follow the number of items that the board ever had.
+
+- **A board with at most 100 listed items is read whole at every tick:** one item listing,
+  then each listed item by id. The listing is one page, so this costs 2 requests, and the
+  tick sees every change of the board at once. The count is the one of the last whole read.
+  Archived items do not count.
+- **On a larger board, only the first tick of a UTC day reads the whole board:** one item
+  listing, then each listed
+  item by id (one request per 100 items for each of the two). It is the tick of the daily
+  digest, which counts every item. A tick with a state that does not name the day of the
+  last whole read (a new config dir, a state of an older version, a lost state) reads the
+  whole board too. A listing past its bound stops this tick with `list too long`, as before.
+  The day is written only after a whole read, so each later tick reads the whole board
+  again until one read is complete.
+- **Each other tick on a larger board reads no item listing.** It reads these lists, each one whole or not at
+  all:
+  1. The open `crew:work` issues of each repo (one request per 100 issues), and the 30
+     newest closed ones (one request per repo). An issue that the local index does not know
+     costs one read of its comments, for the signed `info` message with the item id. So the
+     tick finds a ticket that its config dir never saw by the issue, as `status` does. A
+     closed issue without such a message is noted and not read again that day. An open issue
+     without such a message costs the read at every tick.
+  2. By id (one request per 100 ids): the items of the index tickets that did not end, and
+     the items without a ticket that the last whole read found with a Status that is not
+     Done or Dropped (an item that a person put on the board).
+- **An ended ticket** has the Status Done or Dropped and a closed issue. For a Done ticket
+  the owner-route check of that state of the item must also be complete
+  ([Workflow files: the owner route](tickets.md#workflow-files-the-owner-route)). The tick
+  notes the item of an ended ticket in the state of the config dir when it reads it, and a
+  tick without the listing does not read it again. The whole read of the next day writes
+  that list new.
+- **A ticket whose issue is open is read at every tick**, with any Status. So a Status that
+  a person writes by hand on an open ticket is seen at the next tick, and an ended ticket
+  whose issue is opened again is read again at the next tick.
+- **A failed read stops the tick** with exit 3, before it handles a ticket. The tick never
+  works with a part of a list.
+- **On a larger board, two changes wait for the next whole read** (at most one UTC day):
+  1. A change of the item of an ended ticket while its issue stays closed (for example a
+     person moves a Done ticket back to Review and does not open the issue).
+  2. A Status on a board item without a ticket that the last whole read did not find with
+     such a Status (a draft that a person adds and moves to Review). The tick only prints
+     one `left for the interactive coordinator` line for such an item.
+
+Requests for the board items and the search for new tickets, with one repo:
+
+| Board | Each tick up to 0.29.0 | First tick of a UTC day | Each other tick |
+|---|---|---|---|
+| 40 items, 10 open tickets | 2 GraphQL | 2 GraphQL | 2 GraphQL (the whole board) |
+| 300 items, 10 open tickets | 6 GraphQL | 6 GraphQL | 1 GraphQL + 2 REST |
+| 5010 items, 10 open tickets | 102 GraphQL | 102 GraphQL | 1 GraphQL + 2 REST |
+
+The other reads of a tick (the registry, the agents, each Review ticket) did not change.
 
 ## The local copy of the feed
 
