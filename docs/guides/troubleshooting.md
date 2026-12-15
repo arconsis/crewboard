@@ -100,7 +100,9 @@ and this text.
 
 **Cause.** The board has more than 10000 items that are not archived. One item listing
 follows at most 100 pages of 100 items. `tick` reads the listing at its first run of a UTC
-day. On such a board that run fails, and each later `tick` tries the whole read again.
+day. On such a board that run fails, and each later `tick` tries the whole read again. A
+`tick` that reads no listing ends with `list too long: issues of <repo> have more than 50
+pages` when one repo has more than 5000 open `crew:work` issues.
 
 **What to do.** On the board, archive by hand the items of tickets that ended (Status Done
 or Dropped, or the issue closed). The listing leaves out archived items, and crewboard still

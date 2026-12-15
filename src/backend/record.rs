@@ -28,6 +28,9 @@ pub struct IssueSummary {
     pub open: bool,
     /// The conversation is locked.
     pub locked: bool,
+    /// The time of the last change of the issue as the host gives it (`updated_at`): a new
+    /// comment changes it. `None` when the answer has none.
+    pub updated_at: Option<String>,
 }
 
 /// Which issues a whole list holds. The closed ones come as a sample ([`Record::newest_closed_issues`]).

@@ -7,15 +7,19 @@ This file lists the changes of crewboard, one section for each release.
 - `tick` costs less on a board with a long life. Before, each tick read the whole item
   listing of the board and then every item: 102 GraphQL requests for a board with 5000 ended
   tickets. Now, on a board with more than 100 listed items, only the first tick of a UTC day
-  does that. Each other tick finds new tickets
-  by the open `crew:work` issues (and the 30 newest closed ones) and reads by id only the
-  items of the tickets that did not end: 1 GraphQL request and 2 REST requests for that
-  board with 10 open tickets and one repo. A ticket whose issue is open is read at every
-  tick. A board with at most 100 listed items is read as before. On a larger board two
-  changes now wait for the first tick of the next UTC day: a change of the item of
-  an ended ticket whose issue stays closed, and a new Status on a board item that has no
-  ticket. A tick without the listing also names an open ticket with an archived item that
-  its config dir never saw. The bound of 10000 items stays for the whole read
+  does that. Each other tick lists the open `crew:work` issues and the 30 closed ones that
+  changed last, reads the comments of each issue that its index does not know (again only
+  when the issue changes), and reads by id only the items of the tickets that did not end.
+  For that board with 10 open tickets and one repo: 1 GraphQL request, 2 REST requests, and
+  one REST request for each unknown issue that is new or changed. A board with at most 100
+  listed items is read as before. A ticket with an open `crew:work` issue is read at every
+  tick. Some changes now wait for the first tick of the next UTC day on a larger board, for
+  example a Status that a person writes on an ended ticket whose issue stays closed, and a
+  new Status on a board item that has no ticket; the spec has the full list. Such a tick has
+  two new lines: the count of the open `crew:work` issues that are no tickets, and `the
+  board item <id> of the open ticket ... is not on the board` when it had to read the whole
+  listing. It also names an open ticket with an archived item that its config dir never
+  saw. The bound of 10000 items stays for the whole read
   ([What `tick` reads of the board](docs/design/spec/events.md#what-tick-reads-of-the-board)).
 - Docs: the Codex CLI is now "partly tested" on macOS: one real `crewboard wake --runtime
   codex` ran on a trial board with 0.29.0 (`docs/guides/runtimes/codex.md` says what ran). The

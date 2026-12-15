@@ -224,56 +224,95 @@ can reach:
 On a board with more than 100 listed items, the cost of a tick follows the number of the
 tickets that did not end. It does not follow the number of items that the board ever had.
 
-- **A board with at most 100 listed items is read whole at every tick:** one item listing,
-  then each listed item by id. The listing is one page, so this costs 2 requests, and the
-  tick sees every change of the board at once. The count is the one of the last whole read.
-  Archived items do not count.
-- **On a larger board, only the first tick of a UTC day reads the whole board:** one item
-  listing, then each listed
-  item by id (one request per 100 items for each of the two). It is the tick of the daily
-  digest, which counts every item. A tick with a state that does not name the day of the
-  last whole read (a new config dir, a state of an older version, a lost state) reads the
-  whole board too. A listing past its bound stops this tick with `list too long`, as before.
-  The day is written only after a whole read, so each later tick reads the whole board
-  again until one read is complete.
-- **Each other tick on a larger board reads no item listing.** It reads these lists, each one whole or not at
-  all:
-  1. The open `crew:work` issues of each repo (one request per 100 issues), and the 30
-     newest closed ones (one request per repo). An issue that the local index does not know
-     costs one read of its comments, for the signed `info` message with the item id. So the
-     tick finds a ticket that its config dir never saw by the issue, as `status` does. A
-     closed issue without such a message is noted and not read again that day. An open issue
-     without such a message costs the read at every tick.
-  2. By id (one request per 100 ids): the items of the index tickets that did not end, and
-     the items without a ticket that the last whole read found with a Status that is not
-     Done or Dropped (an item that a person put on the board).
-- **An ended ticket** has the Status Done or Dropped and a closed issue. For a Done ticket
-  the owner-route check of that state of the item must also be complete
-  ([Workflow files: the owner route](tickets.md#workflow-files-the-owner-route)). The tick
-  notes the item of an ended ticket in the state of the config dir when it reads it, and a
-  tick without the listing does not read it again. The whole read of the next day writes
-  that list new.
-- **A ticket whose issue is open is read at every tick**, with any Status. So a Status that
-  a person writes by hand on an open ticket is seen at the next tick, and an ended ticket
-  whose issue is opened again is read again at the next tick.
-- **A failed read stops the tick** with exit 3, before it handles a ticket. The tick never
-  works with a part of a list.
-- **On a larger board, two changes wait for the next whole read** (at most one UTC day):
-  1. A change of the item of an ended ticket while its issue stays closed (for example a
-     person moves a Done ticket back to Review and does not open the issue).
-  2. A Status on a board item without a ticket that the last whole read did not find with
-     such a Status (a draft that a person adds and moves to Review). The tick only prints
-     one `left for the interactive coordinator` line for such an item.
+**Small board.** A board with at most 100 listed items is read whole at every tick: one item
+listing, then each listed item by id. The listing is one page, so this costs 2 requests, and
+the tick sees every change of the board at once. The count is the one of the last whole
+read. Archived items do not count. The rest of this section is about larger boards.
 
-Requests for the board items and the search for new tickets, with one repo:
+**The whole read.** The first tick of a UTC day reads the whole board: one item listing,
+then each listed item by id (one request per 100 items for each of the two). It is the tick
+of the daily digest, which counts every item. A tick also reads the whole board when its
+state does not name the day of the last whole read (a new config dir, a state of an older
+version, a lost state), or when the state names another project (the node id of the project
+is stored with the day). A listing past its bound stops this tick with `list too long`, as
+before. The day is written only after a whole read, so each later tick reads the whole board
+again until one read is complete.
+
+**The read without the listing.** Each other tick reads these lists, each one whole or not
+at all:
+
+1. The open `crew:work` issues of each repo (one request per 100 issues), and the 30 closed
+   ones that changed last (one request per repo). More than 5000 open `crew:work` issues in
+   one repo stop the tick with `list too long` (exit 3).
+2. The comments of each issue of these lists that the local index does not know, for the
+   signed `info` message with the item id. So the tick finds a ticket that its config dir
+   never saw by the issue, as `status` does. An issue without such a message is no ticket.
+   The state notes it with its `updated_at`, and the tick reads its comments again only when
+   that value changes (a new comment changes it). The whole read of the next day empties
+   these notes. When the list has open issues without a ticket, the tick prints one line:
+   ``open `crew:work` issues without a signed info comment that names a board item: <n> (...)``.
+3. By id (one request per 100 ids): the items of the index tickets that did not end, and
+   the items without a ticket that the last whole read found with a Status that is not
+   Done or Dropped (an item that a person put on the board).
+
+**An ended ticket** has the Status Done or Dropped and a closed issue. For a Done ticket the
+owner-route check of that state of the item must also be complete
+([Workflow files: the owner route](tickets.md#workflow-files-the-owner-route)). The tick
+notes the item of an ended ticket in the state of the config dir when it reads it. A tick
+without the listing does not read a noted item, with two exceptions: the issue is in the
+list of the open `crew:work` issues, or it is one of the 30 closed ones that changed last.
+Such an item is read, and the tick notes it again when the ticket has still ended. The whole
+read of the next day writes the list new. The same rule holds for the archived item of an
+ended ticket.
+
+**What is read at every tick.** A ticket is read at every tick, with any Status, when its
+issue is open, has the label `crew:work` and has a signed `info` message that names the
+item. So a Status that a person writes by hand on such a ticket is seen at the next tick,
+and an ended ticket whose issue is opened again is read again at the next tick.
+
+**An item that is gone.** The item of each ticket with an open issue must be in the answer
+of the read by id. When it is not (somebody removed the item from the project, or removed it
+and added the issue again, which gives a new item id), the tick reads the whole board in the
+same run and prints `the board item <id> of the open ticket <repo>#<n> is not on the board:
+this tick read the whole item listing`. The index forgets that ticket, and the next tick
+reads its signed `info` message again. While that message names an item that is not on the
+board, each tick reads the whole board.
+
+**A failed read stops the tick** with exit 3, before it handles a ticket and before it
+writes its state. The tick never works with a part of a list. This holds also for the
+comments of one issue that the index does not know: while that read fails, each tick without
+the listing stops. The whole read does not need these comments.
+
+**What waits for the next whole read** (at most one UTC day):
+
+1. A change of the item of an ended ticket while its issue stays closed and is not one of
+   the 30 closed issues that changed last. Example: a person moves a Done ticket back to
+   Review by hand and does not open the issue. An account that can write the board and the
+   issues can do this on purpose. The effect is that the tick does not handle that ticket
+   until the next whole read; it gives the account no merge and no verify.
+2. An ended ticket whose issue is opened again without the label `crew:work`. The list of
+   the open issues does not name it.
+3. An issue whose signed `info` message did not verify at the first read (for example its
+   sender was approved later) and that did not change since. It is noted as "no ticket".
+4. A ticket whose issue was closed before this config dir saw it, when the issue is not one
+   of the 30 closed ones that changed last.
+5. A Status on a board item without a ticket that the last whole read did not find with
+   such a Status (a draft that a person adds and moves to Review). The tick only prints
+   one `left for the interactive coordinator` line for such an item.
+
+**Cost.** Requests for the board items and the search for new tickets, with one repo and
+fewer than 100 open `crew:work` issues:
 
 | Board | Each tick up to 0.29.0 | First tick of a UTC day | Each other tick |
 |---|---|---|---|
 | 40 items, 10 open tickets | 2 GraphQL | 2 GraphQL | 2 GraphQL (the whole board) |
-| 300 items, 10 open tickets | 6 GraphQL | 6 GraphQL | 1 GraphQL + 2 REST |
-| 5010 items, 10 open tickets | 102 GraphQL | 102 GraphQL | 1 GraphQL + 2 REST |
+| 300 items, 10 open tickets | 6 GraphQL | 6 GraphQL | 1 GraphQL + 2 REST + U REST |
+| 5010 items, 10 open tickets | 102 GraphQL | 102 GraphQL | 1 GraphQL + 2 REST + U REST |
 
-The other reads of a tick (the registry, the agents, each Review ticket) did not change.
+U is the number of issues in the two issue lists that the index does not know and that are
+new or changed since the last tick: one read of the comments for each. A known ticket and an
+unchanged issue without a ticket cost nothing. The other reads of a tick (the registry, the
+agents, each Review ticket) did not change.
 
 ## The local copy of the feed
 

@@ -2129,12 +2129,22 @@ fn get_issue_list(st: &State, repo: &str, query: &str) -> Resp {
             _ => true,
         })
         .map(|i| {
+            // As on GitHub, a new comment and a change of the state change `updated_at`. The
+            // fake has no clock for an issue: the value is a time made from the comments of
+            // the issue and its state.
+            let comments = st
+                .comments
+                .iter()
+                .filter(|c| c.repo == i.repo && c.issue == i.number);
+            let changes = comments.clone().count() as i64 * 2 + i64::from(i.state == "closed");
+            let last = comments.map(|c| c.updated).max().unwrap_or(0);
             json!({
                 "number": i.number,
                 "node_id": tickets::issue_node(&i.repo, i.number),
                 "title": i.title,
                 "body": i.body,
                 "state": i.state,
+                "updated_at": format_ts(last.max(1_700_000_000) + changes),
                 "html_url": format!("{}/{}/issues/{}", st.base, i.repo, i.number),
                 "labels": i.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>(),
             })
