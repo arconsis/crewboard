@@ -7,7 +7,7 @@
 //! tickets: that listing lags by minutes.
 
 use super::Reader;
-use crate::backend::record::{IssueState, Record};
+use crate::backend::record::{IssueState, IssueSummary, Record};
 use crate::base::BackendError;
 use crate::base::ItemId;
 use crate::config::BoardConfig;
@@ -46,13 +46,13 @@ enum Listing {
 const CLOSED_SAMPLE: usize = 30;
 
 /// Call `f` for every issue of the listing, in every repo of the initiative, that is not a pull
-/// request, is not skipped by `skip(key)` (decided before any comment is read) and has a signed
-/// info comment that names its board item. An issue without one is left out.
+/// request, is not skipped by `skip(key, issue)` (decided before any comment is read) and has a
+/// signed info comment that names its board item. An issue without one is left out.
 fn each_ticket_issue(
     r: &Reader,
     trust: &Trust,
     listing: Listing,
-    skip: impl Fn(&str) -> bool,
+    skip: impl Fn(&str, &IssueSummary) -> bool,
     mut f: impl FnMut(TicketLog),
 ) -> CbResult<()> {
     for repo in &r.cfg.repos {
@@ -68,9 +68,10 @@ fn each_ticket_issue(
                 .client
                 .newest_closed_issues(repo, WORK_LABEL, CLOSED_SAMPLE)?,
         };
-        for n in list.into_iter().map(|i| i.number) {
+        for issue in list {
+            let n = issue.number;
             let key = format!("{repo}#{n}");
-            if skip(&key) {
+            if skip(&key, &issue) {
                 continue;
             }
             let (comments, _) =
@@ -92,7 +93,7 @@ pub(crate) fn discover_tickets(r: &Reader, trust: &Trust, index: &mut TicketInde
         r,
         trust,
         Listing::Open,
-        |_| false,
+        |_, _| false,
         |t| {
             index.tickets.insert(t.key, t.item_id.to_string());
         },
@@ -115,18 +116,72 @@ pub(crate) fn discover_closed_tickets(
         r,
         trust,
         Listing::Closed,
-        |key| known.contains(key),
+        |key, _| known.contains(key),
         |t| {
             index.tickets.insert(t.key, t.item_id.to_string());
         },
     )
 }
 
+/// What [`discover_new_tickets`] saw in the issue lists.
+pub(crate) struct IssueScan {
+    /// The keys of the open `crew:work` issues (the whole list).
+    pub(crate) open: BTreeSet<String>,
+    /// The keys of the newest closed ones (the sample).
+    pub(crate) closed: BTreeSet<String>,
+    /// How many open issues have no signed info comment with a board item.
+    pub(crate) open_no_ticket: usize,
+}
+
+/// One listing of [`discover_new_tickets`]: the keys of its issues, and how many of them have
+/// no ticket. The tickets that the index does not know go to `found`. `memo` holds the
+/// issues without a signed info comment with their `updated_at`: the comments of such an issue
+/// are read again only when its `updated_at` differs (or when the list gave none). It is
+/// written new from this listing.
+fn scan_unknown(
+    r: &Reader,
+    trust: &Trust,
+    listing: Listing,
+    known: &BTreeSet<String>,
+    memo: &mut BTreeMap<String, String>,
+    found: &mut Vec<TicketLog>,
+) -> CbResult<(BTreeSet<String>, usize)> {
+    let seen = std::cell::RefCell::new(BTreeMap::new());
+    let from = found.len();
+    each_ticket_issue(
+        r,
+        trust,
+        listing,
+        |key, issue| {
+            seen.borrow_mut()
+                .insert(key.to_string(), issue.updated_at.clone());
+            known.contains(key)
+                || issue
+                    .updated_at
+                    .as_ref()
+                    .is_some_and(|at| memo.get(key) == Some(at))
+        },
+        |t| found.push(t),
+    )?;
+    let seen = seen.into_inner();
+    let no_ticket: Vec<(&String, &Option<String>)> = seen
+        .iter()
+        .filter(|(key, _)| !known.contains(*key) && !found[from..].iter().any(|t| &t.key == *key))
+        .collect();
+    let count = no_ticket.len();
+    *memo = no_ticket
+        .into_iter()
+        .filter_map(|(key, at)| Some((key.clone(), at.clone()?)))
+        .collect();
+    Ok((seen.into_keys().collect(), count))
+}
+
 /// The tickets that the index does not know: the open `crew:work` issues of every repo (the
 /// whole list) and the newest closed ones (the sample of [`discover_closed_tickets`]). Only an
 /// issue that the index does not know costs a read of its comments; a known ticket costs none.
-/// `closed_no_ticket` holds the closed issues of the sample that have no signed info comment:
-/// they are not read again. Returns the keys of the open issues.
+/// `open_no_ticket` and `closed_no_ticket` hold the issues that have no signed info comment,
+/// with their `updated_at`: such an issue is read again only after a change. A read that fails
+/// is the error of the call: nothing of a part of a list is used.
 ///
 /// This is how a tick that does not read the item listing finds a ticket that this config dir
 /// never saw: by its issue, as `status` does.
@@ -134,48 +189,35 @@ pub(crate) fn discover_new_tickets(
     r: &Reader,
     trust: &Trust,
     index: &mut TicketIndex,
-    closed_no_ticket: &mut BTreeSet<String>,
-) -> CbResult<BTreeSet<String>> {
+    open_no_ticket: &mut BTreeMap<String, String>,
+    closed_no_ticket: &mut BTreeMap<String, String>,
+) -> CbResult<IssueScan> {
     let known: BTreeSet<String> = index.tickets.keys().cloned().collect();
     let mut found = Vec::new();
-    let open = std::cell::RefCell::new(BTreeSet::new());
-    each_ticket_issue(
-        r,
-        trust,
-        Listing::Open,
-        |key| {
-            open.borrow_mut().insert(key.to_string());
-            known.contains(key)
-        },
-        |t| found.push(t),
-    )?;
-    let sample = std::cell::RefCell::new(BTreeSet::new());
-    each_ticket_issue(
+    let (open, count) = scan_unknown(r, trust, Listing::Open, &known, open_no_ticket, &mut found)?;
+    let (closed, _) = scan_unknown(
         r,
         trust,
         Listing::Closed,
-        |key| {
-            sample.borrow_mut().insert(key.to_string());
-            known.contains(key) || closed_no_ticket.contains(key)
-        },
-        |t| found.push(t),
+        &known,
+        closed_no_ticket,
+        &mut found,
     )?;
-    *closed_no_ticket = sample
-        .into_inner()
-        .into_iter()
-        .filter(|key| !known.contains(key) && !found.iter().any(|t| &t.key == key))
-        .collect();
     for t in found {
         index.tickets.insert(t.key, t.item_id.to_string());
     }
-    Ok(open.into_inner())
+    Ok(IssueScan {
+        open,
+        closed,
+        open_no_ticket: count,
+    })
 }
 
 /// Every issue with the `crew:work` label in every repo, closed ones too, with its signed info
 /// comment. An issue without an info comment is left out.
 pub(crate) fn all_ticket_logs(r: &Reader, trust: &Trust) -> CbResult<Vec<TicketLog>> {
     let mut logs = Vec::new();
-    each_ticket_issue(r, trust, Listing::All, |_| false, |t| logs.push(t))?;
+    each_ticket_issue(r, trust, Listing::All, |_, _| false, |t| logs.push(t))?;
     Ok(logs)
 }
 

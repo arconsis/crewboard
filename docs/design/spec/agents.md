@@ -584,12 +584,18 @@ the tickets that need a judgment, when `AUTHORITY.md` allows it
    by Status Review. It also looks at the tickets in Review, In Progress, Blocked and Ready whose issue is closed (the issue state comes with the items, no extra read):
    when the owner merged the PR by hand, it closes the ticket with the same checks as
    `close` ([Close after an owner merge](tickets.md#close-after-an-owner-merge)).
-   That close is a fact, not a judgment, so it needs no Gate rule. The ticket index of the state cache never decides which open tickets exist: the item
-   listing or the list of the open issues does. The index
+   That close is a fact, not a judgment, so it needs no Gate rule. In a tick that reads the item listing, the ticket index of the state cache never decides
+   which tickets exist; it
    only maps an item to its issue, and an item it does not know is resolved by a scan
-   (the signed info comments). The state decides one thing: a tick without the listing does
-   not read the item of a ticket that it noted as ended, while the issue of that ticket
-   stays closed. It needs the coordinator role. The tick also reads the Done
+   (the signed info comments). In a tick without the listing, the list of the open
+   `crew:work` issues decides which open tickets exist, and the index gives the item of each
+   one; an item that the read by id does not return makes the tick read the whole listing.
+   The state decides which closed tickets such a tick reads: it does not read the item of a
+   ticket that it noted as ended, unless the issue is open again with the label or is one of
+   the 30 closed issues that changed last. It also does not read the comments of an issue
+   that it noted as "no ticket" while that issue does not change. The exact list of what
+   waits for the next whole read is in
+   [What `tick` reads of the board](events.md#what-tick-reads-of-the-board). It needs the coordinator role. The tick also reads the Done
    tickets that its cache knows, for the owner-route safety net
    ([Workflow files: the owner route](tickets.md#workflow-files-the-owner-route), item 8). A
    finding gets one line, `left for the interactive coordinator: <repo>#<n>, ...`; the tick

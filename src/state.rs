@@ -483,6 +483,10 @@ pub struct TickState {
     /// every tick.
     #[serde(default, skip_serializing_if = "no_items")]
     pub full_read_items: usize,
+    /// The node id of the project of that listing. The lists below belong to this board: a
+    /// tick for another board reads the whole listing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_read_board: Option<String>,
     /// The board items of the tickets that ended (Status Done or Dropped, and the issue
     /// closed), as a tick read them. A tick that does not read the whole listing does not read
     /// them. The tick that reads the whole listing writes the list new. An item leaves the list
@@ -494,11 +498,15 @@ pub struct TickState {
     /// ticks read them by id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub other_items: std::collections::BTreeSet<String>,
-    /// `<repo>#<issue>` of the newest closed `crew:work` issues that have no signed info
-    /// comment with a board item. A closed issue gets no such comment, so the tick does not
-    /// read its comments again. The tick that reads the whole listing empties the list.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
-    pub closed_no_ticket: std::collections::BTreeSet<String>,
+    /// `<repo>#<issue>` -> `updated_at` of the newest closed `crew:work` issues that have no
+    /// signed info comment with a board item. The tick reads the comments of such an issue
+    /// again only when its `updated_at` changes (a new comment changes it). The tick that
+    /// reads the whole listing empties the list.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub closed_no_ticket: BTreeMap<String, String>,
+    /// The same for the open `crew:work` issues without such a comment.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub open_no_ticket: BTreeMap<String, String>,
     /// Repo ([`crate::base::repo_key`]: lower case) -> what the tick last read from the comment
     /// feed of the UTC day for the verdict count. An unchanged feed then costs a conditional request, and a comment that is deleted
     /// or edited after a read does not lower the count of this host.

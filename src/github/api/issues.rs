@@ -18,6 +18,10 @@ fn summary_of(i: &Value) -> Option<IssueSummary> {
         body: s("body"),
         open: s("state") != "closed",
         locked: i.get("locked").and_then(Value::as_bool).unwrap_or(false),
+        updated_at: i
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     })
 }
 
@@ -128,7 +132,7 @@ mod tests {
     fn an_issue_list_leaves_out_pull_requests_and_reads_the_state() {
         let p = one(json!([
             {"number": 1, "node_id": "I_1", "title": "a", "body": "x", "state": "open",
-             "locked": true},
+             "locked": true, "updated_at": "2026-12-01T10:00:00Z"},
             {"number": 2, "title": "pr", "state": "open", "pull_request": {}},
             {"number": 3, "title": "c", "body": null, "state": "closed"},
             {"title": "no number"},
@@ -144,6 +148,7 @@ mod tests {
                     body: "x".into(),
                     open: true,
                     locked: true,
+                    updated_at: Some("2026-12-01T10:00:00Z".into()),
                 },
                 IssueSummary {
                     number: 3,
@@ -152,6 +157,7 @@ mod tests {
                     body: String::new(),
                     open: false,
                     locked: false,
+                    updated_at: None,
                 },
             ]
         );

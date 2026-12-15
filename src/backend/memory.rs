@@ -528,6 +528,7 @@ impl MemoryBackend {
             body: i.body.clone(),
             open: i.open,
             locked: false,
+            updated_at: None,
         }
     }
 
