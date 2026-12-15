@@ -4,6 +4,8 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.30.1 (2026-12-15)
+
 - The signature library `ssh-key` is at 0.7.0. The format of keys and signatures did not
   change. A new test verifies a signature that OpenSSH made.
 
