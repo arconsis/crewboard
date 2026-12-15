@@ -4,6 +4,8 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.30.0 (2026-12-15)
+
 - `tick` costs less on a board with a long life. Before, each tick read the whole item
   listing of the board and then every item: 102 GraphQL requests for a board with 5000 ended
   tickets. Now, on a board with more than 100 listed items, only the first tick of a UTC day
