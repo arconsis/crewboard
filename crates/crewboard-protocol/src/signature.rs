@@ -9,7 +9,10 @@ use super::canonical::{IssueRef, canonical};
 use super::header::{Header, Message};
 use super::names::{AgentName, Kind, Re, Timestamp, To};
 use super::{ProtocolError, SIG_NAMESPACE};
-use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey, PublicKey, SshSig, rand_core::OsRng};
+use ssh_key::{
+    Algorithm, HashAlg, LineEnding, PrivateKey, PublicKey, SshSig, getrandom::SysRng,
+    rand_core::UnwrapErr,
+};
 
 const ARMOR_BEGIN: &str = "-----BEGIN SSH SIGNATURE-----";
 const ARMOR_END: &str = "-----END SSH SIGNATURE-----";
@@ -20,7 +23,7 @@ fn bad_sig(m: impl Into<String>) -> ProtocolError {
 
 /// Create a new Ed25519 key.
 pub fn generate_key() -> Result<PrivateKey, ProtocolError> {
-    PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+    PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
         .map_err(|e| ProtocolError::BadKey(e.to_string()))
 }
 
@@ -328,6 +331,24 @@ pub(super) mod tests {
         assert!(verify(key.public_key(), b"data", &ok).is_ok());
     }
 
+    /// A signature that OpenSSH made (`ssh-keygen -Y sign -n crewboard`) with a throwaway
+    /// key. It guards the wire format against a change of the signature library.
+    #[test]
+    fn a_signature_made_by_openssh_verifies() {
+        let public = PublicKey::from_openssh(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIANbQIChuE9aoZBHBr7+lMDdVNxd/AyOh4EobWC4r6lL fixture",
+        )
+        .unwrap();
+        let sig = concat!(
+            "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgA1tAgKG4T1qhkEcGvv6UwN1U3F",
+            "38DI6HgShtYLivqUsAAAAJY3Jld2JvYXJkAAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1l",
+            "ZDI1NTE5AAAAQN6hZ33eL1aSmbLEbX6yNNeXLh2b7IN6l1lrSma+KrqoYo7WfPIliFFoMm",
+            "wLQ/HmuxQOJT+pvSBX7V1KCSPh0Ag="
+        );
+        assert!(verify(&public, b"crewboard fixture data", sig).is_ok());
+        assert!(verify(&public, b"crewboard fixture datA", sig).is_err());
+    }
+
     #[test]
     fn garbage_signature_fails() {
         let key = generate_key().unwrap();
@@ -337,7 +358,7 @@ pub(super) mod tests {
 
     #[test]
     fn non_ed25519_key_is_refused() {
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         let sig = sign(&key, b"x").unwrap();
         // An RSA public key line cannot be used. Parse a known ecdsa key instead of generating one.
         let ecdsa = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg= test";
