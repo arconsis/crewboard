@@ -298,7 +298,8 @@ shows more, and exits 2. Without a problem it prints one `ok` line and exits 0.
 A problem is: an agent that is late or dead, an agent that is approved but UNTRUSTED, an agent
 whose crewboard is below `min_version` or whose toolchain is unreachable, a trust problem, an
 `Agent` field near the option limit, a foreign comment in the registry, an owner answer that
-is overdue (`owner_wait_days`), a registry near the comment limit, and this binary below
+is overdue (`owner_wait_days`), a registry near the comment limit, an open ticket or an
+agent whose board item is archived, and this binary below
 `min_version` ([Set a minimum version](upgrade.md#set-a-minimum-version)). An agent that left
 with `crewboard stop` is no problem. The full list:
 [`status --check`](../design/spec/cli.md#status---check). `status --json` has the same list

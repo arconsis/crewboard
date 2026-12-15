@@ -4,6 +4,9 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Docs: the Codex CLI is now "partly tested" on macOS: one real `crewboard wake --runtime
+  codex` ran on a trial board with 0.29.0 (`docs/guides/runtimes/codex.md` says what ran). The
+  README names the bound of 10000 board items under "Limits".
 - A ticket command on an open ticket whose board item is archived is refused before it acts,
   with the new rule `item-archived` (exit 2): `merge`, `take`, `block`, `ask`, `done`, `close`,
   `reassign`, `assign` and `verify --fail`. Before, `merge` merged the pull request and then

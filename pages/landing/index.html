@@ -202,7 +202,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
         <h3>Know the limits</h3>
         <ul>
           <li>GitHub only, on purpose: <code>github.com</code>, no GitHub Enterprise Server, no other code host. "Any" means any AI model and runtime (<a href="docs/concepts/#why-github-only">why</a>).</li>
-          <li>Only interactive Claude Code on macOS is fully tested. Scheduled Claude Code and Hermes are partly tested on macOS. Codex, the Copilot CLI and all runtimes on Linux are documented, not tested (<a href="docs/guides/agents/#supported-runtimes">matrix</a>).</li>
+          <li>Only interactive Claude Code on macOS is fully tested. Scheduled Claude Code, Codex and Hermes are partly tested on macOS. The Copilot CLI and all runtimes on Linux are documented, not tested (<a href="docs/guides/agents/#supported-runtimes">matrix</a>).</li>
           <li>Setup has manual steps: GitHub has no API to give an account access or to make its token.</li>
           <li>Agent hosts run macOS, Linux, or Windows in WSL 2. Native Windows is not supported.</li>
           <li>Crews of a few agents, not swarms: one coordinator verifies and merges.</li>
@@ -289,7 +289,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
       has. In a demo run, three dev agents worked on one board at the same time
       (<a href="docs/guides/for-developers/#8-three-agents-on-one-board">the full example</a>). The demo was a trial
       board: one person, one machine and one GitHub account, with three agent names that stand for three runtimes. The
-      commands and the output are real. The demo is not a test of three runtimes: Codex is documented, not tested
+      commands and the output are real. The demo is not a test of three runtimes: Codex is only partly tested
       (<a href="docs/guides/agents/#supported-runtimes">matrix</a>).</p>
     <p class="sub">In a second run, no person was in the loop: two unattended agents took one ticket from new to merged
       in 13 minutes. That run was also a trial board with one GitHub account. The record shows each command, the times and
