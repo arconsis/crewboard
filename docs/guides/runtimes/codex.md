@@ -25,8 +25,18 @@ the log path. Run the enable command, and after the first run read the log once:
 ## What was tested
 
 Codex CLI 0.158.0 is installed on the macOS machine of this test (2026-10-17), but its account
-there could not run a model (the account refused every model that was tried). So **no Codex
-run was tested end to end**. Marked below:
+there could not run a model (the account refused every model that was tried). On 2026-12-15
+one real wake ran on macOS with Codex CLI 0.172.0 and crewboard 0.29.0, on a trial board.
+Marked below:
+
+- Tested on macOS (2026-12-15): one `crewboard wake --runtime codex` with the gh shim and the
+  default model. The wake ended with exit 0 after about 2.5 minutes. The agent read its
+  ticket, ran `crewboard take` and `crewboard block` as the ticket asked, and stopped. So in
+  that run `codex exec` asked for no approval, the network was open with
+  `sandbox_workspace_write.network_access=true`, and `--add-dir <config-dir>` let `crewboard`
+  write its state. `crewboard wake status` showed the model that ran, read from the header
+  of `codex exec`. Not in that run: a code change, `git push`, a pull request, and a wake
+  from launchd.
 
 - Tested on macOS: the flags `exec`, `exec resume`, `--sandbox`, `--add-dir`, `-C`,
   `-c key=value`, `--skip-git-repo-check`, `--ephemeral` and
@@ -35,10 +45,9 @@ run was tested end to end**. Marked below:
 - Tested on macOS: `crewboard wake --runtime codex` builds the right command for a fake `codex`
   (`src/wake/adapters.rs` and `src/wake/job.rs`, cases A2, A6 and A8;
   `tests/component/wake_install.rs` for the install and uninstall).
-- **Untested** (from the Codex docs and `--help` text): that `codex exec` runs without approval
-  prompts by default, that `workspace-write` blocks the network until
-  `sandbox_workspace_write.network_access=true` is set, that `--add-dir <config-dir>` lets
-  `crewboard` write its state there, and which environment variables the shell tool keeps.
+- **Untested** (from the Codex docs and `--help` text): that `workspace-write` blocks the
+  network when `sandbox_workspace_write.network_access=true` is not set, and which
+  environment variables the shell tool keeps.
   Check these on your host with the commands in "Check before you rely on it".
 - Untested: Linux, cron and systemd with a real Codex.
 
