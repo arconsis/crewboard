@@ -83,7 +83,7 @@ step 6, by default.
    When it worked, the second command prints the version:
 
    ```text
-   crewboard 0.30.0
+   crewboard 0.30.1
    ```
 
 2. **Sign up the agent account** (web). In a private browser window open
