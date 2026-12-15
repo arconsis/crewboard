@@ -11,8 +11,8 @@ end lists the other crates of `Cargo.lock`.
 
 ## Licenses in use
 
-- Apache License 2.0: 123 crates
-- MIT License: 28 crates
+- Apache License 2.0: 115 crates
+- MIT License: 27 crates
 - Unicode License v3: 19 crates
 - BSD 3-Clause "New" or "Revised" License: 4 crates
 - ISC License: 4 crates
@@ -46,6 +46,8 @@ OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 Used by:
 
+- cmov 0.5.4 (https://github.com/RustCrypto/utils)
+- ctutils 0.4.9 (https://github.com/RustCrypto/utils)
 - utf8_iter 1.0.4 (https://github.com/hsivonen/utf8_iter)
 - zeroize 1.9.1 (https://github.com/RustCrypto/utils)
 
@@ -260,11 +262,7 @@ Used by:
 Used by:
 
 - windows-link 0.2.1 (https://github.com/microsoft/windows-rs)
-- windows-sys 0.52.0 (https://github.com/microsoft/windows-rs)
 - windows-sys 0.61.2 (https://github.com/microsoft/windows-rs)
-- windows-targets 0.52.6 (https://github.com/microsoft/windows-rs)
-- windows_x86_64_gnu 0.52.6 (https://github.com/microsoft/windows-rs)
-- windows_x86_64_msvc 0.52.6 (https://github.com/microsoft/windows-rs)
 
 ```text
                                  Apache License
@@ -2397,7 +2395,7 @@ limitations under the License.
 
 Used by:
 
-- ed25519 2.2.3 (https://github.com/RustCrypto/signatures/tree/master/ed25519)
+- ed25519 3.0.0 (https://github.com/RustCrypto/signatures)
 
 ```text
                               Apache License
@@ -2857,7 +2855,6 @@ Used by:
 - stable_deref_trait 1.2.1 (https://github.com/storyyeller/stable_deref_trait)
 - tar 0.4.46 (https://github.com/composefs/tar-rs)
 - url 2.5.9 (https://github.com/servo/rust-url)
-- version_check 0.9.5 (https://github.com/SergioBenitez/version_check)
 
 ```text
                               Apache License
@@ -3068,28 +3065,24 @@ limitations under the License.
 
 Used by:
 
-- base16ct 0.2.0 (https://github.com/RustCrypto/formats/tree/master/base16ct)
+- base16ct 1.0.0 (https://github.com/RustCrypto/formats)
 - base64ct 1.8.3 (https://github.com/RustCrypto/formats)
-- block-buffer 0.10.4 (https://github.com/RustCrypto/utils)
 - block-buffer 0.12.1 (https://github.com/RustCrypto/utils)
-- cipher 0.4.4 (https://github.com/RustCrypto/traits)
+- cipher 0.5.2 (https://github.com/RustCrypto/traits)
 - const-oid 0.10.2 (https://github.com/RustCrypto/formats)
-- cpufeatures 0.2.17 (https://github.com/RustCrypto/utils)
 - cpufeatures 0.3.1 (https://github.com/RustCrypto/utils)
-- crypto-common 0.1.7 (https://github.com/RustCrypto/traits)
 - crypto-common 0.2.2 (https://github.com/RustCrypto/traits)
-- digest 0.10.7 (https://github.com/RustCrypto/traits)
 - digest 0.11.3 (https://github.com/RustCrypto/traits)
 - hybrid-array 0.4.15 (https://github.com/RustCrypto/hybrid-array)
-- inout 0.1.4 (https://github.com/RustCrypto/utils)
-- pem-rfc7468 0.7.0 (https://github.com/RustCrypto/formats/tree/master/pem-rfc7468)
-- sec1 0.7.3 (https://github.com/RustCrypto/formats/tree/master/sec1)
-- sha2 0.10.9 (https://github.com/RustCrypto/hashes)
+- inout 0.2.6 (https://github.com/RustCrypto/utils)
+- pem-rfc7468 1.0.0 (https://github.com/RustCrypto/formats)
+- sec1 0.8.1 (https://github.com/RustCrypto/formats)
 - sha2 0.11.3 (https://github.com/RustCrypto/hashes)
-- signature 2.2.0 (https://github.com/RustCrypto/traits/tree/master/signature)
-- ssh-cipher 0.2.0 (https://github.com/RustCrypto/SSH/tree/master/ssh-cipher)
-- ssh-encoding 0.2.0 (https://github.com/RustCrypto/SSH/tree/master/ssh-encoding)
-- ssh-key 0.6.7 (https://github.com/RustCrypto/SSH/tree/master/ssh-key)
+- signature 3.0.0 (https://github.com/RustCrypto/traits)
+- ssh-cipher 0.4.0 (https://github.com/RustCrypto/SSH)
+- ssh-derive 0.4.1 (https://github.com/RustCrypto/SSH)
+- ssh-encoding 0.4.1 (https://github.com/RustCrypto/SSH)
+- ssh-key 0.7.0 (https://github.com/RustCrypto/SSH)
 
 ```text
                               Apache License
@@ -3300,7 +3293,7 @@ limitations under the License.
 
 Used by:
 
-- rand_core 0.6.4 (https://github.com/rust-random/rand)
+- rand_core 0.10.1 (https://github.com/rust-random/rand_core)
 
 ```text
                               Apache License
@@ -3497,7 +3490,6 @@ APPENDIX: How to apply the Apache License to your work.
 
 Used by:
 
-- getrandom 0.2.17 (https://github.com/rust-random/getrandom)
 - getrandom 0.4.3 (https://github.com/rust-random/getrandom)
 
 ```text
@@ -3849,11 +3841,12 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Used by:
 
-- curve25519-dalek 4.1.3 (https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek)
+- curve25519-dalek 5.1.0 (https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek)
 
 ```text
 Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
 Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
+Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -3880,42 +3873,6 @@ TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
 PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. 
-
-========================================================================
-
-Portions of curve25519-dalek were originally derived from Adam Langley's
-Go ed25519 implementation, found at <https://github.com/agl/ed25519/>,
-under the following licence:
-
-========================================================================
-
-Copyright (c) 2012 The Go Authors. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-   * Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-   * Redistributions in binary form must reproduce the above
-copyright notice, this list of conditions and the following disclaimer
-in the documentation and/or other materials provided with the
-distribution.
-   * Neither the name of Google Inc. nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
-IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
-TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
-OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ```
@@ -3924,7 +3881,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Used by:
 
-- ed25519-dalek 2.2.0 (https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek)
+- ed25519-dalek 3.0.0 (https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek)
 
 ```text
 Copyright (c) 2017-2019 isis agora lovecruft. All rights reserved.
@@ -4725,36 +4682,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-```
-
-### MIT License
-
-Used by:
-
-- generic-array 0.14.7 (https://github.com/fizyk20/generic-array.git)
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015 Bartłomiej Kamiński
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 ```
 
 ### Unicode License v3
@@ -5559,70 +5486,62 @@ SOFTWARE.
 These crates are in `Cargo.lock` but not in a binary of the release targets: dev
 dependencies (tests) and crates of other targets.
 
+- aead 0.6.1 (not shipped)
+- aes 0.9.4 (not shipped)
+- aes-gcm 0.11.1 (not shipped)
 - autocfg 1.5.1 (not shipped)
 - bumpalo 3.20.3 (not shipped)
 - cfg_aliases 0.2.2 (not shipped)
 - chacha20 0.10.2 (not shipped)
 - combine 4.6.9 (not shipped)
-- const-oid 0.9.6 (not shipped)
-- crypto-bigint 0.5.5 (not shipped)
-- der 0.7.10 (not shipped)
-- ecdsa 0.16.9 (not shipped)
-- elliptic-curve 0.13.8 (not shipped)
+- cpubits 0.1.1 (not shipped)
+- ctr 0.10.1 (not shipped)
+- der 0.8.3 (not shipped)
+- des 0.9.0 (not shipped)
 - equivalent 1.0.3 (not shipped)
 - errno 0.3.14 (not shipped)
 - fastrand 2.5.0 (not shipped)
-- ff 0.13.1 (not shipped)
-- fiat-crypto 0.2.9 (not shipped)
-- group 0.13.0 (not shipped)
+- fiat-crypto 0.3.0 (not shipped)
+- getrandom 0.2.17 (not shipped)
+- ghash 0.6.0 (not shipped)
 - hashbrown 0.17.1 (not shipped)
-- hmac 0.12.1 (not shipped)
 - indexmap 2.14.2 (not shipped)
 - jni 0.22.4 (not shipped)
 - jni-macros 0.22.4 (not shipped)
 - jni-sys 0.4.1 (not shipped)
 - jni-sys-macros 0.4.1 (not shipped)
 - js-sys 0.3.106 (not shipped)
-- lazy_static 1.5.1 (not shipped)
-- libm 0.2.16 (not shipped)
+- keccak 0.2.2 (not shipped)
 - linux-raw-sys 0.12.1 (not shipped)
 - lru-slab 0.1.3 (not shipped)
-- num-bigint-dig 0.8.6 (not shipped)
-- num-integer 0.1.47 (not shipped)
-- num-iter 0.1.46 (not shipped)
+- ml-dsa 0.1.3 (not shipped)
+- module-lattice 0.2.7 (not shipped)
 - num-traits 0.2.19 (not shipped)
-- p256 0.13.2 (not shipped)
-- p384 0.13.1 (not shipped)
-- p521 0.13.3 (not shipped)
-- pkcs1 0.7.5 (not shipped)
-- pkcs8 0.10.2 (not shipped)
-- ppv-lite86 0.2.21 (not shipped)
-- primeorder 0.13.6 (not shipped)
+- pkcs8 0.11.0 (not shipped)
+- poly1305 0.9.1 (not shipped)
+- polyval 0.7.3 (not shipped)
 - quinn 0.11.12 (not shipped)
 - quinn-proto 0.11.19 (not shipped)
 - quinn-udp 0.5.16 (not shipped)
 - r-efi 6.0.0 (not shipped)
 - rand 0.10.3 (not shipped)
-- rand 0.8.8 (not shipped)
-- rand_chacha 0.3.1 (not shipped)
-- rand_core 0.10.1 (not shipped)
 - rand_pcg 0.10.2 (not shipped)
-- rfc6979 0.4.0 (not shipped)
 - ring 0.17.14 (not shipped)
-- rsa 0.9.10 (not shipped)
 - rustc-hash 2.1.3 (not shipped)
 - rustix 1.1.5 (not shipped)
 - rustls-platform-verifier-android 0.2.0 (not shipped)
 - rustversion 1.0.23 (not shipped)
 - same-file 1.0.6 (not shipped)
+- shake 0.1.0 (not shipped)
 - simd_cesu8 1.2.0 (not shipped)
 - simdutf8 0.1.5 (not shipped)
-- spin 0.9.9 (not shipped)
-- spki 0.7.3 (not shipped)
+- spki 0.8.1 (not shipped)
+- sponge-cursor 0.1.0 (not shipped)
 - tempfile 3.27.0 (not shipped)
 - thiserror 2.0.21 (not shipped)
 - thiserror-impl 2.0.21 (not shipped)
 - tinyvec 1.13.3 (not shipped)
+- universal-hash 0.6.1 (not shipped)
 - walkdir 2.5.0 (not shipped)
 - wasi 0.11.1+wasi-snapshot-preview1 (not shipped)
 - wasm-bindgen 0.2.129 (not shipped)
@@ -5634,11 +5553,13 @@ dependencies (tests) and crates of other targets.
 - web-time 1.1.0 (not shipped)
 - webpki-root-certs 1.0.11 (not shipped)
 - winapi-util 0.1.11 (not shipped)
+- windows-sys 0.52.0 (not shipped)
+- windows-targets 0.52.6 (not shipped)
 - windows_aarch64_gnullvm 0.52.6 (not shipped)
 - windows_aarch64_msvc 0.52.6 (not shipped)
 - windows_i686_gnu 0.52.6 (not shipped)
 - windows_i686_gnullvm 0.52.6 (not shipped)
 - windows_i686_msvc 0.52.6 (not shipped)
+- windows_x86_64_gnu 0.52.6 (not shipped)
 - windows_x86_64_gnullvm 0.52.6 (not shipped)
-- zerocopy 0.8.63 (not shipped)
-- zerocopy-derive 0.8.63 (not shipped)
+- windows_x86_64_msvc 0.52.6 (not shipped)
