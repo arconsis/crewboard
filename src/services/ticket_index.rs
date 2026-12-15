@@ -122,6 +122,55 @@ pub(crate) fn discover_closed_tickets(
     )
 }
 
+/// The tickets that the index does not know: the open `crew:work` issues of every repo (the
+/// whole list) and the newest closed ones (the sample of [`discover_closed_tickets`]). Only an
+/// issue that the index does not know costs a read of its comments; a known ticket costs none.
+/// `closed_no_ticket` holds the closed issues of the sample that have no signed info comment:
+/// they are not read again. Returns the keys of the open issues.
+///
+/// This is how a tick that does not read the item listing finds a ticket that this config dir
+/// never saw: by its issue, as `status` does.
+pub(crate) fn discover_new_tickets(
+    r: &Reader,
+    trust: &Trust,
+    index: &mut TicketIndex,
+    closed_no_ticket: &mut BTreeSet<String>,
+) -> CbResult<BTreeSet<String>> {
+    let known: BTreeSet<String> = index.tickets.keys().cloned().collect();
+    let mut found = Vec::new();
+    let open = std::cell::RefCell::new(BTreeSet::new());
+    each_ticket_issue(
+        r,
+        trust,
+        Listing::Open,
+        |key| {
+            open.borrow_mut().insert(key.to_string());
+            known.contains(key)
+        },
+        |t| found.push(t),
+    )?;
+    let sample = std::cell::RefCell::new(BTreeSet::new());
+    each_ticket_issue(
+        r,
+        trust,
+        Listing::Closed,
+        |key| {
+            sample.borrow_mut().insert(key.to_string());
+            known.contains(key) || closed_no_ticket.contains(key)
+        },
+        |t| found.push(t),
+    )?;
+    *closed_no_ticket = sample
+        .into_inner()
+        .into_iter()
+        .filter(|key| !known.contains(key) && !found.iter().any(|t| &t.key == key))
+        .collect();
+    for t in found {
+        index.tickets.insert(t.key, t.item_id.to_string());
+    }
+    Ok(open.into_inner())
+}
+
 /// Every issue with the `crew:work` label in every repo, closed ones too, with its signed info
 /// comment. An issue without an info comment is left out.
 pub(crate) fn all_ticket_logs(r: &Reader, trust: &Trust) -> CbResult<Vec<TicketLog>> {

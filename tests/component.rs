@@ -183,6 +183,8 @@ mod fake_status_compact;
 mod fake_status_guard;
 #[path = "component/fake_text_limit.rs"]
 mod fake_text_limit;
+#[path = "component/fake_tick_open.rs"]
+mod fake_tick_open;
 #[path = "component/fake_ticket_guard.rs"]
 mod fake_ticket_guard;
 #[path = "component/fake_tickets.rs"]

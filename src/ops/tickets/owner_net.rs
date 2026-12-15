@@ -93,6 +93,13 @@ fn tick_stamp(row: &TicketRow) -> String {
     format!("tick:{}", stamp(row))
 }
 
+/// Has a scan judged the Done ticket `row` for this change of its board item? Then no later
+/// scan reads it while the item is as it is.
+pub(super) fn is_judged(cache: &StateCache, row: &TicketRow) -> bool {
+    let seen = cache.owner.owner_route_judged.get(row.item_id.as_str());
+    seen == Some(&stamp(row)) || seen == Some(&tick_stamp(row))
+}
+
 /// The result of one scan: the findings, and the failure that stopped it, if any. The findings
 /// that were found before a failure are kept.
 pub struct Scanned {

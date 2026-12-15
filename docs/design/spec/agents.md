@@ -576,13 +576,20 @@ the tickets that need a judgment, when `AUTHORITY.md` allows it
    it once per `done` (`tick_requested` in the state cache). `tick` is refused with
    `tick-headless-only` in a config dir that is not headless: it merges without a model that
    reads the Gate, which only a headless dir may do. It finds the Review tickets on
-   the board itself on every run: one item listing, then the items by id, filtered by
-   Status Review. It also looks at the tickets in Review, In Progress, Blocked and Ready whose issue is closed (the issue state comes with the items, no extra read):
+   the board itself on every run. On a board with at most 100 listed items, and at the first
+   tick of a UTC day on a larger board, it reads one item listing, then
+   the items by id. Each other tick finds the tickets by the open `crew:work` issues and
+   reads by id the items of the tickets that did not end
+   ([What `tick` reads of the board](events.md#what-tick-reads-of-the-board)). Both filter
+   by Status Review. It also looks at the tickets in Review, In Progress, Blocked and Ready whose issue is closed (the issue state comes with the items, no extra read):
    when the owner merged the PR by hand, it closes the ticket with the same checks as
    `close` ([Close after an owner merge](tickets.md#close-after-an-owner-merge)).
-   That close is a fact, not a judgment, so it needs no Gate rule. The ticket index of the state cache never decides which tickets exist; it
-   only maps an item to its issue, and an item it does not know is resolved by a full scan
-   (the signed info comments). It needs the coordinator role. The tick also reads the Done
+   That close is a fact, not a judgment, so it needs no Gate rule. The ticket index of the state cache never decides which open tickets exist: the item
+   listing or the list of the open issues does. The index
+   only maps an item to its issue, and an item it does not know is resolved by a scan
+   (the signed info comments). The state decides one thing: a tick without the listing does
+   not read the item of a ticket that it noted as ended, while the issue of that ticket
+   stays closed. It needs the coordinator role. The tick also reads the Done
    tickets that its cache knows, for the owner-route safety net
    ([Workflow files: the owner route](tickets.md#workflow-files-the-owner-route), item 8). A
    finding gets one line, `left for the interactive coordinator: <repo>#<n>, ...`; the tick
