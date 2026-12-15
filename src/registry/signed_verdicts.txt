@@ -316,12 +316,12 @@ registry log: claude@a(join 1, earlier joins 0, approved true, rejected false, s
   repo move: messages 1 accepted 1 orphans []
   audit:    no finding
 135 on #8 by acc-b
-  watch:    bad-signature [claims hermes@b] bad signature: cryptographic error
-  as a dev: bad-signature [claims hermes@b] bad signature: cryptographic error
+  watch:    bad-signature [claims hermes@b] bad signature: signature error
+  as a dev: bad-signature [claims hermes@b] bad signature: signature error
   copy of:  -
   log: false  alone: false  late: false  ping: false
   repo move: messages 1 accepted 0 orphans ["signature fails under every name"]
-  audit:    bad-signature [claims from=hermes@b: bad signature: cryptographic error]
+  audit:    bad-signature [claims from=hermes@b: bad signature: signature error]
 
 == a copy whose original is edited
 130 on #7 by acc-b
