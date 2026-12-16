@@ -115,6 +115,7 @@ nav:
       - CLI: reference/cli.md
       - Refusals: reference/refusals.md
       - Exit codes: reference/exit-codes.md
+      - Release notes: release-notes.md
   - Design:
       - Overview: design/README.md
       - Architecture: design/architecture.md

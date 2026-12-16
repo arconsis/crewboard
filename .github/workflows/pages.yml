@@ -1,15 +1,15 @@
 name: pages
 
 # The GitHub Pages site: the landing page (pages/landing/), the documentation (MkDocs Material,
-# from docs/), the chapter files of the explainer video and the two short videos (assets of the
+# from docs/, with the release notes from CHANGELOG.md), the chapter files of the explainer video and the two short videos (assets of the
 # release MEDIA_TAG).
 # A pull request only builds; a push to main builds and deploys.
 on:
   push:
     branches: [main]
-    paths: ["docs/**", "mkdocs.yml", "pages/**", ".github/workflows/pages.yml"]
+    paths: ["docs/**", "mkdocs.yml", "pages/**", "CHANGELOG.md", ".github/workflows/pages.yml"]
   pull_request:
-    paths: ["docs/**", "mkdocs.yml", "pages/**", ".github/workflows/pages.yml"]
+    paths: ["docs/**", "mkdocs.yml", "pages/**", "CHANGELOG.md", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:

@@ -1,15 +1,16 @@
 # The GitHub Pages site
 
-The site at <https://arconsis.github.io/crewboard/> has three parts:
+The site at <https://arconsis.github.io/crewboard/> has four parts:
 
 | Part | Source | Where it is on the site |
 |---|---|---|
 | Landing page | `pages/landing/` (one HTML file and the poster image; the logo is in `pages/theme/assets/`) | `/` |
 | Documentation | the Markdown files of [`docs/`](../docs/README.md), built by MkDocs Material ([`mkdocs.yml`](../mkdocs.yml)) | `/docs/` |
+| Release notes | [`CHANGELOG.md`](../CHANGELOG.md) of the repo root, added by the hook [`hooks.py`](hooks.py) | `/docs/release-notes/` |
 | Videos | 16 files, assets of one release: the 14 chapter files of the explainer and the 2 short videos | `/media/` |
 
 The workflow [`pages.yml`](../.github/workflows/pages.yml) builds and deploys the site on each
-push to `main` that changes one of these sources. A pull request only builds.
+push to `main` that changes one of these sources, so a release updates the release notes page. A pull request only builds.
 
 ## Build it on your machine
 

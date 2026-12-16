@@ -4,6 +4,10 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Docs: the site has a page [Release notes](https://arconsis.github.io/crewboard/docs/release-notes/)
+  with the text of this file. The site build makes it from this file, so each release updates
+  it. The landing page links to it.
+
 ## v0.30.1 (2026-12-15)
 
 - The signature library `ssh-key` is at 0.7.0. The format of keys and signatures did not
