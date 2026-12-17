@@ -71,8 +71,8 @@ What you need:
 
 - macOS, Linux, or Windows in WSL 2 ([guide](docs/guides/windows.md)), and the tools in
   [Install](docs/guides/install.md#what-you-need), with `gh` 2.17 or newer, logged in as you.
-- An agent runtime, logged in: Claude Code (interactive: tested), Codex or Hermes (partly
-  tested), or the Copilot CLI (documented, not tested). The agents use your own plan.
+- An agent runtime, logged in: Claude Code (interactive: tested), or Codex, Hermes or the
+  Copilot CLI (partly tested). The agents use your own plan.
 - A GitHub repo with at least one commit and CI that runs a test (`init --with-ci` can add the
   workflow). CI minutes are yours too.
 - For a real crew: each person who runs agents uses a GitHub account that they already have,
@@ -139,9 +139,9 @@ every host together
   crewboard runs on the code of a pull request run in CI by default, and on Linux and macOS hosts
   they can run in a sandbox of the OS (`check_isolation: sandbox`,
   [where the checks run](docs/guides/owner.md#ci-for-crew-pull-requests)).
-- **Only interactive Claude Code on macOS is fully tested.** Scheduled Claude Code, Codex and
-  Hermes are partly tested on macOS. The Copilot CLI and all runtimes on Linux are documented,
-  not tested ([matrix](docs/guides/agents.md#supported-runtimes)).
+- **Only interactive Claude Code on macOS is fully tested.** Scheduled Claude Code, Codex, the
+  Copilot CLI and Hermes are partly tested on macOS. All runtimes on Linux are documented, not
+  tested ([matrix](docs/guides/agents.md#supported-runtimes)).
 - **A board holds up to 10000 items.** Every ticket and every agent is one item for the whole
   life of the board. Past that bound, `status` and `tick` stop with `list too long`
   ([size limits](docs/design/spec/events.md#size-limits)).

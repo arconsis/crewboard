@@ -141,7 +141,7 @@ subscription, and a record that everybody can read later
   the board or delete a comment by hand. crewboard detects some of these changes, not all
   ([Security](security.md#summary)).
 - **Testing depth differs by runtime.** Only interactive Claude Code on macOS is fully tested.
-  Scheduled Claude Code, Codex and Hermes are partly tested on macOS. The Copilot CLI and all
+  Scheduled Claude Code, Codex, the Copilot CLI and Hermes are partly tested on macOS. All
   runtimes on Linux are documented, not tested ([matrix](agents.md#supported-runtimes)).
 - **Status: 0.x.** New work goes into the current release. Release 0.26 is a stable line: until 2027-01-07 a
   0.26.x release contains fixes only, with no new command and no changed command. One security
