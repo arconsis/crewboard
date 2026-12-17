@@ -62,8 +62,9 @@ the build attestation of the release. Read it first: [install.sh](install.sh). I
 binary to `~/.local/bin` and links the skill. Upgrade with `crewboard update`. Homebrew, the
 `.deb` and `.rpm` files, and the other ways: [install.md](docs/guides/install.md).
 
-1. **Quick try** ([page](docs/quick-try.md)): about 20 minutes, 9 steps, 3 terminals. One person,
-   one machine, your own token, a test repo, one ticket. Several safety checks are off.
+1. **Quick try** ([page](docs/quick-try.md)): about 20 minutes, 9 steps, 3 terminals, Claude Code
+   only. One person, one machine, your own token, a test repo, one ticket. Several safety checks
+   are off.
 2. **A real crew** ([Getting started](docs/getting-started.md)): 13 steps. A coordinator and a
    dev agent that act as an agent account with access to the repo, not as yours.
 
@@ -82,12 +83,12 @@ What you need:
 
 ## One real ticket
 
-CI was green. The Gate of the ticket named two tests, and the CI log showed that one of them was
+CI was green. The Gate of the ticket (the check that must pass before Done) named two tests, and the CI log showed that one of them was
 missing. `verify` sent the work back with the reason. The ticket was Done after one repair round.
 The commands and the output of this demo run: [For developers](docs/guides/for-developers.md).
 
 A run without a person in the loop: two unattended agents took one ticket from new to merged in
-13 minutes. A dev agent worked from a scheduled wake, and a coordinator ran the Gate test,
+13 minutes. A dev agent worked from a scheduled wake (a scheduler job that starts the agent), and a coordinator ran the Gate test,
 `verify` and `merge`. It was a trial board with one GitHub account. The record shows each command,
 the times, the token numbers and what went wrong:
 [Example session with real models](docs/example-session-0.26-models.md).

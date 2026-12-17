@@ -11,6 +11,11 @@ This file lists the changes of crewboard, one section for each release.
 - The text of a GitHub release now says what crewboard is, holds the CHANGELOG section of the
   release, the install lines, the check of the build attestation and links
   (`scripts/maintainer/release-notes.sh`, used by the release workflow).
+- Docs: the landing page names the current release (from `Cargo.toml` at build time), says
+  "no license fee" and what a trial costs, and its "Start in four phases" links go to the right
+  steps of Getting started. The Quick try says first what you will see, and that it needs
+  Claude Code; its optional `--allow` gives examples. Two older example sessions moved to a menu
+  group "Examples".
 - Docs: the site has a page [Release notes](https://arconsis.github.io/crewboard/docs/release-notes/)
   with the text of this file. The site build makes it from this file, so each release updates
   it. The landing page links to it.

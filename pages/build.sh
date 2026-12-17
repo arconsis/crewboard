@@ -10,6 +10,10 @@ cd "$(dirname "$0")/.."
 rm -rf _site
 mkdocs build --quiet
 cp -R pages/landing/. _site/
+# The landing page names the current release: the first `version = ` line of Cargo.toml.
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+[ -n "$version" ] || { echo "pages: no version in Cargo.toml" >&2; exit 1; }
+perl -pi -e "s/\@\@VERSION\@\@/$version/g" _site/index.html
 if [ -n "${PAGES_MEDIA_DIR:-}" ]; then
   mkdir -p _site/media
   cp "$PAGES_MEDIA_DIR"/*.mp4 _site/media/

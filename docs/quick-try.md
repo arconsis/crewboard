@@ -1,5 +1,8 @@
 # Quick try: one person, one machine
 
+In about 20 minutes you watch one agent take a ticket and open a pull request, and the
+coordinator verify and merge it. You need Claude Code for this trial.
+
 **This is a trial, not a crew.** It uses your own GitHub token, one machine and no agent account.
 Only `init --insecure-one-account` makes a trial. Use it on a test repo only. For a real crew use
 [Getting started](getting-started.md). These safety checks are off:
@@ -102,8 +105,10 @@ that does not end, `claude` not on the `PATH`.
    ```
 
    `--install-wake` installs a wake unit, a scheduler job that wakes the dev agent every 60
-   seconds (the default is 5 minutes). On Linux, run the `next:` line that it prints. To let the dev agent run
-   your test command, add `--allow 'Bash(<your tool> *)'` ([Agents guide](guides/agents.md#the-loop)).
+   seconds (the default is 5 minutes). On Linux, run the `next:` line that it prints. Optional: to let the dev
+   agent run your tests itself, add `--allow 'Bash(<command> *)'` with the first word of your test
+   command, for example `--allow 'Bash(npm *)'` or `--allow 'Bash(pytest *)'`. Without it, CI runs
+   the tests ([Agents guide](guides/agents.md#the-loop)).
 
 5. Approve both, in the owner terminal:
 

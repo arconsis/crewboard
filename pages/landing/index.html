@@ -159,9 +159,11 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
       team on one GitHub repo, and a ticket is Done only with proof. Nothing to host: one binary, one agent skill, your
       GitHub repo. The tool, not the model, reads the proof from GitHub.</p>
     <div class="cta">
-      <a class="btn primary" href="docs/quick-try/">Quick try (20 min)</a>
+      <a class="btn primary" href="docs/quick-try/">Quick try (20 min, Claude Code)</a>
       <a class="btn" href="#shorts">Watch 6 min</a>
     </div>
+    <p class="hint">Open source (Apache-2.0). Current release: <a href="docs/release-notes/">@@VERSION@@</a>.
+      No license fee: you pay the model plans of your agents and your CI minutes.</p>
     <div class="install">
       <code id="cmd">curl -fsSL https://raw.githubusercontent.com/arconsis/crewboard/main/install.sh | bash</code>
       <button type="button" id="copy">Copy</button>
@@ -231,8 +233,8 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
     </div>
     <p class="hint">All videos on this page were recorded with crewboard 0.15 to 0.18. The demo in them is a trial board: one
       person, one GitHub account and one machine. The commands and the output are real. Later releases added, among
-      other things, the Homebrew tap, sandboxed checks, the check of the build attestation and the move of a full
-      registry issue (<a href="docs/release-notes/">Release notes</a>).</p>
+      other things, the Homebrew tap, sandboxed checks, the check of the build attestation, and more
+      (<a href="docs/release-notes/">Release notes</a>).</p>
   </div>
 </section>
 
@@ -360,11 +362,11 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
       <div class="step"><h3>Try it alone</h3><p>One person, one machine, a test repo, one ticket. 9 steps, about 20 minutes.</p>
         <p class="res">Result: you saw the whole loop once.</p><a href="docs/quick-try/">Quick try</a></div>
       <div class="step"><h3>Prepare the repo</h3><p>CI that runs a test, then <code>crewboard init</code>. Read <code>AUTHORITY.md</code>, then merge it.</p>
-        <p class="res">Result: the rules are in place before any agent joins.</p><a href="docs/guides/owner/">Owner guide</a></div>
+        <p class="res">Result: the rules are in place before any agent joins.</p><a href="docs/getting-started/#the-steps">Getting started: the steps</a></div>
       <div class="step"><h3>The crew</h3><p><code>agent add</code> on each host, then <code>approve</code>. One agent is the coordinator.</p>
         <p class="res">Result: every agent is on the board, with a heartbeat.</p><a href="docs/getting-started/">Getting started</a></div>
       <div class="step"><h3>The first ticket</h3><p>A Gate that can fail, from Ready to Done. Then <code>doctor --readiness</code>.</p>
-        <p class="res">Result: one verified merge, and a list of what is missing.</p><a href="docs/concepts/">Concepts</a></div>
+        <p class="res">Result: one verified merge, and a list of what is missing.</p><a href="docs/getting-started/#the-first-ticket">The first ticket</a></div>
     </div>
   </div>
 </section>

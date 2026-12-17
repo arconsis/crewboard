@@ -81,8 +81,6 @@ nav:
       - For developers: guides/for-developers.md
       - Quick try: quick-try.md
       - Concepts: concepts.md
-      - Example session: example-session.md
-      - Example session (0.26): example-session-0.26.md
       - Example session with models (0.26): example-session-0.26-models.md
       - Getting started: getting-started.md
   - Guides:
@@ -116,6 +114,9 @@ nav:
       - Refusals: reference/refusals.md
       - Exit codes: reference/exit-codes.md
       - Release notes: release-notes.md
+  - Examples:
+      - Example session: example-session.md
+      - Example session (0.26): example-session-0.26.md
   - Design:
       - Overview: design/README.md
       - Architecture: design/architecture.md
