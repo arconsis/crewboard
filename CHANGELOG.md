@@ -4,6 +4,9 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Docs: README, the landing page and the decision-maker page say who builds crewboard (arconsis,
+  used on its own projects, developed with AI coding agents, each release approved by a person)
+  and that support is best effort through GitHub issues.
 - Docs: the stable line 0.26.x has ended. There are no more 0.26.x releases. Every fix,
   security fixes included, goes into the current release only (SECURITY.md, README, Upgrade).
   The README states the board bound of 10000 items that are not archived, and what to do past

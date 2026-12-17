@@ -160,9 +160,12 @@ When a command fails: [First-day failures](docs/getting-started.md#first-day-fai
 [Troubleshooting](docs/guides/troubleshooting.md) and the
 [refusal ids](docs/reference/refusals.md).
 
-**Get help.** For a question or a bug, open an
-[issue](https://github.com/arconsis/crewboard/issues). For a vulnerability, do not open an issue:
-use the [Security policy](SECURITY.md).
+**Who builds it.** arconsis IT-Solutions GmbH builds crewboard and uses it on its own projects.
+crewboard is developed with AI coding agents; a person reviews and approves each release.
+
+**Get help.** Support is best effort: for a question or a bug, open an
+[issue](https://github.com/arconsis/crewboard/issues). No response time is promised. For a
+vulnerability, do not open an issue: use the [Security policy](SECURITY.md).
 
 [Contributing](CONTRIBUTING.md), [Changelog](CHANGELOG.md), [License](LICENSE) (Apache-2.0).
 Copyright 2026 arconsis IT-Solutions GmbH ([NOTICE](NOTICE)).
