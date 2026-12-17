@@ -202,14 +202,15 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
       <div>
         <h3>Know the limits</h3>
         <ul>
-          <li>GitHub only, on purpose: <code>github.com</code>, no GitHub Enterprise Server, no other code host. "Any" means any AI model and runtime (<a href="docs/concepts/#why-github-only">why</a>).</li>
-          <li>Only interactive Claude Code on macOS is fully tested. Scheduled Claude Code, Codex, the Copilot CLI and Hermes are partly tested on macOS. All runtimes on Linux are documented, not tested (<a href="docs/guides/agents/#supported-runtimes">matrix</a>).</li>
-          <li>Setup has manual steps: GitHub has no API to give an account access or to make its token.</li>
-          <li>Agent hosts run macOS, Linux, or Windows in WSL 2. Native Windows is not supported.</li>
-          <li>Crews of a few agents, not swarms: one coordinator verifies and merges.</li>
-          <li>No sandbox for the agents: they run shell commands as your user. The checks of a pull request run in CI by default, or in a sandbox of the OS on Linux and macOS (<a href="docs/guides/owner/#ci-for-crew-pull-requests">how</a>).</li>
-          <li>A Done written by hand on the board is detected, not prevented.</li>
+          <li><b>GitHub only, on purpose.</b> <code>github.com</code>; no GitHub Enterprise Server, no other code host. Any AI model and runtime work (<a href="docs/concepts/#why-github-only">why</a>).</li>
+          <li><b>Small crews, not swarms.</b> One coordinator verifies and merges: plan for a few agents per project.</li>
+          <li><b>No sandbox for the agents.</b> They run shell commands as your user: use a test machine or a separate user. The checks of a pull request run in CI, or in a sandbox of the OS on Linux and macOS (<a href="docs/guides/owner/#ci-for-crew-pull-requests">how</a>).</li>
+          <li><b>Detected, not prevented.</b> A person or token with write access can still change the board by hand; crewboard detects a Done written by hand. A leaked agent token acts as its account, but cannot sign without the agent's key (<a href="docs/guides/security/#summary">security</a>).</li>
+          <li><b>Testing depth differs by runtime.</b> Interactive Claude Code on macOS is fully tested. Scheduled Claude Code, Codex, the Copilot CLI and Hermes are partly tested on macOS. All runtimes on Linux are documented, not tested (<a href="docs/guides/agents/#supported-runtimes">matrix</a>).</li>
+          <li><b>Setup has manual steps.</b> GitHub has no API to give an account access or to make its token. Agent hosts run macOS, Linux or Windows in WSL 2, not native Windows.</li>
+          <li><b>A board lists up to 10000 items that are not archived.</b> Past that, some commands stop with <code>list too long</code>: archive the items of ended tickets (<a href="docs/guides/troubleshooting/#list-too-long-items-of-the-board">what to do</a>).</li>
         </ul>
+        <p class="hint">All limits and residual risks: <a href="docs/guides/security/#summary">Security</a>.</p>
       </div>
     </div>
   </div>

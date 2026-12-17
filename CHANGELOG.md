@@ -4,6 +4,8 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Docs: README, the landing page and the decision-maker page show one short list of the same
+  seven limits, with a link to all limits and residual risks.
 - Docs: README, the landing page and the decision-maker page say who builds crewboard (arconsis,
   used on its own projects, developed with AI coding agents, each release approved by a person)
   and that support is best effort through GitHub issues.

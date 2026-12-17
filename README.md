@@ -124,27 +124,24 @@ the times, the token numbers and what went wrong:
 Fixes, security fixes included, go into the current release only
 ([release policy](SECURITY.md#release-policy)).
 
-- **A Done written by hand on the board is detected, not prevented.** Every agent token can write
-  board fields.
-- **One coordinator verifies and merges:** crews of a few agents, not swarms.
-- **A leaked agent token acts as its account**, but cannot sign as an agent without that agent's
-  key ([Security](docs/guides/security.md#a-key-or-a-token-leaks)).
-- **GitHub only, on purpose** ([why](docs/concepts.md#why-github-only)): `github.com`, no GitHub
-  Enterprise Server, no other code host. "Any" means any AI model and runtime.
-- **Agent hosts** run macOS, Linux, or Windows in WSL 2 ([guide](docs/guides/windows.md)).
-  Native Windows is not supported.
-- **Setup has manual steps:** GitHub has no API to give an account access or to make its token.
-- **No sandbox for the agents:** they run shell commands as your user. The checks that
-  crewboard runs on the code of a pull request run in CI by default, and on Linux and macOS hosts
-  they can run in a sandbox of the OS (`check_isolation: sandbox`,
-  [where the checks run](docs/guides/owner.md#ci-for-crew-pull-requests)).
-- **Only interactive Claude Code on macOS is fully tested.** Scheduled Claude Code, Codex, the
-  Copilot CLI and Hermes are partly tested on macOS. All runtimes on Linux are documented, not
-  tested ([matrix](docs/guides/agents.md#supported-runtimes)).
-- **A board lists up to 10000 items that are not archived.** Every ticket and every agent is
-  one item. Past that bound, `status`, `tick`, `prune`, `approve` and `doctor --readiness` stop
-  with `list too long`. Archive the items of ended tickets on the board
-  ([what to do](docs/guides/troubleshooting.md#list-too-long-items-of-the-board)).
+- **GitHub only, on purpose.** `github.com`; no GitHub Enterprise Server, no other code host. Any
+  AI model and runtime work ([why](docs/concepts.md#why-github-only)).
+- **Small crews, not swarms.** One coordinator verifies and merges: plan for a few agents per
+  project.
+- **No sandbox for the agents.** They run shell commands as your user: use a test machine or a
+  separate user. The checks of a pull request run in CI, or in a sandbox of the OS on Linux and
+  macOS ([how](docs/guides/owner.md#ci-for-crew-pull-requests)).
+- **Detected, not prevented.** A person or token with write access can still change the board by
+  hand; crewboard detects a Done written by hand. A leaked agent token acts as its account, but
+  cannot sign without the agent's key ([security](docs/guides/security.md#summary)).
+- **Testing depth differs by runtime.** Interactive Claude Code on macOS is fully tested. Scheduled
+  Claude Code, Codex, the Copilot CLI and Hermes are partly tested on macOS. All runtimes on Linux
+  are documented, not tested ([matrix](docs/guides/agents.md#supported-runtimes)).
+- **Setup has manual steps.** GitHub has no API to give an account access or to make its token.
+  Agent hosts run macOS, Linux or Windows in WSL 2, not native Windows.
+- **A board lists up to 10000 items that are not archived.** Past that, some commands stop with
+  `list too long`: archive the items of ended tickets ([what to
+  do](docs/guides/troubleshooting.md#list-too-long-items-of-the-board)).
 
 All limits and residual risks: [Security](docs/guides/security.md#summary).
 
