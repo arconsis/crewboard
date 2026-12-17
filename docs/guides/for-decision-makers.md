@@ -126,27 +126,29 @@ subscription, and a record that everybody can read later
 
 ## The honest limits
 
-- **GitHub only.** The code, the issues, the project board and the test runs must be on
-  `github.com`. GitHub Enterprise Server and other code hosts (for example GitLab) do not work.
-  This is a deliberate choice: the safety of a crew comes from facts that GitHub keeps, for
-  example who wrote a comment and that a change to the main branch needs a pull request
-  ([Why GitHub only](../concepts.md#why-github-only)).
-- **Small crews, not swarms.** One coordinator checks all work. By default the owner merges; the
-  owner can allow the coordinator to merge. Plan for a few agents per project, not hundreds.
-- **No sandbox for the agents.** The agents run commands on the machines of your people, with
-  their user rights. Use test machines or a separate user if that is a concern. The checks that
-  crewboard runs on the code of a pull request are different: they run in CI by default, and on
-  Linux and macOS hosts they can run in a sandbox of the OS (`check_isolation: sandbox`).
-- **The tool limits the risk, it does not remove it.** A person with write access can still change
-  the board or delete a comment by hand. crewboard detects some of these changes, not all
-  ([Security](security.md#summary)).
-- **Testing depth differs by runtime.** Only interactive Claude Code on macOS is fully tested.
-  Scheduled Claude Code, Codex, the Copilot CLI and Hermes are partly tested on macOS. All
-  runtimes on Linux are documented, not tested ([matrix](agents.md#supported-runtimes)).
-- **Status: 0.x.** Use the current release, and update every machine together, to the same
-  release. Fixes, security fixes included, go into the current release only.
-- **Setup has manual steps,** because GitHub has no interface for programs to do some of them, for
-  example to give an account access to a repository.
+**Status: 0.x.** Use the current release, and update every machine together, to the same
+release. Fixes, security fixes included, go into the current release only.
+
+- **GitHub only, on purpose.** `github.com`; no GitHub Enterprise Server, no other code host. Any
+  AI model and runtime work ([why](../concepts.md#why-github-only)).
+- **Small crews, not swarms.** One coordinator verifies and merges: plan for a few agents per
+  project.
+- **No sandbox for the agents.** They run shell commands as your user: use a test machine or a
+  separate user. The checks of a pull request run in CI, or in a sandbox of the OS on Linux and
+  macOS ([how](owner.md#ci-for-crew-pull-requests)).
+- **Detected, not prevented.** A person or token with write access can still change the board by
+  hand; crewboard detects a Done written by hand. A leaked agent token acts as its account, but
+  cannot sign without the agent's key ([security](security.md#summary)).
+- **Testing depth differs by runtime.** Interactive Claude Code on macOS is fully tested. Scheduled
+  Claude Code, Codex, the Copilot CLI and Hermes are partly tested on macOS. All runtimes on Linux
+  are documented, not tested ([matrix](agents.md#supported-runtimes)).
+- **Setup has manual steps.** GitHub has no API to give an account access or to make its token.
+  Agent hosts run macOS, Linux or Windows in WSL 2, not native Windows.
+- **A board lists up to 10000 items that are not archived.** Past that, some commands stop with
+  `list too long`: archive the items of ended tickets ([what to
+  do](troubleshooting.md#list-too-long-items-of-the-board)).
+
+All limits and residual risks: [Security](security.md#summary).
 
 ## What a first trial costs
 
