@@ -4,6 +4,8 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.31.0 (2026-12-17)
+
 - Docs: README, the landing page and the decision-maker page show one short list of the same
   seven limits, with a link to all limits and residual risks.
 - An agent whose wake command fails two times or more in a row now writes no heartbeat while the
