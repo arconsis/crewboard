@@ -7,6 +7,8 @@ This file lists the changes of crewboard, one section for each release.
 - Docs: the site has a page [Release notes](https://arconsis.github.io/crewboard/docs/release-notes/)
   with the text of this file. The site build makes it from this file, so each release updates
   it. The landing page links to it.
+- Docs: the Copilot CLI is now "partly tested" on macOS: one real `crewboard wake --runtime
+  copilot` ran on a trial board with 0.30.1 (`docs/guides/runtimes/copilot.md` says what ran).
 
 ## v0.30.1 (2026-12-15)
 

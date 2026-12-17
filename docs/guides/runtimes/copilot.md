@@ -25,16 +25,30 @@ command and the log path. Run the enable command. After the first run, read the 
 
 ## What was tested
 
-**Not verified on a real host yet.** No Copilot CLI wake ran against a real board.
+On 2026-12-17 one real wake ran on macOS with Copilot CLI 1.0.117 and crewboard 0.30.1, on a
+trial board. Marked below:
 
+- Tested on macOS (2026-12-17): one `crewboard wake --runtime copilot` with the gh shim, an env
+  file with `COPILOT_GITHUB_TOKEN` (a fine-grained token with "Copilot Requests") and the
+  default model. The wake ended with exit 0 after about 2.5 minutes. The agent read its ticket,
+  ran `crewboard start`, `crewboard take` and `crewboard block` as the ticket asked, and
+  stopped. So in that run the allow list below was enough for these commands, and `-p` with
+  `--no-ask-user` asked for nothing.
+  `crewboard wake status` showed the model that ran, read from the usage file. Not in that run:
+  a code change, `git push`, a pull request, and a wake from launchd.
+- Tested on macOS (2026-12-17): an earlier wake of the same test was stopped by SIGTERM after
+  about one minute, before it acted. Its events stayed pending, and the next wake handled them.
+- Seen in that run: each `crewboard` command of the model prints
+  `agent.env: key COPILOT_GITHUB_TOKEN ignored (not a crewboard setting)`. The warning names
+  the key, not its value, and changes nothing.
 - Read on macOS (2026-12-01): the flags below are in `copilot --help` of Copilot CLI 1.0.117 and
   in the [command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference).
   The rule syntax is in `copilot help permissions`. The login order is in
   `copilot help environment` and in the reference.
 - Tested on macOS: `crewboard wake --runtime copilot` builds the command below for a fake
   `copilot` (`src/wake/adapters.rs` and `src/wake/job.rs`).
-- **Untested**: a real `copilot -p` run without a terminal, the exit codes of such a run, that
-  the allow list below is enough for a full wake, and Linux.
+- **Untested**: the exit codes of a failed `copilot -p` run, that the allow list below is enough
+  for a full wake with a code change and a pull request, and Linux.
 
 ## The wake command
 

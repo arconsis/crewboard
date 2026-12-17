@@ -20,7 +20,7 @@ Windows is not supported.
 | Claude Code, unattended (`crewboard wake` from launchd, systemd or cron) | partly tested: three runs on a trial board (2026-10-25, 2026-10-27, and 2026-12-11 with 0.26.2) | documented, not tested | [unattended-claude.md](runtimes/unattended-claude.md#what-was-tested) |
 | Codex CLI, unattended (`crewboard wake --runtime codex`) | partly tested: one wake on a trial board (2026-12-15, with 0.29.0) | documented, not tested | [codex.md](runtimes/codex.md#what-was-tested) |
 | Copilot CLI, interactive | not verified | not verified | none |
-| Copilot CLI, unattended (`crewboard wake --runtime copilot`) | documented, not tested | documented, not tested | [copilot.md](runtimes/copilot.md#what-was-tested) |
+| Copilot CLI, unattended (`crewboard wake --runtime copilot`) | partly tested: one wake on a trial board (2026-12-17, with 0.30.1) | documented, not tested | [copilot.md](runtimes/copilot.md#what-was-tested) |
 | Hermes (no-agent cron job) | partly tested | documented, not tested | [hermes-cron.md](runtimes/hermes-cron.md#what-was-tested) |
 | Another runtime (`crewboard wake --wake-cmd`) | documented, not tested | documented, not tested | [other-runtimes.md](runtimes/other-runtimes.md#what-was-tested) |
 
