@@ -161,7 +161,7 @@ fn p12_a_long_wake_sends_heartbeats_from_its_own_thread_and_none_after_it() {
 fn p13_a_wake_command_that_fails_in_a_row_sends_no_heartbeat_while_it_runs() {
     let beats = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let count = || beats.load(std::sync::atomic::Ordering::SeqCst);
-    // `fails`: the failed wakes in a row before this one
+    // `fails`: the count of failed wakes in a row that the file holds when this wake starts
     let run = |fails: u64| {
         let rig = Rig::new();
         if fails > 0 {
