@@ -504,7 +504,7 @@ Texts of crewboard and of `gh` that did not fit this run:
   `gh api` and `gh pr diff` worked.
 - `crewboard status` printed about 530 KB on this test board. One call is a large part of
   the context of a model. `crewboard mine` and `crewboard resume` gave the model what it
-  needed.
+  needed. From 0.27.0, `status` is compact: left and rejected agents are one count line.
 
 Not shown by this run: a crew board with one account per agent, a ticket with CI, a failed
 verify and its rework, a wake that hits its time budget, Linux.

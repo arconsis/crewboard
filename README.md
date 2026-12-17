@@ -119,11 +119,9 @@ the times, the token numbers and what went wrong:
 
 ## Limits
 
-**Status: 0.x.** New work goes into the current release. Release 0.26 is a stable line: until
-2027-01-07 a 0.26.x release contains fixes only, and a security fix goes into the current release
-and into 0.26.x. Update
-every host together
-(`crewboard update`; [release policy](SECURITY.md#release-policy)).
+**Status: 0.x.** Use the current release, and update every host together (`crewboard update`).
+Fixes, security fixes included, go into the current release only
+([release policy](SECURITY.md#release-policy)).
 
 - **A Done written by hand on the board is detected, not prevented.** Every agent token can write
   board fields.
@@ -142,9 +140,10 @@ every host together
 - **Only interactive Claude Code on macOS is fully tested.** Scheduled Claude Code, Codex, the
   Copilot CLI and Hermes are partly tested on macOS. All runtimes on Linux are documented, not
   tested ([matrix](docs/guides/agents.md#supported-runtimes)).
-- **A board holds up to 10000 items.** Every ticket and every agent is one item for the whole
-  life of the board. Past that bound, `status` and `tick` stop with `list too long`
-  ([size limits](docs/design/spec/events.md#size-limits)).
+- **A board lists up to 10000 items that are not archived.** Every ticket and every agent is
+  one item. Past that bound, `status`, `tick`, `prune`, `approve` and `doctor --readiness` stop
+  with `list too long`. Archive the items of ended tickets on the board
+  ([what to do](docs/guides/troubleshooting.md#list-too-long-items-of-the-board)).
 
 All limits and residual risks: [Security](docs/guides/security.md#summary).
 

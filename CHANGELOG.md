@@ -4,6 +4,13 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- Docs: the stable line 0.26.x has ended. There are no more 0.26.x releases. Every fix,
+  security fixes included, goes into the current release only (SECURITY.md, README, Upgrade).
+  The README states the board bound of 10000 items that are not archived, and what to do past
+  it. The video chapters 10 and 11 on the landing page name what changed since the recording.
+- The text of a GitHub release now says what crewboard is, holds the CHANGELOG section of the
+  release, the install lines, the check of the build attestation and links
+  (`scripts/maintainer/release-notes.sh`, used by the release workflow).
 - Docs: the site has a page [Release notes](https://arconsis.github.io/crewboard/docs/release-notes/)
   with the text of this file. The site build makes it from this file, so each release updates
   it. The landing page links to it.

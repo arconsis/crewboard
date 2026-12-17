@@ -82,6 +82,15 @@ jobs:
       id-token: write      # the signing identity of the attestation
       attestations: write  # stores the attestation
     steps:
+      # Only for the release text: CHANGELOG.md and the script that reads it, at the tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+          sparse-checkout: |
+            CHANGELOG.md
+            scripts/maintainer/release-notes.sh
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crewboard-build
@@ -144,9 +153,11 @@ jobs:
           if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             draft=--draft
             if /bin/ls crewboard-*-apple-darwin.tar.gz >/dev/null 2>&1; then draft=; fi
+            # The text: what crewboard is, the CHANGELOG section of the tag, install, links.
+            bash ../scripts/maintainer/release-notes.sh "$TAG" ../CHANGELOG.md > ../release-notes.md
             # shellcheck disable=SC2086 # $draft is one flag or nothing
             gh release create "$TAG" --repo "$REPO" --verify-tag --title "crewboard $TAG" $draft \
-              --notes "Install: docs/guides/install.md. Changes: CHANGELOG.md." \
+              --notes-file ../release-notes.md \
               crewboard-*.tar.gz crewboard_*.deb crewboard-*.rpm SHA256SUMS
           else
             mkdir -p ../old
