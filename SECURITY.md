@@ -40,20 +40,18 @@ Out of scope: GitHub itself, and a host or token that the attacker already contr
 
 ## Supported versions
 
-We fix security problems in the latest release only.
+Only the current release is supported. We fix security problems in the current release and
+publish the fix as a new release. Older releases get no fixes.
 
 ### Release policy
 
-crewboard is 0.x. Release 0.26.0 starts a stable line. For four weeks after it, until
-2027-01-07, a 0.26.x release contains fixes only: no new command and no change of the CLI
-contract. A security fix can be the exception
-to "no new command": 0.26.1 added `crewboard agent trust-checks`, because its fix needs it.
-
-New work goes into the releases after 0.26 (0.27, 0.28 and later); the latest of them is the
-current release ([changelog](CHANGELOG.md)). Until 2027-01-07 a security fix goes into
-the current release and into the latest 0.26.x release. After that date only the current
-release gets fixes. Update every host of a crew together, to the same release
+crewboard is 0.x. New work and every fix go into the current release
+([changelog](CHANGELOG.md)). The `Upgrade:` lines of each release say what changes for an
+existing setup. Update every host of a crew together, to the same release
 ([Upgrade](docs/guides/upgrade.md)).
+
+The stable line 0.26.x that these pages described until 2026-12-17 has ended. There are no more
+0.26.x releases. A host on 0.26.x updates to the current release.
 
 ## Security model in short
 

@@ -94,7 +94,7 @@ time that it already has.
 **Agents with agents.** In a demo run, three dev agents worked on one project at the same time.
 The demo was a trial board: one person ran all agents on one machine with one GitHub account.
 The agents had the names of three runtimes (Claude Code, Codex and Hermes). The commands and the
-output are real, but the demo is not a test of three runtimes: Codex is only partly tested
+output are real, but the demo is not a test of three runtimes: Codex and Hermes are only partly tested
 ([matrix](agents.md#supported-runtimes)). The agents never sent messages to each other. Each one
 read its own list of tasks, and the comments on the board that prove which agent wrote them. When
 the texts of two tasks named the same file, the tool warned the coordinator before any code was
@@ -143,10 +143,8 @@ subscription, and a record that everybody can read later
 - **Testing depth differs by runtime.** Only interactive Claude Code on macOS is fully tested.
   Scheduled Claude Code, Codex, the Copilot CLI and Hermes are partly tested on macOS. All
   runtimes on Linux are documented, not tested ([matrix](agents.md#supported-runtimes)).
-- **Status: 0.x.** New work goes into the current release. Release 0.26 is a stable line: until 2027-01-07 a
-  0.26.x release contains fixes only, with no new command and no changed command. One security
-  fix (0.26.1) needed one new command. In that time a security fix goes into the current release and into
-  0.26.x. Update every machine together, to the same release.
+- **Status: 0.x.** Use the current release, and update every machine together, to the same
+  release. Fixes, security fixes included, go into the current release only.
 - **Setup has manual steps,** because GitHub has no interface for programs to do some of them, for
   example to give an account access to a repository.
 

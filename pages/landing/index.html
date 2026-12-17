@@ -179,9 +179,8 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 <section id="fit">
   <div class="wrap">
     <h2>Is it for you?</h2>
-    <p class="sub">Status: 0.x. New work goes into the current release. Release 0.26 is a stable line: until 2027-01-07 a 0.26.x
-      release contains fixes only, and a security fix goes into the current release and into 0.26.x. Update every host together
-      (<code>crewboard update</code>).</p>
+    <p class="sub">Status: 0.x. Use the current release, and update every host together (<code>crewboard update</code>).
+      Fixes, security fixes included, go into the current release only.</p>
     <nav class="views" aria-label="Pick your view">
       <a class="view" href="docs/guides/for-decision-makers/"><b>I decide</b><span>The problems it solves, the limits, the cost of a trial. No code.</span></a>
       <a class="view" href="docs/guides/for-developers/"><b>I build</b><span>One real ticket end to end, and how it differs from other tools.</span></a>
@@ -289,7 +288,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; }
       has. In a demo run, three dev agents worked on one board at the same time
       (<a href="docs/guides/for-developers/#8-three-agents-on-one-board">the full example</a>). The demo was a trial
       board: one person, one machine and one GitHub account, with three agent names that stand for three runtimes. The
-      commands and the output are real. The demo is not a test of three runtimes: Codex is only partly tested
+      commands and the output are real. The demo is not a test of three runtimes: Codex and Hermes are only partly tested
       (<a href="docs/guides/agents/#supported-runtimes">matrix</a>).</p>
     <p class="sub">In a second run, no person was in the loop: two unattended agents took one ticket from new to merged
       in 13 minutes. That run was also a trial board with one GitHub account. The record shows each command, the times and
@@ -398,8 +397,8 @@ const CH = [
   ["S07Together", "Three agents, one board", "work together, a question and its answer, use what you have", 164.4, "7b"],
   ["S08Wakes", "Wakes, tick, digest", "one wake, the tick, the unattended coordinator", 243.2, 8],
   ["S09Limits", "Safety limits", "five risks, the limit for each, refusals", 216.7, 9],
-  ["S10Retro", "Retro", "origin links, flaky checks, from a repeated fault to a rule", 219.1, 10],
-  ["S11Start", "Start in your own project", "four phases, each with a result", 169.8, 11],
+  ["S10Retro", "Retro", "origin links, flaky checks, from a repeated fault to a rule. Now: the host operator first confirms changed checks (crewboard agent trust-checks), and the checks can run in an OS sandbox", 219.1, 10],
+  ["S11Start", "Start in your own project", "four phases, each with a result. Now: the Homebrew tap is available (brew install arconsis/tap/crewboard)", 169.8, 11],
   ["S12Outro", "Outro", "", 16.2, 12],
 ];
 const v = document.getElementById("v"), list = document.getElementById("list"), nowTitle = document.getElementById("nowTitle");

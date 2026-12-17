@@ -8,21 +8,14 @@ in [CHANGELOG.md](../../CHANGELOG.md). They say what changes for an existing set
 release needs once. For example, from 0.19.0 the root owner runs `crewboard init` once with the
 own token and merges its pull request: this pins the root owner by the user id (`owner_id`).
 
-**The stable line.** crewboard is 0.x. Release 0.26.0 starts a stable line: for four weeks
-after it, until 2027-01-07, a 0.26.x release contains fixes only. It has no new command and
-no change of the CLI contract. A security
-fix can be the exception: 0.26.1 added `crewboard agent trust-checks`, because its fix needs it.
-New work goes into the releases after 0.26; the latest of them is the current release.
-Until 2027-01-07 a security fix goes into the current release and into the
-latest 0.26.x release. Update every
-host of a crew together, to the same release, also inside the stable line. `crewboard update` installs the
-latest release. A crew that stays on 0.26 names the release:
-`crewboard update --release v0.26.4`
-([release policy](../../SECURITY.md#release-policy)).
+**Use the current release.** crewboard is 0.x. Every fix, security fixes included, goes into
+the current release only. `crewboard update` installs it. Update every host of a crew together,
+to the same release ([release policy](../../SECURITY.md#release-policy)).
 
-**A known limit of 0.26.x.** In 0.26.x, `status`, `audit` and `retro` without `--since` stop
-with `list too long` on a repository with more than 5000 issue comments. This fix is not in
-the stable line. It is in the releases from 0.27.1 on: update to the current release.
+**From 0.26.x.** The stable line 0.26.x has ended; there are no more 0.26.x releases. Update to
+the current release. For example, 0.26.x `status`, `audit` and `retro` without `--since` stop
+with `list too long` on a repository with more than 5000 issue comments; the current release
+does not.
 
 1. Stop the agents of the host. Disable each wake unit (`systemctl --user disable --now
    <unit>.timer`, `launchctl bootout ...`, `hermes cron pause <job-id>`, or remove the crontab
@@ -149,8 +142,10 @@ drops lines that a newer coordinator writes, and it erases state that a newer ve
 2. Raise the key in a pull request to the default branch, and merge it:
 
    ```toml
-   min_version = "0.26.0"
+   min_version = "0.30.1"
    ```
+
+   Use the oldest release that all your hosts run.
 
 3. Each agent reads the key at its next `start` or `resume`. From then on, a binary below the
    minimum refuses every agent command with `version-too-old`. The agent stops and does not
