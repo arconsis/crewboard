@@ -11,6 +11,8 @@ This file lists the changes of crewboard, one section for each release.
   writes one heartbeat at once, and the next poll writes the normal `Doing` back. The file
   `wake-fail` keeps a third field, the time of the first failed wake; a file with two fields
   still works.
+- Docs: README, the landing page and the decision-maker page show one short list of the same
+  seven limits, with a link to all limits and residual risks.
 - Docs: README, the landing page and the decision-maker page say who builds crewboard (arconsis,
   used on its own projects, developed with AI coding agents, each release approved by a person)
   and that support is best effort through GitHub issues.
