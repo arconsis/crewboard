@@ -562,6 +562,19 @@ are over their time (late waits). One rule says who hears of a late wait. `statu
      is involved: the age of the heartbeat is the only input. The `since` time is the one of
      `heartbeat`. The interval is the heartbeat interval of the board (`heartbeat_interval` of the
      initiative file), not a key of `[late]`.
+   - `wake failing` (event `agent-wake-failing`): not a wait of the table, but a finding of the
+     coordinator cycle. The `Doing` field of a running agent holds the exact line
+     `wake failing: <n> in a row since <since>, last <last> exit <rc>` (`<n>` at least 2,
+     both times in UTC, `<rc>` 0 to 255), and `<last>` is not older than its `Heartbeat`. The
+     wake of a scheduled agent writes it after the second failed wake in a row
+     ([Failing wakes](../../guides/liveness.md#failing-wakes)). The coordinator gets ONE event
+     (class LIVENESS, `kind: agent-wake-failing`) per streak: the `since` time of the line is
+     the key in its memory. A line that is cleared or stale clears the memory. A dead agent
+     gets the `dead` path instead: dead wins over failing. `status` shows the liveness
+     `failing`, `status --check` names `agent-wake-failing`, and `assign` refuses the agent
+     with `agent-wake-failing`. Text that is not exactly the line counts for nothing, and the
+     shown text is made from the parsed values (no control characters, at most 160
+     characters).
    The `since` time of a ticket in a status is the last change of its board item, as `age_s` of
    `status` shows it; for `answer` and `owner` it is the time of the question. A value that
    cannot be read gives no late wait; nothing is guessed.

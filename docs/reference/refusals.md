@@ -176,6 +176,7 @@ A refused command exits 2 and prints `refused [rule=<id>]: <message>`. The messa
 | `status-verify-rounds-left` | Review to Blocked needs a failed verify at the round limit. |
 | `status-agent-not-active-dev` | The agent is not an active dev agent. |
 | `status-agent-not-alive` | The agent is late or stale; it would not see the ticket. |
+| `agent-wake-failing` | The scheduled wakes of the agent fail (its `wake failing:` line); it would not see the ticket. |
 | `status-reassign-reason` | `reassign` needs a reason. |
 | `status-reassign-not-justified` | The agent is neither dead nor stopped; give a reason or wait. |
 | `move-bad-status` | The Status of `/crew move` is not one that the owner may set. |

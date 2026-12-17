@@ -71,6 +71,21 @@ pub fn agent_liveness(
     (state, since, live)
 }
 
+/// The wake-failing line of one agent that counts ([`crate::late::wake_marker::counting`]): the
+/// `Doing` value of its item, judged against the `Heartbeat` value of the same item.
+pub fn agent_wake_failing(
+    world: &World,
+    agent: &str,
+) -> Option<crate::late::wake_marker::WakeFailing> {
+    let item = world
+        .reg
+        .agents
+        .get(agent)
+        .and_then(|e| e.join.as_ref())
+        .and_then(|j| world.items.get(&j.item_id))?;
+    crate::late::wake_marker::counting(item.get(Field::Doing), item.get(Field::Heartbeat))
+}
+
 /// Does this agent hold the coordinator role?
 pub fn is_coordinator(world: &World, me: &str) -> bool {
     world

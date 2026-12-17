@@ -13,6 +13,12 @@ This file lists the changes of crewboard, one section for each release.
   writes one heartbeat at once, and the next poll writes the normal `Doing` back. The file
   `wake-fail` keeps a third field, the time of the first failed wake; a file with two fields
   still works.
+- An agent whose scheduled wakes fail is now `failing`: when the `Doing` field of its item holds
+  the line `wake failing: <n> in a row since <since>, last <last> exit <rc>` and no newer
+  heartbeat, `status` shows `liveness=failing` with the line (`--json`: `wake_failing`),
+  `status --check` names `agent-wake-failing`, `assign` refuses the agent with
+  `agent-wake-failing`, and the coordinator gets one `agent-wake-failing` event per streak.
+  Dead wins over failing. `agents` skips a failing agent (docs/guides/liveness.md).
 - Docs: README, the landing page and the decision-maker page say who builds crewboard (arconsis,
   used on its own projects, developed with AI coding agents, each release approved by a person)
   and that support is best effort through GitHub issues.

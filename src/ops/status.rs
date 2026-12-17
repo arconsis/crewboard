@@ -237,6 +237,7 @@ fn build_rows(ctx: &Ctx, world: &super::World, now: i64) -> Vec<AgentRow> {
     for e in world.reg.agents.values() {
         let item = e.join.as_ref().and_then(|j| world.items.get(&j.item_id));
         let (_, _, live) = crate::ctx::agent_liveness(world, &e.name, now, interval);
+        let failing = crate::ctx::agent_wake_failing(world, &e.name);
         let hb = item
             .and_then(|i| i.get(Field::Heartbeat))
             .map(str::to_string);
@@ -257,10 +258,11 @@ fn build_rows(ctx: &Ctx, world: &super::World, now: i64) -> Vec<AgentRow> {
                 .and_then(|i| i.get(super::profile::FIELD))
                 .map(str::to_string),
             liveness: if e.approved() {
-                live.word().to_string()
+                crate::late::liveness::shown_word(&live, failing.as_ref()).to_string()
             } else {
                 "-".to_string()
             },
+            wake_failing: failing.filter(|_| e.approved()),
             busy: Vec::new(),
         });
     }
@@ -673,7 +675,8 @@ fn read_extras(snap: &Snapshot) -> CbResult<Extras> {
 /// One finding of `status --check`, also an entry of `problems` in `status --json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
-    /// A stable word for scripts: `agent-late`, `agent-dead`, `agent-untrusted`,
+    /// A stable word for scripts: `agent-late`, `agent-wake-failing`, `agent-dead`,
+    /// `agent-untrusted`,
     /// `agent-version-too-old`, `agent-toolchain-unreachable`, `trust-problem`,
     /// `agent-options-near-limit`, `registry-foreign-comments`, `owner-answers-overdue`,
     /// `registry-near-limit`, `agent-item-archived`, `ticket-item-archived` or
@@ -739,6 +742,15 @@ pub fn agent_problems(rows: &[AgentRow], min: Option<&str>) -> Vec<Problem> {
                 format!(
                     "agent {} is late ({seen}): check its host; `crewboard status` shows its tickets",
                     r.name
+                ),
+            )),
+            "failing" => out.push(Problem::new(
+                "agent-wake-failing",
+                format!(
+                    "agent {} is failing ({}; {seen}): its scheduled wakes fail, so it does not see its tickets. The person who runs its host reads wake.log there and repairs the runtime",
+                    r.name,
+                    r.wake_failing
+                        .map_or_else(|| "wake failing".to_string(), |w| w.text())
                 ),
             )),
             "dead" => out.push(Problem::new(
@@ -1317,6 +1329,7 @@ fn agents_json(rows: &[AgentRow]) -> Vec<Value> {
             json!({"name": r.name, "approved": r.approved, "rejected": r.rejected, "trusted": r.trusted, "role": r.role,
                    "state": r.state, "heartbeat": r.heartbeat, "heartbeat_age_s": r.heartbeat_age,
                    "liveness": r.liveness, "in_progress": r.busy,
+                   "wake_failing": r.wake_failing.map(|w| w.to_json()),
                    "runtime": r.runtime, "host": r.host, "item_id": r.item_id, "login": r.login,
                    "tags": declared_tags(r), "tier": tier_of(r), "capabilities": r.capabilities,
                    "crewboard_version": version_of(r),
@@ -1506,6 +1519,12 @@ fn agents_text(snap: &Snapshot, hidden: &Hidden, s: &mut String) {
             tags_text(r),
             r.login.as_deref().unwrap_or("-")
         ));
+        if let Some(w) = r.wake_failing.filter(|_| r.liveness == "failing") {
+            s.push_str(&format!(
+                "    note: {} (its scheduled wakes fail: read wake.log on its host and repair the runtime)\n",
+                w.text()
+            ));
+        }
         if toolchain_unreachable(r) {
             s.push_str("    note: toolchain unreachable at the last `start` (the agent cannot run the build tools of the repo); do not assign build tickets to it\n");
         }
@@ -1971,6 +1990,7 @@ mod tests {
             login: None,
             capabilities: cap.map(str::to_string),
             liveness: "alive".into(),
+            wake_failing: None,
             busy: Vec::new(),
         }
     }
@@ -2077,6 +2097,30 @@ mod tests {
             ..row(None)
         };
         assert_eq!(trust_word(&untrusted), "UNTRUSTED");
+    }
+
+    #[test]
+    fn the_health_check_names_a_failing_agent_with_its_line() {
+        let w = crate::late::wake_marker::parse(
+            "wake failing: 4 in a row since 2026-12-17T12:59:39Z, last 2026-12-17T13:40:00Z exit 2",
+        );
+        let failing = AgentRow {
+            name: "f@x".into(),
+            liveness: "failing".into(),
+            wake_failing: w,
+            heartbeat_age: Some(1200),
+            ..row(None)
+        };
+        let found = agent_problems(&[failing], None);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].kind, "agent-wake-failing");
+        assert!(
+            found[0].text.starts_with(
+                "agent f@x is failing (wake failing: 4 in a row since 2026-12-17T12:59:39Z, last 2026-12-17T13:40:00Z exit 2; last heartbeat"
+            ) && found[0].text.contains("wake.log"),
+            "{}",
+            found[0].text
+        );
     }
 
     #[test]

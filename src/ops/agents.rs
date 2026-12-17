@@ -23,7 +23,7 @@ pub struct Candidate {
     pub role: String,
     /// `State` of the agent item.
     pub state: String,
-    /// `alive`, `late`, `dead` or `-`.
+    /// `alive`, `late`, `failing`, `dead` or `-`.
     pub liveness: String,
     pub heartbeat_age: Option<i64>,
     pub load: usize,
@@ -36,7 +36,7 @@ pub struct Candidate {
 pub enum Skip {
     /// `State` is not `active` (or the legacy `working`) (requested, approved, paused, draining, left).
     NotActive(String),
-    /// Active, but the heartbeat is late or the agent is dead.
+    /// Active, but the heartbeat is late, the scheduled wakes fail, or the agent is dead.
     NotAlive(String),
     Lacks(Vec<String>),
 }
@@ -90,7 +90,7 @@ pub fn select(
         if !matches!(c.state.as_str(), "active" | "working") {
             let s = Skip::NotActive(c.state.clone());
             skipped.push((c, s));
-        } else if matches!(c.liveness.as_str(), "late" | "dead") {
+        } else if matches!(c.liveness.as_str(), "late" | "failing" | "dead") {
             let s = Skip::NotAlive(c.liveness.clone());
             skipped.push((c, s));
         } else {
@@ -233,7 +233,11 @@ pub fn run(g: &Global, can: &[String], json_out: bool) -> CbResult<String> {
                 .and_then(|i| i.get(Field::State))
                 .unwrap_or("?")
                 .to_string(),
-            liveness: live.word().to_string(),
+            liveness: crate::late::liveness::shown_word(
+                &live,
+                crate::ctx::agent_wake_failing(&world, &e.name).as_ref(),
+            )
+            .to_string(),
             heartbeat_age: hb.map(|h| now - h),
             load: load_of(&trows, &e.name),
             caps: caps_of(item),
@@ -307,6 +311,7 @@ mod tests {
             cand("g@x", "active", "dead", 0, "x86-builds arch:x86_64"),
             cand("h@x", "left", "-", 0, "x86-builds arch:x86_64"),
             cand("i@x", "active", "alive", 0, "x86-builds arch:x86_64"),
+            cand("j@x", "active", "failing", 0, "x86-builds arch:x86_64"),
         ]
     }
 
@@ -324,9 +329,10 @@ mod tests {
         assert_eq!(why("f@x"), Skip::NotAlive("late".into()));
         assert_eq!(why("g@x"), Skip::NotAlive("dead".into()));
         assert_eq!(why("h@x"), Skip::NotActive("left".into()));
+        assert_eq!(why("j@x"), Skip::NotAlive("failing".into()));
         assert_eq!(
             listed.len() + skipped.len(),
-            9,
+            10,
             "every agent is accounted for"
         );
     }
@@ -355,7 +361,7 @@ mod tests {
         let needs = parse_can(&["gpu".to_string(), "x86_64".to_string()]).unwrap();
         let (none, skipped) = select(pool(), &needs);
         assert!(none.is_empty());
-        assert_eq!(skipped.len(), 9);
+        assert_eq!(skipped.len(), 10);
         assert!(render_text(&none, &skipped, &needs, "t").contains("(none)"));
     }
 
@@ -426,6 +432,6 @@ mod tests {
         }
         assert_eq!(a["tier"], "high");
         assert_eq!(a["load"], 2);
-        assert_eq!(v["not_listed"].as_array().unwrap().len(), 8);
+        assert_eq!(v["not_listed"].as_array().unwrap().len(), 9);
     }
 }

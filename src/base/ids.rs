@@ -368,6 +368,8 @@ catalog! {
             "The agent is not an active dev agent.";
         STATUS_AGENT_NOT_ALIVE = "status-agent-not-alive" :
             "The agent is late or stale; it would not see the ticket.";
+        AGENT_WAKE_FAILING = "agent-wake-failing" :
+            "The scheduled wakes of the agent fail (its `wake failing:` line); it would not see the ticket.";
         STATUS_REASSIGN_REASON = "status-reassign-reason" :
             "`reassign` needs a reason.";
         STATUS_REASSIGN_NOT_JUSTIFIED = "status-reassign-not-justified" :

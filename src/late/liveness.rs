@@ -13,6 +13,7 @@
 //! interval. A test that uses a fixed clock passes times from that clock; nothing in this module
 //! reads the wall clock.
 
+use super::wake_marker::WakeFailing;
 use crate::base::ids;
 use crate::clock::parse_interval;
 use crate::error::{CbError, CbResult};
@@ -117,8 +118,32 @@ pub fn derive(state: Option<&str>, seen: Option<i64>, now: i64, interval: i64) -
     }
 }
 
-/// `assign` gives work only to an agent that answers: a late or dead agent is refused.
-pub fn check_alive(agent: &str, live: &Liveness) -> Result<(), crate::rules::Refusal> {
+/// The liveness word of an agent as `status` shows it: the word of [`Liveness`], or `failing`
+/// when the agent runs, is not dead, and its wake-failing line counts
+/// ([`super::wake_marker::counting`]). Dead wins over failing.
+pub fn shown_word(live: &Liveness, failing: Option<&WakeFailing>) -> &'static str {
+    match live {
+        Liveness::Alive { .. } | Liveness::Late { .. } if failing.is_some() => "failing",
+        l => l.word(),
+    }
+}
+
+/// `assign` gives work only to an agent that answers: a dead agent, an agent whose scheduled
+/// wakes fail (its wake-failing line counts), and a late agent are refused, in this order.
+pub fn check_alive(
+    agent: &str,
+    live: &Liveness,
+    failing: Option<&WakeFailing>,
+) -> Result<(), crate::rules::Refusal> {
+    if let (Some(w), "failing") = (failing, shown_word(live, failing)) {
+        return Err(crate::rules::Refusal::new(
+            ids::AGENT_WAKE_FAILING,
+            format!(
+                "{agent} is failing: {} (docs/guides/liveness.md); its scheduled wakes do not run, so it would not see the ticket. The person who runs its host reads wake.log there and repairs the runtime",
+                w.text()
+            ),
+        ));
+    }
     match live {
         Liveness::Late { .. } | Liveness::Dead { .. } => {
             let age = match live {
@@ -410,12 +435,45 @@ mod tests {
             Liveness::Dead { age: 200 },
         ] {
             assert_eq!(
-                check_alive("b@y", &l).unwrap_err().rule,
+                check_alive("b@y", &l, None).unwrap_err().rule,
                 "status-agent-not-alive"
             );
         }
-        assert!(check_alive("b@y", &Liveness::Alive { age: 3 }).is_ok());
-        assert!(check_alive("b@y", &Liveness::NotRunning).is_ok());
+        assert!(check_alive("b@y", &Liveness::Alive { age: 3 }, None).is_ok());
+        assert!(check_alive("b@y", &Liveness::NotRunning, None).is_ok());
+    }
+
+    #[test]
+    fn a_failing_agent_is_refused_and_shown_as_failing_but_dead_wins() {
+        let w = super::super::wake_marker::parse(
+            "wake failing: 3 in a row since 2026-12-17T12:59:39Z, last 2026-12-17T13:30:00Z exit 1",
+        )
+        .unwrap();
+        for l in [Liveness::Alive { age: 3 }, Liveness::Late { age: Some(70) }] {
+            assert_eq!(shown_word(&l, Some(&w)), "failing");
+            let e = check_alive("b@y", &l, Some(&w)).unwrap_err();
+            assert_eq!(e.rule, "agent-wake-failing");
+            assert!(
+                e.message
+                    .contains("b@y is failing: wake failing: 3 in a row")
+                    && e.message.contains("exit 1")
+                    && e.message.contains("wake.log"),
+                "{}",
+                e.message
+            );
+        }
+        // dead wins: the old refusal and the word `dead`
+        let dead = Liveness::Dead { age: 200 };
+        assert_eq!(shown_word(&dead, Some(&w)), "dead");
+        assert_eq!(
+            check_alive("b@y", &dead, Some(&w)).unwrap_err().rule,
+            "status-agent-not-alive"
+        );
+        // an agent that does not run is not judged
+        assert_eq!(shown_word(&Liveness::NotRunning, Some(&w)), "-");
+        assert!(check_alive("b@y", &Liveness::NotRunning, Some(&w)).is_ok());
+        // control: no line, the old words
+        assert_eq!(shown_word(&Liveness::Alive { age: 3 }, None), "alive");
     }
 
     #[test]
