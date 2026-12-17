@@ -277,6 +277,7 @@ that `status` marks already.
 | `kind` | Problem |
 |---|---|
 | `agent-late`, `agent-dead` | The liveness of an approved agent that runs is `late` or `dead`. |
+| `agent-wake-failing` | The liveness of an approved agent that runs is `failing`: its `Doing` field holds a `wake failing:` line that counts ([Failing wakes](../../guides/liveness.md#failing-wakes)). The line names the count, the first and the last failed wake and the exit code. A dead agent is `agent-dead` only. |
 | `agent-untrusted` | An agent is approved but not trusted (`UNTRUSTED` in the text output). |
 | `agent-version-too-old` | The last `join` or `start` of a running agent ran a crewboard below `min_version` (its fact `crewboard:<version>`). The line names the update of its host. That agent gets no late or dead line: no command of it passes until its host has the update, so a restart alone does not help. |
 | `agent-toolchain-unreachable` | The note `toolchain unreachable` of a running agent. |

@@ -205,6 +205,8 @@ mod fake_verify_fail;
 #[cfg(unix)]
 #[path = "component/fake_wake.rs"]
 mod fake_wake;
+#[path = "component/fake_wake_failing.rs"]
+mod fake_wake_failing;
 #[path = "component/fake_write_cap.rs"]
 mod fake_write_cap;
 #[cfg(unix)]

@@ -366,7 +366,8 @@ pub struct SelftestState {
 /// The coordinator's liveness findings and the events that wait for the next real poll.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LivenessState {
-    /// The coordinator's last finding per agent (`stale` or `dead`), so that a change is
+    /// The coordinator's last finding per agent (`stale` or `dead`, and keys such as
+    /// `wake-failing:<agent>` with the `since` time of its streak), so that a change is
     /// reported once as an event. The board decides what is done; this only decides what is
     /// printed again.
     #[serde(default)]

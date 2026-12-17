@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub(crate) mod liveness;
+pub(crate) mod wake_marker;
 
 /// Default expected times in seconds: 2 h, 30 min, 30 min.
 pub const DEFAULT_PUSH_S: i64 = 7200;

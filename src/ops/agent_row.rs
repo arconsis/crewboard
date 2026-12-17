@@ -19,8 +19,12 @@ pub struct AgentRow {
     pub login: Option<String>,
     /// The `Capabilities` field as stored (spec/profiles), if the board has it and it is set.
     pub capabilities: Option<String>,
-    /// Derived (spec/board#fields): alive, stale, dead, or `-` for an agent that does not run.
+    /// Derived (spec/board#fields): alive, late, failing, dead, or `-` for an agent that does
+    /// not run.
     pub liveness: String,
+    /// The wake-failing line of the agent that counts (`Doing`, docs/guides/liveness.md), if any.
+    /// The liveness is `failing` when it is set and the agent is not dead.
+    pub wake_failing: Option<crate::late::wake_marker::WakeFailing>,
     /// Derived, never stored: the keys of the tickets that are In Progress and assigned to this
     /// agent. The agent is busy when this is not empty (spec/board#lifecycle).
     pub busy: Vec<String>,

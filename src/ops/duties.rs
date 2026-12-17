@@ -282,6 +282,48 @@ fn paused_ready_duty(c: &Cycle, j: &Judged, cache: &mut StateCache, duty: &mut D
     }
 }
 
+/// An agent whose scheduled wakes fail (its `wake failing:` line counts, docs/guides/liveness.md):
+/// ONE `agent-wake-failing` event per streak, the `since` time of the line. A cleared or stale
+/// line, or an agent that does not run, clears the memory, so the next streak is a new event. A
+/// dead agent keeps the memory: the dead path tells of it, and dead wins over failing.
+fn wake_failing_duty(c: &Cycle, j: &Judged, cache: &mut StateCache, duty: &mut Duty) {
+    let key = format!("wake-failing:{}", j.name);
+    if matches!(j.live, Liveness::Dead { .. }) {
+        return;
+    }
+    let Some(w) = crate::ctx::agent_wake_failing(c.world, &j.name)
+        .filter(|w| crate::late::liveness::shown_word(&j.live, Some(w)) == "failing")
+    else {
+        cache.liveness.liveness.remove(&key);
+        return;
+    };
+    let streak = crate::clock::format_ts(w.since);
+    if cache.liveness.liveness.get(&key) == Some(&streak) {
+        return;
+    }
+    cache.liveness.liveness.insert(key, streak);
+    let held: Vec<String> = j
+        .theirs
+        .iter()
+        .filter(|r| r.status_board().is_some_and(reassignable_parsed))
+        .map(|r| r.key())
+        .collect();
+    duty.events.push(liveness_event(
+        c.ac,
+        "agent-wake-failing",
+        format!(
+            "{} is failing: {}. Its scheduled wakes fail, so it does not see its tickets{}. The person who runs its host reads wake.log there and repairs the runtime; `assign` refuses the agent until a wake works again",
+            j.name,
+            w.text(),
+            if held.is_empty() {
+                String::new()
+            } else {
+                format!(" ({} open: {})", held.len(), held.join(", "))
+            }
+        ),
+    ));
+}
+
 /// Agents that the registry log stops or ends: their open tickets go back to Backlog, whatever
 /// the heartbeat and the board `State` say.
 fn departed_duty(c: &Cycle, j: &Judged, d: Departure, duty: &mut Duty) -> CbResult<()> {
@@ -579,9 +621,14 @@ pub fn coordinator_duties(
                 .liveness
                 .liveness
                 .remove(&format!("state-unlogged:{}", j.name));
+            cache
+                .liveness
+                .liveness
+                .remove(&format!("wake-failing:{}", j.name));
             continue;
         }
         paused_ready_duty(&c, &j, cache, &mut duty);
+        wake_failing_duty(&c, &j, cache, &mut duty);
         unlogged_state_duty(&c, &j, cache, &mut duty)?;
         match j.live {
             Liveness::NotRunning | Liveness::Alive { .. } => {

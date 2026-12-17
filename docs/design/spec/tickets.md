@@ -379,7 +379,7 @@ it.
 
 `assign <issue> --to <agent> [--order N]` (coordinator) moves a ticket to Ready. It posts the
 signed assignment (`gate:`, `ci:`, `guard:`, `order:`) and sets `Agent`, `Order` and the agent label. The agent
-must be an active dev agent. A busy agent gets the ticket in its queue. A late or dead agent is `status-agent-not-alive`. Missing
+must be an active dev agent. A busy agent gets the ticket in its queue. A late or dead agent is `status-agent-not-alive`. An agent whose scheduled wakes fail (its `wake failing:` line counts, [Failing wakes](../../guides/liveness.md#failing-wakes)) is refused with `agent-wake-failing`; a dead agent stays `status-agent-not-alive`. Missing
 capabilities are `capability-mismatch`; `--override-capabilities` with a reason passes.
 
 `assign` warns when the ticket names a repo path that another open ticket in work names too.

@@ -52,7 +52,8 @@ pub(crate) fn check_assignable_state(
 }
 
 /// Check that `agent` can take work: approved and trusted, role dev, State `active` (or the
-/// legacy `working`), and alive. A late or dead agent does not answer.
+/// legacy `working`), and alive. A late or dead agent does not answer, and an agent whose
+/// scheduled wakes fail does not either.
 pub(super) fn check_assignable(ac: &AgentCtx, world: &World, agent: &str) -> CbResult<()> {
     let t = world.trust.get(agent).ok_or_else(|| {
         CbError::refused(
@@ -65,7 +66,8 @@ pub(super) fn check_assignable(ac: &AgentCtx, world: &World, agent: &str) -> CbR
     }
     let (_, _, live) =
         crate::ctx::agent_liveness(world, agent, crate::clock::now_epoch(), ac.ctx.hb_interval);
-    crate::late::liveness::check_alive(agent, &live)?;
+    let failing = crate::ctx::agent_wake_failing(world, agent);
+    crate::late::liveness::check_alive(agent, &live, failing.as_ref())?;
     let state = world
         .items
         .get(&t.item_id)

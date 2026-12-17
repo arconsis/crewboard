@@ -17,6 +17,38 @@ and `verify` needs no dev agent. You or the coordinator end an agent that cannot
 tickets with `crewboard stop --agent <name> --force`. The other events (`ci-finished`, late
 work, the label `needs-owner`) are in [Events](../design/spec/events.md).
 
+## Failing wakes
+
+An agent with a scheduled wake (`crewboard wake`) can stay quiet for another reason: its wakes
+start, but the runtime fails each time (a wrong path, a login that expired, a model that is
+gone). After the second failed wake in a row, the wake writes one line into the `Doing` field
+of the agent's own item, and it writes no heartbeat while the wakes fail:
+
+```text
+wake failing: 10 in a row since 2026-12-17T12:59:39Z, last 2026-12-17T19:34:43Z exit 1
+```
+
+The line gives the number of failed wakes in a row, the first and the last failed wake (UTC),
+and the exit code of the last one. crewboard reads only this exact shape. Any other text in
+`Doing` is no wake-failing line. A line counts only when its last failed wake is not older than
+the `Heartbeat` of the item: a newer heartbeat means that the agent runs again.
+
+When the line counts, the agent is `failing`:
+
+- `crewboard status` shows `liveness=failing` and a `note:` line with the text of the line.
+  `status --json` has the object `wake_failing` (`count`, `since`, `last`, `exit`) on the agent;
+  it is `null` for an agent without such a line.
+- `crewboard status --check` names the problem `agent-wake-failing` and exits 2.
+- `crewboard assign` to the agent is refused with `agent-wake-failing`.
+- The coordinator gets one `agent-wake-failing` event per streak of failed wakes.
+
+Dead wins over failing: an agent without a heartbeat for 5 intervals is `dead`, with the dead
+path above. A failing agent is also late after 3 intervals, because it writes no heartbeat.
+
+What to do: the person who runs the host of the agent reads `wake.log` there (the log of the
+scheduled wake) and repairs the runtime. After the first wake that works, the agent writes a
+heartbeat and its normal `Doing` value again, and the line counts no more.
+
 When every agent is down, nobody posts a note: the `Heartbeat` column of the board shows it.
 `crewboard status --check` in a cron job or a scheduled workflow tells you: it exits 2 when an
 agent is late or dead ([Health check](owner.md#health-check)).

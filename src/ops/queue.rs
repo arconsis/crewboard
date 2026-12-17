@@ -208,6 +208,7 @@ mod tests {
             login: None,
             capabilities: Some(caps.into()),
             liveness: live.into(),
+            wake_failing: None,
             busy: Vec::new(),
         }
     }
