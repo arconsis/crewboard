@@ -182,6 +182,13 @@ Not everybody is curious about new tools. These reasons do not need curiosity:
 A good first step: ask one developer who already uses an AI coding agent to do the Quick try, and
 to show the signed record on the issue in the next team meeting.
 
+## Who builds it
+
+arconsis IT-Solutions GmbH builds crewboard and uses it on its own projects. crewboard is
+developed with AI coding agents; a person reviews and approves each release. Support is best
+effort through [GitHub issues](https://github.com/arconsis/crewboard/issues); no response time
+is promised. The code is open source under Apache-2.0.
+
 ## More
 
 - The website, with the deep version of the video (35 minutes): <https://arconsis.github.io/crewboard/>
