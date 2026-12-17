@@ -26,7 +26,8 @@ fn f1_failed_wakes_in_a_row_pause_the_next_wakes_and_tell_the_coordinator_once()
         fails(&rig),
         Some(NetBackoff {
             fails: 1,
-            until: NOW
+            until: NOW,
+            since: NOW
         })
     );
     assert!(
@@ -41,7 +42,8 @@ fn f1_failed_wakes_in_a_row_pause_the_next_wakes_and_tell_the_coordinator_once()
         fails(&rig),
         Some(NetBackoff {
             fails: 2,
-            until: NOW + 300
+            until: NOW + 300,
+            since: NOW
         })
     );
     assert!(
@@ -174,4 +176,87 @@ fn f5_a_stop_that_holds_is_written_again_and_told_to_nobody_twice() {
     let calls = st.calls.len();
     assert_eq!(rig.run(&mut st, &["--agent", "dev@host-a"]), 0);
     assert_eq!(st.calls.len(), calls);
+}
+
+/// The `Doing` lines that the runs wrote, in order.
+fn doing(st: &Scripted) -> Vec<String> {
+    st.calls
+        .iter()
+        .filter_map(|c| c.strip_prefix("doing ").map(str::to_string))
+        .collect()
+}
+
+#[test]
+fn f6_from_the_second_failed_wake_doing_says_why_and_when_the_run_started() {
+    let rig = Rig::new();
+    let cmd = counting(&rig, 9);
+    let args = ["--agent", "dev@host-a", "--wake-cmd", cmd.as_str()];
+    let mut st = Scripted::new(&rep(12, "0||")).with_mine(&[(0, MINE12)]);
+
+    // 1: one failed wake can be a limit or a restart: no line
+    assert_eq!(rig.run(&mut st, &args), 70);
+    assert!(doing(&st).is_empty(), "{:?}", st.calls);
+
+    // 2: the line, with the time of the first failed wake
+    rig.clock.advance(20);
+    assert_eq!(rig.run(&mut st, &args), 70);
+    assert_eq!(
+        doing(&st),
+        ["wake failing: 2 in a row since 2023-11-14T22:13:20Z, last 2023-11-14T22:13:40Z exit 9"]
+    );
+
+    // 3: each further failed wake writes it again; `since` stays
+    rig.clock.advance(300);
+    assert_eq!(rig.run(&mut st, &args), 70);
+    assert_eq!(
+        doing(&st).last().map(String::as_str),
+        Some(
+            "wake failing: 3 in a row since 2023-11-14T22:13:20Z, last 2023-11-14T22:18:40Z exit 9"
+        )
+    );
+    assert_eq!(fails(&rig).map(|b| b.since), Some(NOW));
+    assert_eq!(
+        st.count("heartbeat"),
+        0,
+        "a failing wake writes no heartbeat"
+    );
+}
+
+#[test]
+fn f7_a_wake_that_works_after_a_run_of_failures_writes_one_heartbeat() {
+    let rig = Rig::new();
+    let bad = counting(&rig, 9);
+    let good = counting(&rig, 0);
+    let mut st = Scripted::new(&rep(14, "0||"));
+    // after one failure only: the heartbeat was never held, so no extra one
+    assert_eq!(rig.run(&mut st, &["--wake-cmd", bad.as_str()]), 70);
+    assert_eq!(rig.run(&mut st, &["--wake-cmd", good.as_str()]), 0);
+    assert_eq!(st.count("heartbeat"), 0);
+    // after two: one heartbeat at the end of the wake that worked
+    assert_eq!(rig.run(&mut st, &["--wake-cmd", bad.as_str()]), 70);
+    assert_eq!(rig.run(&mut st, &["--wake-cmd", bad.as_str()]), 70);
+    rig.clock.advance(300);
+    assert_eq!(rig.run(&mut st, &["--wake-cmd", good.as_str()]), 0);
+    assert_eq!(st.count("heartbeat"), 1);
+    assert_eq!(rig.state_text("wake-fail"), None);
+    // the next run polls with the heartbeat again; that poll writes the normal Doing back
+    assert_eq!(st.holds.last(), Some(&true));
+    assert_eq!(rig.run(&mut st, &["--wake-cmd", good.as_str()]), 0);
+    assert_eq!(st.holds.last(), Some(&false));
+    assert_eq!(st.count("heartbeat"), 1);
+}
+
+#[test]
+fn f8_a_wake_fail_file_of_an_older_version_still_counts() {
+    let rig = Rig::new();
+    let cmd = counting(&rig, 1);
+    // two fields, no time of the first failed wake: the run starts with this wake
+    rig.write_state("wake-fail", &format!("4 {}\n", NOW - 1));
+    let mut st = Scripted::new(&rep(4, "0||"));
+    assert_eq!(rig.run(&mut st, &["--wake-cmd", cmd.as_str()]), 70);
+    assert_eq!(fails(&rig).map(|b| (b.fails, b.since)), Some((5, NOW)));
+    assert_eq!(
+        doing(&st),
+        ["wake failing: 5 in a row since 2023-11-14T22:13:20Z, last 2023-11-14T22:13:20Z exit 1"]
+    );
 }

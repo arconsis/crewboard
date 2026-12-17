@@ -46,8 +46,10 @@ The wake runs `sh -c '<CMD>'`:
 
 Exit 0 means the wake worked. Any other exit code is a failed wake: its events are kept, two
 failed wakes in a row pause the next ones, and the third one is told to the coordinator
-(step 7 of [What one wake does](unattended-claude.md#what-one-wake-does)). Exit 127 is "the
-command did not start".
+(step 7 of [What one wake does](unattended-claude.md#what-one-wake-does)). From the second
+failed wake in a row the agent writes no heartbeat, and its `Doing` field shows
+`wake failing: <n> in a row since <since>, last <last> exit <rc>`. The reason is in `wake.log`.
+Exit 127 is "the command did not start".
 
 ## The environment of the command
 

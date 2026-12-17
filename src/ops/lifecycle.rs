@@ -389,6 +389,29 @@ pub fn heartbeat(ac: &AgentCtx) -> CbResult<String> {
     ))
 }
 
+/// Write the field `Doing` of the agent's own item, as the wake wrapper does while its wake
+/// command fails (spec/board#fields). Only a running agent writes it: the `Doing` of an agent
+/// that left or paused stays as its command wrote it.
+pub fn wake_doing(ac: &AgentCtx, text: &str) -> CbResult<()> {
+    let world = load_world_cached(ac)?;
+    me_of(ac, &world)?;
+    let state = world
+        .items
+        .get(&ac.agent.item_id)
+        .and_then(|i| i.get(Field::State))
+        .unwrap_or("?");
+    if !crate::late::liveness::heartbeat_state(state) {
+        return Err(CbError::refused(
+            ids::HEARTBEAT_NOT_RUNNING,
+            format!(
+                "{} is in State '{state}': only a running agent writes Doing from its wake",
+                ac.name
+            ),
+        ));
+    }
+    set_doing(ac, text)
+}
+
 /// Apply the owner's commands that name this agent and have no ack yet. Each is answered with
 /// a signed ack (also when it is refused by the lifecycle: the owner reads why). Returns the
 /// lines for the cycle output and the state afterwards.

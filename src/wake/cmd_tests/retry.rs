@@ -88,7 +88,8 @@ fn r2_the_owner_hears_of_it_at_the_third_failed_run_only() {
         NetBackoff::parse(&rig.state_text("net-backoff").unwrap()),
         NetBackoff {
             fails: 3,
-            until: NOW + 600
+            until: NOW + 600,
+            since: 0
         }
     );
     // the fourth run does not say it again

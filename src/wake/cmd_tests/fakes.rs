@@ -173,6 +173,10 @@ impl Steps for Scripted {
         self.calls.push("heartbeat".into());
         StepRc::ok()
     }
+    fn set_doing(&mut self, text: &str) -> StepRc {
+        self.calls.push(format!("doing {text}"));
+        StepRc::ok()
+    }
     fn pr_head(&mut self, repo: &str, number: u64) -> Result<Option<PrHead>, StepRc> {
         self.calls.push(format!("pr_head {repo}#{number}"));
         Ok(self.heads.get(&format!("{repo}#{number}")).cloned())

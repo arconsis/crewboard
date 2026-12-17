@@ -1525,3 +1525,48 @@ fn a_poll_that_holds_the_heartbeat_writes_none_and_the_next_plain_poll_writes_it
         Some(old.as_str())
     );
 }
+
+#[test]
+fn a_plain_poll_writes_the_normal_doing_back_over_the_wake_failing_line() {
+    let line =
+        "wake failing: 3 in a row since 2026-12-17T12:59:39Z, last 2026-12-17T13:30:00Z exit 1";
+    for (status, normal) in [
+        ("In Progress", format!("{REPO}#{TICKET}")),
+        ("Ready", "idle".to_string()),
+    ] {
+        let s = LateBoard::new(status);
+        s.board.set_item(&s.dev.item_id, "Doing", line);
+        // while the wake command fails, the poll holds the heartbeat and keeps the line
+        let o = s
+            .board
+            .run(&s.dev.dir, &["poll", "--quiet", "--hold-heartbeat"]);
+        assert!(o.code <= 1, "{}", o.all());
+        assert_eq!(
+            s.board.item_field(&s.dev.item_id, "Doing").as_deref(),
+            Some(line),
+            "{status}"
+        );
+        // the wake command works again: the next plain poll writes the normal value back
+        let o = s.board.run(&s.dev.dir, &["poll", "--quiet"]);
+        assert!(o.code <= 1, "{}", o.all());
+        assert_eq!(
+            s.board.item_field(&s.dev.item_id, "Doing").as_deref(),
+            Some(normal.as_str()),
+            "{status}: {}",
+            o.all()
+        );
+    }
+}
+
+#[test]
+fn a_plain_poll_leaves_any_other_doing_as_it_is() {
+    let s = LateBoard::new("In Progress");
+    s.board
+        .set_item(&s.dev.item_id, "Doing", "reviewing the logs");
+    let o = s.board.run(&s.dev.dir, &["poll", "--quiet"]);
+    assert!(o.code <= 1, "{}", o.all());
+    assert_eq!(
+        s.board.item_field(&s.dev.item_id, "Doing").as_deref(),
+        Some("reviewing the logs")
+    );
+}

@@ -102,6 +102,11 @@ pub trait Steps {
     ) -> StepRc;
     /// `heartbeat`: one heartbeat now.
     fn heartbeat(&mut self) -> StepRc;
+    /// Write the field `Doing` of the own agent item (the wake-failing line, spec/board#fields).
+    /// The default writes nothing: another binary has no command for it.
+    fn set_doing(&mut self, _text: &str) -> StepRc {
+        StepRc::ok()
+    }
     /// The head of a PR. `None` when the PR cannot be found.
     fn pr_head(&mut self, repo: &str, number: u64) -> Result<Option<PrHead>, StepRc>;
     /// The open PRs of a repo, every page.
@@ -328,6 +333,13 @@ impl Steps for InProcess {
     fn heartbeat(&mut self) -> StepRc {
         match self.with(|ac| plain(ops::lifecycle::heartbeat(ac))) {
             Ok(_) => StepRc::ok(),
+            Err(rc) => rc,
+        }
+    }
+
+    fn set_doing(&mut self, text: &str) -> StepRc {
+        match self.with(|ac| plain(ops::lifecycle::wake_doing(ac, text))) {
+            Ok(()) => StepRc::ok(),
             Err(rc) => rc,
         }
     }
