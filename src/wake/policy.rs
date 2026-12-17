@@ -140,31 +140,44 @@ fn has_ticket_ref(t: &str) -> bool {
 
 // --- net back-off ----------------------------------------------------------------------------
 
-/// The file `net-backoff`: `<failed runs in a row> <epoch before which runs are skipped>`.
+/// The files `net-backoff` and `wake-fail`: `<failed runs in a row> <epoch before which runs
+/// are skipped>`, and in `wake-fail` a third field `<epoch of the first failed wake of the run>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NetBackoff {
     pub fails: u64,
     pub until: i64,
+    /// The time of the first failed run in a row; 0 when the file does not keep it
+    /// (`net-backoff`, or a `wake-fail` file of an older version).
+    pub since: i64,
 }
 
 impl NetBackoff {
     /// A field that is missing or not a number counts as 0.
     pub fn parse(text: &str) -> NetBackoff {
-        let line = text.lines().next().unwrap_or("").trim();
-        let (a, rest) = match line.split_once(char::is_whitespace) {
-            Some((a, r)) => (a, r.trim()),
-            None => (line, ""),
-        };
-        NetBackoff {
-            fails: parse_whole_secs(a).unwrap_or(0),
-            until: parse_whole_secs(rest)
+        let line = text.lines().next().unwrap_or("");
+        let mut fields = line.split_whitespace();
+        let epoch = |f: Option<&str>| {
+            f.and_then(parse_whole_secs)
                 .and_then(|n| i64::try_from(n).ok())
-                .unwrap_or(0),
+                .unwrap_or(0)
+        };
+        let fails = fields.next().and_then(parse_whole_secs).unwrap_or(0);
+        let until = epoch(fields.next());
+        let since = epoch(fields.next());
+        NetBackoff {
+            fails,
+            until,
+            since,
         }
     }
 
+    /// Two fields; the third only when the time of the first failed run is known.
     pub fn render(&self) -> String {
-        format!("{} {}\n", self.fails, self.until)
+        if self.since > 0 {
+            format!("{} {} {}\n", self.fails, self.until, self.since)
+        } else {
+            format!("{} {}\n", self.fails, self.until)
+        }
     }
 
     /// Are the runs skipped now?
@@ -194,6 +207,7 @@ pub fn net_failed(prev: NetBackoff, now: i64) -> NetBackoff {
     NetBackoff {
         fails,
         until: now + net_pause_secs(fails),
+        since: 0,
     }
 }
 
@@ -212,8 +226,29 @@ pub const WAKE_TELL_RUN: u64 = 3;
 /// The file `wake-fail` after one more wake command that failed: the same count and the same
 /// growing pause as the net back-off (none after the first, then 300 s doubled, at most 1 h).
 /// During the pause the run still polls, without a heartbeat; it starts no wake command.
+/// `since` is the time of the first failed wake of the run: `now` for the first, else the time
+/// of the file. A file of an older version has no time: the run starts there.
 pub fn wake_failed(prev: NetBackoff, now: i64) -> NetBackoff {
-    net_failed(prev, now)
+    let since = if prev.fails == 0 || prev.since == 0 {
+        now
+    } else {
+        prev.since
+    };
+    NetBackoff {
+        since,
+        ..net_failed(prev, now)
+    }
+}
+
+/// The value of the field `Doing` of an agent whose wake command failed `fails` times in a row
+/// (spec/board#fields): `wake failing: <n> in a row since <since>, last <last> exit <rc>`, with
+/// the times in UTC.
+pub fn wake_failing_line(fails: u64, since: i64, last: i64, rc: u8) -> String {
+    format!(
+        "wake failing: {fails} in a row since {}, last {} exit {rc}",
+        crate::clock::format_ts(since),
+        crate::clock::format_ts(last)
+    )
 }
 
 /// The message to the coordinator at [`WAKE_TELL_RUN`]. It names no path of the host.
@@ -701,7 +736,8 @@ mod tests {
             a,
             NetBackoff {
                 fails: 1,
-                until: 1000
+                until: 1000,
+                since: 0
             }
         );
         assert!(!a.pauses(1000));
@@ -710,7 +746,8 @@ mod tests {
             b,
             NetBackoff {
                 fails: 2,
-                until: 2300
+                until: 2300,
+                since: 0
             }
         );
         assert!(b.pauses(2299));
@@ -725,20 +762,70 @@ mod tests {
             NetBackoff::parse("2 1700\n"),
             NetBackoff {
                 fails: 2,
-                until: 1700
+                until: 1700,
+                since: 0
             }
         );
         assert_eq!(NetBackoff::parse("junk\n"), NetBackoff::default());
         assert_eq!(
             NetBackoff::parse("3 x\n"),
-            NetBackoff { fails: 3, until: 0 }
+            NetBackoff {
+                fails: 3,
+                until: 0,
+                since: 0
+            }
         );
         assert_eq!(
             NetBackoff::parse("1 2 3\n"),
-            NetBackoff { fails: 1, until: 0 }
+            NetBackoff {
+                fails: 1,
+                until: 2,
+                since: 3
+            }
+        );
+        assert_eq!(
+            NetBackoff::parse("1 x 3\n"),
+            NetBackoff {
+                fails: 1,
+                until: 0,
+                since: 3
+            }
         );
         assert_eq!(NetBackoff::parse(""), NetBackoff::default());
-        assert_eq!(NetBackoff { fails: 4, until: 9 }.render(), "4 9\n");
+        let b = NetBackoff {
+            fails: 4,
+            until: 9,
+            since: 0,
+        };
+        assert_eq!(b.render(), "4 9\n");
+        let w = NetBackoff { since: 5, ..b };
+        assert_eq!(w.render(), "4 9 5\n");
+        assert_eq!(NetBackoff::parse(&w.render()), w);
+    }
+
+    #[test]
+    fn a_failed_wake_keeps_the_time_of_the_first_failed_wake() {
+        let a = wake_failed(NetBackoff::default(), 1000);
+        assert_eq!((a.fails, a.until, a.since), (1, 1000, 1000));
+        let b = wake_failed(a, 2000);
+        assert_eq!((b.fails, b.until, b.since), (2, 2300, 1000));
+        assert_eq!(b.render(), "2 2300 1000\n");
+        // a file of an older version has two fields: the run starts with this wake
+        let old = NetBackoff::parse("5 1700\n");
+        assert_eq!((old.fails, old.until, old.since), (5, 1700, 0));
+        let c = wake_failed(old, 3000);
+        assert_eq!((c.fails, c.since), (6, 3000));
+        // the net back-off keeps its two fields
+        assert_eq!(net_failed(b, 4000).render(), "3 4600\n");
+    }
+
+    #[test]
+    fn the_wake_failing_line() {
+        // 2026-12-17T12:59:39Z and 2026-12-17T19:34:43Z
+        assert_eq!(
+            wake_failing_line(10, 1_797_512_379, 1_797_536_083, 1),
+            "wake failing: 10 in a row since 2026-12-17T12:59:39Z, last 2026-12-17T19:34:43Z exit 1"
+        );
     }
 
     #[test]
