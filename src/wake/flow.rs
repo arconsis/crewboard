@@ -239,9 +239,19 @@ impl Flow<'_, '_> {
             .is_some_and(|b| b.fails >= crate::wake::health::FAILING_FROM)
     }
 
-    /// The wake command ended by itself with exit 0, or at its budget: it runs.
-    pub(super) fn wake_ran(&self) {
+    /// The wake command ended by itself with exit 0, or at its budget: it runs. After a run of
+    /// failed wakes the agent wrote no heartbeat: it writes one now, so the board sees it alive
+    /// again before the next poll. That poll writes the normal `Doing` back.
+    pub(super) fn wake_ran(&mut self) {
+        let failing = self.wake_failing();
         best_effort_cleanup(std::fs::remove_file(&self.s.paths.wake_fail));
+        if failing && !self.s.tick {
+            let rc = self.steps.heartbeat();
+            if rc.code != 0 {
+                self.log
+                    .line(&format!("heartbeat failed: exit {}: {}", rc.code, rc.msg));
+            }
+        }
     }
 
     /// The wake command failed with `rc`: count it, pause the next wakes, and at the third in a
@@ -255,6 +265,7 @@ impl Flow<'_, '_> {
         let now = self.clock.now();
         let next = policy::wake_failed(prev, now);
         self.put(&self.s.paths.wake_fail, next.render().as_bytes());
+        self.show_wake_failing(next, now, rc);
         if self.s.tick {
             if next.fails == policy::COORD_TELL_RUN {
                 self.log.say(&policy::coord_fail_text(next.fails, rc));
@@ -271,6 +282,23 @@ impl Flow<'_, '_> {
             next.fails,
             format_ts(next.until)
         )
+    }
+
+    /// From the second failed wake in a row the agent writes no heartbeat; the field `Doing` of
+    /// its item says why (spec/board#fields). The model wake of a coordinator (`--tick`) writes
+    /// nothing: the item belongs to the interactive coordinator.
+    fn show_wake_failing(&mut self, b: NetBackoff, now: i64, rc: u8) {
+        if self.s.tick || b.fails < crate::wake::health::FAILING_FROM {
+            return;
+        }
+        let line = policy::wake_failing_line(b.fails, b.since, now, rc);
+        let done = self.steps.set_doing(&line);
+        if done.code != 0 {
+            self.log.line(&format!(
+                "cannot write Doing: exit {}: {}",
+                done.code, done.msg
+            ));
+        }
     }
 
     /// One `say` to the coordinator on the first ticket of the agent, also when a message is

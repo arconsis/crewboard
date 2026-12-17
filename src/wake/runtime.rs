@@ -270,7 +270,9 @@ impl Flow<'_, '_> {
             }
             Err(NotStarted::Signal(code)) => return Ended::Signal(code),
         };
-        let ended = self.watch(&mut started.child);
+        // an agent whose wake command fails writes no heartbeat, also not during the command
+        let failing = self.wake_failing();
+        let ended = self.watch(&mut started.child, failing);
         let stdout = started.capture.and_then(|f| self.log_captured(f));
         let usage = started.usage_dir.and_then(|d| {
             let text = super::model_ran::read_runtime_file(&d.join(super::model_ran::USAGE_FILE));
@@ -485,22 +487,24 @@ impl Flow<'_, '_> {
         }
     }
 
-    /// Wait for the child, with the heartbeat ticker beside it. The budget is real elapsed time
+    /// Wait for the child, with the heartbeat ticker beside it (none when the wake command
+    /// failed two times or more in a row before, `failing`). The budget is real elapsed time
     /// of a real process (`Instant`, not the wall clock of the [`Clock`](crate::clock::Clock)
     /// seam): a jump of the wall clock must not stop a wake, and the check polls every 50 ms.
     #[allow(
         clippy::disallowed_methods,
         reason = "real elapsed time of a child process"
     )]
-    fn watch(&self, child: &mut Child) -> Ended {
+    fn watch(&self, child: &mut Child, failing: bool) -> Ended {
         let note = |m: &str| self.log.line(m);
         let started = std::time::Instant::now();
         let budget = (self.s.max_wake.secs > 0).then(|| Duration::from_secs(self.s.max_wake.secs));
         let every = Duration::from_secs(self.s.heartbeat_every);
         // The model wake of a coordinator (`--tick --runtime`) writes no heartbeat: the
         // heartbeat of the coordinator item says that the interactive coordinator is there, and
-        // the tick tells the owner when it is late.
-        let beat = (self.s.heartbeat_every > 0 && !self.s.tick)
+        // the tick tells the owner when it is late. An agent whose wake command fails must not
+        // look alive (spec/board#heartbeat-interval).
+        let beat = (self.s.heartbeat_every > 0 && !self.s.tick && !failing)
             .then_some(self.heartbeat_steps)
             .flatten();
         let (ctl, stop_rx, report_tx) = heartbeat::Control::new();

@@ -268,6 +268,14 @@ not stand still, and a busy agent must keep its heartbeat during one long wake.
    command runs, `crewboard wake` sends `crewboard heartbeat` every `--heartbeat-every` seconds
    (default 300, `CREWBOARD_HEARTBEAT_EVERY`, `0` disables) and stops the ticker when the wake
    ends. The default heartbeat interval of the initiative stays 10 minutes.
+5. **A wake command that fails.** From the second failed wake command in a row, the wake writes
+   no heartbeat: its polls hold it, and the ticker does not start. After each such failure it
+   writes the wake-failing line to `Doing` of the agent item
+   ([Fields](board.md#fields)), for example
+   `wake failing: 10 in a row since 2026-12-17T12:59:39Z, last 2026-12-17T19:34:43Z exit 1`.
+   The reason is in `wake.log`. The wake tries again with a pause of up to 1 h. The first wake
+   command that works writes one heartbeat, and the next poll writes the normal `Doing` back.
+   The model wake of a coordinator (`--tick --runtime`) writes no `Doing`.
 
 ## Owned work that only waits
 

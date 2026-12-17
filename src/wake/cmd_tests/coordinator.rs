@@ -430,9 +430,12 @@ fn uc7_failed_model_wakes_pause_the_model_and_the_tick_goes_on() {
         fails(&rig),
         Some(NetBackoff {
             fails: 2,
-            until: paused_until
+            until: paused_until,
+            since: NOW
         })
     );
+    // the model wake of a coordinator writes no Doing: the item is the interactive one's
+    assert_eq!(st.count("doing "), 0);
     assert_eq!(rig.wakes(), 2);
 
     // in the pause: the tick runs, and a list that changed starts no model

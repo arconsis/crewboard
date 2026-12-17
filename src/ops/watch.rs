@@ -545,7 +545,30 @@ fn check_state_and_heartbeat(
     {
         ac.write_own(Field::Heartbeat, FieldValue::Text(&format_ts(now)))?;
     }
+    if !hold_heartbeat
+        && my_item
+            .get(Field::Doing)
+            .is_some_and(|d| d.starts_with(WAKE_FAILING))
+    {
+        restore_doing(ac, world)?;
+    }
     Ok(())
+}
+
+/// The start of the `Doing` value that the wake wrapper writes while its wake command fails
+/// (spec/board#fields).
+const WAKE_FAILING: &str = "wake failing:";
+
+/// The wake command works again: `Doing` gets the value that `take` and `done` write, the key of
+/// the agent's ticket In Progress, or `idle` when it has none.
+fn restore_doing(ac: &AgentCtx, world: &World) -> CbResult<()> {
+    let me = ac.name.as_str();
+    let rows = super::lifecycle::my_rows(ac, world)?;
+    let doing = rows
+        .iter()
+        .find(|r| r.is_agent(me) && r.in_status(crate::rules::status::Status::InProgress))
+        .map_or_else(|| "idle".to_string(), |r| r.key());
+    ac.write_own(Field::Doing, FieldValue::Text(&doing))
 }
 
 /// Where this cycle starts reading.

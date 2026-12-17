@@ -156,3 +156,51 @@ fn p12_a_long_wake_sends_heartbeats_from_its_own_thread_and_none_after_it() {
     run("0", "sleep 1.5");
     assert_eq!(count(), during);
 }
+
+#[test]
+fn p13_a_wake_command_that_fails_in_a_row_sends_no_heartbeat_while_it_runs() {
+    let beats = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = || beats.load(std::sync::atomic::Ordering::SeqCst);
+    // `fails`: the failed wakes in a row before this one
+    let run = |fails: u64| {
+        let rig = Rig::new();
+        if fails > 0 {
+            rig.write_state("wake-fail", &format!("{fails} {} {}\n", NOW - 1, NOW - 600));
+        }
+        let s = rig
+            .settings(
+                &["--wake-cmd", "sleep 2.5; exit 1", "--heartbeat-every", "1"],
+                &[],
+            )
+            .unwrap();
+        std::fs::create_dir_all(&s.paths.dir).unwrap();
+        let log = Log::with_err(s.paths.log.clone(), &rig.clock, Box::new(rig.err.clone()));
+        let mut st = Scripted::new(&["0||", "0||"]);
+        let b = beats.clone();
+        let make = move || -> Box<dyn Steps> { Box::new(Beats(b.clone())) };
+        let rc = Flow {
+            s: &s,
+            steps: &mut st,
+            clock: &rig.clock,
+            pids: &SystemProcs,
+            log: &log,
+            host: "testhost",
+            sig: Cell::new(None),
+            signals: &|| None,
+            heartbeat_steps: Some(&make),
+        }
+        .execute();
+        assert_eq!(rc, 70);
+        assert_eq!(st.count("heartbeat"), 0, "{:?}", st.calls);
+    };
+    // two failed wakes before: the agent is failing, so this one sends none
+    run(2);
+    assert_eq!(count(), 0, "no heartbeat from a wake of a failing agent");
+    // one failed wake before is not a run yet: the ticker beats as for any long wake
+    run(1);
+    assert!(
+        (1..=3).contains(&count()),
+        "heartbeats during a 2.5 s wake after one failure: {}",
+        count()
+    );
+}
