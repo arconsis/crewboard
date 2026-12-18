@@ -138,7 +138,8 @@ drops lines that a newer coordinator writes, and it erases state that a newer ve
 ([Minimum version](../design/spec/board.md#minimum-version)).
 
 1. Upgrade every host. `crewboard status` shows the version of each agent after its next
-   `start` or `resume` (`crewboard=<version>`; `?` for a build that does not report it).
+   heartbeat, `start` or `resume` (`crewboard=<version>`; `?` for a build that does not report
+   it). An agent of a scheduled wake needs no restart for this.
 2. Raise the key in a pull request to the default branch, and merge it:
 
    ```toml
@@ -196,7 +197,7 @@ identity mode and every key of the board config (see
 
 - `crewboard --version` prints the version of the binary.
 - `crewboard status` prints the version of each agent (`crewboard=<version>`): the binary of its
-  last `join` or `start`.
+  last `join`, `start` or heartbeat.
 - `crewboard skill install` prints `skill version:` (the one in the binary) and
   `installed skill version:` (the copy in `~/.config/agent-skills/crewboard/`). Or run
   `grep -m1 '  version:' ~/.config/agent-skills/crewboard/SKILL.md`.

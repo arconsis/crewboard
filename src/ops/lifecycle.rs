@@ -382,11 +382,19 @@ pub fn heartbeat(ac: &AgentCtx) -> CbResult<String> {
     }
     let now = now_ts();
     ac.write_own(Field::Heartbeat, FieldValue::Text(&now))?;
-    Ok(format!(
+    let mut out = format!(
         "heartbeat {now} (interval {} s: late after {} s)\n",
         ac.ctx.hb_interval,
         crate::late::liveness::LATE_INTERVALS * ac.ctx.hb_interval
-    ))
+    );
+    if let Some(v) = world
+        .items
+        .get(&ac.agent.item_id)
+        .and_then(|i| super::version_fact::refresh(ac, i))
+    {
+        out.push_str(&format!("crewboard version on the board: {v}\n"));
+    }
+    Ok(out)
 }
 
 /// Write the field `Doing` of the agent's own item, as the wake wrapper does while its wake

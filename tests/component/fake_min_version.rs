@@ -301,3 +301,69 @@ fn status_shows_the_version_of_an_agent_after_its_start() {
     let o = run_ok(&fake, &b, &["agent", "profile", "show"]);
     assert!(!o.stdout.contains("unknown"), "{}", o.stdout);
 }
+
+/// The writes of the `Capabilities` field so far (one field per mutation, its id in the
+/// variables).
+fn caps_writes(fake: &FakeBoard) -> usize {
+    fake.requests()
+        .iter()
+        .filter(|r| r.path == "/graphql" && r.body.contains("mutation"))
+        .filter(|r| r.body.contains("\"PVTF_Capabilities\""))
+        .count()
+}
+
+#[test]
+fn a_heartbeat_of_a_new_binary_writes_its_version_once_and_keeps_the_other_facts() {
+    let (fake, c, b) = crew();
+    // the facts of a `start` with an older build, as on a host that a scheduled wake runs
+    // after `crewboard update`: the agent never runs `start` again
+    fake.set_item(
+        &b.item_id,
+        "Capabilities",
+        "gpu arch:arm64 os:macos crewboard:0.0.1 tool:cargo",
+    );
+    let o = run_ok(&fake, &b, &["heartbeat"]);
+    assert!(
+        o.stdout
+            .contains(&format!("crewboard version on the board: {BINARY}")),
+        "{}",
+        o.all()
+    );
+    assert_eq!(
+        fake.item_field(&b.item_id, "Capabilities").unwrap(),
+        format!("gpu arch:arm64 os:macos crewboard:{BINARY} tool:cargo")
+    );
+    // the same binary again: no write of the field, no line
+    let n = caps_writes(&fake);
+    let o = run_ok(&fake, &b, &["heartbeat"]);
+    assert!(!o.stdout.contains("crewboard version"), "{}", o.all());
+    assert_eq!(caps_writes(&fake), n, "no second write for the same binary");
+    // the poll of a wake writes a due heartbeat, and with it the version
+    fake.set_item(
+        &b.item_id,
+        "Capabilities",
+        "arch:arm64 os:macos crewboard:0.0.2",
+    );
+    fake.set_item(&b.item_id, "Heartbeat", "2020-01-01T00:00:00Z");
+    let _ = fake.run(&b.dir, &["poll", "--quiet"]);
+    assert_eq!(
+        fake.item_field(&b.item_id, "Capabilities").unwrap(),
+        format!("arch:arm64 os:macos crewboard:{BINARY}")
+    );
+    let o = run_ok(&fake, &c, &["status"]);
+    assert!(
+        o.stdout.lines().any(|l| l.trim_start().starts_with(&b.name)
+            && l.contains(&format!("  crewboard={BINARY}  tags="))),
+        "{}",
+        o.stdout
+    );
+    // a poll whose heartbeat is not due compares nothing and writes nothing
+    fake.set_item(
+        &b.item_id,
+        "Capabilities",
+        "arch:arm64 os:macos crewboard:0.0.3",
+    );
+    let n = caps_writes(&fake);
+    let _ = fake.run(&b.dir, &["poll", "--quiet"]);
+    assert_eq!(caps_writes(&fake), n);
+}

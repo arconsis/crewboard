@@ -27,7 +27,8 @@ pub const MAX_TAG_LEN: usize = 32;
 pub const MAX_DECLARED_TAGS: usize = 24;
 /// Prefixes of the tokens that crewboard detects. `tier:` is not here: it is declared.
 pub const FACT_KEYS: &[&str] = &["arch", "os", "cpu", "ram", "tool", "toolchain", VERSION_KEY];
-/// The fact `crewboard:<version>`: the binary that ran the last `join` or `start` of the agent.
+/// The fact `crewboard:<version>`: the binary that ran the last `join`, `start` or heartbeat of
+/// the agent.
 pub const VERSION_KEY: &str = "crewboard";
 pub const CUT_KEY: &str = "tools-cut";
 const TIER_KEY: &str = "tier";
@@ -131,12 +132,21 @@ impl Caps {
         self
     }
 
-    /// The version of crewboard that ran the last `join` or `start` of the agent; `None` for an
-    /// agent of a build that does not write the fact.
+    /// The version of crewboard that ran the last `join`, `start` or heartbeat of the agent;
+    /// `None` for an agent of a build that does not write the fact.
     pub fn crewboard_version(&self) -> Option<&str> {
         self.facts
             .iter()
             .find_map(|t| t.strip_prefix(VERSION_KEY)?.strip_prefix(':'))
+    }
+
+    /// The same facts with `crewboard:<version>` in place of the old version fact (at the end
+    /// when there was none). Every other token stays as it was.
+    pub fn with_version(mut self, version: &str) -> Caps {
+        let prefix = format!("{VERSION_KEY}:");
+        self.facts.retain(|t| !t.starts_with(&prefix));
+        self.facts.push(format!("{prefix}{version}"));
+        self
     }
 
     fn fact_of(&self, key: &str) -> Vec<&String> {
@@ -613,6 +623,28 @@ mod tests {
 
     fn rule<T: std::fmt::Debug>(r: Result<T, Refusal>) -> &'static str {
         r.expect_err("must be refused").rule.as_str()
+    }
+
+    #[test]
+    fn with_version_replaces_only_the_version_fact() {
+        let old = Caps {
+            tools_cut: 2,
+            ..caps(
+                &["gpu"],
+                &["arch:arm64", "crewboard:0.30.1", "os:macos", "tool:cargo"],
+            )
+        };
+        let new = old.clone().with_version("0.32.0");
+        assert_eq!(new.crewboard_version(), Some("0.32.0"));
+        assert_eq!(
+            new.facts,
+            ["arch:arm64", "os:macos", "tool:cargo", "crewboard:0.32.0"]
+        );
+        assert_eq!(new.declared, old.declared);
+        assert_eq!(new.tools_cut, 2);
+        // an item without the fact gets it
+        let none = caps(&[], &["arch:x86_64"]).with_version("0.32.0");
+        assert_eq!(none.facts, ["arch:x86_64", "crewboard:0.32.0"]);
     }
 
     // -- tag validation -------------------------------------------------------------

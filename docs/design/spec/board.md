@@ -120,9 +120,16 @@ that names the key.
   guard against a host that was never updated; `status` shows that host.
 
 `status` shows the version of each agent (`crewboard=<version>`, `crewboard_version` in
-`--json`): the binary that ran its last `join` or `start`, from the fact `crewboard:<version>`
-of its `Capabilities` field ([Facts](profiles.md#facts)). An agent whose build does not write
-the fact shows `?`. The fact costs no new field and no new comment.
+`--json`): the binary that ran its last `join`, `start` or heartbeat, from the fact
+`crewboard:<version>` of its `Capabilities` field ([Facts](profiles.md#facts)). `join` and
+`start` write all facts. A heartbeat (of `poll` in a wake or a `watch` loop, of `heartbeat`, or
+the one that `take`, `say` and `done` refresh) compares the fact with its own binary when it
+writes the heartbeat, and on a difference rewrites only that token: one write per change of the
+binary, none while it stays the same, none on a board without the field. So an agent of a
+scheduled wake, which does not run `start` again, shows the version of its host after its
+first heartbeat with the new binary. A failed write is a warning; the heartbeat counts. An
+agent whose build does not write the fact shows `?`. The fact costs no new field and no new
+comment.
 
 ### Concurrent writers
 
