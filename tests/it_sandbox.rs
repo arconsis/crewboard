@@ -114,6 +114,44 @@ fn sandbox() -> &'static Sandbox {
     sandbox_result().as_ref().expect("sandbox variables")
 }
 
+/// The registry issue that takes posts now: the head of the registry chain
+/// (spec/board#registry-chain). `sandbox().registry` is the FIRST issue: it stays in the board
+/// config, but after a `registry-move` its comments are not read any more. The head is found as
+/// the product finds it for the root owner: from the first issue, follow the first unedited
+/// `/crew registry-next #<n>` of the root owner of each issue. Read once per test process; a
+/// move inside a run happens only in the registry-move test, on a registry issue of its own.
+fn registry_now() -> u64 {
+    static HEAD: OnceLock<u64> = OnceLock::new();
+    *HEAD.get_or_init(|| {
+        let client = new_client().expect("client");
+        let owner = crewboard::feed::Named::logins_only(vec![owner_login().to_string()]);
+        let mut issue = sandbox().registry;
+        for _ in 0..50 {
+            let comments = feed::issue_comments(&client, &REPO, issue, None, &owner)
+                .expect("read the registry issue")
+                .0;
+            let mut sorted: Vec<_> = comments
+                .iter()
+                .filter(|c| c.author.eq_ignore_ascii_case(owner_login()) && !c.edited())
+                .collect();
+            sorted.sort_by_key(|c| c.id);
+            let next = sorted
+                .iter()
+                .find_map(|c| match crewboard::owner_cmd::parse(&c.body) {
+                    Ok(Some(crewboard::owner_cmd::OwnerCommand::RegistryNext {
+                        issue: n, ..
+                    })) => Some(n),
+                    _ => None,
+                });
+            match next {
+                Some(n) if n != issue => issue = n,
+                _ => return issue,
+            }
+        }
+        panic!("the registry chain of the sandbox is longer than 50 issues");
+    })
+}
+
 /// Repo 1 of the sandbox. It prints and derefs as its `owner/name`.
 struct Repo;
 const REPO: Repo = Repo;
@@ -726,7 +764,7 @@ fn retire_leftovers(owner: &Path) -> Result<(), String> {
             feed::post_comment(
                 ctx.client(),
                 &REPO,
-                sandbox().registry,
+                registry_now(),
                 &format!("/crew reject {name}"),
             )
             .map_err(|e| e.to_string())?;
@@ -817,7 +855,7 @@ fn retire_names(names: &[String], still_ours: &dyn Fn() -> bool) -> Result<(), S
             feed::post_comment(
                 ctx.client(),
                 &REPO,
-                sandbox().registry,
+                registry_now(),
                 &format!("/crew reject {name}"),
             )
             .map_err(|e| e.to_string())?;
@@ -1480,7 +1518,7 @@ fn setup_coordinator() {
                 feed::post_comment(
                 ctx.client(),
                 &REPO,
-                sandbox().registry,
+                registry_now(),
                 &format!("/crew reject {name}"),
             )
                     .map_err(|e| e.to_string())?;
@@ -1750,7 +1788,7 @@ fn registry_comments(c: &Cleanup) -> Vec<crewboard::comments::Comment> {
     feed::issue_comments(
         &c.client,
         &REPO,
-        sandbox().registry,
+        registry_now(),
         None,
         &crewboard::feed::Named::logins_only(vec![owner_login().to_string()]),
     )
@@ -1876,7 +1914,7 @@ fn it_heartbeat_pause_resume_stop_and_the_owner_commands() {
     assert_eq!(field_of(&xi, Field::State).as_deref(), Some("paused"));
     let acks = |c: &Cleanup, id: u64| {
         count_registry(c, |b| {
-            b.contains(&format!("kind=ack re=#{}/c-{id} ", sandbox().registry))
+            b.contains(&format!("kind=ack re=#{}/c-{id} ", registry_now()))
                 && b.contains(&format!("from={x} "))
         })
     };
@@ -2254,7 +2292,7 @@ fn it_a_late_agent_causes_no_traffic_and_wakes_nobody_but_a_real_message_does() 
             &c_dir,
             &[
                 "say",
-                &format!("{REPO}#{}", sandbox().registry),
+                &format!("{REPO}#{}", registry_now()),
                 "--to",
                 &x,
                 "--kind",
