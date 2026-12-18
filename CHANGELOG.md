@@ -4,6 +4,8 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+## v0.32.0 (2026-12-18)
+
 - `status` now shows the version of an agent that runs from a scheduled wake (`crewboard=<version>`
   in place of `?`). Before, only `join` and `start` wrote the fact `crewboard:<version>`, and a
   scheduled wake runs neither. Now a heartbeat compares the fact with its own binary and, when the
