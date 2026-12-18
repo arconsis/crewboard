@@ -366,4 +366,15 @@ fn a_heartbeat_of_a_new_binary_writes_its_version_once_and_keeps_the_other_facts
     let n = caps_writes(&fake);
     let _ = fake.run(&b.dir, &["poll", "--quiet"]);
     assert_eq!(caps_writes(&fake), n);
+    // a newer binary wrote the board (the model of the wake on another PATH): an older one does
+    // not write it back, so the field does not flip at each heartbeat
+    fake.set_item(
+        &b.item_id,
+        "Capabilities",
+        "arch:arm64 os:macos crewboard:999.0.0",
+    );
+    let n = caps_writes(&fake);
+    let o = run_ok(&fake, &b, &["heartbeat"]);
+    assert!(!o.stdout.contains("crewboard version"), "{}", o.all());
+    assert_eq!(caps_writes(&fake), n, "a newer version on the board stays");
 }

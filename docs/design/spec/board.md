@@ -124,8 +124,10 @@ that names the key.
 `crewboard:<version>` of its `Capabilities` field ([Facts](profiles.md#facts)). `join` and
 `start` write all facts. A heartbeat (of `poll` in a wake or a `watch` loop, of `heartbeat`, or
 the one that `take`, `say` and `done` refresh) compares the fact with its own binary when it
-writes the heartbeat, and on a difference rewrites only that token: one write per change of the
-binary, none while it stays the same, none on a board without the field. So an agent of a
+writes the heartbeat, and when the fact names an older version (or none) rewrites only that
+token: one write per update of the binary, none while it stays the same, none on a board without
+the field. A newer version on the board stays, so two binaries of one agent (the wake on one
+PATH, the model on another) do not flip the field; `status` shows the newest. So an agent of a
 scheduled wake, which does not run `start` again, shows the version of its host after its
 first heartbeat with the new binary. A failed write is a warning; the heartbeat counts. An
 agent whose build does not write the fact shows `?`. The fact costs no new field and no new
