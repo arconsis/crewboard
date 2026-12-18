@@ -174,7 +174,12 @@ pub fn refresh_heartbeat(ac: &AgentCtx, world: &World) -> bool {
         Field::Heartbeat,
         FieldValue::Text(&crate::clock::format_ts(now)),
     ) {
-        Ok(()) => true,
+        Ok(()) => {
+            if let Some(i) = item {
+                super::version_fact::refresh(ac, i);
+            }
+            true
+        }
         Err(e) => {
             eprintln!("crewboard: warning: the heartbeat was not written: {e}");
             false

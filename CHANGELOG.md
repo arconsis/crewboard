@@ -4,6 +4,12 @@ This file lists the changes of crewboard, one section for each release.
 
 ## Unreleased
 
+- `status` now shows the version of an agent that runs from a scheduled wake (`crewboard=<version>`
+  in place of `?`). Before, only `join` and `start` wrote the fact `crewboard:<version>`, and a
+  scheduled wake runs neither. Now a heartbeat compares the fact with its own binary and, on a
+  difference, rewrites only that token of the `Capabilities` field: one write per change of the
+  binary, none while it stays the same (docs/guides/upgrade.md).
+
 ## v0.31.0 (2026-12-17)
 
 - Docs: README, the landing page and the decision-maker page show one short list of the same

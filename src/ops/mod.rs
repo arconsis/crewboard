@@ -55,6 +55,7 @@ pub(crate) mod tickets;
 pub(crate) mod toolchain_gate;
 pub(crate) mod unattended;
 pub mod update_cmd;
+pub(crate) mod version_fact;
 pub(crate) mod watch;
 
 use crate::base::TicketRef;

@@ -700,8 +700,8 @@ impl Problem {
 }
 
 /// The agents that `status` marks: late, dead, approved but not trusted, or with an unreachable
-/// toolchain; and the agents whose last `join` or `start` ran a crewboard below `min` (the
-/// `min_version` of the board). An agent that does not run (liveness `-`) is not late. An agent
+/// toolchain; and the agents whose last `join`, `start` or heartbeat ran a crewboard below `min`
+/// (the `min_version` of the board). An agent that does not run (liveness `-`) is not late. An agent
 /// below the minimum is refused at every command, so it goes late and dead: the line names the
 /// update, not a restart. Pure.
 pub fn agent_problems(rows: &[AgentRow], min: Option<&str>) -> Vec<Problem> {

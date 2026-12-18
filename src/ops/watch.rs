@@ -544,6 +544,7 @@ fn check_state_and_heartbeat(
         )
     {
         ac.write_own(Field::Heartbeat, FieldValue::Text(&format_ts(now)))?;
+        super::version_fact::refresh(ac, my_item);
     }
     if !hold_heartbeat
         && my_item
